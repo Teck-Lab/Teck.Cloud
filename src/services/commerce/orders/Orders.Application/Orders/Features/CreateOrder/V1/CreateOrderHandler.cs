@@ -62,8 +62,7 @@ public static class CreateOrderHandler
         }
 
         var now = clock.GetUtcNow();
-        var intent = await intentLock.AcquireAsync(command.TenantId, command.SubjectId, cancellationToken).ConfigureAwait(false);
-        await using var configuredIntent = intent.ConfigureAwait(false);
+        await intentLock.AcquireAsync(command.TenantId, command.SubjectId, cancellationToken).ConfigureAwait(false);
         var canonicalKey = key.ToString("D");
         var receipt = await receipts.FindOneAsync(
             candidate => candidate.SubjectId == command.SubjectId && candidate.IdempotencyKey == canonicalKey,
