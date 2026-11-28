@@ -46,6 +46,9 @@ if (!process.argv.includes("--reports-only")) {
         "--coverlet",
         "--coverlet-output-format",
         "json",
+        // Select Coverlet's fixed built-in exclusions; its dynamic defaults can hide explicitly included assemblies.
+        "--coverlet-exclude",
+        "[coverlet.*]*",
         ...assemblies.flatMap((name) => ["--coverlet-include", `[${name}]*`]),
         "--results-directory",
         path.join(output, path.basename(project, ".csproj")),

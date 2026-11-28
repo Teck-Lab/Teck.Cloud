@@ -8,6 +8,9 @@ Third-party assemblies, test fixtures and AppHost orchestration are outside that
 business-code metric. Aspire and Kubernetes have separate behavioral E2E checks.
 No source-file or branch exclusions are added to obtain a passing number.
 
+The collection driver selects Coverlet's fixed built-in assembly filters so
+inferred exclusions cannot mask the repository's explicit assembly includes.
+
 The measured per-assembly baseline is `tools/coverage-baseline.json`. Both line
 and branch coverage must not decline. On CI, the committed baseline is also
 compared with the Nx base revision, preventing a PR from lowering the baseline
