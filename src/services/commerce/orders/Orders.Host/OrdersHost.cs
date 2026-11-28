@@ -120,6 +120,10 @@ public static class OrdersHost
         AddOrdersServices(builder, configuration, section);
         AddIdentityServices(builder, identity);
         AddMessaging(builder, configuration, section);
+
+        // Start Wolverine before workers can claim durable work and dispatch commands.
+        _ = builder.Services.AddHostedService<PlacementProbeWorker>();
+        _ = builder.Services.AddHostedService<ProviderReconciliationWorker>();
     }
 
     private static void AddOrdersServices(WebApplicationBuilder builder, IConfiguration configuration, IConfigurationSection section)
@@ -134,8 +138,6 @@ public static class OrdersHost
         _ = builder.Services.AddCommercePlacement(configuration);
         _ = builder.Services.AddFusionCache();
         _ = builder.Services.AddGrpc();
-        _ = builder.Services.AddHostedService<PlacementProbeWorker>();
-        _ = builder.Services.AddHostedService<ProviderReconciliationWorker>();
     }
 
     private static void AddIdentityServices(
