@@ -75,6 +75,19 @@ public sealed class LicensingGrpcService(IMessageBus bus, OperationContext opera
         };
     }
 
+    private static async Task<RpcException> FailureAsync(List<Error> errors, ServerCallContext context)
+    {
+        var failure = Failure(errors);
+        if (failure.StatusCode == StatusCode.Unavailable)
+        {
+            // Committing response headers first prevents a trailers-only response; otherwise
+            // Grpc.Net.Client surfaces the HTTP headers as trailers alongside the error code.
+            await context.WriteResponseHeadersAsync([]).ConfigureAwait(false);
+        }
+
+        return failure;
+    }
+
     private static bool HasMismatchedOrganization(ServerCallContext context, string tenantId)
     {
         try
@@ -99,7 +112,7 @@ public sealed class LicensingGrpcService(IMessageBus bus, OperationContext opera
             new GetCurrentLicenseQuery(tenantId, orderId, subscriptionId, request.DesiredRevision),
             context.CancellationToken).ConfigureAwait(false);
         return result.IsError
-            ? throw Failure(result.Errors)
+            ? throw await FailureAsync(result.Errors, context).ConfigureAwait(false)
             : new GetCurrentLicenseResponse
             {
                 License = new LicenseEnvelope
@@ -121,7 +134,7 @@ public sealed class LicensingGrpcService(IMessageBus bus, OperationContext opera
             context.CancellationToken).ConfigureAwait(false);
         if (result.IsError)
         {
-            throw Failure(result.Errors);
+            throw await FailureAsync(result.Errors, context).ConfigureAwait(false);
         }
 
         var view = result.Value;

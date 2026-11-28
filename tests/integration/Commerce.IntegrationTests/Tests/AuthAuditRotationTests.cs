@@ -125,26 +125,34 @@ public sealed class AuthAuditRotationTests(CommerceKeycloakFixture keycloak)
         var k1Revision = active["license"]!["revision"]!.GetValue<uint>();
         active["license"]!["keyId"]!.GetValue<string>().ShouldBe("K1");
 
-        await stack.RotateLicensingToK2Async(cancellationToken).ConfigureAwait(true);
-        var k1WhileTrusted = await CommerceFlow.VerifyAsync(stack, k1Document, keycloak.CustomerA.TenantId, checkout.SubscriptionId, cancellationToken).ConfigureAwait(true);
-        k1WhileTrusted.Valid.ShouldBeTrue();
-        k1WhileTrusted.Claims.KeyId.ShouldBe("K1");
+        try
+        {
+            await stack.RotateLicensingToK2Async(cancellationToken).ConfigureAwait(true);
+            var k1WhileTrusted = await CommerceFlow.VerifyAsync(stack, k1Document, keycloak.CustomerA.TenantId, checkout.SubscriptionId, cancellationToken).ConfigureAwait(true);
+            k1WhileTrusted.Valid.ShouldBeTrue();
+            k1WhileTrusted.Claims.KeyId.ShouldBe("K1");
 
-        var rotated = await ReissueUnderK2Async(stack, customer, admin, token, staff, checkout, cancellationToken).ConfigureAwait(true);
-        rotated["license"]!["keyId"]!.GetValue<string>().ShouldBe("K2");
-        var k2Revision = rotated["license"]!["revision"]!.GetValue<uint>();
-        k2Revision.ShouldBeGreaterThan(k1Revision);
-        var k2Document = rotated["license"]!["document"]!.GetValue<string>();
-        var k2Verified = await CommerceFlow.VerifyAsync(stack, k2Document, keycloak.CustomerA.TenantId, checkout.SubscriptionId, cancellationToken).ConfigureAwait(true);
-        k2Verified.Valid.ShouldBeTrue();
-        k2Verified.Claims.KeyId.ShouldBe("K2");
+            var rotated = await ReissueUnderK2Async(stack, customer, admin, token, staff, checkout, cancellationToken).ConfigureAwait(true);
+            rotated["license"]!["keyId"]!.GetValue<string>().ShouldBe("K2");
+            var k2Revision = rotated["license"]!["revision"]!.GetValue<uint>();
+            k2Revision.ShouldBeGreaterThan(k1Revision);
+            var k2Document = rotated["license"]!["document"]!.GetValue<string>();
+            var k2Verified = await CommerceFlow.VerifyAsync(stack, k2Document, keycloak.CustomerA.TenantId, checkout.SubscriptionId, cancellationToken).ConfigureAwait(true);
+            k2Verified.Valid.ShouldBeTrue();
+            k2Verified.Claims.KeyId.ShouldBe("K2");
 
-        await stack.RemoveK1VerificationKeyAsync(cancellationToken).ConfigureAwait(true);
-        var unknown = await CommerceFlow.VerifyAsync(stack, k1Document, keycloak.CustomerA.TenantId, checkout.SubscriptionId, cancellationToken).ConfigureAwait(true);
-        unknown.Valid.ShouldBeFalse();
-        unknown.Rejection.ShouldBe(LicenseV1.RejectionCode.UnknownKey);
-        var stillValid = await CommerceFlow.VerifyAsync(stack, k2Document, keycloak.CustomerA.TenantId, checkout.SubscriptionId, cancellationToken).ConfigureAwait(true);
-        stillValid.Valid.ShouldBeTrue();
+            await stack.RemoveK1VerificationKeyAsync(cancellationToken).ConfigureAwait(true);
+            var unknown = await CommerceFlow.VerifyAsync(stack, k1Document, keycloak.CustomerA.TenantId, checkout.SubscriptionId, cancellationToken).ConfigureAwait(true);
+            unknown.Valid.ShouldBeFalse();
+            unknown.Rejection.ShouldBe(LicenseV1.RejectionCode.UnknownKey);
+            var stillValid = await CommerceFlow.VerifyAsync(stack, k2Document, keycloak.CustomerA.TenantId, checkout.SubscriptionId, cancellationToken).ConfigureAwait(true);
+            stillValid.Valid.ShouldBeTrue();
+        }
+        finally
+        {
+            using var recovery = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await stack.RestartLicensingWithKeyRingAsync("K1", stack.KeyRing.Initial(), recovery.Token).ConfigureAwait(true);
+        }
     }
 
     /// <summary>The frozen v1 gateway contracts expose no provisioning, deletion or override surface.</summary>

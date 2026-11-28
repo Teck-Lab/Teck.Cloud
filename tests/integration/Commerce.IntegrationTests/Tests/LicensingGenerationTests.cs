@@ -299,7 +299,7 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
             "SELECT count(*) FROM licensing.license_grants WHERE order_id = $1 AND desired_revision = $2 AND state = 'active'",
             cancellationToken,
             checkout.OrderId,
-            nextGeneration).ConfigureAwait(true)).ShouldBe(1);
+            (long)nextGeneration).ConfigureAwait(true)).ShouldBe(1);
 
         var oldVerification = await CommerceFlow.VerifyAsync(stack, firstDocument, keycloak.CustomerA.TenantId, checkout.SubscriptionId, cancellationToken).ConfigureAwait(true);
         oldVerification.Valid.ShouldBeFalse();

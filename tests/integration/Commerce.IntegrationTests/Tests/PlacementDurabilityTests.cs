@@ -247,7 +247,8 @@ public sealed class PlacementDurabilityTests(CommerceKeycloakFixture keycloak)
         }
         finally
         {
-            await stack.Rabbit.StartAsync(cancellationToken).ConfigureAwait(true);
+            using var recovery = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await stack.Rabbit.StartAsync(recovery.Token).ConfigureAwait(true);
         }
     }
 

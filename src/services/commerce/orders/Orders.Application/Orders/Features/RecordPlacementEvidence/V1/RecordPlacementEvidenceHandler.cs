@@ -90,6 +90,7 @@ public static class RecordPlacementEvidenceHandler
         else
         {
             row.ResetForEvidence(order.EvidenceRevision, command.PlacementId, now, now);
+            work.Update(row);
         }
 
         _ = order.RecomputeDesired(now);

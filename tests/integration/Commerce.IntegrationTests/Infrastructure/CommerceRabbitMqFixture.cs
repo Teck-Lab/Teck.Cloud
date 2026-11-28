@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using RabbitMQ.Client;
 using Teck.Cloud.Commerce.Contracts;
@@ -9,7 +10,10 @@ namespace Commerce.IntegrationTests.Infrastructure;
 /// <summary>Disposable real RabbitMQ broker for durable commerce messaging.</summary>
 public sealed class CommerceRabbitMqFixture : IAsyncLifetime
 {
+    private const int AmqpPort = 5672;
+
     private readonly string _password = RandomNumberGenerator.GetHexString(32);
+    private readonly int _hostPort = FreePort.Next();
     private RabbitMqContainer _container = null!;
 
     /// <summary>Gets the broker URI handed to every commerce host.</summary>
@@ -23,9 +27,11 @@ public sealed class CommerceRabbitMqFixture : IAsyncLifetime
         _container = new RabbitMqBuilder("rabbitmq:4-alpine")
             .WithUsername("commerce")
             .WithPassword(_password)
+            .WithPortBinding(_hostPort, AmqpPort)
             .Build();
         await _container.StartAsync(deadline.Token).ConfigureAwait(false);
-        Uri = new Uri($"amqp://commerce:{_password}@{_container.Hostname}:{_container.GetMappedPublicPort(5672)}");
+        Uri = new Uri(string.Create(CultureInfo.InvariantCulture, $"amqp://commerce:{_password}@{_container.Hostname}:{_hostPort}"));
+        VerifyMappedPort();
 
         // The first host may listen before its peer has declared the commerce topology.
         await DeclareCommerceTopologyAsync(deadline.Token).ConfigureAwait(false);
@@ -48,7 +54,24 @@ public sealed class CommerceRabbitMqFixture : IAsyncLifetime
     /// <summary>Restarts the same broker instance for recovery.</summary>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The restart task.</returns>
-    internal Task StartAsync(CancellationToken cancellationToken) => _container.StartAsync(cancellationToken);
+    internal async Task StartAsync(CancellationToken cancellationToken)
+    {
+        await _container.StartAsync(cancellationToken).ConfigureAwait(false);
+        VerifyMappedPort();
+        var factory = new ConnectionFactory { Uri = Uri };
+        var connection = await factory.CreateConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await connection.DisposeAsync().ConfigureAwait(false);
+    }
+
+    private void VerifyMappedPort()
+    {
+        var mappedPort = _container.GetMappedPublicPort(AmqpPort);
+        if (mappedPort != Uri.Port)
+        {
+            throw new InvalidOperationException(
+                string.Create(CultureInfo.InvariantCulture, $"The broker mapped host port {mappedPort} does not match the fixture endpoint port {Uri.Port}."));
+        }
+    }
 
     private async Task DeclareCommerceTopologyAsync(CancellationToken cancellationToken)
     {
