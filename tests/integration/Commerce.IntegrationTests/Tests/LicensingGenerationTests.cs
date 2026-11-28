@@ -1,7 +1,9 @@
 using Commerce.IntegrationTests.Infrastructure;
 using Grpc.Core;
+using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
+using Wolverine;
 using Xunit;
 using LicenseV1 = Teck.Cloud.Commerce.Licensing.V1;
 
@@ -38,6 +40,13 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
         var (firstDocument, _) = await ReadFirstGenerationAsync(stack, checkout, generation, cancellationToken).ConfigureAwait(true);
         var nextGeneration = await SupersedeGenerationAsync(stack, customer, admin, customerToken, staffToken, checkout, generation, cancellationToken).ConfigureAwait(true);
         await AssertRemainingActiveGrantAsync(stack, checkout, nextGeneration, firstDocument, cancellationToken).ConfigureAwait(true);
+        var snapshot = await CaptureCurrentGrantSnapshotAsync(stack, checkout, nextGeneration, cancellationToken).ConfigureAwait(true);
+
+        // (1) A valid disabled snapshot for the superseded desired revision is a fenced miss.
+        await AssertFencedProbeKeepsCurrentGrantAsync(stack, checkout, generation, nextGeneration, snapshot, cancellationToken).ConfigureAwait(true);
+
+        // (2) The same valid disabled snapshot for the current desired revision is also fenced.
+        await AssertFencedProbeKeepsCurrentGrantAsync(stack, checkout, nextGeneration, nextGeneration, snapshot, cancellationToken).ConfigureAwait(true);
         await AssertWrongBindingIsScopedMissAsync(stack, checkout, nextGeneration, cancellationToken).ConfigureAwait(true);
     }
 
@@ -337,4 +346,119 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
             cancellationToken: cancellationToken).ConfigureAwait(true)).ConfigureAwait(true);
         denied.StatusCode.ShouldBeOneOf(StatusCode.PermissionDenied, StatusCode.NotFound);
     }
+
+    private async Task<CurrentGrantSnapshot> CaptureCurrentGrantSnapshotAsync(
+        CommerceStack stack,
+        Checkout checkout,
+        uint nextGeneration,
+        CancellationToken cancellationToken)
+    {
+        var current = await CommerceFlow.GetCurrentLicenseAsync(
+            stack,
+            keycloak.CustomerA.TenantId,
+            checkout.OrderId,
+            checkout.SubscriptionId,
+            nextGeneration,
+            cancellationToken).ConfigureAwait(true);
+        current.License.Document.ShouldNotBeNullOrWhiteSpace();
+        current.License.Revision.ShouldBeGreaterThan(0u);
+        var totalGrants = await Db.ScalarAsync(
+            stack.Postgres.Licensing.ConnectionString,
+            "SELECT count(*) FROM licensing.license_grants WHERE order_id = $1 AND is_deleted = false",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true);
+        (await Db.ScalarAsync(
+            stack.Postgres.Licensing.ConnectionString,
+            "SELECT count(*) FROM licensing.license_grants WHERE order_id = $1 AND state = 'active' AND is_deleted = false",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
+        return new CurrentGrantSnapshot(current.License.Document, current.License.Revision, totalGrants);
+    }
+
+    private async Task AssertFencedProbeKeepsCurrentGrantAsync(
+        CommerceStack stack,
+        Checkout checkout,
+        uint probeRevision,
+        uint nextGeneration,
+        CurrentGrantSnapshot snapshot,
+        CancellationToken cancellationToken)
+    {
+        // Await the real Licensing host's in-process handler through the tenant-scoped bus. This is
+        // deliberately not a RabbitMQ transport delivery or a broker-deduplication check; a fresh
+        // message identity keeps the probe independent of the generation's original event.
+        var probe = new LicenseDesiredEvent(
+            Guid.NewGuid(),
+            DateTimeOffset.UtcNow,
+            keycloak.CustomerA.TenantId,
+            checkout.OrderId,
+            checkout.SubscriptionId,
+            probeRevision,
+            Enabled: false,
+            CommerceMessaging.SharedTier,
+            [],
+            NotAfter: null);
+        var scope = stack.Licensing.Application.Services.CreateAsyncScope();
+        await using (scope.ConfigureAwait(false))
+        {
+            var bus = scope.ServiceProvider.GetRequiredService<IMessageBus>();
+            await bus.InvokeForTenantAsync(
+                keycloak.CustomerA.TenantId.ToString("D"),
+                probe,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        await AssertUnchangedGrantAsync(stack, checkout, nextGeneration, snapshot, cancellationToken).ConfigureAwait(true);
+    }
+
+    private async Task AssertUnchangedGrantAsync(
+        CommerceStack stack,
+        Checkout checkout,
+        uint nextGeneration,
+        CurrentGrantSnapshot snapshot,
+        CancellationToken cancellationToken)
+    {
+        // An admitted disabled snapshot would supersede the active grant and add an inactive one,
+        // so the committed rows are read immediately as the observable wrong-outcome guard.
+        (await Db.ScalarAsync(
+            stack.Postgres.Licensing.ConnectionString,
+            "SELECT count(*) FROM licensing.license_grants WHERE order_id = $1 AND is_deleted = false",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBe(snapshot.TotalGrants);
+        (await Db.ScalarAsync(
+            stack.Postgres.Licensing.ConnectionString,
+            "SELECT count(*) FROM licensing.license_grants WHERE order_id = $1 AND state = 'active' AND is_deleted = false",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
+        (await Db.ScalarAsync(
+            stack.Postgres.Licensing.ConnectionString,
+            "SELECT license_revision FROM licensing.license_grants WHERE order_id = $1 AND state = 'active' AND is_deleted = false",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBe(snapshot.Revision);
+        (await Db.ScalarAsync(
+            stack.Postgres.Licensing.ConnectionString,
+            "SELECT count(*) FROM licensing.license_grants WHERE order_id = $1 AND desired_revision = $2 AND state = 'active'",
+            cancellationToken,
+            checkout.OrderId,
+            (long)nextGeneration).ConfigureAwait(true)).ShouldBe(1);
+
+        var current = await CommerceFlow.GetCurrentLicenseAsync(
+            stack,
+            keycloak.CustomerA.TenantId,
+            checkout.OrderId,
+            checkout.SubscriptionId,
+            nextGeneration,
+            cancellationToken).ConfigureAwait(true);
+        current.License.Document.ShouldBe(snapshot.Document);
+        current.License.Revision.ShouldBe(snapshot.Revision);
+        var verified = await CommerceFlow.VerifyAsync(
+            stack,
+            snapshot.Document,
+            keycloak.CustomerA.TenantId,
+            checkout.SubscriptionId,
+            cancellationToken).ConfigureAwait(true);
+        verified.Valid.ShouldBeTrue();
+        verified.Claims.Revision.ShouldBe(snapshot.Revision);
+    }
+
+    private sealed record CurrentGrantSnapshot(string Document, uint Revision, long TotalGrants);
 }

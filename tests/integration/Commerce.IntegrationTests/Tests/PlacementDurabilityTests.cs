@@ -1,7 +1,10 @@
 using System.Net;
 using Commerce.IntegrationTests.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Shouldly;
+using Teck.Cloud.Commerce.Contracts;
+using Wolverine;
 using Xunit;
 
 namespace Commerce.IntegrationTests.Tests;
@@ -189,6 +192,71 @@ public sealed class PlacementDurabilityTests(CommerceKeycloakFixture keycloak)
         nextGeneration.ShouldBeGreaterThan(generation);
         var active = await CommerceFlow.CustomerOrderAsync(customer, recoveredToken, checkout.OrderId, cancellationToken).ConfigureAwait(true);
         _ = active["license"].ShouldNotBeNull();
+        await AssertOutcomeReplaysAsync(stack, keycloak.CustomerA.TenantId, checkout, generation, nextGeneration, cancellationToken).ConfigureAwait(true);
+    }
+
+    private static async Task AssertOutcomeReplaysAsync(
+        CommerceStack stack,
+        Guid tenantId,
+        Checkout checkout,
+        uint staleRevision,
+        uint currentRevision,
+        CancellationToken cancellationToken)
+    {
+        var current = await CommerceFlow.GetCurrentLicenseAsync(
+            stack, tenantId, checkout.OrderId, checkout.SubscriptionId, currentRevision, cancellationToken).ConfigureAwait(true);
+        (await ReadAppliedRevisionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(currentRevision);
+        var committed = await ReadLicenseOutcomeAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        committed.ShouldNotBeNullOrWhiteSpace();
+        var active = new LicenseStateEvent(
+            Guid.NewGuid(),
+            DateTimeOffset.UtcNow,
+            tenantId,
+            checkout.OrderId,
+            checkout.SubscriptionId,
+            currentRevision,
+            currentRevision,
+            CommerceMessaging.ActiveState,
+            current.License.Revision,
+            current.License.KeyId,
+            current.License.ExpiresAt.ToDateTimeOffset());
+        var inactive = active with { State = CommerceMessaging.InactiveState, LicenseRevision = null, KeyId = null, ExpiresAt = null };
+        var missingOrder = Guid.NewGuid();
+        LicenseStateEvent[] probes =
+        [
+            inactive with { MessageId = Guid.NewGuid(), OrderId = missingOrder },
+            inactive with { MessageId = Guid.NewGuid(), SubscriptionId = Guid.NewGuid() },
+            inactive with { MessageId = Guid.NewGuid(), Revision = staleRevision, DesiredRevision = staleRevision },
+            active,
+        ];
+
+        // Await the real Orders handler; the preceding test phases cover RabbitMQ stall and recovery.
+        var scope = stack.Orders.Application.Services.CreateAsyncScope();
+        await using var scopeLifetime = scope.ConfigureAwait(true);
+        var bus = scope.ServiceProvider.GetRequiredService<IMessageBus>();
+        foreach (var probe in probes)
+        {
+            await bus.InvokeForTenantAsync(tenantId.ToString("D"), probe, cancellationToken).ConfigureAwait(true);
+            (await ReadLicenseOutcomeAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(committed);
+        }
+
+        (await ReadLicenseOutcomeAsync(stack, missingOrder, cancellationToken).ConfigureAwait(true)).ShouldBeNull();
+        var verified = await CommerceFlow.VerifyAsync(stack, current.License.Document, tenantId, checkout.SubscriptionId, cancellationToken).ConfigureAwait(true);
+        verified.Valid.ShouldBeTrue();
+    }
+
+    private static Task<long> ReadAppliedRevisionAsync(CommerceStack stack, Guid orderId, CancellationToken cancellationToken) =>
+        Db.ScalarAsync(
+            stack.Postgres.Orders.ConnectionString,
+            "SELECT \"AppliedDesiredRevision\" FROM orders.\"Orders\" WHERE \"Id\" = $1",
+            cancellationToken,
+            orderId);
+
+    private static Task<string?> ReadLicenseOutcomeAsync(CommerceStack stack, Guid orderId, CancellationToken cancellationToken)
+    {
+        const string query = "SELECT jsonb_build_array(\"SubscriptionId\", \"DesiredRevision\", \"AppliedDesiredRevision\", \"LicenseState\", " +
+            "\"LicenseRevision\", \"LicenseKeyId\", \"LicenseExpiresAt\")::text FROM orders.\"Orders\" WHERE \"Id\" = $1";
+        return Db.TextAsync(stack.Postgres.Orders.ConnectionString, query, cancellationToken, orderId);
     }
 
     private static Task<long> AuditCountAsync(CommerceStack stack, Guid orderId, int action, CancellationToken cancellationToken) =>
