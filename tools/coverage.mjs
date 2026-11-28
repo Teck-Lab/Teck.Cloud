@@ -77,10 +77,24 @@ if (process.env.NX_BASE) {
     );
 }
 if (process.argv.includes("--update-baseline")) {
-  if (fs.existsSync(baselinePath))
-    verifyBaseline(result, JSON.parse(fs.readFileSync(baselinePath, "utf8")));
+  let current;
+  try {
+    current = fs.readFileSync(baselinePath, "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  if (current !== undefined) verifyBaseline(result, JSON.parse(current));
   if (previous) verifyBaseline(result, previous);
-  fs.writeFileSync(baselinePath, `${JSON.stringify(result, null, 2)}\n`);
+
+  // Publish the validated result atomically without opening the destination for writing.
+  const directory = fs.mkdtempSync(`${baselinePath}.`);
+  const staged = path.join(directory, "baseline.json");
+  try {
+    fs.writeFileSync(staged, `${JSON.stringify(result, null, 2)}\n`, { flag: "wx" });
+    fs.renameSync(staged, baselinePath);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 } else {
   const baseline = JSON.parse(fs.readFileSync(baselinePath, "utf8"));
   if (previous) verifyBaseline(baseline, previous);

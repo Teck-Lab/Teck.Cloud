@@ -20,6 +20,7 @@ policy migration, rather than disappearing silently from measurement.
 When coverage improves, run `bun run coverage:update` and include the increased
 baseline. The update command itself refuses decreases. Values are truncated to
 three decimal percentage points to avoid insignificant formatting differences.
+The update validates the new measurement before atomically replacing the baseline.
 New code must bring appropriate tests; this gate is a ratchet, not a claim that
 the initial shared libraries already have ideal coverage. Feature-specific
 acceptance and meaningful assertions remain necessary.
