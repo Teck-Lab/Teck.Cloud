@@ -131,6 +131,16 @@ they remain visible in the JSON artifact. Kyverno tests the workload policy with
 applies it to the same rendered overlay. The ambient manifest is appended for
 full-mode coverage; sandbox mode does not install mesh CRDs. These local checks
 do not establish a production overlay security posture.
+On PRs, Dependency Review supplies newly added package versions to
+`tools/check-dependency-licenses.mjs`. Known disallowed licenses (including GPL,
+AGPL, SSPL and BUSL) fail; approved permissive licenses pass. Missing,
+unrecognized or ambiguous licenses warn without blocking. The policy also warns
+for Verify NuGet packages and FluentAssertions 8+ so reviewers inspect their
+published-package terms, which may differ from source SPDX metadata. This is a
+curated watchlist, not automatic detection of every maintenance fee. The check
+covers changed versions reported by GitHub's dependency graph, not an inventory
+of every existing package. A malformed Dependency Review output fails the job.
+
 A dependency-review failure cannot
 be hidden as an intentional skip on a PR. Generated build output is excluded from
 configuration scanning; source manifests are included. The deliberately insecure
