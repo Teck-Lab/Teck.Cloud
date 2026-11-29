@@ -111,9 +111,14 @@ export function reportFingerprint(
   );
   for (const relative of files.filter((file) => included(file, directories)).sort()) {
     const full = path.join(root, relative);
-    if (!fs.lstatSync(full).isFile())
-      throw Error(`Coverage input is not a regular file: ${relative}`);
-    hash.update(relative).update("\0").update(fs.readFileSync(full)).update("\0");
+    const descriptor = fs.openSync(full, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    try {
+      if (!fs.fstatSync(descriptor).isFile())
+        throw Error(`Coverage input is not a regular file: ${relative}`);
+      hash.update(relative).update("\0").update(fs.readFileSync(descriptor)).update("\0");
+    } finally {
+      fs.closeSync(descriptor);
+    }
   }
   return hash.digest("hex");
 }
