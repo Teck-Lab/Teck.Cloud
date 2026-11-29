@@ -388,6 +388,47 @@ public sealed partial class CustomerGatewayMatrixTests
         harness.Recorder.For("CreateOrder").Count.ShouldBe(surface == GatewaySurface.Replay ? 1 : 0);
     }
 
+    /// <summary>Malformed Orders customer fields fail closed before Licensing is consulted.</summary>
+    /// <returns>The verification task.</returns>
+    /// <exception cref="InvalidOperationException">The test input is outside the declared cases.</exception>
+    [Fact]
+    public async Task MalformedCustomerOrderMappingsFailClosedBeforeLicenseLookup()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var token = await CustomerTokenAsync(cancellation).ConfigureAwait(true);
+        for (var defect = 0; defect < 5; defect++)
+        {
+            var order = ActiveA();
+            switch (defect)
+            {
+                case 0:
+                    order.Tier = Teck.Cloud.Commerce.Orders.V1.Tier.Unspecified;
+                    break;
+                case 1:
+                    order.Tier = (Teck.Cloud.Commerce.Orders.V1.Tier)99;
+                    break;
+                case 2:
+                    order.Status = Teck.Cloud.Commerce.Orders.V1.OrderStatus.Unspecified;
+                    break;
+                case 3:
+                    order.Status = (Teck.Cloud.Commerce.Orders.V1.OrderStatus)99;
+                    break;
+                case 4:
+                    order.CreatedAt = new Google.Protobuf.WellKnownTypes.Timestamp { Seconds = long.MaxValue };
+                    break;
+                default:
+                    throw new InvalidOperationException("Unexpected malformed-order test case.");
+            }
+
+            var script = new FakeCommerceScript().Order(OrderAKey, CustomerOrderReply.Ok(order));
+            await using var harness = await GatewayHarness.StartAsync(script, _keycloak, cancellation).ConfigureAwait(true);
+            using var response = await SendAsync(harness, GatewaySurface.Detail, token, cancellation).ConfigureAwait(true);
+
+            response.ShouldBeProblem(StatusCodes.Status503ServiceUnavailable, "dependency_unavailable");
+            LicensingCallsFor(harness, CommerceFixtures.OrderA).ShouldBeEmpty();
+        }
+    }
+
     private static FakeCommerceScript InitialTransportScript(GatewaySurface surface)
     {
         var script = new FakeCommerceScript();
