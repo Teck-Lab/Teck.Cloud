@@ -139,7 +139,9 @@ for Verify NuGet packages and FluentAssertions 8+ so reviewers inspect their
 published-package terms, which may differ from source SPDX metadata. This is a
 curated watchlist, not automatic detection of every maintenance fee. The check
 covers changed versions reported by GitHub's dependency graph, not an inventory
-of every existing package. A malformed Dependency Review output fails the job.
+of every existing package. Dependency Review also shows known OpenSSF Scorecard
+scores for changed dependencies and warns on low scores. A malformed Dependency
+Review output fails the job.
 
 A dependency-review failure cannot
 be hidden as an intentional skip on a PR. Generated build output is excluded from
