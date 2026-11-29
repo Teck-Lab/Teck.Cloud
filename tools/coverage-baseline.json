@@ -12,12 +12,12 @@
     "branch": 39.583
   },
   "Orders.Application": {
-    "line": 86.94,
-    "branch": 65.071
+    "line": 88.461,
+    "branch": 67.224
   },
   "Orders.Domain": {
     "line": 74.18,
-    "branch": 50.364
+    "branch": 51.459
   },
   "Orders.Host": {
     "line": 80.858,
