@@ -154,7 +154,8 @@ Dependabot checks Bun, central NuGet packages and Actions weekly. Nx updates sta
 together. Version updates wait seven days; security updates do not. Updates still
 need all applicable checks and review. OpenSSF Scorecard runs as an advisory job
 in Security and quality on main, weekly and manual runs. It retains an Actions
-artifact without publishing to the Scorecard service or blocking on an arbitrary score.
+artifact and publishes results to the Scorecard service for the README badge.
+Only that job has OIDC token permission. Its score does not block the security gate.
 
 Artifact builds and attestations are deferred until there is a package or image
 publication consumer. See [supply-chain.md](supply-chain.md) for the future
