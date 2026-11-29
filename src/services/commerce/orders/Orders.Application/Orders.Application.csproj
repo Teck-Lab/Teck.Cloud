@@ -6,6 +6,7 @@
     <PackageReference Include="Ardalis.Specification" />
     <PackageReference Include="ErrorOr" />
     <PackageReference Include="FluentValidation" />
+    <PackageReference Include="Riok.Mapperly" PrivateAssets="all" />
     <PackageReference Include="WolverineFx" />
     <ProjectReference Include="../Orders.Domain/Orders.Domain.csproj" />
     <ProjectReference Include="../../../../shared/Commerce.Contracts/Commerce.Contracts.csproj" />

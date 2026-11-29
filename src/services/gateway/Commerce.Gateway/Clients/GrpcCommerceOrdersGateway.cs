@@ -37,13 +37,7 @@ public sealed class GrpcCommerceOrdersGateway : ICommerceOrdersGateway
     /// <inheritdoc/>
     public async Task<BasketView> PutBasketAsync(BasketSelectionView? selection, uint expectedRevision, CancellationToken cancellationToken)
     {
-        var request = new OrdersV1.PutBasketRequest { ExpectedRevision = expectedRevision };
-        if (selection is not null)
-        {
-            request.Selection = new OrdersV1.BasketSelection { OfferId = selection.OfferId };
-            request.Selection.AddOnCodes.AddRange(selection.AddOnCodes);
-        }
-
+        var request = CommerceProtoMapper.ToPutBasketRequest(selection, expectedRevision);
         return CommerceProtoMapper.ToBasket(await CommerceGrpcCalls.UnaryAsync(
             _client.PutBasketAsync(request, deadline: Deadline(), cancellationToken: cancellationToken),
             cancellationToken).ConfigureAwait(false));

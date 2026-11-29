@@ -5,16 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using SharedKernel.Core.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Baskets.Features.GetBasket.V1;
-using Teck.Cloud.Commerce.Orders.Application.Baskets.Features.PutBasket.V1;
 using Teck.Cloud.Commerce.Orders.Application.Catalog.Features.GetCatalog.V1;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Features.CheckCurrentEntitlement.V1;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Features.CreateOrder.V1;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Features.DecideOrder.V1;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetAdminOrder.V1;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetCustomerOrder.V1;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Features.ListAdminOrders.V1;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Features.ListCustomerOrders.V1;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Features.RecordPlacementEvidence.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Teck.Cloud.Commerce.Orders.Domain.Common;
 using Wolverine;
@@ -35,14 +26,9 @@ public sealed class OrdersGrpcService(IMessageBus bus, OperationContext operatio
             tenant,
             new GetCatalogQuery(tenant),
             context.CancellationToken).ConfigureAwait(false);
-        if (result.IsError)
-        {
-            throw CommerceRpc.Error(result.FirstError.Code);
-        }
-
-        var response = new V1.GetCatalogResponse();
-        response.Offers.AddRange(result.Value.Select(ProtoMapping.Offer));
-        return response;
+        return result.IsError
+            ? throw CommerceRpc.Error(result.FirstError.Code)
+            : OrdersProtoMapper.ToCatalogResponse(result.Value);
     }
 
     /// <inheritdoc/>
@@ -55,7 +41,7 @@ public sealed class OrdersGrpcService(IMessageBus bus, OperationContext operatio
             tenant,
             new GetBasketQuery(tenant, subject),
             context.CancellationToken).ConfigureAwait(false);
-        return result.IsError ? throw CommerceRpc.Error(result.FirstError.Code) : ProtoMapping.Basket(result.Value);
+        return result.IsError ? throw CommerceRpc.Error(result.FirstError.Code) : OrdersProtoMapper.ToProto(result.Value);
     }
 
     /// <inheritdoc/>
@@ -138,40 +124,22 @@ public sealed class OrdersGrpcService(IMessageBus bus, OperationContext operatio
     {
         var tenant = RequireTenant();
         var subject = RequireSubject();
-        var command = new PutBasketCommand(
-            tenant,
-            subject,
-            request.Selection?.OfferId,
-            request.Selection?.AddOnCodes.ToArray() ?? [],
-            request.ExpectedRevision);
+        var command = OrdersProtoMapper.ToCommand(request, tenant, subject, request.Selection?.AddOnCodes.ToArray() ?? []);
         var result = await InvokeAsync<BasketDto>(tenant, command, context.CancellationToken).ConfigureAwait(false)
             ?? throw CommerceRpc.Error(CommerceErrorCodes.StaleRevision);
-        return result.IsError ? throw CommerceRpc.Error(result.FirstError.Code) : ProtoMapping.Basket(result.Value);
+        return result.IsError ? throw CommerceRpc.Error(result.FirstError.Code) : OrdersProtoMapper.ToProto(result.Value);
     }
 
     private async Task<V1.CreateOrderResponse> CreateOrderAsync(V1.CreateOrderRequest request, ServerCallContext context)
     {
         var tenant = RequireTenant();
         var subject = RequireSubject();
-        var command = new CreateOrderCommand(tenant, subject, request.BasketRevision, request.IdempotencyKey);
+        var command = OrdersProtoMapper.ToCommand(request, tenant, subject);
         var result = await InvokeAsync<CheckoutResultDto>(tenant, command, context.CancellationToken).ConfigureAwait(false)
             ?? throw CommerceRpc.Error(CommerceErrorCodes.StaleRevision);
-        if (result.IsError)
-        {
-            throw CommerceRpc.Error(result.FirstError.Code);
-        }
-
-        var response = new V1.CreateOrderResponse { Order = ProtoMapping.Customer(result.Value.Order) };
-        if (result.Value.CheckoutUrl is { } url)
-        {
-            response.CheckoutUrl = url;
-        }
-        else
-        {
-            response.ClearCheckoutUrl();
-        }
-
-        return response;
+        return result.IsError
+            ? throw CommerceRpc.Error(result.FirstError.Code)
+            : OrdersProtoMapper.ToResponse(result.Value);
     }
 
     private async Task<V1.ListCustomerOrdersResponse> ListCustomerOrdersAsync(
@@ -182,21 +150,11 @@ public sealed class OrdersGrpcService(IMessageBus bus, OperationContext operatio
         var subject = RequireSubject();
         var result = await bus.InvokeForTenantAsync<ErrorOr<PagedResultDto<CustomerOrderDto>>>(
             tenant,
-            new ListCustomerOrdersQuery(tenant, subject, request.Limit, request.HasCursor ? request.Cursor : null),
+            OrdersProtoMapper.ToQuery(request, tenant, subject),
             context.CancellationToken).ConfigureAwait(false);
-        if (result.IsError)
-        {
-            throw CommerceRpc.Error(result.FirstError.Code);
-        }
-
-        var response = new V1.ListCustomerOrdersResponse();
-        response.Items.AddRange(result.Value.Items.Select(ProtoMapping.Customer));
-        if (result.Value.NextCursor is { } cursor)
-        {
-            response.NextCursor = cursor;
-        }
-
-        return response;
+        return result.IsError
+            ? throw CommerceRpc.Error(result.FirstError.Code)
+            : OrdersProtoMapper.ToResponse(result.Value);
     }
 
     private async Task<V1.GetCustomerOrderResponse> GetCustomerOrderAsync(
@@ -212,11 +170,11 @@ public sealed class OrdersGrpcService(IMessageBus bus, OperationContext operatio
 
         var result = await bus.InvokeForTenantAsync<ErrorOr<CustomerOrderDto>>(
             tenant,
-            new GetCustomerOrderQuery(tenant, subject, orderId),
+            OrdersProtoMapper.ToQuery(request, tenant, subject, orderId),
             context.CancellationToken).ConfigureAwait(false);
         return result.IsError
             ? throw CommerceRpc.Error(result.FirstError.Code)
-            : new V1.GetCustomerOrderResponse { Order = ProtoMapping.Customer(result.Value) };
+            : OrdersProtoMapper.ToResponse(result.Value);
     }
 
     private async Task<V1.ListAdminOrdersResponse> ListAdminOrdersAsync(
@@ -226,21 +184,11 @@ public sealed class OrdersGrpcService(IMessageBus bus, OperationContext operatio
         var tenant = RequireTenant();
         var result = await bus.InvokeForTenantAsync<ErrorOr<PagedResultDto<AdminOrderDto>>>(
             tenant,
-            new ListAdminOrdersQuery(tenant, request.Limit, request.HasCursor ? request.Cursor : null),
+            OrdersProtoMapper.ToQuery(request, tenant),
             context.CancellationToken).ConfigureAwait(false);
-        if (result.IsError)
-        {
-            throw CommerceRpc.Error(result.FirstError.Code);
-        }
-
-        var response = new V1.ListAdminOrdersResponse();
-        response.Items.AddRange(result.Value.Items.Select(ProtoMapping.Admin));
-        if (result.Value.NextCursor is { } cursor)
-        {
-            response.NextCursor = cursor;
-        }
-
-        return response;
+        return result.IsError
+            ? throw CommerceRpc.Error(result.FirstError.Code)
+            : OrdersProtoMapper.ToResponse(result.Value);
     }
 
     private async Task<V1.GetAdminOrderResponse> GetAdminOrderAsync(
@@ -255,11 +203,11 @@ public sealed class OrdersGrpcService(IMessageBus bus, OperationContext operatio
 
         var result = await bus.InvokeForTenantAsync<ErrorOr<AdminOrderDto>>(
             tenant,
-            new GetAdminOrderQuery(tenant, orderId),
+            OrdersProtoMapper.ToQuery(request, tenant, orderId),
             context.CancellationToken).ConfigureAwait(false);
         return result.IsError
             ? throw CommerceRpc.Error(result.FirstError.Code)
-            : new V1.GetAdminOrderResponse { Order = ProtoMapping.Admin(result.Value) };
+            : OrdersProtoMapper.ToResponse(result.Value);
     }
 
     private async Task<V1.DecideOrderResponse> DecideOrderAsync(V1.DecideOrderRequest request, ServerCallContext context)
@@ -280,13 +228,13 @@ public sealed class OrdersGrpcService(IMessageBus bus, OperationContext operatio
         };
         var result = await InvokeAsync<AdminOrderDto>(
                 tenant,
-                new DecideOrderCommand(tenant, orderId, decision, request.Reason, request.ExpectedRevision, actor),
+                OrdersProtoMapper.ToCommand(request, tenant, orderId, decision, actor),
                 context.CancellationToken)
             .ConfigureAwait(false)
             ?? throw CommerceRpc.Error(CommerceErrorCodes.StaleRevision);
         return result.IsError
             ? throw CommerceRpc.Error(result.FirstError.Code)
-            : new V1.DecideOrderResponse { Order = ProtoMapping.Admin(result.Value) };
+            : OrdersProtoMapper.ToDecisionResponse(result.Value);
     }
 
     private async Task<V1.RecordPlacementEvidenceResponse> RecordPlacementEvidenceAsync(
@@ -302,19 +250,13 @@ public sealed class OrdersGrpcService(IMessageBus bus, OperationContext operatio
 
         var result = await InvokeAsync<AdminOrderDto>(
                 tenant,
-                new RecordPlacementEvidenceCommand(
-                    tenant,
-                    orderId,
-                    request.PlacementId,
-                    request.EvidenceReference,
-                    request.ExpectedRevision,
-                    actor),
+                OrdersProtoMapper.ToCommand(request, tenant, orderId, actor),
                 context.CancellationToken)
             .ConfigureAwait(false)
             ?? throw CommerceRpc.Error(CommerceErrorCodes.StaleRevision);
         return result.IsError
             ? throw CommerceRpc.Error(result.FirstError.Code)
-            : new V1.RecordPlacementEvidenceResponse { Order = ProtoMapping.Admin(result.Value) };
+            : OrdersProtoMapper.ToPlacementEvidenceResponse(result.Value);
     }
 
     private async Task<V1.CheckCurrentEntitlementResponse> CheckCurrentEntitlementAsync(
@@ -331,11 +273,11 @@ public sealed class OrdersGrpcService(IMessageBus bus, OperationContext operatio
 
         var result = await bus.InvokeForTenantAsync<ErrorOr<EntitlementCheckDto>>(
             tenant,
-            new CheckCurrentEntitlementQuery(tenant, orderId, subscriptionId, request.DesiredRevision),
+            OrdersProtoMapper.ToQuery(request, tenant, orderId, subscriptionId),
             context.CancellationToken).ConfigureAwait(false);
         return result.IsError
             ? throw CommerceRpc.Error(result.FirstError.Code)
-            : new V1.CheckCurrentEntitlementResponse { Eligible = result.Value.Eligible };
+            : OrdersProtoMapper.ToResponse(result.Value);
     }
 
     private async Task<ErrorOr<T>?> InvokeAsync<T>(string tenantId, object message, CancellationToken cancellationToken)

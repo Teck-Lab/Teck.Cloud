@@ -1,20 +1,14 @@
 using System.Text.Json;
 using ErrorOr;
-using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
 using Keycloak.AuthServices.Common.Claims;
 using Microsoft.AspNetCore.Authorization;
 using SharedKernel.Core.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
-using Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.GetCurrentLicense.V1;
-using Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.VerifyLicense.V1;
 using Teck.Cloud.Commerce.Licensing.Application.Entitlements.ReadModels;
-using Teck.Cloud.Commerce.Licensing.Domain.Aggregates.LicenseGrants;
 using Teck.Cloud.Commerce.Licensing.V1;
 using Wolverine;
 using LicensingService = Teck.Cloud.Commerce.Licensing.V1.Licensing;
-using ProtoRejection = Teck.Cloud.Commerce.Licensing.V1.RejectionCode;
-using ProtoTier = Teck.Cloud.Commerce.Licensing.V1.Tier;
 
 namespace Teck.Cloud.Commerce.Licensing.Host;
 
@@ -44,24 +38,6 @@ public sealed class LicensingGrpcService(IMessageBus bus, OperationContext opera
         Guid.TryParseExact(value, "D", out var parsed)
             ? parsed
             : throw CommerceRpc.Error(CommerceErrorCodes.InvalidRequest);
-
-    private static ProtoTier MapTier(LicenseTier tier) => tier switch
-    {
-        LicenseTier.Shared => ProtoTier.Shared,
-        LicenseTier.Dedicated => ProtoTier.Dedicated,
-        _ => ProtoTier.Unspecified,
-    };
-
-    private static ProtoRejection MapRejection(LicenseRejection rejection) => rejection switch
-    {
-        LicenseRejection.None => ProtoRejection.Unspecified,
-        LicenseRejection.InvalidSignature => ProtoRejection.InvalidSignature,
-        LicenseRejection.Expired => ProtoRejection.Expired,
-        LicenseRejection.Revoked => ProtoRejection.Revoked,
-        LicenseRejection.WrongBinding => ProtoRejection.WrongBinding,
-        LicenseRejection.UnknownKey => ProtoRejection.UnknownKey,
-        _ => ProtoRejection.Unspecified,
-    };
 
     private static RpcException Failure(List<Error> errors)
     {
@@ -109,20 +85,11 @@ public sealed class LicensingGrpcService(IMessageBus bus, OperationContext opera
         var subscriptionId = RequireUuid(request.SubscriptionId);
         var result = await bus.InvokeForTenantAsync<ErrorOr<LicenseEnvelopeView>>(
             tenantId,
-            new GetCurrentLicenseQuery(tenantId, orderId, subscriptionId, request.DesiredRevision),
+            LicensingProtoMapper.ToQuery(request, tenantId, orderId, subscriptionId),
             context.CancellationToken).ConfigureAwait(false);
         return result.IsError
             ? throw await FailureAsync(result.Errors, context).ConfigureAwait(false)
-            : new GetCurrentLicenseResponse
-            {
-                License = new LicenseEnvelope
-                {
-                    Document = result.Value.Document,
-                    KeyId = result.Value.KeyId,
-                    Revision = result.Value.Revision,
-                    ExpiresAt = Timestamp.FromDateTimeOffset(result.Value.ExpiresAt),
-                },
-            };
+            : LicensingProtoMapper.ToResponse(result.Value);
     }
 
     private async Task<VerifyLicenseResponse> VerifyLicenseAsync(VerifyLicenseRequest request, ServerCallContext context)
@@ -130,35 +97,11 @@ public sealed class LicensingGrpcService(IMessageBus bus, OperationContext opera
         var tenantId = RequireTenant(request.ExpectedTenantId, context);
         var result = await bus.InvokeForTenantAsync<ErrorOr<LicenseVerificationView>>(
             tenantId,
-            new VerifyLicenseQuery(tenantId, request.Document, tenantId, request.ExpectedSubscriptionId),
+            LicensingProtoMapper.ToQuery(request, tenantId, expectedTenantId: tenantId),
             context.CancellationToken).ConfigureAwait(false);
-        if (result.IsError)
-        {
-            throw await FailureAsync(result.Errors, context).ConfigureAwait(false);
-        }
-
-        var view = result.Value;
-        var response = new VerifyLicenseResponse
-        {
-            Valid = view.Valid,
-            Rejection = MapRejection(view.Rejection),
-        };
-        if (view.Claims is { } claims)
-        {
-            response.Claims = new LicenseClaims
-            {
-                TenantId = claims.TenantId,
-                OrderId = claims.OrderId.ToString("D"),
-                SubscriptionId = claims.SubscriptionId.ToString("D"),
-                Tier = MapTier(claims.Tier),
-                Revision = claims.Revision,
-                KeyId = claims.KeyId,
-                ExpiresAt = Timestamp.FromDateTimeOffset(claims.ExpiresAt),
-            };
-            response.Claims.AddOnCodes.AddRange(claims.AddOnCodes);
-        }
-
-        return response;
+        return result.IsError
+            ? throw await FailureAsync(result.Errors, context).ConfigureAwait(false)
+            : LicensingProtoMapper.ToResponse(result.Value);
     }
 
     private string RequireTenant(string requestedTenantId, ServerCallContext context)

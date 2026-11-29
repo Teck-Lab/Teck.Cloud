@@ -1,3 +1,4 @@
+using Teck.Cloud.Commerce.Orders.Application.Orders.Mapping;
 using Teck.Cloud.Commerce.Orders.Application.Orders.ReadModels;
 using Teck.Cloud.Commerce.Orders.Domain.Aggregates.Baskets;
 using Teck.Cloud.Commerce.Orders.Domain.Aggregates.OrderAudit;
@@ -6,81 +7,19 @@ using Teck.Cloud.Commerce.Orders.Domain.Common;
 
 namespace Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 
-/// <summary>Maps loaded facts to the Application response contracts.</summary>
+/// <summary>Projects loaded facts into the Application response contracts.</summary>
 internal static class OrderProjection
 {
     internal static OrderView From(Order order)
     {
         ArgumentNullException.ThrowIfNull(order);
-        return new OrderView(
-            order.Id,
-            order.SubscriptionId,
-            order.Tier,
-            order.AddOnCodes,
-            order.TotalAmountMinor,
-            order.Currency,
-            order.Revision,
-            order.CreatedAt,
-            order.UpdatedOn ?? order.CreatedAt,
-            order.PaymentStatus,
-            order.PaidThrough,
-            order.ApprovalStatus,
-            order.ApprovalActorId,
-            order.ApprovalReason,
-            order.ApprovalOccurredAt,
-            order.EvidenceRevision,
-            order.EvidencePlacementId,
-            order.EvidenceReference,
-            order.FulfillmentStatus,
-            order.ProofEvidenceRevision,
-            order.ProofPlacementId,
-            order.ProofObservedAt,
-            order.ProofFailureCode,
-            order.DesiredRevision,
-            order.DesiredEnabled,
-            order.DesiredNotAfter,
-            order.LicenseState,
-            order.LicenseRevision,
-            order.LicenseKeyId,
-            order.LicenseExpiresAt,
-            order.AppliedDesiredRevision);
+        return OrderResponseMapper.ToView(order);
     }
 
     internal static OrderView From(OrderReadModel order)
     {
         ArgumentNullException.ThrowIfNull(order);
-        return new OrderView(
-            order.Id,
-            order.SubscriptionId,
-            order.Tier,
-            BasketSelection.DecodeAddOnCodes(order.AddOnCodesCsv),
-            order.TotalAmountMinor,
-            order.Currency,
-            order.Revision,
-            order.CreatedAt,
-            order.UpdatedOn ?? order.CreatedAt,
-            order.PaymentStatus,
-            order.PaidThrough,
-            order.ApprovalStatus,
-            order.ApprovalActorId,
-            order.ApprovalReason,
-            order.ApprovalOccurredAt,
-            order.EvidenceRevision,
-            order.EvidencePlacementId,
-            order.EvidenceReference,
-            order.FulfillmentStatus,
-            order.ProofEvidenceRevision,
-            order.ProofPlacementId,
-            order.ProofObservedAt,
-            order.ProofFailureCode,
-            order.DesiredRevision,
-            order.DesiredEnabled,
-            order.DesiredNotAfter,
-            order.LicenseState,
-            order.LicenseRevision,
-            order.LicenseKeyId,
-            order.LicenseExpiresAt,
-            order.AppliedDesiredRevision);
+        return OrderResponseMapper.ToView(order);
     }
 
     internal static CustomerOrderDto Customer(OrderView view, DateTimeOffset now)
@@ -129,34 +68,24 @@ internal static class OrderProjection
     internal static AuditEntryDto Audit(OrderAuditEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        return new AuditEntryDto(entry.OrderId, entry.ActorId, entry.Action, entry.Reason, entry.OccurredAt);
+        return OrderResponseMapper.ToAuditEntry(entry);
     }
 
     internal static AuditEntryDto Audit(OrderAuditReadModel entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        return new AuditEntryDto(entry.OrderId, entry.ActorId, entry.Action, entry.Reason, entry.OccurredAt);
+        return OrderResponseMapper.ToAuditEntry(entry);
     }
 
     internal static BasketDto Basket(Basket basket)
     {
         ArgumentNullException.ThrowIfNull(basket);
-        var selection = basket.Selection is { } current
-            ? new BasketSelectionDto(current.OfferId, current.AddOnCodes)
-            : null;
-        var total = basket.Total is { } money ? new MoneyDto(money.AmountMinor, money.Currency) : null;
-        return new BasketDto(selection, basket.Revision, total);
+        return OrderResponseMapper.ToBasket(basket);
     }
 
     internal static BasketDto Basket(BasketReadModel basket)
     {
         ArgumentNullException.ThrowIfNull(basket);
-        var selection = basket.OfferId is null
-            ? null
-            : new BasketSelectionDto(basket.OfferId, BasketSelection.DecodeAddOnCodes(basket.AddOnCodesCsv));
-        var total = basket.TotalAmountMinor is { } amount && basket.TotalCurrency is { } currency
-            ? new MoneyDto(amount, currency)
-            : null;
-        return new BasketDto(selection, basket.Revision, total);
+        return OrderResponseMapper.ToBasket(basket);
     }
 }
