@@ -213,10 +213,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+      - id: review
+        uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
         with:
           fail-on-severity: low
+          license-check: false
+          show-openssf-scorecard: true
           comment-summary-in-pr: never
+      - name: Check dependency licenses and package terms
+        env:
+          DEPENDENCY_CHANGES: ${{ steps.review.outputs.dependency-changes }}
+        run: node tools/check-dependency-licenses.mjs
 
   scorecard:
     name: Advisory repository posture
@@ -229,6 +236,7 @@ jobs:
       checks: read
       issues: read
       pull-requests: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -237,7 +245,7 @@ jobs:
         with:
           results_file: scorecard.json
           results_format: json
-          publish_results: false
+          publish_results: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: openssf-scorecard
