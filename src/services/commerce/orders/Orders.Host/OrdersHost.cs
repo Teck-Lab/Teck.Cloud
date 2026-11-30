@@ -161,6 +161,7 @@ public static class OrdersHost
             Realm = options.Realm,
             PublicIssuer = string.IsNullOrWhiteSpace(options.PublicIssuer) ? null : new Uri(options.PublicIssuer, UriKind.Absolute),
             Transport = identity.Transport,
+            InternalClientIds = options.InternalClientIds,
         });
     }
 

@@ -29,10 +29,11 @@ internal static class CommerceTestConfiguration
         CommerceRabbitMqFixture rabbit,
         StripeProviderFixture stripe,
         Uri grpc,
-        Uri http)
+        Uri http,
+        string? ordersReadConnection = null)
     {
         var args = new List<string>();
-        AddOrdersDependencies(args, postgres, rabbit);
+        AddOrdersDependencies(args, postgres, rabbit, ordersReadConnection);
         AddOrdersListeners(args, grpc, http);
         AddOrdersIdentity(args, keycloak);
         AddOrdersBilling(args, stripe);
@@ -71,6 +72,8 @@ internal static class CommerceTestConfiguration
             Argument("Commerce:Identity:TokenEndpoint", keycloak.TokenEndpoint.ToString()),
             Argument("Commerce:Identity:ClientId", keycloak.LicensingClientId),
             Argument("Commerce:Identity:ClientSecret", keycloak.InternalClientSecret),
+            Argument("Commerce:Identity:InternalClientIds:0", keycloak.LicensingClientId),
+            Argument("Commerce:Identity:InternalClientIds:1", keycloak.CustomerGatewayClientId),
             Argument("Commerce:Identity:TenantReaderSecret", keycloak.TenantReaderSecret),
         };
         foreach (var (key, value) in keyRing)
@@ -120,10 +123,14 @@ internal static class CommerceTestConfiguration
 
     internal static string Argument(string key, string value) => "--" + key + "=" + value;
 
-    private static void AddOrdersDependencies(List<string> args, CommercePostgresFixture postgres, CommerceRabbitMqFixture rabbit)
+    private static void AddOrdersDependencies(
+        List<string> args,
+        CommercePostgresFixture postgres,
+        CommerceRabbitMqFixture rabbit,
+        string? ordersReadConnection)
     {
         args.Add(Argument("ConnectionStrings:orders", postgres.Orders.ConnectionString));
-        args.Add(Argument("ConnectionStrings:orders-read", postgres.Orders.ConnectionString));
+        args.Add(Argument("ConnectionStrings:orders-read", ordersReadConnection ?? postgres.Orders.ConnectionString));
         args.Add(Argument("ConnectionStrings:rabbitmq", rabbit.Uri.ToString()));
         args.Add(Argument("CommerceOrders:MessagingSchema", "orders_messaging"));
         args.Add(Argument("CommerceOrders:Cursor:SigningKey", CursorSigningKey));

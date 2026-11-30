@@ -23,8 +23,8 @@ namespace Internal.Generated.WolverineHandlers
             await using var serviceScope = _serviceScopeFactory.CreateAsyncScope();
             Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Wolverine.Runtime.ScopedMessageContextHolder>(serviceScope.ServiceProvider).Context = context;
             // This service has been marked as requiring service location independent of Wolverine's ability to use constructor injection of everything else
-            var ordersReadDbContext = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Teck.Cloud.Commerce.Orders.Infrastructure.Database.OrdersReadDbContext>(serviceScope.ServiceProvider);
-            var genericReadRepositoryOfOrderReadModelAndGuidAndOrdersReadDbContext = new SharedKernel.Persistence.Database.GenericReadRepository<Teck.Cloud.Commerce.Orders.Application.Orders.ReadModels.OrderReadModel, System.Guid, Teck.Cloud.Commerce.Orders.Infrastructure.Database.OrdersReadDbContext>(ordersReadDbContext);
+            var ordersWriteDbContext = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Teck.Cloud.Commerce.Orders.Infrastructure.Database.OrdersWriteDbContext>(serviceScope.ServiceProvider);
+            var genericReadRepositoryOfOrderAndGuidAndOrdersWriteDbContext = new SharedKernel.Persistence.Database.GenericReadRepository<Teck.Cloud.Commerce.Orders.Domain.Aggregates.Orders.Order, System.Guid, Teck.Cloud.Commerce.Orders.Infrastructure.Database.OrdersWriteDbContext>(ordersWriteDbContext);
             // This service has been marked as requiring service location independent of Wolverine's ability to use constructor injection of everything else
             var tenantDirectory = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<SharedKernel.Core.MultiTenancy.ITenantDirectory>(serviceScope.ServiceProvider);
             // This service has been marked as requiring service location independent of Wolverine's ability to use constructor injection of everything else
@@ -37,7 +37,7 @@ namespace Internal.Generated.WolverineHandlers
             Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)?.SetTag("handler.type", "Teck.Cloud.Commerce.Orders.Application.Orders.Features.CheckCurrentEntitlement.V1.CheckCurrentEntitlementHandler");
             
             // The actual message execution
-            var outgoing1 = await Teck.Cloud.Commerce.Orders.Application.Orders.Features.CheckCurrentEntitlement.V1.CheckCurrentEntitlementHandler.HandleAsync(checkCurrentEntitlementQuery, genericReadRepositoryOfOrderReadModelAndGuidAndOrdersReadDbContext, _timeProvider, cancellation).ConfigureAwait(false);
+            var outgoing1 = await Teck.Cloud.Commerce.Orders.Application.Orders.Features.CheckCurrentEntitlement.V1.CheckCurrentEntitlementHandler.HandleAsync(checkCurrentEntitlementQuery, genericReadRepositoryOfOrderAndGuidAndOrdersWriteDbContext, _timeProvider, cancellation).ConfigureAwait(false);
 
             
             // Outgoing, cascaded message

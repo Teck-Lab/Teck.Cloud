@@ -7,13 +7,22 @@ namespace Teck.Cloud.Commerce.Contracts;
 /// Bind with <see cref="CommerceAuth.FromConfiguration"/> from
 /// <c lang="text">Commerce:Identity:ServerUrl</c> (required), <c lang="text">Realm</c> (required), <c lang="text">PublicIssuer</c>,
 /// <c lang="text">Transport</c> (<c lang="csharp">Https</c>, <c lang="csharp">AmbientMesh</c> or <c lang="csharp">IsolatedDevelopment</c>),
-/// <c lang="text">TokenEndpoint</c>, <c lang="text">ClientId</c> and <c lang="text">ClientSecret</c>. Outbound hosts must supply the
-/// token endpoint and confidential client; the tenant directory remains host-owned composition.
+/// <c lang="text">TokenEndpoint</c>, <c lang="text">ClientId</c>, <c lang="text">ClientSecret</c> and the internal
+/// <c lang="text">InternalClientIds:*</c> allowlist. Outbound hosts must supply the token endpoint and confidential client;
+/// the tenant directory remains host-owned composition.
 /// </remarks>
 public sealed class CommerceAuthOptions
 {
     /// <summary>The settings section read by <see cref="CommerceAuth.FromConfiguration"/>.</summary>
     public const string ConfigurationSection = "Commerce:Identity";
+
+    /// <summary>Gets the production commerce topology's internal client ids.</summary>
+    public static IReadOnlyList<string> DefaultInternalClientIds { get; } = Array.AsReadOnly<string>(
+    [
+        CommerceAuth.CustomerGatewayClientId,
+        CommerceAuth.AdminGatewayClientId,
+        CommerceAuth.LicensingClientId,
+    ]);
 
     /// <summary>Gets the trusted Keycloak server URL, including any path prefix.</summary>
     public required Uri ServerUrl { get; init; }
@@ -35,6 +44,14 @@ public sealed class CommerceAuthOptions
 
     /// <summary>Gets this host's secret-supplied OAuth client secret, required only for outbound credentials.</summary>
     public string? ClientSecret { get; init; }
+
+    /// <summary>Gets the exact internal client IDs allowed to present internal RPC roles and tenant metadata.</summary>
+    /// <remarks>
+    /// Every internal caller must present one matching <c lang="text">azp</c> claim. The default is the production
+    /// commerce topology; override it from <c lang="text">Commerce:Identity:InternalClientIds</c> when the realm
+    /// uses different client names. An empty or malformed list fails host composition instead of widening access.
+    /// </remarks>
+    public IReadOnlyList<string> InternalClientIds { get; init; } = DefaultInternalClientIds;
 
     /// <inheritdoc/>
     public override string ToString() => "CommerceAuthOptions { credentials redacted }";

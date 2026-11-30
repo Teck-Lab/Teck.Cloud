@@ -72,6 +72,9 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     /// <summary>Gets the last provider-hosted checkout URL bound to the session.</summary>
     public string? CheckoutUrl { get; private set; }
 
+    /// <summary>Gets the provider checkout session expiry bound with the session, when the provider reported one.</summary>
+    public DateTimeOffset? CheckoutExpiresAt { get; private set; }
+
     /// <summary>Gets when the provider session binding was recorded.</summary>
     public DateTimeOffset? CheckoutSessionBoundAt { get; private set; }
 
@@ -116,6 +119,9 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
 
     /// <summary>Gets when the payment facts were last authoritatively verified.</summary>
     public DateTimeOffset? PaymentVerifiedAt { get; private set; }
+
+    /// <summary>Gets the provider observation instant of the last applied payment snapshot.</summary>
+    public DateTimeOffset? PaymentObservedAt { get; private set; }
 
     /// <summary>Gets the final staff approval state.</summary>
     public ApprovalStatus ApprovalStatus { get; private set; } = ApprovalStatus.Pending;
@@ -376,9 +382,10 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     /// <param name="mode">The verified account mode.</param>
     /// <param name="accountId">The verified provider account id.</param>
     /// <param name="priceKey">The verified recurring price multiset key.</param>
+    /// <param name="observedAt">The provider observation instant carried by the snapshot.</param>
     /// <param name="now">The current UTC instant.</param>
-    /// <returns>True when the visible payment facts changed.</returns>
-    public bool ApplyPayment(
+    /// <returns>The observation outcome; a stale observation changed nothing.</returns>
+    public PaymentObservationOutcome ApplyPayment(
         DateTimeOffset? paidThrough,
         string? providerSessionId,
         string? providerSubscriptionId,
@@ -388,8 +395,17 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         string? mode,
         string? accountId,
         string? priceKey,
+        DateTimeOffset observedAt,
         DateTimeOffset now)
     {
+        // Concurrent webhook and renewal work may commit observations out of
+        // order; only a strictly newer provider observation may move payment
+        // state, the paid window, revision or the license outbox.
+        if (PaymentObservedAt is { } lastObserved && observedAt <= lastObserved)
+        {
+            return PaymentObservationOutcome.Stale;
+        }
+
         var isPaid = paidThrough is { } end && end > now;
         var changed = isPaid != (PaymentStatus == PaymentStatus.Paid)
             || (isPaid && PaidThrough != paidThrough)
@@ -404,6 +420,7 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         ProviderAccountId = accountId ?? ProviderAccountId;
         VerifiedPriceKey = priceKey ?? VerifiedPriceKey;
         PaymentVerifiedAt = now;
+        PaymentObservedAt = observedAt;
         if (CheckoutProviderSessionId is null && providerSessionId is not null)
         {
             CheckoutProviderSessionId = providerSessionId;
@@ -415,7 +432,7 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
             SetUpdatedProperties(now, updatedBy: null);
         }
 
-        return changed;
+        return changed ? PaymentObservationOutcome.Applied : PaymentObservationOutcome.Unchanged;
     }
 
     /// <summary>Applies a license outcome only when it matches the current desired generation and binding.</summary>
@@ -510,9 +527,10 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
 
     /// <summary>Gets whether automatic checkout creation must stop after an ambiguous provider create.</summary>
     /// <param name="now">The current UTC instant.</param>
+    /// <param name="ambiguityHours">The provider idempotency retention window.</param>
     /// <returns>Whether the provider idempotency retention window has elapsed.</returns>
-    public bool IsCheckoutAmbiguityExpiredAt(DateTimeOffset now) =>
-        CheckoutCreateAttempts > 0 && now > CheckoutRequestedAt.AddHours(24);
+    public bool IsCheckoutAmbiguityExpiredAt(DateTimeOffset now, int ambiguityHours = 24) =>
+        CheckoutCreateAttempts > 0 && now > CheckoutRequestedAt.AddHours(Math.Max(1, ambiguityHours));
 
     /// <summary>Starts or verifies a checkout work lease.</summary>
     /// <param name="token">The new lease token.</param>
@@ -534,7 +552,8 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     /// <summary>Binds the unique immutable provider checkout session under a live lease.</summary>
     /// <param name="token">The lease token.</param>
     /// <param name="sessionId">The provider session id.</param>
-    /// <param name="checkoutUrl">The provider-hosted HTTPS checkout URL.</param>
+    /// <param name="checkoutUrl">The provider-hosted HTTPS checkout URL, or null for a completed session that can no longer be hosted.</param>
+    /// <param name="expiresAt">The provider session expiry, when reported.</param>
     /// <param name="mode">The verified provider account mode.</param>
     /// <param name="accountId">The verified provider account id.</param>
     /// <param name="now">The current UTC instant.</param>
@@ -542,7 +561,8 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     public ErrorOr<Success> ApplyCheckoutSession(
         Guid token,
         string sessionId,
-        string checkoutUrl,
+        string? checkoutUrl,
+        DateTimeOffset? expiresAt,
         string? mode,
         string? accountId,
         DateTimeOffset now)
@@ -552,7 +572,8 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
             return OrderErrors.StaleRevision;
         }
 
-        if (string.IsNullOrWhiteSpace(sessionId) || !checkoutUrl.StartsWith("https://", StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(sessionId)
+            || checkoutUrl?.StartsWith("https://", StringComparison.Ordinal) is false)
         {
             return OrderErrors.InvalidDetail;
         }
@@ -570,7 +591,8 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         }
 
         CheckoutProviderSessionId = sessionId;
-        CheckoutUrl = checkoutUrl;
+        CheckoutUrl = string.IsNullOrWhiteSpace(checkoutUrl) ? null : checkoutUrl;
+        CheckoutExpiresAt = expiresAt;
         CheckoutSessionBoundAt = now;
         CheckoutProviderMode = mode;
         ProviderAccountId = accountId ?? ProviderAccountId;
@@ -689,23 +711,37 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
             _ => null,
         };
 
-    /// <summary>Gets whether the order can currently accept a checkout session.</summary>
+    /// <summary>Gets whether automatic checkout can start at the current instant.</summary>
     /// <param name="now">The current UTC instant.</param>
-    /// <returns>Whether checkout creation should run.</returns>
-    public bool CanCheckoutAt(DateTimeOffset now) =>
+    /// <param name="ambiguityHours">The provider idempotency retention window.</param>
+    /// <returns>Whether a new checkout attempt can start.</returns>
+    public bool CanCheckoutAt(DateTimeOffset now, int ambiguityHours = 24) =>
         !IsPaidAt(now)
         && ApprovalStatus != ApprovalStatus.Rejected
         && CheckoutProviderSessionId is null
-        && !IsCheckoutAmbiguityExpiredAt(now);
+        && !IsCheckoutAmbiguityExpiredAt(now, ambiguityHours);
 
     /// <summary>Gets whether a usable provider checkout URL is currently bound.</summary>
     /// <param name="now">The current UTC instant.</param>
-    /// <returns>Whether a payable bound URL can be returned.</returns>
+    /// <returns>Whether an unexpired payable bound URL can be returned.</returns>
     public bool HasUsableCheckoutUrlAt(DateTimeOffset now) =>
         !IsPaidAt(now)
         && ApprovalStatus != ApprovalStatus.Rejected
         && CheckoutProviderSessionId is not null
-        && !string.IsNullOrWhiteSpace(CheckoutUrl);
+        && !string.IsNullOrWhiteSpace(CheckoutUrl)
+        && CheckoutExpiresAt is { } expiresAt
+        && expiresAt > now;
+
+    /// <summary>Gets whether an expired ambiguous checkout can perform lookup-only recovery.</summary>
+    /// <param name="now">The current UTC instant.</param>
+    /// <param name="ambiguityHours">The provider idempotency retention window.</param>
+    /// <returns>Whether a previously attempted checkout must be recovered without creating.</returns>
+    public bool CanRecoverCheckoutAt(DateTimeOffset now, int ambiguityHours = 24) =>
+        !IsPaidAt(now)
+        && ApprovalStatus != ApprovalStatus.Rejected
+        && CheckoutProviderSessionId is null
+        && CheckoutCreateAttempts > 0
+        && IsCheckoutAmbiguityExpiredAt(now, ambiguityHours);
 
     /// <summary>Gets the desired generation only when the order is active.</summary>
     /// <param name="now">The current UTC instant.</param>

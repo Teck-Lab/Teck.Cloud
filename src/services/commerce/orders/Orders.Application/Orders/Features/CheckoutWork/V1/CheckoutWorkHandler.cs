@@ -98,17 +98,21 @@ public static class CheckoutWorkHandler
             return false;
         }
 
-        if (!order.CanCheckoutAt(now))
+        if (command.Recovery ? !order.CanRecoverCheckoutAt(now, command.AmbiguityHours) : !order.CanCheckoutAt(now, command.AmbiguityHours))
         {
             return false;
         }
 
-        if (!order.TrySetVerifiedPriceSnapshot(PriceSnapshot.Encode(command.Lines)))
+        if (!command.Recovery && !order.TrySetVerifiedPriceSnapshot(PriceSnapshot.Encode(command.Lines)))
         {
             return false;
         }
 
-        order.BeginCheckoutAttempt(now);
+        if (!command.Recovery)
+        {
+            order.BeginCheckoutAttempt(now);
+        }
+
         if (!order.TryBeginCheckoutLease(command.LeaseToken, job.LeaseUntil ?? now.AddSeconds(60), now))
         {
             return false;
@@ -146,10 +150,12 @@ public static class CheckoutWorkHandler
             return false;
         }
 
+        var wasBound = order.CheckoutProviderSessionId is not null;
         var bound = order.ApplyCheckoutSession(
             command.LeaseToken,
             command.SessionId,
             command.CheckoutUrl,
+            command.ExpiresAt,
             command.Mode,
             command.AccountId,
             now);
@@ -158,9 +164,43 @@ public static class CheckoutWorkHandler
             return false;
         }
 
+        // A missing webhook must not strand a paid checkout: the first binding
+        // starts authoritative payment verification in the same save. An
+        // idempotent rebind, or a webhook that already parked verification,
+        // must never create a duplicate job.
+        if (!wasBound)
+        {
+            await EnsureInitialVerificationAsync(command, jobs, now, cancellationToken).ConfigureAwait(false);
+        }
+
         job.Complete(now);
         _ = await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         return true;
+    }
+
+    private static async Task EnsureInitialVerificationAsync(
+        ApplyCheckoutSessionCommand command,
+        IGenericWriteRepository<ReconciliationJob, Guid> jobs,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var pendingVerification = await jobs.FindOneAsync(
+            candidate => candidate.TenantId == command.TenantId
+                && candidate.OrderId == command.OrderId
+                && candidate.Kind == ReconciliationKind.PaymentVerification
+                && candidate.Status == ReconciliationStatus.Pending,
+            cancellationToken).ConfigureAwait(false);
+        if (pendingVerification is null)
+        {
+            await jobs.AddAsync(
+                ReconciliationJob.Create(
+                    command.TenantId,
+                    command.OrderId,
+                    ReconciliationKind.PaymentVerification,
+                    now,
+                    now),
+                cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private static async Task<ErrorOr<bool>> RecordFailureAsync(

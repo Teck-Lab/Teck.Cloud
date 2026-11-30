@@ -29,6 +29,17 @@ internal static class Db
             : null;
     }
 
+    /// <summary>Disposes cached pools after an administrative termination so the next assertion reconnects.</summary>
+    internal static void Reset()
+    {
+        foreach (var source in DataSources.Values)
+        {
+            source.Dispose();
+        }
+
+        DataSources.Clear();
+    }
+
     private static async Task<object?> ExecuteScalarAsync(
         string connectionString,
         string sql,

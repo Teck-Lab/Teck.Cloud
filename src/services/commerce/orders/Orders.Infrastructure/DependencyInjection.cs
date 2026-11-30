@@ -38,7 +38,11 @@ public static class DependencyInjection
             npgsql => npgsql.MigrationsAssembly(typeof(OrdersWriteDbContext).Assembly.GetName().Name)));
         _ = services.AddDbContext<OrdersReadDbContext>(options => options.UseNpgsql(read));
         _ = services.AddSingleton(new NpgsqlDataSourceBuilder(write).Build());
-        _ = services.AddRepositories<Order, Guid, OrdersReadDbContext, OrdersWriteDbContext>();
+
+        // Entitlement decisions must read the authoritative primary row; the orders-read
+        // projection is a replica and may lag behind the committed generation.
+        _ = services.AddReadRepository<Order, Guid, OrdersWriteDbContext>();
+        _ = services.AddWriteRepository<Order, Guid, OrdersWriteDbContext>();
         _ = services.AddRepositories<Basket, Guid, OrdersReadDbContext, OrdersWriteDbContext>();
         _ = services.AddRepositories<OrderAuditEntry, Guid, OrdersReadDbContext, OrdersWriteDbContext>();
         _ = services.AddRepositories<IdempotencyReceipt, Guid, OrdersReadDbContext, OrdersWriteDbContext>();

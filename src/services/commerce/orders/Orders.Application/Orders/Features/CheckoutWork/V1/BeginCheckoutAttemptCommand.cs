@@ -16,4 +16,11 @@ public sealed record BeginCheckoutAttemptCommand(
     Guid OrderId,
     Guid JobId,
     Guid LeaseToken,
-    IReadOnlyList<BillingVerifiedPriceLine> Lines) : ICommand<ErrorOr<bool>>, ITenantMessage;
+    IReadOnlyList<BillingVerifiedPriceLine> Lines) : ICommand<ErrorOr<bool>>, ITenantMessage
+{
+    /// <summary>Gets a value indicating whether this is lookup-only recovery after the create ambiguity window.</summary>
+    public bool Recovery { get; init; }
+
+    /// <summary>Gets the provider idempotency retention window used by the ambiguity cutoff.</summary>
+    public int AmbiguityHours { get; init; } = 24;
+}

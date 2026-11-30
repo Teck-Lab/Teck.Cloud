@@ -1,3 +1,5 @@
+using Teck.Cloud.Commerce.Contracts;
+
 namespace Teck.Cloud.Commerce.Orders.Host.Composition;
 
 /// <summary>Trusted identity, audience and directory-reader configuration.</summary>
@@ -23,4 +25,7 @@ public sealed class OrdersIdentityOptions
 
     /// <summary>Gets or sets the realm-local tenant-reader client secret.</summary>
     public string TenantReaderClientSecret { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the exact internal workload client ids allowed to present internal RPC roles and tenant metadata.</summary>
+    public IReadOnlyList<string> InternalClientIds { get; set; } = CommerceAuthOptions.DefaultInternalClientIds;
 }

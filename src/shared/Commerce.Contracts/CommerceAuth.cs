@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Text.Json;
 using Keycloak.AuthServices.Authorization;
 using Keycloak.AuthServices.Common.Claims;
@@ -29,6 +30,15 @@ public static class CommerceAuth
 
     /// <summary>The Licensing service's internal audience.</summary>
     public const string LicensingAudience = "commerce-licensing";
+
+    /// <summary>The customer gateway workload client id.</summary>
+    public const string CustomerGatewayClientId = "customer-gateway";
+
+    /// <summary>The admin gateway workload client id.</summary>
+    public const string AdminGatewayClientId = "admin-gateway";
+
+    /// <summary>The Licensing workload client id.</summary>
+    public const string LicensingClientId = "commerce-licensing";
 
     /// <summary>The customer permission and its same-named realm role.</summary>
     public const string CustomerPermission = "commerce.customer";
@@ -90,6 +100,7 @@ public static class CommerceAuth
             TokenEndpoint = OptionalUri(section, nameof(CommerceAuthOptions.TokenEndpoint)),
             ClientId = NullIfBlank(section[nameof(CommerceAuthOptions.ClientId)]),
             ClientSecret = NullIfBlank(section[nameof(CommerceAuthOptions.ClientSecret)]),
+            InternalClientIds = ConfiguredClientIds(section),
         };
     }
 
@@ -138,6 +149,7 @@ public static class CommerceAuth
         ArgumentNullException.ThrowIfNull(options);
         services.TryAddScoped<OperationContext>();
         _ = services.AddFoundationKeycloakAuthentication(Keycloak(options, OrdersAudience));
+        _ = RequireInternalClients(options);
         var authorization = services.AddAuthorizationBuilder();
         _ = authorization.AddPolicy(CustomerPolicy, policy => policy
             .RequireAuthenticatedUser()
@@ -146,7 +158,9 @@ public static class CommerceAuth
         AddStaffPolicies(authorization);
         _ = authorization.AddPolicy(EntitlementCheckPolicy, policy => policy
             .RequireAuthenticatedUser()
-            .RequireRealmRoles(EntitlementCheckPermission));
+            .RequireRealmRoles(EntitlementCheckPermission)
+            .RequireKeycloakAuthorizedParty(CommerceAuth.LicensingClientId));
+        _ = services.AddSingleton(options);
         _ = services.AddSingleton<CommerceScopeInterceptor>();
         _ = services.AddGrpc(grpc => grpc.Interceptors.Add<CommerceScopeInterceptor>());
         return services;
@@ -162,9 +176,12 @@ public static class CommerceAuth
         ArgumentNullException.ThrowIfNull(options);
         services.TryAddScoped<OperationContext>();
         _ = services.AddFoundationKeycloakAuthentication(Keycloak(options, LicensingAudience));
+        var internalClients = RequireInternalClients(options);
         _ = services.AddAuthorizationBuilder().AddPolicy(LicenseReadPolicy, policy => policy
             .RequireAuthenticatedUser()
-            .RequireRealmRoles(LicenseReadPermission));
+            .RequireRealmRoles(LicenseReadPermission)
+            .RequireKeycloakAuthorizedParty(internalClients));
+        _ = services.AddSingleton(options);
         _ = services.AddSingleton<CommerceScopeInterceptor>();
         _ = services.AddGrpc(grpc => grpc.Interceptors.Add<CommerceScopeInterceptor>());
         AddOutboundCredentials(services, options);
@@ -245,6 +262,32 @@ public static class CommerceAuth
         }
     }
 
+    /// <summary>Reads the single authorized-party client id from the validated principal.</summary>
+    /// <param name="principal">The validated token principal.</param>
+    /// <returns>The exact client id, or null when the claim is missing or ambiguous.</returns>
+    public static string? CallerClientId(ClaimsPrincipal principal)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        var authorizedParty = SingleClaim(principal, "azp");
+        return authorizedParty ?? SingleClaim(principal, "client_id");
+    }
+
+    /// <summary>Requires at least one unique, nonblank internal client id.</summary>
+    /// <param name="options">The host identity settings.</param>
+    /// <returns>The validated internal client ids.</returns>
+    /// <exception cref="InvalidOperationException">The allowlist is empty, blank or duplicated.</exception>
+    internal static string[] RequireInternalClients(CommerceAuthOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var clients = options.InternalClientIds.ToArray();
+        return clients.Length > 0
+            && clients.All(client => !string.IsNullOrWhiteSpace(client))
+            && clients.Distinct(StringComparer.Ordinal).Take(clients.Length + 1).Count() == clients.Length
+            ? clients
+            : throw new InvalidOperationException(
+                "Commerce:Identity:InternalClientIds requires at least one unique nonblank internal client id.");
+    }
+
     internal static HttpContext RequireValidatedContext(IHttpContextAccessor accessor)
     {
         ArgumentNullException.ThrowIfNull(accessor);
@@ -310,6 +353,26 @@ public static class CommerceAuth
             _ when Enum.TryParse<IdentityTransport>(value, ignoreCase: true, out var transport) && Enum.IsDefined(transport) => transport,
             _ => throw new InvalidOperationException("Commerce:Identity:Transport is invalid."),
         };
+    }
+
+    private static IReadOnlyList<string> ConfiguredClientIds(IConfigurationSection section)
+    {
+        var values = section.GetSection(nameof(CommerceAuthOptions.InternalClientIds))
+            .GetChildren()
+            .Select(child => child.Value)
+            .ToArray();
+        var clients = values.Length == 0
+            ? (IEnumerable<string?>)CommerceAuthOptions.DefaultInternalClientIds
+            : values;
+        return clients.All(value => !string.IsNullOrWhiteSpace(value))
+            ? [.. clients.Select(value => value!)]
+            : throw new InvalidOperationException("Commerce:Identity:InternalClientIds entries must be nonblank.");
+    }
+
+    private static string? SingleClaim(ClaimsPrincipal principal, string type)
+    {
+        var claims = principal.FindAll(type).Take(2).ToArray();
+        return claims.Length == 1 && !string.IsNullOrWhiteSpace(claims[0].Value) ? claims[0].Value : null;
     }
 
     private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;

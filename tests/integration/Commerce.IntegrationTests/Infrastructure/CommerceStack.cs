@@ -120,6 +120,25 @@ internal sealed class CommerceStack : IAsyncDisposable
             ? throw new InvalidOperationException("Orders is not running.")
             : _orders.RestartAsync(cancellationToken);
 
+    /// <summary>Restarts Orders with an explicit read connection; null restores the ordinary same-database read.</summary>
+    /// <param name="ordersReadConnection">The orders-read connection string, or null for the write database.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>The restart task.</returns>
+    /// <exception cref="InvalidOperationException">Orders is not running.</exception>
+    internal Task RestartOrdersWithReadConnectionAsync(string? ordersReadConnection, CancellationToken cancellationToken) =>
+        _orders is null
+            ? throw new InvalidOperationException("Orders is not running.")
+            : _orders.RestartAsync(
+                CommerceTestConfiguration.Orders(
+                    Keycloak,
+                    Postgres,
+                    Rabbit,
+                    Stripe,
+                    OrdersAddress,
+                    OrdersWebhookAddress,
+                    ordersReadConnection),
+                cancellationToken);
+
     /// <summary>Stops only the Orders process; dependencies, Licensing and committed grants stay up.</summary>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The stop task.</returns>

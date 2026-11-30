@@ -1,7 +1,7 @@
 using ErrorOr;
 using SharedKernel.Core.Database;
-using Teck.Cloud.Commerce.Orders.Application.Orders.ReadModels;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
+using Teck.Cloud.Commerce.Orders.Domain.Aggregates.Orders;
 using Teck.Cloud.Commerce.Orders.Domain.Common;
 using Wolverine.Attributes;
 
@@ -13,13 +13,17 @@ public static class CheckCurrentEntitlementHandler
 {
     /// <summary>Checks binding, generation and every gate at the current UTC instant.</summary>
     /// <param name="query">The query.</param>
-    /// <param name="orders">The read-only order repository.</param>
+    /// <param name="orders">The tenant-scoped primary order repository; never the replicated projection.</param>
     /// <param name="clock">The application clock.</param>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>Eligibility; ineligible is a successful false result.</returns>
+    /// <remarks>
+    /// The authoritative write-side order is the only entitlement source. A missing row or a failed
+    /// primary read propagates or answers ineligible; neither can produce an eligible result.
+    /// </remarks>
     public static Task<ErrorOr<EntitlementCheckDto>> HandleAsync(
         CheckCurrentEntitlementQuery query,
-        IGenericReadRepository<OrderReadModel, Guid> orders,
+        IGenericReadRepository<Order, Guid> orders,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
@@ -29,7 +33,7 @@ public static class CheckCurrentEntitlementHandler
 
     private static async Task<ErrorOr<EntitlementCheckDto>> EvaluateAsync(
         CheckCurrentEntitlementQuery query,
-        IGenericReadRepository<OrderReadModel, Guid> orders,
+        IGenericReadRepository<Order, Guid> orders,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {

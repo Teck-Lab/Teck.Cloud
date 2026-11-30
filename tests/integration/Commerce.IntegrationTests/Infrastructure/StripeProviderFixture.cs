@@ -26,13 +26,27 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     /// <summary>The configured provider account identifier.</summary>
     public const string AccountId = "acct_commerce_fixture";
 
+    private static readonly OrderControls DefaultControls = new(
+        PaymentIntentBacked: false,
+        HeaderStart: null,
+        HeaderEnd: null,
+        LineStart: null,
+        LineEnd: null,
+        RenewalInvoiceId: null,
+        SessionExpiresAt: null);
+
     private readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web);
     private readonly Dictionary<string, ProviderState> _byOrder = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ProviderState> _bySession = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ProviderState> _bySubscription = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ProviderState> _byInvoice = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _idempotentSessions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, OrderControls> _controls = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, RenewalInvoice> _renewalInvoices = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<Dictionary<string, string>>> _createForms = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _paymentIntentReads = new(StringComparer.Ordinal);
     private readonly Lock _sync = new();
+    private readonly DateTimeOffset _sessionExpiresAt = DateTimeOffset.UtcNow.AddHours(24);
     private WebApplication? _app;
 
     /// <summary>Gets the provider API base URL.</summary>
@@ -63,6 +77,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         _ = _app.MapGet("/v1/invoices/{id}", (string id) => InvoiceJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
         _ = _app.MapGet("/v1/invoices", (HttpRequest request) => Results.Content(InvoiceListJson(request.Query["subscription"].ToString()), "application/json"));
         _ = _app.MapGet("/v1/charges/{id}", (string id) => ChargeJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
+        _ = _app.MapGet("/v1/payment_intents/{id}", (string id) => PaymentIntentJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
         _ = _app.MapGet("/v1/disputes", (HttpRequest request) => Results.Content(DisputeListJson(request.Query["charge"].ToString()), "application/json"));
         _ = _app.MapGet("/v1/customers/{id}", (string id) => Results.Content(CustomerJson(id), "application/json"));
         _ = _app.MapGet("/v1/refunds", (HttpRequest request) => Results.Content(RefundListJson(request.Query["charge"].ToString()), "application/json"));
@@ -139,6 +154,101 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         }
     }
 
+    /// <summary>Switches the paid current invoice to a PaymentIntent-backed funding reference.</summary>
+    /// <param name="orderId">The order identifier.</param>
+    /// <param name="enabled">Whether the invoice payment is PaymentIntent-backed.</param>
+    public void UsePaymentIntentBackedPayment(Guid orderId, bool enabled = true)
+    {
+        lock (_sync)
+        {
+            UpdateControls(orderId, controls => controls with { PaymentIntentBacked = enabled });
+        }
+    }
+
+    /// <summary>Sets independent invoice header and recurring line-item periods.</summary>
+    /// <param name="orderId">The order identifier.</param>
+    /// <param name="headerStart">The invoice header period start.</param>
+    /// <param name="headerEnd">The invoice header period end.</param>
+    /// <param name="lineStart">The recurring line period start.</param>
+    /// <param name="lineEnd">The recurring line period end.</param>
+    public void SetInvoicePeriods(
+        Guid orderId,
+        DateTimeOffset headerStart,
+        DateTimeOffset headerEnd,
+        DateTimeOffset lineStart,
+        DateTimeOffset lineEnd)
+    {
+        lock (_sync)
+        {
+            UpdateControls(orderId, controls => controls with
+            {
+                HeaderStart = headerStart,
+                HeaderEnd = headerEnd,
+                LineStart = lineStart,
+                LineEnd = lineEnd,
+            });
+        }
+    }
+
+    /// <summary>Adds a distinct open renewal invoice as the subscription's latest invoice.</summary>
+    /// <param name="orderId">The order identifier.</param>
+    /// <param name="headerStart">The renewal invoice header period start.</param>
+    /// <param name="headerEnd">The renewal invoice header period end.</param>
+    /// <param name="lineStart">The renewal recurring line period start.</param>
+    /// <param name="lineEnd">The renewal recurring line period end.</param>
+    public void OpenLatestRenewal(
+        Guid orderId,
+        DateTimeOffset headerStart,
+        DateTimeOffset headerEnd,
+        DateTimeOffset lineStart,
+        DateTimeOffset lineEnd)
+    {
+        lock (_sync)
+        {
+            var invoiceId = "in_renewal_" + orderId.ToString("N");
+            _renewalInvoices[invoiceId] = new RenewalInvoice(orderId, invoiceId, headerStart, headerEnd, lineStart, lineEnd);
+            UpdateControls(orderId, controls => controls with { RenewalInvoiceId = invoiceId });
+        }
+    }
+
+    /// <summary>Sets the checkout session's expiry relative to the wall clock.</summary>
+    /// <param name="orderId">The order identifier.</param>
+    /// <param name="expired">Whether the session has already expired.</param>
+    public void SetSessionExpired(Guid orderId, bool expired = true)
+    {
+        lock (_sync)
+        {
+            UpdateControls(orderId, controls => controls with
+            {
+                SessionExpiresAt = expired ? DateTimeOffset.UtcNow.AddMinutes(-5) : null,
+            });
+        }
+    }
+
+    /// <summary>Gets the last checkout-session create form for an order.</summary>
+    /// <param name="orderId">The order identifier.</param>
+    /// <returns>The last submitted form fields; empty when none was recorded.</returns>
+    public IReadOnlyDictionary<string, string> LastSessionCreateForm(Guid orderId)
+    {
+        lock (_sync)
+        {
+            return _createForms.TryGetValue(orderId.ToString("D"), out var forms) && forms.Count > 0
+                ? new Dictionary<string, string>(forms[^1], StringComparer.Ordinal)
+                : new Dictionary<string, string>(StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>Counts PaymentIntent reads for an order.</summary>
+    /// <param name="orderId">The order identifier.</param>
+    /// <returns>The number of PaymentIntent objects fetched for the order.</returns>
+    public int PaymentIntentReadCount(Guid orderId)
+    {
+        lock (_sync)
+        {
+            return _paymentIntentReads.TryGetValue(orderId.ToString("D"), out var reads) ? reads : 0;
+        }
+    }
+
     /// <summary>Counts checkout-session create attempts for an order.</summary>
     /// <param name="orderId">The order identifier.</param>
     /// <returns>The provider create count.</returns>
@@ -161,11 +271,20 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     public string WebhookPayload(string eventId, string type, Guid orderId, string objectType)
     {
         var state = State(orderId);
+        string? renewalInvoiceId;
+        lock (_sync)
+        {
+            renewalInvoiceId = Controls(orderId).RenewalInvoiceId;
+        }
+
         var data = objectType switch
         {
             "checkout.session" => SessionJson(state.SessionId),
-            "invoice" => InvoiceJson(state.InvoiceId),
+            "invoice" => InvoiceJson(renewalInvoiceId ?? state.InvoiceId),
             "subscription" => SubscriptionJson(state.SubscriptionId),
+            "charge" => ChargeJson(ChargeId(state), state),
+            "refund" => RefundJson(state),
+            "dispute" => DisputeJson(state),
             _ => throw new ArgumentOutOfRangeException(nameof(objectType)),
         };
         var root = new JsonObject
@@ -197,24 +316,38 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         return "t=" + timestamp.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture) + ",v1=" + Convert.ToHexStringLower(digest);
     }
 
-    private static JsonObject InvoicePaymentsNode(ProviderState state) => new()
+    private JsonObject InvoicePaymentsNode(ProviderState state)
     {
-        ["object"] = "list",
-        ["has_more"] = false,
-        ["data"] = new JsonArray(new JsonObject
-        {
-            ["id"] = "inpay_" + state.OrderId.ToString("N"),
-            ["object"] = "invoice_payment",
-            ["status"] = state.Paid ? "paid" : "open",
-            ["payment"] = new JsonObject
+        var payment = Controls(state.OrderId).PaymentIntentBacked
+            ? new JsonObject
+            {
+                ["type"] = "payment_intent",
+                ["payment_intent"] = PaymentIntentId(state),
+            }
+            : new JsonObject
             {
                 ["type"] = "charge",
-                ["charge"] = "ch_" + state.OrderId.ToString("N"),
-                ["payment_intent"] = "pi_" + state.OrderId.ToString("N"),
-            },
-        }),
-    };
+                ["charge"] = ChargeId(state),
+                ["payment_intent"] = PaymentIntentId(state),
+            };
+        return new JsonObject
+        {
+            ["object"] = "list",
+            ["has_more"] = false,
+            ["data"] = new JsonArray(new JsonObject
+            {
+                ["id"] = "inpay_" + state.OrderId.ToString("N"),
+                ["object"] = "invoice_payment",
+                ["status"] = state.Paid ? "paid" : "open",
+                ["amount_paid"] = state.Paid ? state.AmountMinor : 0,
+                ["amount_requested"] = state.AmountMinor,
+                ["currency"] = "usd",
+                ["payment"] = payment,
+            }),
+        };
+    }
 
+#pragma warning disable SA1204 // Static provider helpers remain grouped with their invoice builders.
     private static JsonObject InvoiceLinesNode(ProviderState state, long start, long end)
     {
         var data = new JsonArray();
@@ -230,6 +363,16 @@ public sealed class StripeProviderFixture : IAsyncLifetime
                 ["currency"] = "usd",
                 ["period"] = new JsonObject { ["start"] = start, ["end"] = end },
                 ["quantity"] = 1,
+                ["parent"] = new JsonObject
+                {
+                    ["type"] = "subscription_item_details",
+                    ["subscription_item_details"] = new JsonObject
+                    {
+                        ["subscription"] = state.SubscriptionId,
+                        ["subscription_item"] = "si_" + state.OrderId.ToString("N") + "_" + index.ToString(CultureInfo.InvariantCulture),
+                        ["proration"] = false,
+                    },
+                },
                 ["pricing"] = new JsonObject
                 {
                     ["type"] = "price_details",
@@ -327,6 +470,39 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     private static IResult StripeError(string code, string? parameter = null, int status = 400) =>
         Results.Json(new { error = new { type = "invalid_request_error", code, param = parameter } }, statusCode: status);
 
+    private static IResult StripeModeError(string parameter, string message) =>
+        Results.Json(
+            new
+            {
+                error = new
+                {
+                    type = "invalid_request_error",
+                    code = "parameter_invalid",
+                    param = parameter,
+                    message,
+                },
+            },
+            statusCode: 400);
+
+    private void RecordCreateForm(Guid orderId, IFormCollection form)
+    {
+        var fields = form.Keys.ToDictionary(
+            static key => key,
+            key => form[key].ToString(),
+            StringComparer.Ordinal);
+        lock (_sync)
+        {
+            var key = orderId.ToString("D");
+            if (!_createForms.TryGetValue(key, out var forms))
+            {
+                forms = [];
+                _createForms[key] = forms;
+            }
+
+            forms.Add(fields);
+        }
+    }
+
     private void Update(ProviderState state)
     {
         _byOrder[state.OrderId.ToString("D")] = state;
@@ -347,6 +523,22 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         if (!Guid.TryParse(orderValue, out var orderId))
         {
             return StripeError("parameter_missing", "client_reference_id");
+        }
+
+        RecordCreateForm(orderId, form);
+        var subscriptionMode = string.Equals(form["mode"].ToString(), "subscription", StringComparison.Ordinal);
+        if (subscriptionMode && form.Keys.Any(static key => key.StartsWith("payment_intent_data", StringComparison.Ordinal)))
+        {
+            return StripeModeError(
+                "payment_intent_data",
+                "You cannot use `payment_intent_data` in `subscription` mode. Use `subscription_data` instead.");
+        }
+
+        if (subscriptionMode && form.Keys.Any(static key => key.StartsWith("invoice_creation", StringComparison.Ordinal)))
+        {
+            return StripeModeError(
+                "invoice_creation",
+                "You cannot use `invoice_creation` in `subscription` mode. Use `subscription_data` instead.");
         }
 
         var priceIds = ReadLinePrices(form);
@@ -431,7 +623,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         ["subscription"] = state.Paid ? state.SubscriptionId : null,
         ["invoice"] = state.Paid ? state.InvoiceId : null,
         ["url"] = "https://checkout.stripe.test/c/pay/" + state.SessionId,
-        ["expires_at"] = Now.AddHours(24).ToUnixTimeSeconds(),
+        ["expires_at"] = (Controls(state.OrderId).SessionExpiresAt ?? _sessionExpiresAt).ToUnixTimeSeconds(),
         ["created"] = Now.ToUnixTimeSeconds(),
         ["livemode"] = false,
         ["metadata"] = new JsonObject
@@ -451,8 +643,13 @@ public sealed class StripeProviderFixture : IAsyncLifetime
                 return null;
             }
 
-            var start = Now.ToUnixTimeSeconds();
-            var end = (state.PeriodEnd ?? Now.AddMonths(1)).ToUnixTimeSeconds();
+            var controls = Controls(state.OrderId);
+            var renewal = controls.RenewalInvoiceId is { } renewalInvoiceId &&
+                          _renewalInvoices.TryGetValue(renewalInvoiceId, out var renewalInvoice)
+                ? renewalInvoice
+                : null;
+            var start = (controls.LineStart ?? renewal?.LineStart ?? Now).ToUnixTimeSeconds();
+            var end = (controls.LineEnd ?? renewal?.LineEnd ?? state.PeriodEnd ?? Now.AddMonths(1)).ToUnixTimeSeconds();
             return new JsonObject
             {
                 ["id"] = state.SubscriptionId,
@@ -461,7 +658,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
                 ["customer"] = state.CustomerId,
                 ["current_period_start"] = start,
                 ["current_period_end"] = end,
-                ["latest_invoice"] = state.InvoiceId,
+                ["latest_invoice"] = controls.RenewalInvoiceId ?? state.InvoiceId,
                 ["currency"] = "usd",
                 ["livemode"] = false,
                 ["metadata"] = new JsonObject
@@ -486,11 +683,16 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         {
             if (!_byInvoice.TryGetValue(id, out var state))
             {
-                return null;
+                return _renewalInvoices.TryGetValue(id, out var renewal)
+                    ? RenewalInvoiceJson(renewal)
+                    : null;
             }
 
-            var start = Now.ToUnixTimeSeconds();
-            var end = (state.PeriodEnd ?? Now.AddMonths(1)).ToUnixTimeSeconds();
+            var controls = Controls(state.OrderId);
+            var headerStart = (controls.HeaderStart ?? Now).ToUnixTimeSeconds();
+            var headerEnd = (controls.HeaderEnd ?? state.PeriodEnd ?? Now.AddMonths(1)).ToUnixTimeSeconds();
+            var lineStart = (controls.LineStart ?? controls.HeaderStart ?? Now).ToUnixTimeSeconds();
+            var lineEnd = (controls.LineEnd ?? controls.HeaderEnd ?? state.PeriodEnd ?? Now.AddMonths(1)).ToUnixTimeSeconds();
             return new JsonObject
             {
                 ["id"] = state.InvoiceId,
@@ -504,8 +706,8 @@ public sealed class StripeProviderFixture : IAsyncLifetime
                 ["livemode"] = false,
                 ["subscription"] = state.SubscriptionId,
                 ["customer"] = state.CustomerId,
-                ["period_start"] = start,
-                ["period_end"] = end,
+                ["period_start"] = headerStart,
+                ["period_end"] = headerEnd,
                 ["status_transitions"] = new JsonObject(),
                 ["parent"] = new JsonObject
                 {
@@ -522,9 +724,61 @@ public sealed class StripeProviderFixture : IAsyncLifetime
                     },
                 },
                 ["payments"] = InvoicePaymentsNode(state),
-                ["lines"] = InvoiceLinesNode(state, start, end),
+                ["lines"] = InvoiceLinesNode(state, lineStart, lineEnd),
             }.ToJsonString(_json);
         }
+    }
+
+    private string? RenewalInvoiceJson(RenewalInvoice renewal)
+    {
+        var state = _byOrder.TryGetValue(renewal.OrderId.ToString("D"), out var candidate) ? candidate : null;
+        return state is null ? null : RenewalInvoiceObject(renewal, state).ToJsonString(_json);
+    }
+
+    private static JsonObject RenewalInvoiceObject(RenewalInvoice renewal, ProviderState state)
+    {
+        return new JsonObject
+        {
+            ["id"] = renewal.InvoiceId,
+            ["object"] = "invoice",
+            ["status"] = "open",
+            ["paid"] = false,
+            ["billing_reason"] = "subscription_cycle",
+            ["amount_paid"] = 0,
+            ["amount_remaining"] = state.AmountMinor,
+            ["amount_due"] = state.AmountMinor,
+            ["currency"] = "usd",
+            ["livemode"] = false,
+            ["subscription"] = state.SubscriptionId,
+            ["customer"] = state.CustomerId,
+            ["period_start"] = renewal.HeaderStart.ToUnixTimeSeconds(),
+            ["period_end"] = renewal.HeaderEnd.ToUnixTimeSeconds(),
+            ["status_transitions"] = new JsonObject(),
+            ["parent"] = new JsonObject
+            {
+                ["type"] = "subscription_details",
+                ["subscription_details"] = new JsonObject
+                {
+                    ["subscription"] = state.SubscriptionId,
+                    ["metadata"] = new JsonObject
+                    {
+                        ["orderId"] = state.OrderId.ToString("D"),
+                        ["tenantId"] = state.TenantId.ToString("D"),
+                        ["subscriptionId"] = state.CommerceSubscriptionId.ToString("D"),
+                    },
+                },
+            },
+            ["payments"] = new JsonObject
+            {
+                ["object"] = "list",
+                ["has_more"] = false,
+                ["data"] = new JsonArray(),
+            },
+            ["lines"] = InvoiceLinesNode(
+                state,
+                renewal.LineStart.ToUnixTimeSeconds(),
+                renewal.LineEnd.ToUnixTimeSeconds()),
+        };
     }
 
     private string SessionListJson(string subscriptionId)
@@ -566,7 +820,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     {
         lock (_sync)
         {
-            return _byOrder.Values.FirstOrDefault(candidate => string.Equals(id, "ch_" + candidate.OrderId.ToString("N"), StringComparison.Ordinal)) is { } state
+            return _byOrder.Values.FirstOrDefault(candidate => string.Equals(id, ChargeId(candidate), StringComparison.Ordinal)) is { } state
                 ? ChargeJson(id, state)
                 : null;
         }
@@ -583,7 +837,62 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         ["amount_refunded"] = state.Refunded ? state.AmountMinor : 0,
         ["refunded"] = state.Refunded,
         ["disputed"] = state.Disputed,
-        ["payment_intent"] = "pi_" + state.OrderId.ToString("N"),
+        ["payment_intent"] = PaymentIntentId(state),
+        ["metadata"] = new JsonObject { ["orderId"] = state.OrderId.ToString("D") },
+    }.ToJsonString(_json);
+
+    private string? PaymentIntentJson(string id)
+    {
+        lock (_sync)
+        {
+            var state = _byOrder.Values.FirstOrDefault(candidate => string.Equals(id, PaymentIntentId(candidate), StringComparison.Ordinal));
+            if (state is null)
+            {
+                return null;
+            }
+
+            var key = state.OrderId.ToString("D");
+            _paymentIntentReads[key] = _paymentIntentReads.TryGetValue(key, out var reads) ? reads + 1 : 1;
+            return new JsonObject
+            {
+                ["id"] = id,
+                ["object"] = "payment_intent",
+                ["amount"] = state.AmountMinor,
+                ["amount_received"] = state.Paid ? state.AmountMinor : 0,
+                ["currency"] = "usd",
+                ["livemode"] = false,
+                ["status"] = state.Paid ? "succeeded" : "requires_payment_method",
+                ["latest_charge"] = state.Paid ? ChargeId(state) : null,
+                ["customer"] = state.CustomerId,
+                ["metadata"] = new JsonObject { ["orderId"] = state.OrderId.ToString("D") },
+            }.ToJsonString(_json);
+        }
+    }
+
+    private string RefundJson(ProviderState state) => new JsonObject
+    {
+        ["id"] = "re_" + ChargeId(state),
+        ["object"] = "refund",
+        ["status"] = "succeeded",
+        ["charge"] = ChargeId(state),
+        ["payment_intent"] = PaymentIntentId(state),
+        ["amount"] = state.Refunded ? state.AmountMinor : 0,
+        ["currency"] = "usd",
+        ["livemode"] = false,
+        ["metadata"] = new JsonObject { ["orderId"] = state.OrderId.ToString("D") },
+    }.ToJsonString(_json);
+
+    private string DisputeJson(ProviderState state) => new JsonObject
+    {
+        ["id"] = "dp_" + state.OrderId.ToString("N"),
+        ["object"] = "dispute",
+        ["status"] = "needs_response",
+        ["charge"] = ChargeId(state),
+        ["payment_intent"] = PaymentIntentId(state),
+        ["currency"] = "usd",
+        ["amount"] = state.AmountMinor,
+        ["created"] = Now.ToUnixTimeSeconds(),
+        ["livemode"] = false,
         ["metadata"] = new JsonObject { ["orderId"] = state.OrderId.ToString("D") },
     }.ToJsonString(_json);
 
@@ -591,7 +900,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     {
         lock (_sync)
         {
-            var state = _byOrder.Values.FirstOrDefault(candidate => string.Equals(chargeId, "ch_" + candidate.OrderId.ToString("N"), StringComparison.Ordinal));
+            var state = _byOrder.Values.FirstOrDefault(candidate => string.Equals(chargeId, ChargeId(candidate), StringComparison.Ordinal));
             var data = state is { Disputed: true }
                 ? new JsonArray(new JsonObject
                 {
@@ -599,11 +908,12 @@ public sealed class StripeProviderFixture : IAsyncLifetime
                     ["object"] = "dispute",
                     ["status"] = "needs_response",
                     ["charge"] = chargeId,
-                    ["payment_intent"] = "pi_" + state.OrderId.ToString("N"),
+                    ["payment_intent"] = PaymentIntentId(state),
                     ["currency"] = "usd",
                     ["amount"] = state.AmountMinor,
                     ["created"] = Now.ToUnixTimeSeconds(),
                     ["livemode"] = false,
+                    ["metadata"] = new JsonObject { ["orderId"] = state.OrderId.ToString("D") },
                 })
                 : [];
             return new JsonObject
@@ -661,4 +971,35 @@ public sealed class StripeProviderFixture : IAsyncLifetime
 
     private string? PriceJson(string id) =>
         Amount(id) is 0 ? null : PriceNode(id).ToJsonString(_json);
+
+    private static string ChargeId(ProviderState state) => "ch_" + state.OrderId.ToString("N");
+
+    private static string PaymentIntentId(ProviderState state) => "pi_" + state.OrderId.ToString("N");
+#pragma warning restore SA1204
+
+    private OrderControls Controls(Guid orderId) =>
+        _controls.TryGetValue(orderId.ToString("D"), out var controls) ? controls : DefaultControls;
+
+    private void UpdateControls(Guid orderId, Func<OrderControls, OrderControls> update)
+    {
+        var key = orderId.ToString("D");
+        _controls[key] = update(_controls.TryGetValue(key, out var controls) ? controls : DefaultControls);
+    }
+
+    private sealed record OrderControls(
+        bool PaymentIntentBacked,
+        DateTimeOffset? HeaderStart,
+        DateTimeOffset? HeaderEnd,
+        DateTimeOffset? LineStart,
+        DateTimeOffset? LineEnd,
+        string? RenewalInvoiceId,
+        DateTimeOffset? SessionExpiresAt);
+
+    private sealed record RenewalInvoice(
+        Guid OrderId,
+        string InvoiceId,
+        DateTimeOffset HeaderStart,
+        DateTimeOffset HeaderEnd,
+        DateTimeOffset LineStart,
+        DateTimeOffset LineEnd);
 }

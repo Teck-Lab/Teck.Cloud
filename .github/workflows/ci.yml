@@ -122,26 +122,59 @@ jobs:
         if: needs.scope.outputs.source-changed == 'true'
         run: |
           set -euo pipefail
-          projects="$(bun run nx show projects --with-target=test:integration --json)"
-          mapfile -t names < <(jq -r '.[]' <<< "$projects")
-          project_for_root() {
-            local root="$1" matches=()
-            for name in "${names[@]}"; do
-              name_root="$(bun run nx show project "$name" --json | jq -er '.root')"
-              if [ "$name_root" = "$root" ]; then matches+=("$name"); fi
-            done
-            if [ "${#matches[@]}" -ne 1 ]; then
-              echo "Expected exactly one test:integration project at $root; found ${#matches[@]}" >&2
-              exit 1
-            fi
-            printf '%s\n' "${matches[0]}"
-          }
-          commerce="$(project_for_root tests/integration/Commerce.IntegrationTests)"
-          persistence="$(project_for_root tests/integration/SharedKernel.Persistence.IntegrationTests)"
-          infrastructure="$(project_for_root tests/integration/SharedKernel.Infrastructure.IntegrationTests)"
-          if [ "$commerce" != "commerce-backend-integration" ]; then
-            echo "Expected Commerce integration project commerce-backend-integration; found $commerce" >&2
+          fail() {
+            printf '%s\n' "$*" >&2
             exit 1
+          }
+          projects=""
+          if ! projects="$(bun run nx show projects --with-target=test:integration --json)"; then
+            fail "Failed to enumerate test:integration projects."
+          fi
+          if ! jq -e 'type == "array" and all(.[]; type == "string")' <<< "$projects" > /dev/null; then
+            fail "Expected the test:integration enumeration to be a JSON array of project names."
+          fi
+          names_text=""
+          if ! names_text="$(jq -r '.[]' <<< "$projects")"; then
+            fail "Failed to read the test:integration project names."
+          fi
+          names=()
+          if [ -n "$names_text" ]; then
+            mapfile -t names <<< "$names_text"
+          fi
+          declare -A root_owner=()
+          resolved_root=""
+          lookup_root() {
+            local name="$1" document
+            if ! document="$(bun run nx show project "$name" --json)"; then
+              fail "Failed to read the Nx project configuration for '$name'."
+            fi
+            if ! resolved_root="$(jq -er '.root | strings' <<< "$document")"; then
+              fail "Failed to read a string root for Nx project '$name'."
+            fi
+          }
+          for name in "${names[@]}"; do
+            lookup_root "$name"
+            if [ -n "${root_owner[$resolved_root]+assigned}" ]; then
+              fail "Duplicate test:integration project root '$resolved_root' claimed by '${root_owner[$resolved_root]}' and '$name'."
+            fi
+            root_owner["$resolved_root"]="$name"
+          done
+          resolved_project=""
+          resolve_root() {
+            local root="$1"
+            if [ -z "${root_owner[$root]+assigned}" ]; then
+              fail "No test:integration project is rooted at $root."
+            fi
+            resolved_project="${root_owner[$root]}"
+          }
+          resolve_root tests/integration/Commerce.IntegrationTests
+          commerce="$resolved_project"
+          resolve_root tests/integration/SharedKernel.Persistence.IntegrationTests
+          persistence="$resolved_project"
+          resolve_root tests/integration/SharedKernel.Infrastructure.IntegrationTests
+          infrastructure="$resolved_project"
+          if [ "$commerce" != "commerce-backend-integration" ]; then
+            fail "Expected Commerce integration project commerce-backend-integration; found $commerce"
           fi
           bun run nx run-many -t test:integration -p "$commerce" "$persistence" "$infrastructure" --parallel=1 --skipNxCache --outputStyle=stream
       - name: Upload verification evidence

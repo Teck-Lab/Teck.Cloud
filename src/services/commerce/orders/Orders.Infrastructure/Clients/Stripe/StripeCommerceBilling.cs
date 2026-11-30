@@ -54,6 +54,8 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
     private readonly InvoiceService? _invoices;
 
+    private readonly PaymentIntentService? _paymentIntents;
+
     private readonly ChargeService? _charges;
 
     private readonly DisputeService? _disputes;
@@ -80,6 +82,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             _sessions = new SessionService(client);
             _subscriptions = new SubscriptionService(client);
             _invoices = new InvoiceService(client);
+            _paymentIntents = new PaymentIntentService(client);
             _charges = new ChargeService(client);
             _disputes = new DisputeService(client);
         }
@@ -130,11 +133,11 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
     /// <inheritdoc/>
     public Task<BillingCheckout> CreateAsync(BillingOrder order, CancellationToken cancellationToken)
-        => CreateOrRecoverAsync(order, cancellationToken);
+        => CreateOrRecoverAsync(order, allowCreate: true, cancellationToken);
 
     /// <inheritdoc/>
     public Task<BillingCheckout> RecoverAsync(BillingOrder order, CancellationToken cancellationToken)
-        => CreateOrRecoverAsync(order, cancellationToken);
+        => CreateOrRecoverAsync(order, allowCreate: false, cancellationToken);
 
     /// <inheritdoc/>
     public async Task<BillingReconciliation> ReconcileAsync(
@@ -174,7 +177,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
         failure = await LoadInvoiceAsync(state, cancellationToken).ConfigureAwait(false);
         return failure
-            ?? await LoadChargeAsync(state, cancellationToken).ConfigureAwait(false)
+            ?? await LoadFundingAsync(state, cancellationToken).ConfigureAwait(false)
             ?? await EvaluateAsync(state, cancellationToken).ConfigureAwait(false);
     }
 
@@ -295,25 +298,236 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
            string.Equals(tenantId, order.TenantId.ToString("D"), StringComparison.Ordinal) &&
            string.Equals(subscriptionId, order.SubscriptionId.ToString("D"), StringComparison.Ordinal);
 
-    private static string? FindSingleChargeId(Invoice invoice)
+    private static string? FindFundingReference(Invoice invoice, out FundingReference funding)
     {
-        var payments = invoice.Payments?.Data;
+        funding = default;
+        var payments = invoice.Payments;
         if (payments is null)
         {
+            return BillingFailureCodes.BindingMismatch;
+        }
+
+        if (payments.HasMore)
+        {
+            return BillingFailureCodes.BindingMismatch;
+        }
+
+        var paymentData = payments.Data;
+        if (paymentData is null)
+        {
+            return BillingFailureCodes.BindingMismatch;
+        }
+
+        if (paymentData.Count == 0)
+        {
+            return BillingFailureCodes.BindingMismatch;
+        }
+
+        InvoicePayment? paid = null;
+        var paidCount = 0;
+        foreach (var payment in paymentData)
+        {
+            if (!string.Equals(payment.Status, "paid", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            paid = payment;
+            paidCount++;
+        }
+
+        if (paidCount != 1 || paid is null)
+        {
+            return BillingFailureCodes.BindingMismatch;
+        }
+
+        var detail = paid.Payment;
+        var type = NormalizeOptional(detail?.Type);
+        var chargeId = NormalizeOptional(detail?.ChargeId);
+        var paymentIntentId = NormalizeOptional(detail?.PaymentIntentId);
+        if (string.Equals(type, "charge", StringComparison.Ordinal) && chargeId is not null)
+        {
+            funding = new FundingReference(ChargeId: chargeId, PaymentIntentId: null);
             return null;
         }
 
-        string[] chargeIds =
-        [
-            .. payments
-                .Where(static payment => string.Equals(payment.Status, "paid", StringComparison.Ordinal))
-                .Select(static payment => payment.Payment?.ChargeId)
-                .OfType<string>()
-                .Where(static id => !string.IsNullOrWhiteSpace(id))
-                .Distinct(StringComparer.Ordinal),
-        ];
+        if (string.Equals(type, "payment_intent", StringComparison.Ordinal) && paymentIntentId is not null)
+        {
+            funding = new FundingReference(ChargeId: null, PaymentIntentId: paymentIntentId);
+            return null;
+        }
 
-        return chargeIds.Length == 1 ? chargeIds[0] : null;
+        return BillingFailureCodes.BindingMismatch;
+    }
+
+    private static string? TryResolveInvoicePeriod(
+        Invoice invoice,
+        BillingOrder order,
+        string subscriptionId,
+        string currency,
+        out DateTimeOffset periodStart,
+        out DateTimeOffset periodEnd)
+    {
+        periodStart = default;
+        periodEnd = default;
+        var linesFailure = TryGetInvoiceLines(invoice, out var lines);
+        if (linesFailure is not null)
+        {
+            return linesFailure;
+        }
+
+        DateTimeOffset? sharedStart = null;
+        DateTimeOffset? sharedEnd = null;
+        foreach (var orderLine in order.Lines)
+        {
+            var failure = TryResolveLinePeriod(
+                lines,
+                orderLine,
+                subscriptionId,
+                currency,
+                out var lineStart,
+                out var lineEnd);
+            if (failure is not null)
+            {
+                return failure;
+            }
+
+            if (sharedStart is { } expectedStart &&
+                (expectedStart != lineStart || sharedEnd != lineEnd))
+            {
+                return BillingFailureCodes.BindingMismatch;
+            }
+
+            sharedStart = lineStart;
+            sharedEnd = lineEnd;
+        }
+
+        periodStart = sharedStart.GetValueOrDefault();
+        periodEnd = sharedEnd.GetValueOrDefault();
+        return periodStart < periodEnd ? null : BillingFailureCodes.BindingMismatch;
+    }
+
+    private static string? TryGetInvoiceLines(Invoice invoice, out List<InvoiceLineItem> lines)
+    {
+        lines = [];
+        var invoiceLines = invoice.Lines;
+        if (invoiceLines is null)
+        {
+            return BillingFailureCodes.PriceMismatch;
+        }
+
+        if (invoiceLines.HasMore)
+        {
+            return BillingFailureCodes.PriceMismatch;
+        }
+
+        var data = invoiceLines.Data;
+        if (data is null)
+        {
+            return BillingFailureCodes.PriceMismatch;
+        }
+
+        if (data.Count == 0)
+        {
+            return BillingFailureCodes.PriceMismatch;
+        }
+
+        lines = data;
+        return null;
+    }
+
+    private static string? TryResolveLinePeriod(
+        List<InvoiceLineItem> lines,
+        BillingVerifiedPriceLine orderLine,
+        string subscriptionId,
+        string currency,
+        out DateTimeOffset lineStart,
+        out DateTimeOffset lineEnd)
+    {
+        lineStart = default;
+        lineEnd = default;
+        var failure = TryFindMatchingLine(lines, orderLine, out var match);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        var line = match!;
+        if (!string.Equals(NormalizeCurrency(line.Currency), currency, StringComparison.Ordinal))
+        {
+            return BillingFailureCodes.CurrencyMismatch;
+        }
+
+        var details = line.Parent?.SubscriptionItemDetails;
+        if (details is null)
+        {
+            return BillingFailureCodes.BindingMismatch;
+        }
+
+        if (line.Period is not { } period ||
+            details.Proration ||
+            !string.Equals(details.Subscription, subscriptionId, StringComparison.Ordinal))
+        {
+            return BillingFailureCodes.BindingMismatch;
+        }
+
+        lineStart = AsUtc(period.Start);
+        lineEnd = AsUtc(period.End);
+        return lineStart > DateTimeOffset.UnixEpoch && lineEnd > lineStart
+            ? null
+            : BillingFailureCodes.BindingMismatch;
+    }
+
+    private static string? TryFindMatchingLine(
+        List<InvoiceLineItem> lines,
+        BillingVerifiedPriceLine orderLine,
+        out InvoiceLineItem? match)
+    {
+        match = null;
+        var matchCount = 0;
+        var amountMismatch = false;
+        foreach (var candidate in lines)
+        {
+            if (!string.Equals(
+                    candidate.Pricing?.PriceDetails?.Price,
+                    orderLine.ProviderPriceId,
+                    StringComparison.Ordinal) ||
+                candidate.Quantity != 1)
+            {
+                continue;
+            }
+
+            if (candidate.Amount != orderLine.UnitAmountMinor)
+            {
+                amountMismatch = true;
+                continue;
+            }
+
+            match = candidate;
+            matchCount++;
+        }
+
+        return matchCount switch
+        {
+            0 when amountMismatch => BillingFailureCodes.AmountMismatch,
+            0 => BillingFailureCodes.PriceMismatch,
+            1 => null,
+            _ => BillingFailureCodes.PriceMismatch,
+        };
+    }
+
+    private static string? VerifyPaymentIntent(PaymentIntent paymentIntent, Invoice invoice, ReconcileState state)
+    {
+        return (paymentIntent.Livemode == IsLive(state.Mode) &&
+            string.Equals(paymentIntent.Status, "succeeded", StringComparison.Ordinal),
+            string.Equals(NormalizeCurrency(paymentIntent.Currency), state.Currency, StringComparison.Ordinal),
+            paymentIntent.Amount == invoice.AmountPaid) switch
+        {
+            (false, _, _) => BillingFailureCodes.BindingMismatch,
+            (true, false, _) => BillingFailureCodes.CurrencyMismatch,
+            (true, true, false) => BillingFailureCodes.AmountMismatch,
+            _ => null,
+        };
     }
 
     private static Guid? ParseOrderId(Dictionary<string, string>? metadata)
@@ -581,6 +795,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
     private async Task<BillingCheckout> CreateOrRecoverAsync(
         BillingOrder order,
+        bool allowCreate,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(order);
@@ -601,11 +816,14 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
         var now = _timeProvider.GetUtcNow();
         var requestedAt = order.RequestedAt == default ? now : order.RequestedAt;
-        var withinRetention = now - requestedAt <= IdempotencyRetention;
+        var withinRetention = allowCreate && now - requestedAt <= IdempotencyRetention;
 
-        return order.CheckoutSessionId is not null || order.ProviderSubscriptionId is not null
-            ? await RecoverBoundAsync(order, mode, withinRetention, cancellationToken).ConfigureAwait(false)
-            : await CreateOrSearchAsync(order, mode, withinRetention, cancellationToken).ConfigureAwait(false);
+        return (order.CheckoutSessionId is not null || order.ProviderSubscriptionId is not null, allowCreate) switch
+        {
+            (true, _) => await RecoverBoundAsync(order, mode, withinRetention, cancellationToken).ConfigureAwait(false),
+            (false, true) => await CreateOrSearchAsync(order, mode, withinRetention, cancellationToken).ConfigureAwait(false),
+            (false, false) => await SearchAndAdoptAsync(order, mode, cancellationToken).ConfigureAwait(false),
+        };
     }
 
     private Task<BillingCheckout> CreateOrSearchAsync(
@@ -797,11 +1015,13 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             return CheckoutFailure(BillingCheckoutStatus.Pending, mode, BillingFailureCodes.CheckoutUnavailable, session.Id);
         }
 
+        DateTimeOffset? expiresAt = session.ExpiresAt == default ? null : AsUtc(session.ExpiresAt);
         var usable = string.Equals(session.Status, "open", StringComparison.Ordinal) &&
+                     expiresAt is { } expiry &&
+                     expiry > _timeProvider.GetUtcNow() &&
                      _checkoutOrigin is not null &&
                      !string.IsNullOrWhiteSpace(session.Url) &&
                      IsAllowedCheckoutUrl(session.Url, _checkoutOrigin);
-        DateTimeOffset? expiresAt = session.ExpiresAt == default ? null : AsUtc(session.ExpiresAt);
         return usable
             ? new BillingCheckout(
                 BillingCheckoutStatus.Created,
@@ -938,6 +1158,30 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         }
     }
 
+    private async Task<PaymentIntent?> GetPaymentIntentAsync(
+        string paymentIntentId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _paymentIntents!
+                .GetAsync(paymentIntentId, options: null, requestOptions: null, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (StripeException)
+        {
+            return null;
+        }
+        catch (HttpRequestException)
+        {
+            return null;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
     private async Task<bool?> HasActiveDisputeAsync(string chargeId, CancellationToken cancellationToken)
     {
         try
@@ -966,6 +1210,9 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
     private SessionCreateOptions BuildSessionOptions(BillingOrder order)
     {
         var metadata = BuildMetadata(order);
+
+        // Stripe rejects payment_intent_data and invoice_creation in subscription mode.
+        // Subscription metadata is the supported way to bind the recurring subscription.
         return new SessionCreateOptions
         {
             Mode = SubscriptionMode,
@@ -979,18 +1226,6 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             SubscriptionData = new SessionSubscriptionDataOptions
             {
                 Metadata = new Dictionary<string, string>(metadata, StringComparer.Ordinal),
-            },
-            PaymentIntentData = new SessionPaymentIntentDataOptions
-            {
-                Metadata = new Dictionary<string, string>(metadata, StringComparer.Ordinal),
-            },
-            InvoiceCreation = new SessionInvoiceCreationOptions
-            {
-                Enabled = true,
-                InvoiceData = new SessionInvoiceCreationInvoiceDataOptions
-                {
-                    Metadata = new Dictionary<string, string>(metadata, StringComparer.Ordinal),
-                },
             },
         };
     }
@@ -1033,6 +1268,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
                           _sessions is null ||
                           _subscriptions is null ||
                           _invoices is null ||
+                          _paymentIntents is null ||
                           _charges is null ||
                           _disputes is null ||
                           !TryExpectedCurrency(order.Lines, out currency) ||
@@ -1138,50 +1374,163 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             return Reconciliation(state, BillingEvidenceStatus.Mismatch, BillingFailureCodes.AmountMismatch, invoiceId: invoice.Id);
         }
 
-        state.PeriodStart = AsUtc(invoice.PeriodStart);
-        state.PeriodEnd = AsUtc(invoice.PeriodEnd);
+        var periodFailure = TryResolveInvoicePeriod(
+            invoice,
+            state.Order,
+            state.SubscriptionId!,
+            state.Currency,
+            out var periodStart,
+            out var periodEnd);
+        if (periodFailure is not null)
+        {
+            return Reconciliation(state, BillingEvidenceStatus.Mismatch, periodFailure, invoiceId: invoice.Id);
+        }
+
+        state.PeriodStart = periodStart;
+        state.PeriodEnd = periodEnd;
         state.AmountPaid = invoice.AmountPaid;
-        return state.PeriodEnd <= state.PeriodStart
-            ? Reconciliation(state, BillingEvidenceStatus.Unavailable, BillingFailureCodes.ProviderUnavailable, invoiceId: invoice.Id)
-            : null;
+        return null;
     }
 
-    private async Task<BillingReconciliation?> LoadChargeAsync(
+    private async Task<BillingReconciliation?> LoadFundingAsync(
         ReconcileState state,
         CancellationToken cancellationToken)
     {
         var invoice = state.Invoice!;
-        var chargeId = FindSingleChargeId(invoice);
-        if (chargeId is null)
+        var fundingFailure = FindFundingReference(invoice, out var funding);
+        return (fundingFailure, funding.PaymentIntentId) switch
         {
-            return Reconciliation(state, BillingEvidenceStatus.Unavailable, BillingFailureCodes.ProviderUnavailable);
+            ({ } failure, _) => Reconciliation(state, BillingEvidenceStatus.Mismatch, failure, invoiceId: invoice.Id),
+            (null, { } paymentIntentId) => await LoadPaymentIntentFundingAsync(state, invoice, paymentIntentId, cancellationToken).ConfigureAwait(false),
+            _ => await LoadDirectChargeFundingAsync(state, invoice, funding.ChargeId!, cancellationToken).ConfigureAwait(false),
+        };
+    }
+
+    private async Task<BillingReconciliation?> LoadPaymentIntentFundingAsync(
+        ReconcileState state,
+        Invoice invoice,
+        string paymentIntentId,
+        CancellationToken cancellationToken)
+    {
+        var paymentIntent = await GetPaymentIntentAsync(paymentIntentId, cancellationToken).ConfigureAwait(false);
+        if (paymentIntent is null)
+        {
+            return FundingUnavailable(state, invoice, paymentIntentId: paymentIntentId);
         }
 
+        var intentFailure = VerifyPaymentIntent(paymentIntent, invoice, state);
+        if (intentFailure is not null)
+        {
+            return FundingMismatch(state, invoice, intentFailure, paymentIntentId: paymentIntent.Id);
+        }
+
+        var latestChargeId = NormalizeOptional(paymentIntent.LatestChargeId) ??
+                             NormalizeOptional(paymentIntent.LatestCharge?.Id);
+        if (latestChargeId is null)
+        {
+            return FundingMismatch(
+                state,
+                invoice,
+                BillingFailureCodes.BindingMismatch,
+                paymentIntentId: paymentIntent.Id);
+        }
+
+        var charge = await GetChargeAsync(latestChargeId, cancellationToken).ConfigureAwait(false);
+        if (charge is null)
+        {
+            return FundingUnavailable(
+                state,
+                invoice,
+                chargeId: latestChargeId,
+                paymentIntentId: paymentIntent.Id);
+        }
+
+        if (!string.Equals(charge.PaymentIntentId, paymentIntent.Id, StringComparison.Ordinal))
+        {
+            return FundingMismatch(
+                state,
+                invoice,
+                BillingFailureCodes.BindingMismatch,
+                chargeId: charge.Id,
+                paymentIntentId: paymentIntent.Id);
+        }
+
+        state.PaymentIntentId = paymentIntent.Id;
+        return VerifyFundingCharge(state, invoice, charge);
+    }
+
+    private async Task<BillingReconciliation?> LoadDirectChargeFundingAsync(
+        ReconcileState state,
+        Invoice invoice,
+        string chargeId,
+        CancellationToken cancellationToken)
+    {
         var charge = await GetChargeAsync(chargeId, cancellationToken).ConfigureAwait(false);
         if (charge is null)
         {
-            return Reconciliation(state, BillingEvidenceStatus.Unavailable, BillingFailureCodes.ProviderUnavailable, chargeId: chargeId);
+            return FundingUnavailable(state, invoice, chargeId: chargeId);
         }
 
+        state.PaymentIntentId = charge.PaymentIntentId;
+        return VerifyFundingCharge(state, invoice, charge);
+    }
+
+    private BillingReconciliation FundingUnavailable(
+        ReconcileState state,
+        Invoice invoice,
+        string? chargeId = null,
+        string? paymentIntentId = null) =>
+        Reconciliation(
+            state,
+            BillingEvidenceStatus.Unavailable,
+            BillingFailureCodes.ProviderUnavailable,
+            invoiceId: invoice.Id,
+            chargeId: chargeId,
+            paymentIntentId: paymentIntentId);
+
+    private BillingReconciliation FundingMismatch(
+        ReconcileState state,
+        Invoice invoice,
+        string failureCode,
+        string? chargeId = null,
+        string? paymentIntentId = null) =>
+        Reconciliation(
+            state,
+            BillingEvidenceStatus.Mismatch,
+            failureCode,
+            invoiceId: invoice.Id,
+            chargeId: chargeId,
+            paymentIntentId: paymentIntentId);
+
+    private BillingReconciliation? VerifyFundingCharge(ReconcileState state, Invoice invoice, Charge charge)
+    {
         state.Charge = charge;
         state.ChargeId = charge.Id;
-        state.PaymentIntentId = charge.PaymentIntentId;
-        if (charge.Livemode != IsLive(state.Mode) || !charge.Paid)
+        var failure = (charge.Livemode == IsLive(state.Mode) && charge.Paid,
+            string.Equals(NormalizeCurrency(charge.Currency), state.Currency, StringComparison.Ordinal),
+            charge.Amount == invoice.AmountPaid) switch
         {
-            return Reconciliation(state, BillingEvidenceStatus.Mismatch, BillingFailureCodes.BindingMismatch, chargeId: charge.Id);
-        }
-
-        if (!string.Equals(NormalizeCurrency(charge.Currency), state.Currency, StringComparison.Ordinal))
+            (false, _, _) => BillingFailureCodes.BindingMismatch,
+            (true, false, _) => BillingFailureCodes.CurrencyMismatch,
+            (true, true, false) => BillingFailureCodes.AmountMismatch,
+            _ => null,
+        };
+        return failure switch
         {
-            return Reconciliation(state, BillingEvidenceStatus.Mismatch, BillingFailureCodes.CurrencyMismatch, chargeId: charge.Id);
-        }
-
-        var amountMismatch = charge.Amount != invoice.AmountPaid
-            ? Reconciliation(state, BillingEvidenceStatus.Mismatch, BillingFailureCodes.AmountMismatch, chargeId: charge.Id)
-            : null;
-        return amountMismatch ?? (charge.AmountRefunded > 0 || charge.Refunded
-            ? Reconciliation(state, BillingEvidenceStatus.Refunded, failureCode: null, chargeId: charge.Id, paymentIntentId: charge.PaymentIntentId)
-            : null);
+            not null => Reconciliation(
+                state,
+                BillingEvidenceStatus.Mismatch,
+                failure,
+                chargeId: charge.Id,
+                paymentIntentId: state.PaymentIntentId),
+            _ when charge.AmountRefunded > 0 || charge.Refunded => Reconciliation(
+                state,
+                BillingEvidenceStatus.Refunded,
+                failureCode: null,
+                chargeId: charge.Id,
+                paymentIntentId: state.PaymentIntentId),
+            _ => null,
+        };
     }
 
     private async Task<BillingReconciliation> EvaluateAsync(
@@ -1358,6 +1707,8 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             paymentIntentId,
             disputeId);
     }
+
+    private readonly record struct FundingReference(string? ChargeId, string? PaymentIntentId);
 
     private sealed record ClientSettings(string ApiKey, string ApiBase);
 

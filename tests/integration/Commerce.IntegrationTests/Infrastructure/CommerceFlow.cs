@@ -6,8 +6,11 @@ using Grpc.Net.Client;
 using SharedKernel.Infrastructure.Auth;
 using Shouldly;
 using Standard.Licensing;
+using Teck.Cloud.Commerce.Contracts;
 using LicenseV1 = Teck.Cloud.Commerce.Licensing.V1;
 using LicensingService = Teck.Cloud.Commerce.Licensing.V1.Licensing;
+using OrdersService = Teck.Cloud.Commerce.Orders.V1.Orders;
+using OrdersV1 = Teck.Cloud.Commerce.Orders.V1;
 
 namespace Commerce.IntegrationTests.Infrastructure;
 
@@ -320,7 +323,39 @@ internal static class CommerceFlow
         return checked((uint)value);
     }
 
-    internal static async Task<string> WorkloadTokenAsync(CommerceKeycloakFixture keycloak, CancellationToken cancellationToken)
+    internal static Task<string> WorkloadTokenAsync(CommerceKeycloakFixture keycloak, CancellationToken cancellationToken) =>
+        ClientCredentialsTokenAsync(
+            keycloak,
+            keycloak.CustomerGatewayClientId,
+            keycloak.CustomerGatewayClientSecret,
+            "commerce-licensing",
+            cancellationToken);
+
+    internal static async Task<string> ClientCredentialsTokenAsync(
+        CommerceKeycloakFixture keycloak,
+        string clientId,
+        string clientSecret,
+        string audience,
+        CancellationToken cancellationToken)
+    {
+        using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false };
+        using var http = new HttpClient(handler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(20) };
+        var client = new OAuthTokenClient(http, new OAuthClientOptions
+        {
+            TokenEndpoint = keycloak.TokenEndpoint,
+            ClientId = clientId,
+            ClientSecret = clientSecret,
+            Transport = IdentityTransport.IsolatedDevelopment,
+        });
+        var token = await client.ClientCredentialsAsync(audience, cancellationToken).ConfigureAwait(false);
+        return token.AccessToken;
+    }
+
+    internal static async Task<string> CustomerOrdersTokenAsync(
+        CommerceKeycloakFixture keycloak,
+        string customerToken,
+        string organizationAlias,
+        CancellationToken cancellationToken)
     {
         using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false };
         using var http = new HttpClient(handler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(20) };
@@ -331,8 +366,90 @@ internal static class CommerceFlow
             ClientSecret = keycloak.CustomerGatewayClientSecret,
             Transport = IdentityTransport.IsolatedDevelopment,
         });
-        var token = await client.ClientCredentialsAsync("commerce-licensing", cancellationToken).ConfigureAwait(false);
+        var token = await client.ExchangeForOrganizationAsync(CommerceAuth.OrdersAudience, customerToken, organizationAlias, cancellationToken).ConfigureAwait(false);
         return token.AccessToken;
+    }
+
+    internal static GrpcChannel OrdersChannel(CommerceStack stack) => GrpcChannel.ForAddress(
+        stack.OrdersAddress,
+        new GrpcChannelOptions
+        {
+            HttpHandler = new SocketsHttpHandler { EnableMultipleHttp2Connections = true },
+        });
+
+    internal static Metadata OrdersHeaders(string token, Guid tenantId)
+    {
+        return new Metadata
+        {
+            { "authorization", "Bearer " + token },
+            { "teck-tenant-id", tenantId.ToString("D") },
+        };
+    }
+
+    internal static async Task<bool> CheckEntitlementAsync(
+        CommerceStack stack,
+        string token,
+        Guid tenantId,
+        Guid orderId,
+        Guid subscriptionId,
+        uint desiredRevision,
+        CancellationToken cancellationToken)
+    {
+        using var channel = OrdersChannel(stack);
+        var client = new OrdersService.OrdersClient(channel);
+        var response = await client.CheckCurrentEntitlementAsync(
+            new OrdersV1.CheckCurrentEntitlementRequest
+            {
+                TenantId = tenantId.ToString("D"),
+                OrderId = orderId.ToString("D"),
+                SubscriptionId = subscriptionId.ToString("D"),
+                DesiredRevision = desiredRevision,
+            },
+            OrdersHeaders(token, tenantId),
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        return response.Eligible;
+    }
+
+    internal static async Task<RpcException> ListAdminOrdersAsync(
+        CommerceStack stack,
+        string token,
+        Guid tenantId,
+        CancellationToken cancellationToken)
+    {
+        using var channel = OrdersChannel(stack);
+        var client = new OrdersService.OrdersClient(channel);
+        return await Should.ThrowAsync<RpcException>(async () => await client.ListAdminOrdersAsync(
+            new OrdersV1.ListAdminOrdersRequest { Limit = 10 },
+            OrdersHeaders(token, tenantId),
+            cancellationToken: cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+    }
+
+    internal static async Task<RpcException> GetBasketAsync(
+        CommerceStack stack,
+        string token,
+        Guid tenantId,
+        CancellationToken cancellationToken)
+    {
+        using var channel = OrdersChannel(stack);
+        var client = new OrdersService.OrdersClient(channel);
+        return await Should.ThrowAsync<RpcException>(async () => await client.GetBasketAsync(
+            new OrdersV1.GetBasketRequest(),
+            OrdersHeaders(token, tenantId),
+            cancellationToken: cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+    }
+
+    internal static async Task<OrdersV1.Basket> GetBasketWithTokenAsync(
+        CommerceStack stack,
+        string token,
+        Guid tenantId,
+        CancellationToken cancellationToken)
+    {
+        using var channel = OrdersChannel(stack);
+        var client = new OrdersService.OrdersClient(channel);
+        return await client.GetBasketAsync(
+            new OrdersV1.GetBasketRequest(),
+            OrdersHeaders(token, tenantId),
+            cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     internal static GrpcChannel LicensingChannel(CommerceStack stack) => GrpcChannel.ForAddress(
@@ -359,6 +476,17 @@ internal static class CommerceFlow
         CancellationToken cancellationToken)
     {
         var token = await WorkloadTokenAsync(stack.Keycloak, cancellationToken).ConfigureAwait(false);
+        return await VerifyWithTokenAsync(stack, token, document, tenantId, subscriptionId, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<LicenseV1.VerifyLicenseResponse> VerifyWithTokenAsync(
+        CommerceStack stack,
+        string token,
+        string document,
+        Guid tenantId,
+        Guid subscriptionId,
+        CancellationToken cancellationToken)
+    {
         using var channel = LicensingChannel(stack);
         var client = new LicensingService.LicensingClient(channel);
         return await client.VerifyLicenseAsync(
@@ -381,6 +509,18 @@ internal static class CommerceFlow
         CancellationToken cancellationToken)
     {
         var token = await WorkloadTokenAsync(stack.Keycloak, cancellationToken).ConfigureAwait(false);
+        return await GetCurrentLicenseWithTokenAsync(stack, token, tenantId, orderId, subscriptionId, desiredRevision, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<LicenseV1.GetCurrentLicenseResponse> GetCurrentLicenseWithTokenAsync(
+        CommerceStack stack,
+        string token,
+        Guid tenantId,
+        Guid orderId,
+        Guid subscriptionId,
+        uint desiredRevision,
+        CancellationToken cancellationToken)
+    {
         using var channel = LicensingChannel(stack);
         var client = new LicensingService.LicensingClient(channel);
         return await client.GetCurrentLicenseAsync(
@@ -404,6 +544,18 @@ internal static class CommerceFlow
         CancellationToken cancellationToken)
     {
         var token = await WorkloadTokenAsync(stack.Keycloak, cancellationToken).ConfigureAwait(false);
+        return await GetCurrentLicenseMissWithTokenAsync(stack, token, tenantId, orderId, subscriptionId, desiredRevision, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<RpcException> GetCurrentLicenseMissWithTokenAsync(
+        CommerceStack stack,
+        string token,
+        Guid tenantId,
+        Guid orderId,
+        Guid subscriptionId,
+        uint desiredRevision,
+        CancellationToken cancellationToken)
+    {
         using var channel = LicensingChannel(stack);
         var client = new LicensingService.LicensingClient(channel);
         return await Should.ThrowAsync<RpcException>(async () => await client.GetCurrentLicenseAsync(

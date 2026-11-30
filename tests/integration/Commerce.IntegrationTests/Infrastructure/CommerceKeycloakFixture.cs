@@ -20,6 +20,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     private const string Realm = "teck-local";
     private const string CustomerLoginClient = "commerce-customer-login";
     private const string AdminLoginClient = "commerce-admin-login";
+    private const string WrongClient = "commerce-wrong-client";
     private static readonly string[] CommerceRoles =
     [
         "CommerceOrdersRead",
@@ -113,6 +114,12 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
 
     /// <summary>Gets the Licensing workload client secret.</summary>
     public string InternalClientSecret { get; } = RandomNumberGenerator.GetHexString(48);
+
+    /// <summary>Gets a realm client that holds the internal roles but is not a designated commerce client.</summary>
+    public string WrongClientId { get; } = WrongClient;
+
+    /// <summary>Gets the untrusted service-account secret used to prove client allowlisting.</summary>
+    public string WrongClientSecret { get; } = RandomNumberGenerator.GetHexString(48);
 
     /// <summary>Gets customer A in tenant one.</summary>
     public CustomerAccount CustomerA { get; private set; } = new(Guid.Empty, string.Empty);
@@ -261,6 +268,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         await CreateClientAsync(AdminLoginClient, publicClient: true, directGrants: true, audience: AdminGatewayClientId, cancellationToken).ConfigureAwait(false);
         await CreateClientAsync("commerce-orders", publicClient: false, directGrants: false, audience: null, cancellationToken).ConfigureAwait(false);
         await CreateClientAsync("commerce-licensing", publicClient: false, directGrants: false, audience: null, cancellationToken, serviceAccounts: true, secret: InternalClientSecret).ConfigureAwait(false);
+        await CreateClientAsync(WrongClient, publicClient: false, directGrants: false, audience: null, cancellationToken, serviceAccounts: true, secret: WrongClientSecret).ConfigureAwait(false);
 
         var customerGatewayId = await ClientIdAsync(CustomerGatewayClientId, cancellationToken).ConfigureAwait(false);
         var adminGatewayId = await ClientIdAsync(AdminGatewayClientId, cancellationToken).ConfigureAwait(false);
@@ -274,6 +282,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         // The imported gateways have full scope disabled; expose only their intended realm roles.
         await AddRealmRoleScopeAsync(customerGatewayId, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
         await AddRealmRoleScopeAsync(customerGatewayId, CommerceAuth.LicenseReadPermission, cancellationToken).ConfigureAwait(false);
+        await AddRealmRoleScopeAsync(customerGatewayId, CommerceAuth.EntitlementCheckPermission, cancellationToken).ConfigureAwait(false);
         foreach (var role in CommerceRoles)
         {
             await AddRealmRoleScopeAsync(adminGatewayId, role, cancellationToken).ConfigureAwait(false);
@@ -281,7 +290,16 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
 
         await EnableServiceAccountAsync(customerGatewayId, cancellationToken).ConfigureAwait(false);
         await AssignServiceAccountRealmRoleAsync(customerGatewayId, CommerceAuth.LicenseReadPermission, cancellationToken).ConfigureAwait(false);
+        await AssignServiceAccountRealmRoleAsync(customerGatewayId, CommerceAuth.EntitlementCheckPermission, cancellationToken).ConfigureAwait(false);
         await AssignServiceAccountRealmRoleAsync(licensingId, CommerceAuth.EntitlementCheckPermission, cancellationToken).ConfigureAwait(false);
+
+        // A realm client with the right roles and audiences but no commerce allowlist entry.
+        var wrongId = await ClientIdAsync(WrongClient, cancellationToken).ConfigureAwait(false);
+        await AddAudienceMapperAsync(wrongId, "orders-audience", CommerceAuth.OrdersAudience, cancellationToken).ConfigureAwait(false);
+        await AddAudienceMapperAsync(wrongId, "licensing-audience", CommerceAuth.LicensingAudience, cancellationToken).ConfigureAwait(false);
+        await AssignServiceAccountRealmRoleAsync(wrongId, CommerceAuth.EntitlementCheckPermission, cancellationToken).ConfigureAwait(false);
+        await AssignServiceAccountRealmRoleAsync(wrongId, CommerceAuth.LicenseReadPermission, cancellationToken).ConfigureAwait(false);
+        await AssignServiceAccountRealmRoleAsync(wrongId, CommerceAuth.OrdersReadPermission, cancellationToken).ConfigureAwait(false);
         return (customerGatewayId, adminGatewayId);
     }
 

@@ -22,6 +22,9 @@ public sealed partial class ProviderReconciliationWorker(
     IOptions<ProviderWorkOptions> options,
     ILogger<ProviderReconciliationWorker> logger) : BackgroundService
 {
+    /// <summary>Keeps lookup-only recovery retrying for one more ambiguity window after the create-retention window closes.</summary>
+    private const int RecoveryLookupGraceHours = 24;
+
     private int RetrySeconds => Math.Max(1, options.Value.RetrySeconds);
 
     /// <inheritdoc/>
@@ -69,7 +72,7 @@ public sealed partial class ProviderReconciliationWorker(
         IMessageBus bus,
         BillingCheckout checkout,
         string session,
-        string url,
+        string? url,
         ProviderReceiptStore receipts,
         DateTimeOffset now,
         CancellationToken cancellationToken)
@@ -83,6 +86,7 @@ public sealed partial class ProviderReconciliationWorker(
                 claim.LeaseToken,
                 session,
                 url,
+                checkout.ExpiresAt,
                 Mode(checkout.Mode),
                 checkout.AccountId),
             cancellationToken).ConfigureAwait(false);
@@ -236,7 +240,7 @@ public sealed partial class ProviderReconciliationWorker(
         if (facts.CheckoutCreateAttempts > 0
             && now > facts.CheckoutRequestedAt.AddHours(Math.Max(1, options.Value.AmbiguityHours)))
         {
-            await FailAsync(bus, claim, "checkout_ambiguous", now.AddHours(1), abandon: true, receipts, cancellationToken).ConfigureAwait(false);
+            await RecoverCheckoutAsync(claim, facts, bus, billing, receipts, now, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -249,6 +253,76 @@ public sealed partial class ProviderReconciliationWorker(
 
         await StartCheckoutAsync(claim, facts, bus, billing, receipts, verification, now, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private async Task RecoverCheckoutAsync(
+        JobClaim claim,
+        OrderWorkFact facts,
+        IMessageBus bus,
+        ICommerceBilling billing,
+        ProviderReceiptStore receipts,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        // After the idempotency retention window a new create is forbidden:
+        // recover the provider objects by the stored metadata only.
+        var lines = PriceSnapshot.Decode(facts.VerifiedPriceSnapshot);
+        if (lines.Count == 0)
+        {
+            await FailAsync(bus, claim, "invalid_configuration", now.AddHours(1), abandon: true, receipts, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var began = await bus.InvokeForTenantAsync<ErrorOr<bool>>(
+            claim.TenantId,
+            new BeginCheckoutAttemptCommand(
+                claim.TenantId,
+                claim.OrderId,
+                claim.JobId,
+                claim.LeaseToken,
+                lines)
+            {
+                Recovery = true,
+                AmbiguityHours = Math.Max(1, options.Value.AmbiguityHours),
+            },
+            cancellationToken).ConfigureAwait(false);
+        if (began.IsError || !began.Value)
+        {
+            return;
+        }
+
+        BillingCheckout checkout;
+        try
+        {
+            checkout = await billing.RecoverAsync(BuildOrder(facts, lines), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _ = exception;
+            await FailAsync(bus, claim, "provider_unavailable", now.AddSeconds(RetrySeconds), abandon: false, receipts, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        if (checkout is { Status: not BillingCheckoutStatus.Unavailable, ProviderSessionId: { } session })
+        {
+            // An open session recovers its URL; a session already completed by
+            // the customer can no longer be hosted, so bind it without a URL and
+            // let the durable verification job settle the authoritative payment.
+            await ApplySessionAsync(claim, bus, checkout, session, checkout.CheckoutUrl, receipts, now, cancellationToken)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        var lookupDeadline = facts.CheckoutRequestedAt.AddHours(
+            Math.Max(1, options.Value.AmbiguityHours) + RecoveryLookupGraceHours);
+        await FailAsync(
+            bus,
+            claim,
+            checkout.FailureCode ?? "checkout_ambiguous",
+            now.AddSeconds(RetrySeconds),
+            abandon: now > lookupDeadline,
+            receipts,
+            cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<BillingPriceVerification?> VerifyPriceAsync(
@@ -312,7 +386,10 @@ public sealed partial class ProviderReconciliationWorker(
                 claim.OrderId,
                 claim.JobId,
                 claim.LeaseToken,
-                verification.Lines),
+                verification.Lines)
+            {
+                AmbiguityHours = Math.Max(1, options.Value.AmbiguityHours),
+            },
             cancellationToken).ConfigureAwait(false);
         if (began.IsError || !began.Value)
         {
@@ -334,9 +411,9 @@ public sealed partial class ProviderReconciliationWorker(
             return;
         }
 
-        if (checkout is { Status: BillingCheckoutStatus.Created, ProviderSessionId: { } session, CheckoutUrl: { } url })
+        if (checkout is { Status: not BillingCheckoutStatus.Unavailable, ProviderSessionId: { } session })
         {
-            await ApplySessionAsync(claim, bus, checkout, session, url, receipts, now, cancellationToken)
+            await ApplySessionAsync(claim, bus, checkout, session, checkout.CheckoutUrl, receipts, now, cancellationToken)
                 .ConfigureAwait(false);
             return;
         }

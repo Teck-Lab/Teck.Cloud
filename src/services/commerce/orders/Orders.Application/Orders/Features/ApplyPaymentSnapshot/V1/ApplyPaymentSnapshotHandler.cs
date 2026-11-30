@@ -1,4 +1,5 @@
 using ErrorOr;
+using Microsoft.EntityFrameworkCore;
 using SharedKernel.Core.Database;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Entitlements;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
@@ -94,8 +95,41 @@ public static class ApplyPaymentSnapshotHandler
             && job.Kind is ReconciliationKind.PaymentVerification or ReconciliationKind.PaymentRenewalCheck
             && BindsStoredFacts(order, command.Snapshot);
         return validClaim
-            ? await ApplyObservationAsync(command, order, job, jobs, receipts, work, unitOfWork, bus, now, cancellationToken).ConfigureAwait(false)
+            ? await ApplyClaimedObservationAsync(command, order, job, jobs, receipts, work, unitOfWork, bus, now, cancellationToken).ConfigureAwait(false)
             : await ErrorOrFactory.FromAsync(value: false).ConfigureAwait(false);
+    }
+
+    private static async Task<ErrorOr<bool>> ApplyClaimedObservationAsync(
+        ApplyPaymentSnapshotCommand command,
+        Order order,
+        ReconciliationJob job,
+        IGenericWriteRepository<ReconciliationJob, Guid> jobs,
+        IGenericWriteRepository<ProviderEventReceipt, Guid> receipts,
+        IGenericWriteRepository<PlacementProbeWork, Guid> work,
+        IUnitOfWork unitOfWork,
+        IMessageBus bus,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await ApplyObservationAsync(
+                command,
+                order,
+                job,
+                jobs,
+                receipts,
+                work,
+                unitOfWork,
+                bus,
+                now,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // A newer observation won the watermark fence; this claim must be retried.
+            return false;
+        }
     }
 
     private static Task<ErrorOr<bool>> ApplyObservationAsync(
@@ -163,8 +197,7 @@ public static class ApplyPaymentSnapshotHandler
         }
 
         var paidThrough = snapshot.Status == BillingEvidenceStatus.Paid ? snapshot.PaidPeriodEnd : null;
-        var previous = order.DesiredRevision;
-        _ = order.ApplyPayment(
+        var outcome = order.ApplyPayment(
             paidThrough,
             snapshot.ProviderSessionId,
             snapshot.ProviderSubscriptionId,
@@ -174,13 +207,27 @@ public static class ApplyPaymentSnapshotHandler
             snapshot.Mode.ToString().ToLowerInvariant(),
             snapshot.AccountId,
             priceKey: null,
+            snapshot.VerifiedAtUtc,
             now);
-        _ = order.RecomputeDesired(now);
-        await LicenseDesiredPublisher.PublishIfChangedAsync(order, previous, bus, now, cancellationToken).ConfigureAwait(false);
+
+        // A stale observation was already superseded by a newer committed one.
+        // Its receipts and job still settle, but it must not recompute desired
+        // state, publish a license message or regress the paid window.
+        var settledPaidThrough = paidThrough;
+        if (outcome != PaymentObservationOutcome.Stale)
+        {
+            var previous = order.DesiredRevision;
+            _ = order.RecomputeDesired(now);
+            await LicenseDesiredPublisher.PublishIfChangedAsync(order, previous, bus, now, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            settledPaidThrough = order.PaidThrough;
+        }
 
         return job.Kind == ReconciliationKind.PaymentRenewalCheck
-            ? await ApplyRenewalAsync(command, order, job, work, paidThrough, unitOfWork, now, cancellationToken).ConfigureAwait(false)
-            : await SettleVerificationAsync(command, order, job, jobs, receipts, work, paidThrough, unitOfWork, now, cancellationToken).ConfigureAwait(false);
+            ? await ApplyRenewalAsync(command, order, job, work, settledPaidThrough, unitOfWork, now, cancellationToken).ConfigureAwait(false)
+            : await SettleVerificationAsync(command, order, job, jobs, receipts, work, settledPaidThrough, unitOfWork, now, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<ErrorOr<bool>> SettleVerificationAsync(

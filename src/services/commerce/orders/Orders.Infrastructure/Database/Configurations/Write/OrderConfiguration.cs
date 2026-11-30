@@ -24,6 +24,7 @@ public sealed class OrderConfiguration : IWriteModelConfiguration<Order>
         _ = builder.Property(order => order.ProviderIdempotencyKey).HasMaxLength(128).IsRequired();
         _ = builder.Property(order => order.CheckoutProviderSessionId).HasMaxLength(256);
         _ = builder.Property(order => order.CheckoutUrl).HasMaxLength(2048);
+        _ = builder.Property(order => order.CheckoutExpiresAt);
         _ = builder.Property(order => order.CheckoutLastErrorCategory).HasMaxLength(64);
         _ = builder.Property(order => order.CheckoutProviderMode).HasMaxLength(16);
         _ = builder.Property(order => order.ProviderAccountId).HasMaxLength(128);
@@ -33,6 +34,7 @@ public sealed class OrderConfiguration : IWriteModelConfiguration<Order>
         _ = builder.Property(order => order.ProviderPaymentIntentId).HasMaxLength(256);
         _ = builder.Property(order => order.ProviderMode).HasMaxLength(16);
         _ = builder.Property(order => order.VerifiedPriceKey).HasMaxLength(2048);
+        _ = builder.Property(order => order.PaymentObservedAt).IsConcurrencyToken();
         _ = builder.Property(order => order.CatalogPriceSnapshot).HasMaxLength(4096).IsRequired();
         _ = builder.Property(order => order.VerifiedPriceSnapshot).HasMaxLength(4096);
         _ = builder.Property(order => order.ApprovalActorId).HasMaxLength(128);
@@ -42,6 +44,12 @@ public sealed class OrderConfiguration : IWriteModelConfiguration<Order>
         _ = builder.Property(order => order.ProofPlacementId).HasMaxLength(64);
         _ = builder.Property(order => order.DesiredAddOnCodesCsv).HasMaxLength(1024).IsRequired();
         _ = builder.Property(order => order.LicenseKeyId).HasMaxLength(32);
+        ConfigureIndexes(builder);
+        _ = builder.Ignore(order => order.AddOnCodes);
+    }
+
+    private static void ConfigureIndexes(EntityTypeBuilder<Order> builder)
+    {
         _ = builder.HasIndex(order => new { order.TenantId, order.SubjectId, order.UpdatedOn, order.SortKey });
         _ = builder.HasIndex(order => new { order.TenantId, order.CheckoutProviderSessionId });
         _ = builder.HasIndex(order => new { order.TenantId, order.ProviderSubscriptionId });
@@ -49,6 +57,5 @@ public sealed class OrderConfiguration : IWriteModelConfiguration<Order>
         _ = builder.HasIndex(order => new { order.TenantId, order.ProviderChargeId });
         _ = builder.HasIndex(order => new { order.TenantId, order.ProviderPaymentIntentId });
         _ = builder.HasIndex(order => order.DesiredEnabled);
-        _ = builder.Ignore(order => order.AddOnCodes);
     }
 }

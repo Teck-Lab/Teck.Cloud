@@ -1,7 +1,9 @@
 using System.Collections.Frozen;
 using System.Security.Claims;
+using System.Text.Json;
 using Grpc.Core;
 using Grpc.Core.Interceptors;
+using Keycloak.AuthServices.Common.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,6 +24,16 @@ public sealed class CommerceScopeInterceptor : Interceptor
             CommerceAuth.LicenseReadPolicy,
         }.ToFrozenSet(StringComparer.Ordinal);
 
+    private readonly FrozenSet<string> _internalClients;
+
+    /// <summary>Initializes a new instance of the <see cref="CommerceScopeInterceptor"/> class.</summary>
+    /// <param name="options">The host identity settings.</param>
+    public CommerceScopeInterceptor(CommerceAuthOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        _internalClients = CommerceAuth.RequireInternalClients(options).ToFrozenSet(StringComparer.Ordinal);
+    }
+
     /// <inheritdoc/>
     public override Task<TResponse> UnaryServerHandler<TRequest, TResponse>(
         TRequest request,
@@ -39,7 +51,63 @@ public sealed class CommerceScopeInterceptor : Interceptor
         }
     }
 
-    private static async Task EstablishAsync(ServerCallContext context)
+    private static string SelectCustomerTenant(HttpContext http)
+    {
+        try
+        {
+            return CommerceAuth.SelectedOrganizationId(http);
+        }
+        catch (InvalidOperationException)
+        {
+            return string.Empty;
+        }
+    }
+
+    private static string? OrganizationTenant(ClaimsPrincipal principal)
+    {
+        try
+        {
+            var organizations = principal.GetOrganizations();
+            return organizations.Count switch
+            {
+                0 => null,
+                1 when Guid.TryParseExact(organizations[0].Id, "D", out var tenant) => tenant.ToString("D"),
+                _ => string.Empty,
+            };
+        }
+        catch (JsonException)
+        {
+            return string.Empty;
+        }
+    }
+
+    private static string? TenantFrom(Metadata headers)
+    {
+        var values = headers.Where(entry => string.Equals(entry.Key, CommerceAuth.TenantMetadataKey, StringComparison.Ordinal)).ToArray();
+        return values.Length == 1 && Guid.TryParseExact(values[0].Value, "D", out var tenant)
+            ? tenant.ToString("D")
+            : null;
+    }
+
+    private static string ResolveCustomerTenant(HttpContext http, string[] policies, string? metadataTenant)
+    {
+        if (policies.Any(policy => !string.Equals(policy, CommerceAuth.CustomerPolicy, StringComparison.Ordinal)))
+        {
+            throw CommerceRpc.Error(CommerceErrorCodes.Forbidden);
+        }
+
+        var tenant = SelectCustomerTenant(http);
+        return tenant.Length == 0
+            ? throw CommerceRpc.Error(CommerceErrorCodes.Forbidden)
+            : RequireMatchingMetadataTenant(tenant, metadataTenant);
+    }
+
+    private static string RequireMatchingMetadataTenant(string tenant, string? metadataTenant) =>
+        metadataTenant is null || string.Equals(metadataTenant, tenant, StringComparison.Ordinal)
+            ? tenant
+            : throw CommerceRpc.Error(CommerceErrorCodes.Forbidden);
+
+    private async Task EstablishAsync(ServerCallContext context)
     {
         var http = context.GetHttpContext();
         if (http.User.Identity?.IsAuthenticated != true)
@@ -53,35 +121,9 @@ public sealed class CommerceScopeInterceptor : Interceptor
             .Select(policy => policy!)
             .ToArray() ?? [];
         var metadataTenant = TenantFrom(context.RequestHeaders);
-        var customer = policies.Contains(CommerceAuth.CustomerPolicy, StringComparer.Ordinal);
-        string tenant;
-        if (customer)
-        {
-            if (policies.Any(policy => !string.Equals(policy, CommerceAuth.CustomerPolicy, StringComparison.Ordinal)))
-            {
-                throw CommerceRpc.Error(CommerceErrorCodes.Forbidden);
-            }
-
-            tenant = SelectCustomerTenant(http);
-            if (tenant.Length == 0)
-            {
-                throw CommerceRpc.Error(CommerceErrorCodes.Forbidden);
-            }
-
-            if (metadataTenant is not null && !string.Equals(metadataTenant, tenant, StringComparison.Ordinal))
-            {
-                throw CommerceRpc.Error(CommerceErrorCodes.Forbidden);
-            }
-        }
-        else
-        {
-            if (policies.Length == 0 || !policies.All(StaffPolicies.Contains))
-            {
-                throw CommerceRpc.Error(CommerceErrorCodes.Forbidden);
-            }
-
-            tenant = metadataTenant ?? throw CommerceRpc.Error(CommerceErrorCodes.InvalidRequest);
-        }
+        var tenant = policies.Contains(CommerceAuth.CustomerPolicy, StringComparer.Ordinal)
+            ? ResolveCustomerTenant(http, policies, metadataTenant)
+            : ResolveStaffTenant(http, policies, metadataTenant);
 
         var services = http.RequestServices;
         var directory = services.GetService<ITenantDirectory>()
@@ -95,23 +137,25 @@ public sealed class CommerceScopeInterceptor : Interceptor
         _ = System.Diagnostics.Activity.Current?.SetTag("tenant.id", tenant);
     }
 
-    private static string SelectCustomerTenant(HttpContext http)
+    private string ResolveStaffTenant(HttpContext http, string[] policies, string? metadataTenant)
     {
-        try
+        if (policies.Length == 0 || !policies.All(StaffPolicies.Contains))
         {
-            return CommerceAuth.SelectedOrganizationId(http);
+            throw CommerceRpc.Error(CommerceErrorCodes.Forbidden);
         }
-        catch (InvalidOperationException)
-        {
-            return string.Empty;
-        }
-    }
 
-    private static string? TenantFrom(Metadata headers)
-    {
-        var values = headers.Where(entry => string.Equals(entry.Key, CommerceAuth.TenantMetadataKey, StringComparison.Ordinal)).ToArray();
-        return values.Length == 1 && Guid.TryParseExact(values[0].Value, "D", out var tenant)
-            ? tenant.ToString("D")
-            : null;
+        var tenant = metadataTenant ?? throw CommerceRpc.Error(CommerceErrorCodes.InvalidRequest);
+        var clientId = CommerceAuth.CallerClientId(http.User) ?? throw CommerceRpc.Error(CommerceErrorCodes.Forbidden);
+        if (!_internalClients.Contains(clientId))
+        {
+            // Roles and audience alone never authorize tenancy; every staff/internal
+            // caller must also be a designated workload client.
+            throw CommerceRpc.Error(CommerceErrorCodes.Forbidden);
+        }
+
+        var delegatedTenant = OrganizationTenant(http.User);
+        return delegatedTenant is not null && !string.Equals(delegatedTenant, tenant, StringComparison.Ordinal)
+            ? throw CommerceRpc.Error(CommerceErrorCodes.Forbidden)
+            : tenant;
     }
 }

@@ -34,12 +34,12 @@ public sealed class ProviderReconciliationWorkerLifecycleTests
         });
 
         var root = services.BuildServiceProvider();
+        var scopeFactory = new CountingScopeFactory(root.GetRequiredService<IServiceScopeFactory>(), oracle);
         Task? stopTask = null;
         Exception? primaryFailure = null;
         ProviderReconciliationWorker? worker = null;
         try
         {
-            var scopeFactory = new CountingScopeFactory(root.GetRequiredService<IServiceScopeFactory>(), oracle);
             var logger = new ScanFailureLogger(scanFailure, oracle);
             worker = new ProviderReconciliationWorker(
                 scopeFactory,
@@ -70,7 +70,7 @@ public sealed class ProviderReconciliationWorkerLifecycleTests
         {
             try
             {
-                await CleanupAsync(worker, stopTask, root, probeGate, primaryFailure).ConfigureAwait(true);
+                await CleanupAsync(worker, stopTask, root, scopeFactory, oracle, probeGate, primaryFailure).ConfigureAwait(true);
             }
             finally
             {
@@ -98,6 +98,8 @@ public sealed class ProviderReconciliationWorkerLifecycleTests
         ProviderReconciliationWorker? worker,
         Task? stopTask,
         ServiceProvider root,
+        CountingScopeFactory scopeFactory,
+        LifecycleOracle oracle,
         ProbeGate probeGate,
         Exception? primaryFailure)
     {
@@ -110,6 +112,11 @@ public sealed class ProviderReconciliationWorkerLifecycleTests
                 if (stopTask is null && worker is not null)
                 {
                     stopTask = worker.StopAsync(cleanup.Token);
+                }
+
+                if (scopeFactory.DisposalsStarted > 0)
+                {
+                    await oracle.DisposalSettled.WaitAsync(cleanup.Token).ConfigureAwait(false);
                 }
 
                 if (stopTask is not null)
@@ -161,6 +168,7 @@ public sealed class ProviderReconciliationWorkerLifecycleTests
 
         private readonly TaskCompletionSource<string> _first = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _awaitRegistered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _disposalSettled = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _disposalFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _expectedLog = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _firstResolved;
@@ -168,6 +176,8 @@ public sealed class ProviderReconciliationWorkerLifecycleTests
         private int _getResultSucceeded;
 
 #pragma warning disable VSTHRD003 // Test-owned continuations; awaited only under the test's bounded deadline.
+        internal Task DisposalSettled => _disposalSettled.Task;
+
         internal Task DisposalFinished => _disposalFinished.Task;
 
         internal Task ExpectedLog => _expectedLog.Task;
@@ -189,10 +199,20 @@ public sealed class ProviderReconciliationWorkerLifecycleTests
             ResolveFirst(AwaitRegisteredEvent);
         }
 
-        internal void MarkDisposalFinished()
+        internal void MarkDisposalSucceeded()
         {
             Volatile.Write(ref _realDisposalFinished, 1);
+            _ = _disposalSettled.TrySetResult();
             _ = _disposalFinished.TrySetResult();
+            ResolveFirst(DisposalFinishedEvent);
+        }
+
+        internal void MarkDisposalFaulted(Exception failure)
+        {
+            ArgumentNullException.ThrowIfNull(failure);
+            Volatile.Write(ref _realDisposalFinished, 1);
+            _ = _disposalSettled.TrySetResult();
+            _ = _disposalFinished.TrySetException(failure);
             ResolveFirst(DisposalFinishedEvent);
         }
 
@@ -322,7 +342,7 @@ public sealed class ProviderReconciliationWorkerLifecycleTests
                 return;
             }
 
-            _oracle.MarkDisposalFinished();
+            _oracle.MarkDisposalSucceeded();
             _core.SetResult(result: true);
         }
 
@@ -334,7 +354,7 @@ public sealed class ProviderReconciliationWorkerLifecycleTests
                 return;
             }
 
-            _oracle.MarkDisposalFinished();
+            _oracle.MarkDisposalFaulted(exception);
             _core.SetException(exception);
         }
 
