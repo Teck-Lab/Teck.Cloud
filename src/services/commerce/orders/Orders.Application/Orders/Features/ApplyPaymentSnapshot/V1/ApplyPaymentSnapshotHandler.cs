@@ -92,11 +92,28 @@ public static class ApplyPaymentSnapshotHandler
             && job.OrderId == command.OrderId
             && job.Status == ReconciliationStatus.Pending
             && string.Equals(job.TenantId, command.TenantId, StringComparison.Ordinal)
-            && job.Kind is ReconciliationKind.PaymentVerification or ReconciliationKind.PaymentRenewalCheck
-            && BindsStoredFacts(order, command.Snapshot);
-        return validClaim
-            ? await ApplyClaimedObservationAsync(command, order, job, jobs, receipts, work, unitOfWork, bus, now, cancellationToken).ConfigureAwait(false)
-            : await ErrorOrFactory.FromAsync(value: false).ConfigureAwait(false);
+            && job.Kind is ReconciliationKind.PaymentVerification or ReconciliationKind.PaymentRenewalCheck;
+        return (validClaim && BindsStoredFacts(order, command.Snapshot),
+            command.RequirePaymentFence
+            && (order.PaymentFenceVersion != command.ExpectedPaymentFenceVersion
+                || order.PaymentObservedAt != command.ExpectedPaymentObservedAt)) switch
+        {
+            (false, _) => false,
+            (true, true) => await RescheduleSupersededAsync(command, job, unitOfWork, now, cancellationToken).ConfigureAwait(false),
+            (true, false) => await ApplyClaimedObservationAsync(command, order, job, jobs, receipts, work, unitOfWork, bus, now, cancellationToken).ConfigureAwait(false),
+        };
+    }
+
+    private static async Task<ErrorOr<bool>> RescheduleSupersededAsync(
+        ApplyPaymentSnapshotCommand command,
+        ReconciliationJob job,
+        IUnitOfWork unitOfWork,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        _ = job.Reschedule(NextDueAt(now, command.RetrySeconds), now);
+        _ = await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
     private static async Task<ErrorOr<bool>> ApplyClaimedObservationAsync(
@@ -163,7 +180,8 @@ public static class ApplyPaymentSnapshotHandler
 
         // A failure-free re-fetch that only proves "not paid yet" must never
         // write null paid-through or touch license state; it only proves the
-        // bound receipts and reschedules durable polling.
+        // bound receipts, advances the database fence, and reschedules polling.
+        order.AdvancePaymentFence(now);
         if (job.Kind == ReconciliationKind.PaymentVerification)
         {
             await CompleteReceiptsAsync(command, receipts, now, cancellationToken).ConfigureAwait(false);
@@ -215,9 +233,7 @@ public static class ApplyPaymentSnapshotHandler
         // stay actionable instead of being completed against an unapplied snapshot.
         if (outcome == PaymentObservationOutcome.Stale)
         {
-            _ = job.Reschedule(NextDueAt(now, command.RetrySeconds), now);
-            _ = await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-            return true;
+            return await RescheduleSupersededAsync(command, job, unitOfWork, now, cancellationToken).ConfigureAwait(false);
         }
 
         var previous = order.DesiredRevision;

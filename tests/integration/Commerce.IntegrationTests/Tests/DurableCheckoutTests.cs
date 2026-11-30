@@ -545,6 +545,78 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             verificationJobId).ConfigureAwait(true)).ShouldBe(1);
     }
 
+    /// <summary>A fence-required command cannot settle a superseded payment attempt.</summary>
+    /// <returns>The superseded-fence assertion task.</returns>
+    [Fact]
+    public async Task FenceRequiredCommandRejectsSupersededPaymentFence()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        await using var dataSource = NpgsqlDataSource.Create(connectionString);
+        var order = await ProviderReconciliationLeaseTestHelpers.SettleOrderAsync(keycloak, stack, cancellationToken).ConfigureAwait(true);
+        await AwaitNoPendingVerificationAsync(stack, order.OrderId, cancellationToken).ConfigureAwait(true);
+        var jobId = await EnsurePendingVerificationJobAsync(stack, order.TenantId, order.OrderId, cancellationToken).ConfigureAwait(true);
+        var receiptId = await InsertReceivedReceiptAsync(stack, order.TenantId, order.OrderId, cancellationToken).ConfigureAwait(true);
+        var leaseToken = Guid.NewGuid();
+        (await ForgeJobLeaseAsync(stack, jobId, leaseToken, cancellationToken).ConfigureAwait(true)).ShouldBe(1);
+        var facts = await new OrderWorkStore(dataSource).LoadAsync(order.TenantId, order.OrderId, cancellationToken).ConfigureAwait(true);
+        _ = facts.ShouldNotBeNull();
+        var observed = await Db.TimestampAsync(
+            connectionString,
+            """SELECT "PaymentObservedAt" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            order.OrderId).ConfigureAwait(true);
+        _ = observed.ShouldNotBeNull();
+        var before = await ProviderReconciliationLeaseTestHelpers.OrderSnapshotAsync(dataSource, order.OrderId, cancellationToken).ConfigureAwait(true);
+        _ = await ExecuteAsync(
+            stack,
+            """WITH advanced AS (UPDATE orders."Orders" SET "PaymentFenceVersion" = "PaymentFenceVersion" + 1 WHERE "Id" = $1 RETURNING 1) SELECT count(*) FROM advanced""",
+            cancellationToken,
+            order.OrderId).ConfigureAwait(true);
+        var provider = stack.Stripe.State(order.OrderId);
+        var superseding = new BillingReconciliation(
+            BillingEvidenceStatus.Paid,
+            BillingProviderMode.Test,
+            StripeProviderFixture.AccountId,
+            provider.SessionId,
+            provider.SubscriptionId,
+            InvoiceId: null,
+            ChargeId: null,
+            PaymentIntentId: null,
+            PaidPeriodStart: null,
+            PaidPeriodEnd: observed.Value.AddMonths(1),
+            AmountPaidMinor: null,
+            Currency: null,
+            VerifiedAtUtc: observed.Value.AddMinutes(1),
+            FailureCode: null);
+        var applied = await ProviderReconciliationLeaseTestHelpers.InvokeOrdersAsync(
+            stack,
+            order.TenantId,
+            new ApplyPaymentSnapshotCommand(order.TenantId, order.OrderId, jobId, leaseToken, superseding)
+            {
+                ReceiptIds = [receiptId],
+                RetrySeconds = 300,
+                RequirePaymentFence = true,
+                ExpectedPaymentObservedAt = observed,
+                ExpectedPaymentFenceVersion = facts.PaymentFenceVersion,
+            },
+            cancellationToken).ConfigureAwait(true);
+        applied.IsError.ShouldBeFalse();
+        applied.Value.ShouldBeTrue();
+        (await ProviderReconciliationLeaseTestHelpers.OrderSnapshotAsync(dataSource, order.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(before);
+        (await Db.ScalarAsync(
+            connectionString,
+            """SELECT count(*) FROM orders."ProviderEventReceipts" WHERE "Id" = $1 AND "Status" = 1 AND "ProcessedAt" IS NULL""",
+            cancellationToken,
+            receiptId).ConfigureAwait(true)).ShouldBe(1);
+        (await Db.ScalarAsync(
+            connectionString,
+            """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "Id" = $1 AND "Status" = 1 AND "LeaseToken" IS NULL AND "DueAt" > now()""",
+            cancellationToken,
+            jobId).ConfigureAwait(true)).ShouldBe(1);
+    }
+
     /// <summary>An upgraded legacy binding without expiry is backfilled once and refreshed in place.</summary>
     /// <returns>The upgrade replay assertion task.</returns>
     [Fact]

@@ -12,6 +12,8 @@ public sealed class OrderPaymentFence : IAsyncDisposable
     private const string TryAcquireSql = "SELECT pg_try_advisory_lock(hashtextextended(@key, 0));";
     private const string ReleaseSql = "SELECT pg_advisory_unlock(hashtextextended(@key, 0));";
     private const string KeyParameterName = "key";
+    private const string TenantParameterName = "tenant";
+    private const string OrderParameterName = "order";
 
     private readonly NpgsqlConnection? _connection;
     private readonly string _key;
@@ -43,6 +45,34 @@ public sealed class OrderPaymentFence : IAsyncDisposable
             dataSource,
             $"commerce-orders-payment:{tenantId}:{orderId:D}",
             cancellationToken);
+    }
+
+    /// <summary>Advances the committed payment fence on the lock-owning connection.</summary>
+    /// <param name="tenantId">The explicit tenant id.</param>
+    /// <param name="orderId">The order id.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>The committed fence version, or null when the order row disappeared.</returns>
+    /// <exception cref="InvalidOperationException">The fence is not held.</exception>
+    public async Task<long?> AdvanceAsync(
+        string tenantId,
+        Guid orderId,
+        CancellationToken cancellationToken)
+    {
+        if (_connection is not { } connection)
+        {
+            throw new InvalidOperationException("A payment fence must be held before it can advance.");
+        }
+
+        const string AdvanceSql =
+            "UPDATE orders.\"Orders\" SET \"PaymentFenceVersion\" = \"PaymentFenceVersion\" + 1, \"UpdatedOn\" = now() " +
+            "WHERE \"TenantId\" = @tenant AND \"Id\" = @order AND \"IsDeleted\" = FALSE " +
+            "RETURNING \"PaymentFenceVersion\";";
+        var command = new NpgsqlCommand(AdvanceSql, connection);
+        await using var commandLifetime = command.ConfigureAwait(false);
+        _ = command.Parameters.AddWithValue(parameterName: TenantParameterName, parameterType: NpgsqlDbType.Text, value: tenantId);
+        _ = command.Parameters.AddWithValue(parameterName: OrderParameterName, parameterType: NpgsqlDbType.Uuid, value: orderId);
+        var version = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return version is long value ? value : null;
     }
 
     /// <inheritdoc/>

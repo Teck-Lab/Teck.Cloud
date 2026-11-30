@@ -21,6 +21,8 @@ namespace Teck.Cloud.Commerce.Orders.Infrastructure.Work;
 /// <param name="DesiredRevision">The current desired generation.</param>
 /// <param name="CheckoutExpiresAt">The stored provider checkout expiry, or null for legacy bindings.</param>
 /// <param name="ProviderInvoiceId">The stored provider invoice that currently funds the paid window.</param>
+/// <param name="PaymentObservedAt">The last committed payment observation watermark.</param>
+/// <param name="PaymentFenceVersion">The committed database payment fence version.</param>
 public sealed record OrderWorkFact(
     Guid OrderId,
     string TenantId,
@@ -41,4 +43,6 @@ public sealed record OrderWorkFact(
     DateTimeOffset? DesiredNotAfter,
     uint DesiredRevision,
     DateTimeOffset? CheckoutExpiresAt,
-    string? ProviderInvoiceId);
+    string? ProviderInvoiceId,
+    DateTimeOffset? PaymentObservedAt,
+    long PaymentFenceVersion);

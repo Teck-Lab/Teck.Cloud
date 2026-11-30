@@ -186,6 +186,18 @@ public sealed partial class ProviderReconciliationWorker(
             cancellationToken).ConfigureAwait(false);
     }
 
+    private static async Task<(long? Token, OrderWorkFact? Facts)> LoadFencedFactsAsync(
+        OrderPaymentFence fence,
+        JobClaim claim,
+        OrderWorkStore orders,
+        CancellationToken cancellationToken)
+    {
+        var token = await fence.AdvanceAsync(claim.TenantId, claim.OrderId, cancellationToken).ConfigureAwait(false);
+        return token is null
+            ? (null, null)
+            : (token, await orders.LoadAsync(claim.TenantId, claim.OrderId, cancellationToken).ConfigureAwait(false));
+    }
+
     private async Task ScanAsync(CancellationToken cancellationToken)
     {
         var scope = scopeFactory.CreateAsyncScope();
@@ -243,7 +255,7 @@ public sealed partial class ProviderReconciliationWorker(
                 break;
             case ReconciliationKind.PaymentVerification:
             case ReconciliationKind.PaymentRenewalCheck:
-                await ProcessPaymentAsync(claim, facts, bus, billing, orders, receipts, now, cancellationToken).ConfigureAwait(false);
+                await ProcessPaymentAsync(claim, bus, billing, orders, receipts, now, cancellationToken).ConfigureAwait(false);
                 break;
             default:
                 await FailAsync(bus, claim, "unsupported_work", now.AddHours(1), abandon: true, receipts, cancellationToken).ConfigureAwait(false);
@@ -326,11 +338,13 @@ public sealed partial class ProviderReconciliationWorker(
             return;
         }
 
-        if (checkout is { Status: not BillingCheckoutStatus.Unavailable, ProviderSessionId: { } session })
+        if (checkout.ProviderSessionId is { } session
+            && !string.Equals(checkout.FailureCode, BillingFailureCodes.BindingMismatch, StringComparison.Ordinal)
+            && !string.Equals(checkout.FailureCode, BillingFailureCodes.InvalidConfiguration, StringComparison.Ordinal))
         {
-            // An open session recovers its URL; a session already completed by
-            // the customer can no longer be hosted, so bind it without a URL and
-            // let the durable verification job settle the authoritative payment.
+            // An open session recovers its URL. A completed or expired session
+            // is bound without a payable URL so the durable verification job can
+            // settle it; a verified expiry must not retry lookup forever.
             await ApplySessionAsync(claim, bus, checkout, session, checkout.CheckoutUrl, receipts, now, cancellationToken)
                 .ConfigureAwait(false);
             return;
@@ -546,7 +560,6 @@ public sealed partial class ProviderReconciliationWorker(
 
     private async Task ProcessPaymentAsync(
         JobClaim claim,
-        OrderWorkFact facts,
         IMessageBus bus,
         ICommerceBilling billing,
         OrderWorkStore orders,
@@ -560,10 +573,8 @@ public sealed partial class ProviderReconciliationWorker(
         var receiptIds = claim.Kind == ReconciliationKind.PaymentVerification
             ? await receipts.ListOutstandingAsync(claim.TenantId, claim.OrderId, cancellationToken).ConfigureAwait(false)
             : [];
-        var order = BuildOrder(facts, PriceSnapshot.Decode(facts.VerifiedPriceSnapshot));
-        var (busy, snapshot, applied) = await ReconcilePaymentAsync(
+        var (busy, missing, snapshot, applied) = await ReconcilePaymentAsync(
             claim,
-            order,
             bus,
             billing,
             orders,
@@ -572,6 +583,12 @@ public sealed partial class ProviderReconciliationWorker(
             cancellationToken).ConfigureAwait(false);
         if (busy)
         {
+            return;
+        }
+
+        if (missing)
+        {
+            await FailAsync(bus, claim, "order_not_found", now.AddHours(1), abandon: true, receipts, cancellationToken, receiptIds).ConfigureAwait(false);
             return;
         }
 
@@ -596,9 +613,8 @@ public sealed partial class ProviderReconciliationWorker(
         }
     }
 
-    private async Task<(bool Busy, BillingReconciliation? Snapshot, bool Applied)> ReconcilePaymentAsync(
+    private async Task<(bool Busy, bool Missing, BillingReconciliation? Snapshot, bool Applied)> ReconcilePaymentAsync(
         JobClaim claim,
-        BillingOrder order,
         IMessageBus bus,
         ICommerceBilling billing,
         OrderWorkStore orders,
@@ -606,11 +622,9 @@ public sealed partial class ProviderReconciliationWorker(
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        // One order-scoped fence spans the provider read and the handler's
-        // authoritative commit, so independently leased verification and renewal
-        // jobs cannot interleave a stale read with a newer committed observation.
-        // The fence is its own session-level connection, never a database
-        // transaction, and the provider call therefore stays outside a transaction.
+        // One order-scoped fence spans the provider read and the authoritative
+        // commit, so verification and renewal jobs cannot interleave observations.
+        // The fence is its own session-level connection, outside any transaction.
         var fence = await orders.TryAcquirePaymentFenceAsync(
             claim.TenantId,
             claim.OrderId,
@@ -621,9 +635,24 @@ public sealed partial class ProviderReconciliationWorker(
             // Another owner is mid-flight. Rescheduling without touching the
             // receipts keeps them actionable for the eventual authoritative apply.
             await RescheduleAsync(bus, claim, "payment_fence_busy", now.AddSeconds(RetrySeconds), cancellationToken).ConfigureAwait(false);
-            return (Busy: true, Snapshot: null, Applied: false);
+            return (Busy: true, Missing: false, Snapshot: null, Applied: false);
         }
 
+        var (token, facts) = await LoadFencedFactsAsync(fence, claim, orders, cancellationToken).ConfigureAwait(false);
+        if (token is null || facts is null)
+        {
+            return (Busy: false, Missing: true, Snapshot: null, Applied: false);
+        }
+
+        if (facts.PaymentFenceVersion != token.Value)
+        {
+            // A successor advanced the fence before our facts read; do not let
+            // this stale attempt call the provider or apply its result.
+            await RescheduleAsync(bus, claim, "payment_fence_superseded", now.AddSeconds(RetrySeconds), cancellationToken).ConfigureAwait(false);
+            return (Busy: true, Missing: false, Snapshot: null, Applied: false);
+        }
+
+        var order = BuildOrder(facts, PriceSnapshot.Decode(facts.VerifiedPriceSnapshot));
         BillingReconciliation? snapshot;
         try
         {
@@ -637,7 +666,7 @@ public sealed partial class ProviderReconciliationWorker(
 
         if (snapshot is null || !IsApplicableSnapshot(snapshot))
         {
-            return (Busy: false, snapshot, Applied: false);
+            return (Busy: false, Missing: false, snapshot, Applied: false);
         }
 
         var result = await bus.InvokeForTenantAsync<ErrorOr<bool>>(
@@ -646,9 +675,12 @@ public sealed partial class ProviderReconciliationWorker(
             {
                 ReceiptIds = receiptIds,
                 RetrySeconds = RetrySeconds,
+                RequirePaymentFence = true,
+                ExpectedPaymentObservedAt = facts.PaymentObservedAt,
+                ExpectedPaymentFenceVersion = facts.PaymentFenceVersion,
             },
             cancellationToken).ConfigureAwait(false);
-        return (Busy: false, snapshot, Applied: !result.IsError && result.Value);
+        return (Busy: false, Missing: false, snapshot, Applied: !result.IsError && result.Value);
     }
 
     private async Task FailAsync(

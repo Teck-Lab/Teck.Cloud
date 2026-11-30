@@ -35,6 +35,7 @@ public sealed class OrderConfiguration : IWriteModelConfiguration<Order>
         _ = builder.Property(order => order.ProviderMode).HasMaxLength(16);
         _ = builder.Property(order => order.VerifiedPriceKey).HasMaxLength(2048);
         _ = builder.Property(order => order.PaymentObservedAt).IsConcurrencyToken();
+        _ = builder.Property(order => order.PaymentFenceVersion).IsConcurrencyToken();
         _ = builder.Property(order => order.CatalogPriceSnapshot).HasMaxLength(4096).IsRequired();
         _ = builder.Property(order => order.VerifiedPriceSnapshot).HasMaxLength(4096);
         _ = builder.Property(order => order.ApprovalActorId).HasMaxLength(128);

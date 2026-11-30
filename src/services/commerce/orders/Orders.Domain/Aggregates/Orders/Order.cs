@@ -123,6 +123,9 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     /// <summary>Gets the provider observation instant of the last applied payment snapshot.</summary>
     public DateTimeOffset? PaymentObservedAt { get; private set; }
 
+    /// <summary>Gets the database-issued payment reconciliation fence version.</summary>
+    public long PaymentFenceVersion { get; private set; }
+
     /// <summary>Gets the final staff approval state.</summary>
     public ApprovalStatus ApprovalStatus { get; private set; } = ApprovalStatus.Pending;
 
@@ -372,6 +375,14 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         return true;
     }
 
+    /// <summary>Advances the database fence for an accepted pending observation.</summary>
+    /// <param name="now">The current UTC instant.</param>
+    public void AdvancePaymentFence(DateTimeOffset now)
+    {
+        PaymentFenceVersion = checked(PaymentFenceVersion + 1);
+        SetUpdatedProperties(now, updatedBy: null);
+    }
+
     /// <summary>Applies an authoritative provider payment snapshot without deleting prior facts.</summary>
     /// <param name="paidThrough">The authoritative current paid-period end, or null when unpaid.</param>
     /// <param name="providerSessionId">The authoritative provider session id.</param>
@@ -406,6 +417,9 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
             return PaymentObservationOutcome.Stale;
         }
 
+        // Every accepted observation advances the database fence, including an
+        // unchanged snapshot, so an older worker cannot apply after a newer one.
+        PaymentFenceVersion = checked(PaymentFenceVersion + 1);
         var isPaid = paidThrough is { } end && end > now;
         var changed = isPaid != (PaymentStatus == PaymentStatus.Paid)
             || (isPaid && PaidThrough != paidThrough)
