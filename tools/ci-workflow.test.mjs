@@ -53,6 +53,35 @@ test("gate rejects every unsuccessful, absent and unexpected lane", () => {
   }
 });
 
+test("fast lane owns full integration execution without a coverage job", () => {
+  assert.equal(workflow.jobs.fast["timeout-minutes"], 60);
+  assert.equal(workflow.jobs.coverage, undefined);
+
+  const integration = workflow.jobs.fast.steps.find(
+    (candidate) => candidate.name === "Run full integration suites",
+  );
+  assert.ok(integration, "fast lane must run the full integration suites");
+  assert.equal(integration.if, "needs.scope.outputs.source-changed == 'true'");
+  for (const fragment of [
+    "tests/integration/Commerce.IntegrationTests",
+    "tests/integration/SharedKernel.Persistence.IntegrationTests",
+    "tests/integration/SharedKernel.Infrastructure.IntegrationTests",
+    "commerce-backend-integration",
+    "--parallel=1",
+    "--skipNxCache",
+    "--outputStyle=stream",
+  ]) {
+    assert.ok(integration.run.includes(fragment), `integration run must include ${fragment}`);
+  }
+
+  const chromium = workflow.jobs.fast.steps.find(
+    (candidate) =>
+      candidate.name === "Install browser when static handler verification is affected",
+  );
+  assert.equal(chromium.env.SOURCE_CHANGED, `\${{ needs.scope.outputs.source-changed }}`);
+  assert.ok(chromium.run.includes('[ "$SOURCE_CHANGED" = true ]'));
+});
+
 test("workflow invokes the tested gate and CLI fails closed on malformed data", () => {
   const step = workflow.jobs.check.steps.find(
     (candidate) => candidate.name === "Require every validation lane",

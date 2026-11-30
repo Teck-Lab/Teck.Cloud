@@ -124,7 +124,6 @@
     <PackageVersion Include="TngTech.ArchUnitNET" Version="0.13.5" />
     <PackageVersion Include="TngTech.ArchUnitNET.xUnitV3" Version="0.13.5" />
     <PackageVersion Include="Testcontainers.Keycloak" Version="4.16.0" />
-    <PackageVersion Include="coverlet.MTP" Version="10.1.0" />
   </ItemGroup>
   <ItemGroup Label="Build analyzers">
     <PackageVersion Include="NewStyleCop.Analyzers" Version="1.2.1" />

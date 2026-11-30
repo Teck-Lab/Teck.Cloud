@@ -10,11 +10,8 @@ adding/changing a suite. Follow the child AGENTS.md for the lane being edited.
 - Use Shouldly, NSubstitute interface mocks and the existing fixture generators.
   Keep assertion-relevant IDs/permissions/time/boundaries explicit; local seeds
   and isolated resource identities must remain safe under parallel execution.
-- Keep xUnit/MTP and coverlet.MTP aligned. Do not add legacy VSTest/collector
-  packages or relax analyzers for tests.
-- Read [coverage](../docs/coverage.md) before baseline changes. Compare equivalent
-  full scope; never lower baselines, exclude difficult code or remove assertions
-  to obtain a pass.
+- Keep xUnit v3 on MTP. Do not add legacy VSTest/collector packages or relax
+  analyzers for tests.
 - New features need actual behavioral tests. Record runtime blockers honestly;
   readiness or an empty runner result is not application acceptance evidence.
 - Mobile testing remains undecided.

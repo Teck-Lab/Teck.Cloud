@@ -5,20 +5,21 @@ PRs compare against their base; main compares against the last successful CI run
 so failed changes are not skipped. Without a successful baseline, select everything.
 
 A short baseline job resolves the shared NX_BASE/NX_HEAD once. Independent jobs then
-run build/fast checks, full unit/integration coverage, Aspire E2E, container builds
-and a full/sandbox KIND matrix concurrently on separate runners. Each job checks
-out full history and materializes the empty-tree object for first-run fallback.
-The matrix does not cancel its other mode when one fails.
+run build/fast checks (including the full uninstrumented integration executions),
+Aspire E2E, container builds and a full/sandbox KIND matrix concurrently on separate
+runners. Each job checks out full history and materializes the empty-tree object for
+first-run fallback. The matrix does not cancel its other mode when one fails.
 
 Workspace format/config and tooling checks always run. Build, lint, typecheck,
 unit and architecture checks use affected selection. The fast lane intentionally
-runs affected unit tests for early feedback; the coverage lane runs the complete
-unit/integration set once on source changes to enforce the [coverage ratchet](coverage.md).
-Changes confined to Markdown, docs, deployment and GitHub configuration leave the
-coverage job green without running its build or tests. There is
-no additional integration lane repeating those real-container tests. Static
-Wolverine verification belongs to the fast lane. CI supplies the Sentinel address
-and installs pinned, checksum-verified KIND/kubectl/Helm in the Kubernetes jobs.
+runs affected unit tests for early feedback and, on source changes, runs the complete
+uninstrumented Commerce, SharedKernel Persistence and SharedKernel Infrastructure
+integration targets in that same required job. Changes confined to Markdown, docs,
+deployment and GitHub configuration skip those three integrations. There is no
+separate coverage job or numeric gate, and no other lane repeats those real-container
+tests. Static Wolverine verification belongs to the fast lane. CI supplies the
+Sentinel address and installs pinned, checksum-verified KIND/kubectl/Helm in the
+Kubernetes jobs.
 Aspire and KIND verify infrastructure and the test-only identity BFF/gRPC journey.
 They do not claim a production business application. Browser-bearing integration
 and static-handler lanes install the pinned Playwright Chromium before execution;

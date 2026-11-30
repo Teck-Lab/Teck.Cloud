@@ -4,7 +4,7 @@
     <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner><TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="xunit.v3" /><PackageReference Include="Shouldly" /><PackageReference Include="coverlet.MTP" PrivateAssets="all" />
+    <PackageReference Include="xunit.v3" /><PackageReference Include="Shouldly" />
     <PackageReference Include="Aspire.Hosting.Testing" /><PackageReference Include="Microsoft.Playwright" />
     <ProjectReference Include="../../../fixtures/Identity.AppHost/Identity.AppHost.csproj" />
     <ProjectReference Include="../../../fixtures/Identity.TestHost/Identity.TestHost.csproj" />
