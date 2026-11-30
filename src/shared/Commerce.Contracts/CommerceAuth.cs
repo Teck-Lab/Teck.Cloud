@@ -70,7 +70,11 @@ public static class CommerceAuth
     /// <summary>The admin placement-evidence policy.</summary>
     public const string PlacementRecordPolicy = PlacementRecordPermission;
 
-    /// <summary>The internal license-read workload policy.</summary>
+    /// <summary>The customer gateway workload policy for internal license reads.</summary>
+    /// <remarks>
+    /// Only the customer gateway's workload principal qualifies; the shared internal-client
+    /// allowlist also names the admin gateway and Licensing itself, which must never read licenses.
+    /// </remarks>
     public const string LicenseReadPolicy = LicenseReadPermission;
 
     /// <summary>The internal entitlement-check workload policy.</summary>
@@ -166,7 +170,7 @@ public static class CommerceAuth
         return services;
     }
 
-    /// <summary>Adds Licensing service authentication, the internal license-read policy, gRPC scope resolution and Orders credentials.</summary>
+    /// <summary>Adds Licensing service authentication, the customer gateway license-read policy, gRPC scope resolution and Orders credentials.</summary>
     /// <param name="services">Host registrations.</param>
     /// <param name="options">Trusted identity and this service's OAuth client.</param>
     /// <returns>The service collection.</returns>
@@ -176,11 +180,17 @@ public static class CommerceAuth
         ArgumentNullException.ThrowIfNull(options);
         services.TryAddScoped<OperationContext>();
         _ = services.AddFoundationKeycloakAuthentication(Keycloak(options, LicensingAudience));
-        var internalClients = RequireInternalClients(options);
+
+        // License reads are the customer gateway's RPC surface. The shared internal-client
+        // allowlist additionally covers the admin gateway and this service, so binding the
+        // policy to it would let an unrelated workload with the audience and role read licenses.
+        // The interceptor still requires a designated workload client, so keep validating that
+        // allowlist at composition instead of on the first RPC.
+        _ = RequireInternalClients(options);
         _ = services.AddAuthorizationBuilder().AddPolicy(LicenseReadPolicy, policy => policy
             .RequireAuthenticatedUser()
             .RequireRealmRoles(LicenseReadPermission)
-            .RequireKeycloakAuthorizedParty(internalClients));
+            .RequireKeycloakAuthorizedParty(CustomerGatewayClientId));
         _ = services.AddSingleton(options);
         _ = services.AddSingleton<CommerceScopeInterceptor>();
         _ = services.AddGrpc(grpc => grpc.Interceptors.Add<CommerceScopeInterceptor>());

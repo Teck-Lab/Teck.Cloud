@@ -278,6 +278,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         await AddAudienceMapperAsync(adminGatewayId, "licensing-audience", "commerce-licensing", cancellationToken).ConfigureAwait(false);
         var licensingId = await ClientIdAsync("commerce-licensing", cancellationToken).ConfigureAwait(false);
         await AddAudienceMapperAsync(licensingId, "orders-audience", "commerce-orders", cancellationToken).ConfigureAwait(false);
+        await AddAudienceMapperAsync(licensingId, "licensing-audience", CommerceAuth.LicensingAudience, cancellationToken).ConfigureAwait(false);
 
         // The imported gateways have full scope disabled; expose only their intended realm roles.
         await AddRealmRoleScopeAsync(customerGatewayId, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
@@ -292,6 +293,11 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         await AssignServiceAccountRealmRoleAsync(customerGatewayId, CommerceAuth.LicenseReadPermission, cancellationToken).ConfigureAwait(false);
         await AssignServiceAccountRealmRoleAsync(customerGatewayId, CommerceAuth.EntitlementCheckPermission, cancellationToken).ConfigureAwait(false);
         await AssignServiceAccountRealmRoleAsync(licensingId, CommerceAuth.EntitlementCheckPermission, cancellationToken).ConfigureAwait(false);
+
+        // Licensing itself is a designated internal client, so it also carries the licensing
+        // audience and license-read role. LicenseReadPolicy must still refuse it: the RPCs belong
+        // to the customer gateway workload alone.
+        await AssignServiceAccountRealmRoleAsync(licensingId, CommerceAuth.LicenseReadPermission, cancellationToken).ConfigureAwait(false);
 
         // A realm client with the right roles and audiences but no commerce allowlist entry.
         var wrongId = await ClientIdAsync(WrongClient, cancellationToken).ConfigureAwait(false);

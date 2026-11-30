@@ -211,23 +211,22 @@ public static class ApplyPaymentSnapshotHandler
             now);
 
         // A stale observation was already superseded by a newer committed one.
-        // Its receipts and job still settle, but it must not recompute desired
-        // state, publish a license message or regress the paid window.
-        var settledPaidThrough = paidThrough;
-        if (outcome != PaymentObservationOutcome.Stale)
+        // The domain changed nothing, so the job retries and the observed receipts
+        // stay actionable instead of being completed against an unapplied snapshot.
+        if (outcome == PaymentObservationOutcome.Stale)
         {
-            var previous = order.DesiredRevision;
-            _ = order.RecomputeDesired(now);
-            await LicenseDesiredPublisher.PublishIfChangedAsync(order, previous, bus, now, cancellationToken).ConfigureAwait(false);
-        }
-        else
-        {
-            settledPaidThrough = order.PaidThrough;
+            _ = job.Reschedule(NextDueAt(now, command.RetrySeconds), now);
+            _ = await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return true;
         }
 
+        var previous = order.DesiredRevision;
+        _ = order.RecomputeDesired(now);
+        await LicenseDesiredPublisher.PublishIfChangedAsync(order, previous, bus, now, cancellationToken).ConfigureAwait(false);
+
         return job.Kind == ReconciliationKind.PaymentRenewalCheck
-            ? await ApplyRenewalAsync(command, order, job, work, settledPaidThrough, unitOfWork, now, cancellationToken).ConfigureAwait(false)
-            : await SettleVerificationAsync(command, order, job, jobs, receipts, work, settledPaidThrough, unitOfWork, now, cancellationToken).ConfigureAwait(false);
+            ? await ApplyRenewalAsync(command, order, job, work, paidThrough, unitOfWork, now, cancellationToken).ConfigureAwait(false)
+            : await SettleVerificationAsync(command, order, job, jobs, receipts, work, paidThrough, unitOfWork, now, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<ErrorOr<bool>> SettleVerificationAsync(

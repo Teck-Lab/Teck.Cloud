@@ -245,7 +245,7 @@ test("full integration resolver selects the approved projects in order", () => {
   const jq = spawnSync("jq", ["--version"], { encoding: "utf8" });
   assert.equal(jq.error, undefined, "jq is required to execute the CI integration resolver");
   const { result, runMany } = executeIntegrationResolver({
-    projects: approvedIntegrationNames,
+    projects: [...approvedIntegrationNames, unrelatedIntegrationProject.name],
     documents: [...approvedIntegrationProjects, unrelatedIntegrationProject],
   });
   assert.equal(result.status, 0, result.stderr);

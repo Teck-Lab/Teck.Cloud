@@ -12,7 +12,8 @@ public sealed class OrderWorkStore(NpgsqlDataSource dataSource)
         "\"Id\", \"TenantId\", \"SubscriptionId\", \"OfferId\", \"Tier\", \"AddOnCodesCsv\", " +
         "\"CatalogPriceSnapshot\", \"VerifiedPriceSnapshot\", \"CheckoutProviderSessionId\", \"ProviderSubscriptionId\", " +
         "\"CheckoutRequestedAt\", \"CheckoutCreateAttempts\", \"PaymentStatus\", \"PaidThrough\", " +
-        "\"ApprovalStatus\", \"DesiredEnabled\", \"DesiredNotAfter\", \"DesiredRevision\"";
+        "\"ApprovalStatus\", \"DesiredEnabled\", \"DesiredNotAfter\", \"DesiredRevision\", " +
+        "\"CheckoutExpiresAt\", \"ProviderInvoiceId\"";
 
     private const string LoadSql =
         $"SELECT {Columns} FROM orders.\"Orders\" " +
@@ -57,6 +58,17 @@ public sealed class OrderWorkStore(NpgsqlDataSource dataSource)
         return FindByProviderCoreAsync(notice, cancellationToken);
     }
 
+    /// <summary>Attempts to fence payment reconciliation for one order.</summary>
+    /// <param name="tenantId">The explicit tenant id.</param>
+    /// <param name="orderId">The order id.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>A held fence, or a fence whose <see cref="OrderPaymentFence.IsHeld"/> is false while another owner runs.</returns>
+    public Task<OrderPaymentFence> TryAcquirePaymentFenceAsync(
+        string tenantId,
+        Guid orderId,
+        CancellationToken cancellationToken) =>
+        OrderPaymentFence.TryAcquireAsync(dataSource, tenantId, orderId, cancellationToken);
+
     private static OrderWorkFact Read(NpgsqlDataReader reader) => new(
         reader.GetGuid(0),
         reader.GetString(1),
@@ -75,7 +87,9 @@ public sealed class OrderWorkStore(NpgsqlDataSource dataSource)
         reader.GetInt32(14),
         reader.GetBoolean(15),
         reader.IsDBNull(16) ? null : reader.GetFieldValue<DateTimeOffset>(16),
-        (uint)reader.GetInt64(17));
+        (uint)reader.GetInt64(17),
+        reader.IsDBNull(18) ? null : reader.GetFieldValue<DateTimeOffset>(18),
+        reader.IsDBNull(19) ? null : reader.GetString(19));
 
     private async Task<OrderWorkFact?> FindByProviderCoreAsync(BillingNotice notice, CancellationToken cancellationToken)
     {

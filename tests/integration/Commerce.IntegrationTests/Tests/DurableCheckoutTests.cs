@@ -1,11 +1,15 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Commerce.IntegrationTests.Infrastructure;
+using Grpc.Core;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Shouldly;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Billing;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.ApplyPaymentSnapshot.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Teck.Cloud.Commerce.Orders.Domain.Common;
+using Teck.Cloud.Commerce.Orders.Infrastructure.Work;
 using Xunit;
 
 namespace Commerce.IntegrationTests.Tests;
@@ -309,7 +313,554 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             cancellationToken).ConfigureAwait(true);
     }
 
+#pragma warning disable MA0051 // End-to-end provider scenarios read better as one ordered sequence.
+    /// <summary>Independent payment jobs share one order fence across the provider read and commit.</summary>
+    /// <returns>The fence, reversal and stale-observation assertion task.</returns>
+    [Fact]
+    public async Task PaymentFenceSerializesOverlappingJobsAndReversalRevokesEligibility()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var customerToken = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffFull, cancellationToken).ConfigureAwait(true);
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        using var admin = new CommerceHttp(stack.AdminGatewayAddress);
+        var checkout = await CommerceFlow.ActivateAsync(
+            stack,
+            customer,
+            admin,
+            keycloak.CustomerA,
+            customerToken,
+            staffToken,
+            "shared",
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var tenantId = keycloak.CustomerA.TenantId.ToString("D");
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        var active = await CommerceFlow.CustomerOrderAsync(customer, customerToken, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        var document = active["license"]!["document"]!.GetValue<string>();
+        var desired = await CommerceFlow.DesiredRevisionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        var eligible = await CommerceFlow.GetCurrentLicenseAsync(
+            stack,
+            keycloak.CustomerA.TenantId,
+            checkout.OrderId,
+            checkout.SubscriptionId,
+            desired,
+            cancellationToken).ConfigureAwait(true);
+        eligible.License.Document.ShouldBe(document);
+
+        await using var dataSource = NpgsqlDataSource.Create(connectionString);
+        var scope = stack.Orders.Application.Services.CreateAsyncScope();
+        await using var scopeLifetime = scope.ConfigureAwait(true);
+        var billing = scope.ServiceProvider.GetRequiredService<ICommerceBilling>();
+        var facts = await new OrderWorkStore(dataSource).LoadAsync(tenantId, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        _ = facts.ShouldNotBeNull();
+        var billingOrder = ToBillingOrder(facts);
+        var paidSnapshot = await billing.ReconcileAsync(billingOrder, cancellationToken).ConfigureAwait(true);
+        paidSnapshot.Status.ShouldBe(BillingEvidenceStatus.Paid);
+        await AwaitNoPendingVerificationAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        var renewal = await ProviderReconciliationLeaseTestHelpers.ReadRenewalAsync(dataSource, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        stack.Stripe.SetRefunded(checkout.OrderId, refunded: true);
+        var verificationJobId = await EnsurePendingVerificationJobAsync(stack, tenantId, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        var renewalToken = Guid.NewGuid();
+        (await ForgeJobLeaseAsync(stack, renewal.JobId, renewalToken, cancellationToken).ConfigureAwait(true)).ShouldBe(1);
+        var verificationToken = Guid.NewGuid();
+        (await ForgeJobLeaseAsync(stack, verificationJobId, verificationToken, cancellationToken).ConfigureAwait(true)).ShouldBe(1);
+
+        var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fenced = HoldPaymentFenceThroughCommitAsync(
+            stack,
+            dataSource,
+            billing,
+            billingOrder,
+            tenantId,
+            checkout.OrderId,
+            renewal.JobId,
+            renewalToken,
+            read,
+            release,
+            cancellationToken);
+        try
+        {
+            await read.Task.WaitAsync(TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(true);
+            await using var contender = await OrderPaymentFence.TryAcquireAsync(dataSource, tenantId, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+            contender.IsHeld.ShouldBeFalse("An independently leased verification job must not enter a fenced order.");
+
+            await using var otherTenant = await OrderPaymentFence.TryAcquireAsync(
+                dataSource,
+                Guid.NewGuid().ToString("D"),
+                checkout.OrderId,
+                cancellationToken).ConfigureAwait(true);
+            otherTenant.IsHeld.ShouldBeTrue("The payment fence is scoped to one tenant and order.");
+        }
+        finally
+        {
+            _ = release.TrySetResult();
+            await fenced.ConfigureAwait(true);
+        }
+
+        await using var reacquired = await OrderPaymentFence.TryAcquireAsync(dataSource, tenantId, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        reacquired.IsHeld.ShouldBeTrue("The committed payment job must release the order fence.");
+
+        (await Db.TimestampAsync(
+            connectionString,
+            """SELECT "PaidThrough" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBeNull();
+        (await Db.ScalarAsync(
+            connectionString,
+            """SELECT "PaymentStatus" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBe((long)PaymentStatus.Pending);
+
+        var reversed = await ProviderReconciliationLeaseTestHelpers.OrderSnapshotAsync(dataSource, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        var replayed = await ProviderReconciliationLeaseTestHelpers.InvokeOrdersAsync(
+            stack,
+            tenantId,
+            new ApplyPaymentSnapshotCommand(tenantId, checkout.OrderId, verificationJobId, verificationToken, paidSnapshot)
+            {
+                RetrySeconds = 300,
+            },
+            cancellationToken).ConfigureAwait(true);
+        replayed.IsError.ShouldBeFalse();
+        replayed.Value.ShouldBeTrue();
+        (await ProviderReconciliationLeaseTestHelpers.OrderSnapshotAsync(dataSource, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(reversed);
+        (await Db.ScalarAsync(
+            connectionString,
+            """SELECT "Status" FROM orders."ReconciliationJobs" WHERE "Id" = $1""",
+            cancellationToken,
+            verificationJobId).ConfigureAwait(true)).ShouldBe((long)ReconciliationStatus.Pending);
+        (await Db.ScalarAsync(
+            connectionString,
+            """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "Id" = $1 AND "LeaseToken" IS NULL AND "CompletedAt" IS NULL AND "DueAt" > now()""",
+            cancellationToken,
+            verificationJobId).ConfigureAwait(true)).ShouldBe(1);
+
+        await BoundedWait.UntilAsync(
+            async probe =>
+            {
+                var verification = await CommerceFlow.VerifyAsync(
+                    stack,
+                    document,
+                    keycloak.CustomerA.TenantId,
+                    checkout.SubscriptionId,
+                    probe).ConfigureAwait(true);
+                return !verification.Valid;
+            },
+            TimeSpan.FromSeconds(30),
+            "The reverted payment did not revoke the previously active license.",
+            cancellationToken).ConfigureAwait(true);
+        var revoked = await CommerceFlow.VerifyAsync(
+            stack,
+            document,
+            keycloak.CustomerA.TenantId,
+            checkout.SubscriptionId,
+            cancellationToken).ConfigureAwait(true);
+        revoked.Rejection.ShouldBe(Teck.Cloud.Commerce.Licensing.V1.RejectionCode.Revoked);
+        var nextDesired = await CommerceFlow.DesiredRevisionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        nextDesired.ShouldBeGreaterThan(desired);
+        var miss = await CommerceFlow.GetCurrentLicenseMissAsync(
+            stack,
+            keycloak.CustomerA.TenantId,
+            checkout.OrderId,
+            checkout.SubscriptionId,
+            nextDesired,
+            cancellationToken).ConfigureAwait(true);
+        miss.StatusCode.ShouldBe(StatusCode.NotFound);
+    }
+
+    /// <summary>A stale observation reschedules its own job and leaves receipts actionable.</summary>
+    /// <returns>The stale-settlement assertion task.</returns>
+    [Fact]
+    public async Task StalePaymentObservationLeavesVerificationJobAndReceiptsActionable()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        await using var dataSource = NpgsqlDataSource.Create(connectionString);
+        var order = await ProviderReconciliationLeaseTestHelpers.SettleOrderAsync(keycloak, stack, cancellationToken).ConfigureAwait(true);
+        await AwaitNoPendingVerificationAsync(stack, order.OrderId, cancellationToken).ConfigureAwait(true);
+        var verificationJobId = await EnsurePendingVerificationJobAsync(stack, order.TenantId, order.OrderId, cancellationToken).ConfigureAwait(true);
+        var receiptId = await InsertReceivedReceiptAsync(stack, order.TenantId, order.OrderId, cancellationToken).ConfigureAwait(true);
+        var token = Guid.NewGuid();
+        (await ForgeJobLeaseAsync(stack, verificationJobId, token, cancellationToken).ConfigureAwait(true)).ShouldBe(1);
+        var facts = await new OrderWorkStore(dataSource).LoadAsync(order.TenantId, order.OrderId, cancellationToken).ConfigureAwait(true);
+        _ = facts.ShouldNotBeNull();
+        var observed = await Db.TimestampAsync(
+            connectionString,
+            """SELECT "PaymentObservedAt" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            order.OrderId).ConfigureAwait(true);
+        _ = observed.ShouldNotBeNull();
+        var before = await ProviderReconciliationLeaseTestHelpers.OrderSnapshotAsync(dataSource, order.OrderId, cancellationToken).ConfigureAwait(true);
+        var provider = stack.Stripe.State(order.OrderId);
+        var stale = new BillingReconciliation(
+            BillingEvidenceStatus.Paid,
+            BillingProviderMode.Test,
+            StripeProviderFixture.AccountId,
+            provider.SessionId,
+            provider.SubscriptionId,
+            InvoiceId: null,
+            ChargeId: null,
+            PaymentIntentId: null,
+            PaidPeriodStart: null,
+            PaidPeriodEnd: facts.PaidThrough,
+            AmountPaidMinor: null,
+            Currency: null,
+            VerifiedAtUtc: observed.Value.AddSeconds(-1),
+            FailureCode: null);
+
+        var applied = await ProviderReconciliationLeaseTestHelpers.InvokeOrdersAsync(
+            stack,
+            order.TenantId,
+            new ApplyPaymentSnapshotCommand(order.TenantId, order.OrderId, verificationJobId, token, stale)
+            {
+                ReceiptIds = [receiptId],
+                RetrySeconds = 300,
+            },
+            cancellationToken).ConfigureAwait(true);
+        applied.IsError.ShouldBeFalse();
+        applied.Value.ShouldBeTrue();
+        (await ProviderReconciliationLeaseTestHelpers.OrderSnapshotAsync(dataSource, order.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(before);
+        (await Db.ScalarAsync(
+            connectionString,
+            """SELECT "Status" FROM orders."ProviderEventReceipts" WHERE "Id" = $1""",
+            cancellationToken,
+            receiptId).ConfigureAwait(true)).ShouldBe((long)ProviderReceiptStatus.Received);
+        (await Db.ScalarAsync(
+            connectionString,
+            """SELECT count(*) FROM orders."ProviderEventReceipts" WHERE "Id" = $1 AND "ProcessedAt" IS NULL AND "LastErrorCategory" IS NULL""",
+            cancellationToken,
+            receiptId).ConfigureAwait(true)).ShouldBe(1);
+        (await Db.ScalarAsync(
+            connectionString,
+            """SELECT "Status" FROM orders."ReconciliationJobs" WHERE "Id" = $1""",
+            cancellationToken,
+            verificationJobId).ConfigureAwait(true)).ShouldBe((long)ReconciliationStatus.Pending);
+        (await Db.ScalarAsync(
+            connectionString,
+            """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "Id" = $1 AND "LeaseToken" IS NULL AND "CompletedAt" IS NULL AND "DueAt" > now()""",
+            cancellationToken,
+            verificationJobId).ConfigureAwait(true)).ShouldBe(1);
+    }
+
+    /// <summary>An upgraded legacy binding without expiry is backfilled once and refreshed in place.</summary>
+    /// <returns>The upgrade replay assertion task.</returns>
+    [Fact]
+    public async Task LegacyBoundSessionsWithoutExpiryRefreshAfterMigrationBackfill()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        var retained = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
+        var replaced = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
+        var retainedSession = await AwaitBoundProviderSessionAsync(stack, retained.OrderId, cancellationToken).ConfigureAwait(true);
+        var replacedSession = await AwaitBoundProviderSessionAsync(stack, replaced.OrderId, cancellationToken).ConfigureAwait(true);
+        await AwaitStoredCheckoutExpiryAsync(stack, retained.OrderId, cancellationToken).ConfigureAwait(true);
+        await AwaitStoredCheckoutExpiryAsync(stack, replaced.OrderId, cancellationToken).ConfigureAwait(true);
+        var retainedUrl = await Db.TextAsync(
+            connectionString,
+            """SELECT "CheckoutUrl" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            retained.OrderId).ConfigureAwait(true);
+        retainedUrl.ShouldNotBeNullOrWhiteSpace();
+        var staleUrl = "https://checkout.stripe.test/c/pay/legacy-" + replaced.OrderId.ToString("N");
+        (await ExecuteAsync(
+            stack,
+            """WITH legacy AS (UPDATE orders."Orders" SET "CheckoutExpiresAt" = NULL WHERE "Id" = $1 RETURNING 1) SELECT count(*) FROM legacy""",
+            cancellationToken,
+            retained.OrderId).ConfigureAwait(true)).ShouldBe(1);
+        (await ExecuteAsync(
+            stack,
+            """WITH legacy AS (UPDATE orders."Orders" SET "CheckoutExpiresAt" = NULL, "CheckoutUrl" = $2 WHERE "Id" = $1 RETURNING 1) SELECT count(*) FROM legacy""",
+            cancellationToken,
+            replaced.OrderId,
+            staleUrl).ConfigureAwait(true)).ShouldBe(1);
+
+        // The retained order keeps a pending checkout job so the backfill must dedupe.
+        (await ExecuteAsync(
+            stack,
+            """WITH requeued AS (UPDATE orders."ReconciliationJobs" SET "Status" = 1, "DueAt" = now() + interval '1 hour', "LeaseToken" = NULL, "LeaseUntil" = NULL, "CompletedAt" = NULL WHERE "OrderId" = $1 AND "Kind" = 1 AND "IsDeleted" = FALSE RETURNING 1) SELECT count(*) FROM requeued""",
+            cancellationToken,
+            retained.OrderId).ConfigureAwait(true)).ShouldBe(1);
+
+        // The replaced order has no pending checkout job, so the backfill must insert one.
+        _ = await ExecuteAsync(
+            stack,
+            """WITH cleared AS (DELETE FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 1 RETURNING 1) SELECT count(*) FROM cleared""",
+            cancellationToken,
+            replaced.OrderId).ConfigureAwait(true);
+
+        // Replay the migration against the populated database that predates it.
+        (await ExecuteAsync(
+            stack,
+            """WITH removed AS (DELETE FROM "__EFMigrationsHistory" WHERE "MigrationId" = $1 RETURNING 1) SELECT count(*) FROM removed""",
+            cancellationToken,
+            "20261201000000_BackfillBoundCheckoutReconciliation").ConfigureAwait(true)).ShouldBe(1);
+        await stack.RestartOrdersAsync(cancellationToken).ConfigureAwait(true);
+
+        (await Db.ScalarAsync(
+            connectionString,
+            """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 1 AND "IsDeleted" = FALSE""",
+            cancellationToken,
+            retained.OrderId).ConfigureAwait(true)).ShouldBe(1);
+        (await Db.ScalarAsync(
+            connectionString,
+            """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 1 AND "IsDeleted" = FALSE""",
+            cancellationToken,
+            replaced.OrderId).ConfigureAwait(true)).ShouldBe(1);
+
+        _ = await ExecuteAsync(
+            stack,
+            """WITH due AS (UPDATE orders."ReconciliationJobs" SET "DueAt" = now(), "LeaseToken" = NULL, "LeaseUntil" = NULL WHERE "OrderId" IN ($1, $2) AND "Kind" = 1 AND "Status" = 1 RETURNING 1) SELECT count(*) FROM due""",
+            cancellationToken,
+            retained.OrderId,
+            replaced.OrderId).ConfigureAwait(true);
+        await BoundedWait.UntilAsync(
+            async probe => await Db.ScalarAsync(
+                connectionString,
+                """SELECT count(*) FROM orders."Orders" WHERE "Id" IN ($1, $2) AND "CheckoutExpiresAt" IS NOT NULL""",
+                probe,
+                retained.OrderId,
+                replaced.OrderId).ConfigureAwait(true) == 2,
+            TimeSpan.FromSeconds(90),
+            "The legacy bound sessions were not refreshed with a provider expiry.",
+            cancellationToken).ConfigureAwait(true);
+
+        (await Db.TextAsync(
+            connectionString,
+            """SELECT "CheckoutUrl" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            retained.OrderId).ConfigureAwait(true)).ShouldBe(retainedUrl);
+        var refreshedUrl = await Db.TextAsync(
+            connectionString,
+            """SELECT "CheckoutUrl" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            replaced.OrderId).ConfigureAwait(true);
+        refreshedUrl.ShouldBe("https://checkout.stripe.test/c/pay/" + replacedSession);
+        refreshedUrl.ShouldNotBe(staleUrl, StringComparer.Ordinal);
+        (await Db.TextAsync(
+            connectionString,
+            """SELECT "CheckoutProviderSessionId" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            retained.OrderId).ConfigureAwait(true)).ShouldBe(retainedSession);
+        (await Db.TextAsync(
+            connectionString,
+            """SELECT "CheckoutProviderSessionId" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            replaced.OrderId).ConfigureAwait(true)).ShouldBe(replacedSession);
+        stack.Stripe.CreateCount(retained.OrderId).ShouldBe(1);
+        stack.Stripe.CreateCount(replaced.OrderId).ShouldBe(1);
+        (await Db.ScalarAsync(
+            connectionString,
+            """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" IN ($1, $2) AND "Kind" = 1 AND "Status" = 1""",
+            cancellationToken,
+            retained.OrderId,
+            replaced.OrderId).ConfigureAwait(true)).ShouldBe(0);
+    }
+
+    /// <summary>An expired legacy binding is refreshed to a clear, non-payable URL.</summary>
+    /// <returns>The expired-binding assertion task.</returns>
+    [Fact]
+    public async Task ExpiredLegacyBoundSessionClearsStaleUrlAfterBackfill()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
+        var boundSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        await AwaitStoredCheckoutExpiryAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+
+        stack.Stripe.SetSessionExpired(checkout.OrderId);
+        var staleUrl = "https://checkout.stripe.test/c/pay/expired-" + checkout.OrderId.ToString("N");
+        (await ExecuteAsync(
+            stack,
+            """WITH legacy AS (UPDATE orders."Orders" SET "CheckoutExpiresAt" = NULL, "CheckoutUrl" = $2 WHERE "Id" = $1 RETURNING 1) SELECT count(*) FROM legacy""",
+            cancellationToken,
+            checkout.OrderId,
+            staleUrl).ConfigureAwait(true)).ShouldBe(1);
+        (await ExecuteAsync(
+            stack,
+            """WITH cleared AS (DELETE FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 1 RETURNING 1) SELECT count(*) FROM cleared""",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
+
+        // Replay the migration against the populated database that predates it.
+        (await ExecuteAsync(
+            stack,
+            """WITH removed AS (DELETE FROM "__EFMigrationsHistory" WHERE "MigrationId" = $1 RETURNING 1) SELECT count(*) FROM removed""",
+            cancellationToken,
+            "20261201000000_BackfillBoundCheckoutReconciliation").ConfigureAwait(true)).ShouldBe(1);
+        await stack.RestartOrdersAsync(cancellationToken).ConfigureAwait(true);
+
+        await BoundedWait.UntilAsync(
+            async probe => await Db.ScalarAsync(
+                connectionString,
+                """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 1 AND "Status" = 2""",
+                probe,
+                checkout.OrderId).ConfigureAwait(true) == 1,
+            TimeSpan.FromSeconds(90),
+            "The expired legacy binding was not refreshed by the backfilled checkout job.",
+            cancellationToken).ConfigureAwait(true);
+
+        (await Db.TextAsync(
+            connectionString,
+            """SELECT "CheckoutUrl" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBeNull();
+        (await Db.TimestampAsync(
+            connectionString,
+            """SELECT "CheckoutExpiresAt" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBeNull();
+        (await Db.TextAsync(
+            connectionString,
+            """SELECT "CheckoutProviderSessionId" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBe(boundSession);
+        stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+    }
+
+#pragma warning restore MA0051
 #pragma warning disable SA1202 // Scenario helpers sit beside the tests that use them.
+    private static BillingOrder ToBillingOrder(OrderWorkFact facts) => new(
+        Guid.Parse(facts.TenantId),
+        facts.OrderId,
+        facts.SubscriptionId,
+        facts.OfferId,
+        facts.Tier == (int)Tier.Dedicated ? "dedicated" : "shared",
+        PriceSnapshot.Decode(facts.VerifiedPriceSnapshot),
+        facts.SessionId,
+        facts.ProviderSubscriptionId,
+        facts.CheckoutRequestedAt,
+        facts.ProviderInvoiceId,
+        facts.PaidThrough);
+
+    private static async Task HoldPaymentFenceThroughCommitAsync(
+        CommerceStack stack,
+        NpgsqlDataSource dataSource,
+        ICommerceBilling billing,
+        BillingOrder billingOrder,
+        string tenantId,
+        Guid orderId,
+        Guid jobId,
+        Guid leaseToken,
+        TaskCompletionSource read,
+        TaskCompletionSource release,
+        CancellationToken cancellationToken)
+    {
+        var fence = await OrderPaymentFence.TryAcquireAsync(dataSource, tenantId, orderId, cancellationToken).ConfigureAwait(true);
+        await using var fenceLifetime = fence.ConfigureAwait(true);
+        fence.IsHeld.ShouldBeTrue("The first payment job must own the order fence.");
+        var snapshot = await billing.ReconcileAsync(billingOrder, cancellationToken).ConfigureAwait(true);
+        _ = read.TrySetResult();
+        await release.Task.WaitAsync(cancellationToken).ConfigureAwait(true);
+        var applied = await ProviderReconciliationLeaseTestHelpers.InvokeOrdersAsync(
+            stack,
+            tenantId,
+            new ApplyPaymentSnapshotCommand(tenantId, orderId, jobId, leaseToken, snapshot) { RetrySeconds = 300 },
+            cancellationToken).ConfigureAwait(true);
+        applied.IsError.ShouldBeFalse();
+        applied.Value.ShouldBeTrue();
+    }
+
+    private static Task AwaitNoPendingVerificationAsync(
+        CommerceStack stack,
+        Guid orderId,
+        CancellationToken cancellationToken) =>
+        BoundedWait.UntilAsync(
+            async probe => await Db.ScalarAsync(
+                stack.Postgres.Orders.ConnectionString,
+                """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 2 AND "Status" = 1""",
+                probe,
+                orderId).ConfigureAwait(true) == 0,
+            TimeSpan.FromSeconds(30),
+            "The paid order still had an in-flight verification job.",
+            cancellationToken);
+
+    private static async Task<Guid> EnsurePendingVerificationJobAsync(
+        CommerceStack stack,
+        string tenantId,
+        Guid orderId,
+        CancellationToken cancellationToken)
+    {
+        var existing = await Db.TextAsync(
+            stack.Postgres.Orders.ConnectionString,
+            """SELECT "Id"::text FROM orders."ReconciliationJobs" WHERE "TenantId" = $1 AND "OrderId" = $2 AND "Kind" = 2 AND "Status" = 1 AND "IsDeleted" = FALSE ORDER BY "DueAt" LIMIT 1""",
+            cancellationToken,
+            tenantId,
+            orderId).ConfigureAwait(true);
+        if (existing is not null)
+        {
+            _ = await ExecuteAsync(
+                stack,
+                """WITH parked AS (UPDATE orders."ReconciliationJobs" SET "DueAt" = now() + interval '1 hour', "LeaseToken" = NULL, "LeaseUntil" = NULL WHERE "Id" = $1 AND "Status" = 1 RETURNING 1) SELECT count(*) FROM parked""",
+                cancellationToken,
+                Guid.Parse(existing)).ConfigureAwait(true);
+            return Guid.Parse(existing);
+        }
+
+        var jobId = Guid.NewGuid();
+        var sql = string.Join(
+            '\n',
+            "WITH inserted AS (",
+            "    INSERT INTO orders.\"ReconciliationJobs\"",
+            "        (\"Id\", \"CreatedAt\", \"UpdatedOn\", \"IsDeleted\", \"TenantId\", \"OrderId\", \"Kind\", \"Status\", \"DueAt\", \"Attempts\")",
+            "    VALUES ($1, now(), now(), FALSE, $2, $3, 2, 1, now() + interval '1 hour', 0)",
+            "    RETURNING 1",
+            ")",
+            "SELECT count(*) FROM inserted");
+        (await ExecuteAsync(stack, sql, cancellationToken, jobId, tenantId, orderId).ConfigureAwait(true)).ShouldBe(1);
+        return jobId;
+    }
+
+    private static async Task<Guid> InsertReceivedReceiptAsync(
+        CommerceStack stack,
+        string tenantId,
+        Guid orderId,
+        CancellationToken cancellationToken)
+    {
+        var receiptId = Guid.NewGuid();
+        var sql = string.Join(
+            '\n',
+            "WITH inserted AS (",
+            "    INSERT INTO orders.\"ProviderEventReceipts\"",
+            "        (\"Id\", \"CreatedAt\", \"UpdatedOn\", \"IsDeleted\", \"AccountId\", \"EventId\", \"EventType\", \"PayloadHash\", \"ReceivedAt\", \"Status\", \"Attempts\", \"OrderId\", \"TenantId\")",
+            "    VALUES ($1, now(), now(), FALSE, $2, $3, 'checkout.session.completed', 'stale-observation', now(), 1, 0, $4, $5)",
+            "    RETURNING 1",
+            ")",
+            "SELECT count(*) FROM inserted");
+        (await ExecuteAsync(
+            stack,
+            sql,
+            cancellationToken,
+            receiptId,
+            StripeProviderFixture.AccountId,
+            "evt_stale_" + receiptId.ToString("N"),
+            orderId,
+            tenantId).ConfigureAwait(true)).ShouldBe(1);
+        return receiptId;
+    }
+
+    private static Task AwaitStoredCheckoutExpiryAsync(
+        CommerceStack stack,
+        Guid orderId,
+        CancellationToken cancellationToken) =>
+        BoundedWait.UntilAsync(
+            async probe => await Db.ScalarAsync(
+                stack.Postgres.Orders.ConnectionString,
+                """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 AND "CheckoutUrl" IS NOT NULL AND "CheckoutExpiresAt" IS NOT NULL""",
+                probe,
+                orderId).ConfigureAwait(true) == 1,
+            TimeSpan.FromSeconds(30),
+            "The binding did not persist the provider session expiry.",
+            cancellationToken);
+
     private static async Task AssertNewerObservationWinsAsync(
         CommerceStack stack,
         NpgsqlDataSource dataSource,

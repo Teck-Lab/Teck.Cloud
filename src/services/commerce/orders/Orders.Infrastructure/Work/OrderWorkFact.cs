@@ -19,6 +19,8 @@ namespace Teck.Cloud.Commerce.Orders.Infrastructure.Work;
 /// <param name="DesiredEnabled">Whether a desired generation enables entitlement.</param>
 /// <param name="DesiredNotAfter">The current desired validity end.</param>
 /// <param name="DesiredRevision">The current desired generation.</param>
+/// <param name="CheckoutExpiresAt">The stored provider checkout expiry, or null for legacy bindings.</param>
+/// <param name="ProviderInvoiceId">The stored provider invoice that currently funds the paid window.</param>
 public sealed record OrderWorkFact(
     Guid OrderId,
     string TenantId,
@@ -37,4 +39,6 @@ public sealed record OrderWorkFact(
     int ApprovalStatus,
     bool DesiredEnabled,
     DateTimeOffset? DesiredNotAfter,
-    uint DesiredRevision);
+    uint DesiredRevision,
+    DateTimeOffset? CheckoutExpiresAt,
+    string? ProviderInvoiceId);

@@ -33,7 +33,9 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         LineStart: null,
         LineEnd: null,
         RenewalInvoiceId: null,
-        SessionExpiresAt: null);
+        SessionExpiresAt: null,
+        OmitInvoicePayments: false,
+        SplitInvoicePayments: false);
 
     private readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web);
     private readonly Dictionary<string, ProviderState> _byOrder = new(StringComparer.Ordinal);
@@ -76,6 +78,13 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         _ = _app.MapGet("/v1/subscriptions/search", (HttpRequest request) => Results.Content(SubscriptionSearchJson(request.Query["query"].ToString()), "application/json"));
         _ = _app.MapGet("/v1/invoices/{id}", (string id) => InvoiceJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
         _ = _app.MapGet("/v1/invoices", (HttpRequest request) => Results.Content(InvoiceListJson(request.Query["subscription"].ToString()), "application/json"));
+        _ = _app.MapGet(
+            "/v1/invoice_payments",
+            (HttpRequest request) => Results.Content(
+                InvoicePaymentsListJson(
+                    request.Query["invoice"].ToString(),
+                    request.Query["starting_after"].ToString()),
+                "application/json"));
         _ = _app.MapGet("/v1/charges/{id}", (string id) => ChargeJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
         _ = _app.MapGet("/v1/payment_intents/{id}", (string id) => PaymentIntentJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
         _ = _app.MapGet("/v1/disputes", (HttpRequest request) => Results.Content(DisputeListJson(request.Query["charge"].ToString()), "application/json"));
@@ -211,6 +220,28 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         }
     }
 
+    /// <summary>Omits the inline payments list from invoice responses.</summary>
+    /// <param name="orderId">The order identifier.</param>
+    /// <param name="omitted">Whether invoices omit their inline payments.</param>
+    public void SetInlineInvoicePaymentsOmitted(Guid orderId, bool omitted = true)
+    {
+        lock (_sync)
+        {
+            UpdateControls(orderId, controls => controls with { OmitInvoicePayments = omitted });
+        }
+    }
+
+    /// <summary>Splits the invoice payment list across two provider pages.</summary>
+    /// <param name="orderId">The order identifier.</param>
+    /// <param name="split">Whether the payment list is paginated.</param>
+    public void SetInvoicePaymentsSplitAcrossPages(Guid orderId, bool split = true)
+    {
+        lock (_sync)
+        {
+            UpdateControls(orderId, controls => controls with { SplitInvoicePayments = split });
+        }
+    }
+
     /// <summary>Sets the checkout session's expiry relative to the wall clock.</summary>
     /// <param name="orderId">The order identifier.</param>
     /// <param name="expired">Whether the session has already expired.</param>
@@ -316,7 +347,14 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         return "t=" + timestamp.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture) + ",v1=" + Convert.ToHexStringLower(digest);
     }
 
-    private JsonObject InvoicePaymentsNode(ProviderState state)
+    private JsonObject InvoicePaymentsNode(ProviderState state) => new()
+    {
+        ["object"] = "list",
+        ["has_more"] = false,
+        ["data"] = new JsonArray(InvoicePaymentNode(state)),
+    };
+
+    private JsonObject InvoicePaymentNode(ProviderState state)
     {
         var payment = Controls(state.OrderId).PaymentIntentBacked
             ? new JsonObject
@@ -332,22 +370,32 @@ public sealed class StripeProviderFixture : IAsyncLifetime
             };
         return new JsonObject
         {
-            ["object"] = "list",
-            ["has_more"] = false,
-            ["data"] = new JsonArray(new JsonObject
-            {
-                ["id"] = "inpay_" + state.OrderId.ToString("N"),
-                ["object"] = "invoice_payment",
-                ["status"] = state.Paid ? "paid" : "open",
-                ["amount_paid"] = state.Paid ? state.AmountMinor : 0,
-                ["amount_requested"] = state.AmountMinor,
-                ["currency"] = "usd",
-                ["payment"] = payment,
-            }),
+            ["id"] = "inpay_" + state.OrderId.ToString("N"),
+            ["object"] = "invoice_payment",
+            ["status"] = state.Paid ? "paid" : "open",
+            ["amount_paid"] = state.Paid ? state.AmountMinor : 0,
+            ["amount_requested"] = state.AmountMinor,
+            ["currency"] = "usd",
+            ["invoice"] = state.InvoiceId,
+            ["livemode"] = false,
+            ["payment"] = payment,
         };
     }
 
 #pragma warning disable SA1204 // Static provider helpers remain grouped with their invoice builders.
+    private static JsonObject OpenInvoicePaymentNode(ProviderState state) => new()
+    {
+        ["id"] = "inpay_open_" + state.OrderId.ToString("N"),
+        ["object"] = "invoice_payment",
+        ["status"] = "open",
+        ["amount_paid"] = 0,
+        ["amount_requested"] = state.AmountMinor,
+        ["currency"] = "usd",
+        ["invoice"] = state.InvoiceId,
+        ["livemode"] = false,
+        ["payment"] = null,
+    };
+
     private static JsonObject InvoiceLinesNode(ProviderState state, long start, long end)
     {
         var data = new JsonArray();
@@ -693,7 +741,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
             var headerEnd = (controls.HeaderEnd ?? state.PeriodEnd ?? Now.AddMonths(1)).ToUnixTimeSeconds();
             var lineStart = (controls.LineStart ?? controls.HeaderStart ?? Now).ToUnixTimeSeconds();
             var lineEnd = (controls.LineEnd ?? controls.HeaderEnd ?? state.PeriodEnd ?? Now.AddMonths(1)).ToUnixTimeSeconds();
-            return new JsonObject
+            var invoice = new JsonObject
             {
                 ["id"] = state.InvoiceId,
                 ["object"] = "invoice",
@@ -723,9 +771,14 @@ public sealed class StripeProviderFixture : IAsyncLifetime
                         },
                     },
                 },
-                ["payments"] = InvoicePaymentsNode(state),
                 ["lines"] = InvoiceLinesNode(state, lineStart, lineEnd),
-            }.ToJsonString(_json);
+            };
+            if (!controls.OmitInvoicePayments)
+            {
+                invoice["payments"] = InvoicePaymentsNode(state);
+            }
+
+            return invoice.ToJsonString(_json);
         }
     }
 
@@ -943,6 +996,35 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         }
     }
 
+    private string InvoicePaymentsListJson(string invoiceId, string startingAfter)
+    {
+        lock (_sync)
+        {
+            var data = new JsonArray();
+            var hasMore = false;
+            if (_byInvoice.TryGetValue(invoiceId, out var state))
+            {
+                if (Controls(state.OrderId).SplitInvoicePayments && string.IsNullOrWhiteSpace(startingAfter))
+                {
+                    data.Add(OpenInvoicePaymentNode(state));
+                    hasMore = true;
+                }
+                else
+                {
+                    data.Add(InvoicePaymentNode(state));
+                }
+            }
+
+            return new JsonObject
+            {
+                ["object"] = "list",
+                ["url"] = "/v1/invoice_payments",
+                ["has_more"] = hasMore,
+                ["data"] = data,
+            }.ToJsonString(_json);
+        }
+    }
+
     private string RefundListJson(string chargeId)
     {
         lock (_sync)
@@ -993,7 +1075,9 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         DateTimeOffset? LineStart,
         DateTimeOffset? LineEnd,
         string? RenewalInvoiceId,
-        DateTimeOffset? SessionExpiresAt);
+        DateTimeOffset? SessionExpiresAt,
+        bool OmitInvoicePayments,
+        bool SplitInvoicePayments);
 
     private sealed record RenewalInvoice(
         Guid OrderId,

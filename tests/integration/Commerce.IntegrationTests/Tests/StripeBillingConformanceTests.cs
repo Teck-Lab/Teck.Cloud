@@ -68,7 +68,7 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
             [],
             cancellationToken).ConfigureAwait(true);
         stack.Stripe.UsePaymentIntentBackedPayment(checkout.OrderId);
-        var paidThrough = stack.Stripe.Now.AddMonths(1);
+        var paidThrough = FuturePaidThrough();
         stack.Stripe.MarkPaid(checkout.OrderId, paidThrough);
         await SettleCheckoutAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
 
@@ -79,6 +79,56 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
         (await ProviderPaymentIntentIdAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true))
             .ShouldBe("pi_" + checkout.OrderId.ToString("N"));
         stack.Stripe.PaymentIntentReadCount(checkout.OrderId).ShouldBeGreaterThan(0);
+    }
+
+    /// <summary>An invoice without inline payments still settles from the explicit payment listing.</summary>
+    /// <returns>The omitted-payments settlement assertion task.</returns>
+    [Fact]
+    public async Task InvoiceWithoutInlinePaymentsStillSettles()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customer,
+            token,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var paidThrough = FuturePaidThrough();
+        stack.Stripe.MarkPaid(checkout.OrderId, paidThrough);
+        stack.Stripe.SetInlineInvoicePaymentsOmitted(checkout.OrderId);
+        await SettleCheckoutAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+
+        (await PaymentStatusAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(2);
+        (await PaidThroughAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(paidThrough);
+    }
+
+    /// <summary>Every invoice payment page is consumed before funding is resolved.</summary>
+    /// <returns>The paginated-payments settlement assertion task.</returns>
+    [Fact]
+    public async Task PaginatedInvoicePaymentsAreFullyConsumed()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customer,
+            token,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var paidThrough = FuturePaidThrough();
+        stack.Stripe.MarkPaid(checkout.OrderId, paidThrough);
+        stack.Stripe.SetInvoicePaymentsSplitAcrossPages(checkout.OrderId);
+        await SettleCheckoutAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+
+        (await PaymentStatusAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(2);
+        (await PaidThroughAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(paidThrough);
     }
 
     /// <summary>The recurring line-item period, not the invoice header, defines the paid window.</summary>
@@ -126,7 +176,7 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
             CommerceTestConfiguration.SharedOfferId,
             [],
             cancellationToken).ConfigureAwait(true);
-        var firstPaidThrough = stack.Stripe.Now.AddMonths(1);
+        var firstPaidThrough = FuturePaidThrough();
         stack.Stripe.MarkPaid(checkout.OrderId, firstPaidThrough);
         await SettleCheckoutAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
         var settled = await PaidThroughAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
@@ -148,6 +198,53 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
         remaining.ShouldBe(firstPaidThrough);
         remaining.ShouldNotBe(renewalLineEnd);
         (await PaymentStatusAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(2);
+    }
+
+    /// <summary>Refunding the stored funding invoice disables paid proof while a renewal is open.</summary>
+    /// <returns>The open-renewal refund assertion task.</returns>
+    [Fact]
+    public async Task RefundOfStoredFundingInvoiceDisablesPaidProofWhileRenewalIsOpen()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customer,
+            token,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var firstPaidThrough = FuturePaidThrough();
+        stack.Stripe.MarkPaid(checkout.OrderId, firstPaidThrough);
+        await SettleCheckoutAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        (await PaidThroughAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(firstPaidThrough);
+
+        stack.Stripe.OpenLatestRenewal(
+            checkout.OrderId,
+            headerStart: firstPaidThrough,
+            headerEnd: firstPaidThrough.AddMonths(2),
+            lineStart: firstPaidThrough,
+            lineEnd: firstPaidThrough.AddMonths(1));
+        var renewalEvent = "evt_conformance_renewal_refund_" + checkout.OrderId.ToString("N");
+        await CommerceFlow.WebhookAsync(stack, renewalEvent, "invoice.created", checkout.OrderId, "invoice", cancellationToken)
+            .ConfigureAwait(true);
+        await CommerceFlow.WaitReceiptCompletedAsync(stack, renewalEvent, cancellationToken).ConfigureAwait(true);
+        (await PaidThroughAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(firstPaidThrough);
+
+        stack.Stripe.SetRefunded(checkout.OrderId, refunded: true);
+        var refundEvent = "evt_conformance_renewal_refund_charge_" + checkout.OrderId.ToString("N");
+        await CommerceFlow.WebhookAsync(stack, refundEvent, "charge.refunded", checkout.OrderId, "charge", cancellationToken)
+            .ConfigureAwait(true);
+        await CommerceFlow.WaitReceiptCompletedAsync(stack, refundEvent, cancellationToken).ConfigureAwait(true);
+        await WaitProofDisabledAsync(
+            stack,
+            checkout.OrderId,
+            "The refunded stored funding invoice kept paid proof while the renewal was open.",
+            cancellationToken).ConfigureAwait(true);
+
+        (await PaidThroughAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBeNull();
     }
 
     /// <summary>A refund on the PaymentIntent funding charge disables paid proof.</summary>
@@ -192,6 +289,55 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
         (await PaidThroughAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBeNull();
     }
 
+    /// <summary>An expired unpaid checkout session settles verification instead of rescheduling it.</summary>
+    /// <returns>The terminal-session assertion task.</returns>
+    [Fact]
+    public async Task ExpiredCheckoutSessionSettlesVerificationWithoutRescheduling()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customer,
+            token,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        await BoundedWait.UntilAsync(
+            async probe => await Db.ScalarAsync(
+                connectionString,
+                """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 2 AND "Status" = 1 AND "IsDeleted" = FALSE""",
+                probe,
+                checkout.OrderId).ConfigureAwait(true) >= 1,
+            TimeSpan.FromSeconds(30),
+            "Binding the checkout did not start durable payment verification.",
+            cancellationToken).ConfigureAwait(true);
+
+        stack.Stripe.SetSessionExpired(checkout.OrderId);
+        var expiredEvent = "evt_conformance_expired_" + checkout.OrderId.ToString("N");
+        await CommerceFlow.WebhookAsync(stack, expiredEvent, "checkout.session.expired", checkout.OrderId, "checkout.session", cancellationToken)
+            .ConfigureAwait(true);
+        await CommerceFlow.WaitReceiptCompletedAsync(stack, expiredEvent, cancellationToken).ConfigureAwait(true);
+        await BoundedWait.UntilAsync(
+            async probe => await ReconciliationJobCountAsync(stack, checkout.OrderId, 2, probe).ConfigureAwait(true) >= 1,
+            TimeSpan.FromSeconds(60),
+            "The expired checkout session kept rescheduling verification.",
+            cancellationToken).ConfigureAwait(true);
+
+        (await PaymentStatusAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(1);
+        (await PaidThroughAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBeNull();
+        (await ReconciliationJobCountAsync(stack, checkout.OrderId, 1, cancellationToken).ConfigureAwait(true)).ShouldBe(0);
+    }
+
+    private static DateTimeOffset FuturePaidThrough()
+    {
+        var future = DateTimeOffset.UtcNow.AddMonths(1);
+        return DateTimeOffset.FromUnixTimeSeconds(future.ToUnixTimeSeconds());
+    }
+
     private static async Task AssertRejectedAsync(
         HttpClient client,
         string forbiddenField,
@@ -232,7 +378,7 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
             [],
             cancellationToken).ConfigureAwait(true);
         stack.Stripe.UsePaymentIntentBackedPayment(checkout.OrderId);
-        stack.Stripe.MarkPaid(checkout.OrderId, stack.Stripe.Now.AddMonths(1));
+        stack.Stripe.MarkPaid(checkout.OrderId, FuturePaidThrough());
         await SettleCheckoutAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
         return checkout;
     }
@@ -266,6 +412,18 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
             "SELECT \"PaymentStatus\" FROM orders.\"Orders\" WHERE \"Id\" = $1",
             cancellationToken,
             orderId);
+
+    private static Task<long> ReconciliationJobCountAsync(
+        CommerceStack stack,
+        Guid orderId,
+        int status,
+        CancellationToken cancellationToken) =>
+        Db.ScalarAsync(
+            stack.Postgres.Orders.ConnectionString,
+            """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 2 AND "Status" = $2 AND "IsDeleted" = FALSE""",
+            cancellationToken,
+            orderId,
+            status);
 
     private static Task<DateTimeOffset?> PaidThroughAsync(CommerceStack stack, Guid orderId, CancellationToken cancellationToken) =>
         Db.TimestampAsync(

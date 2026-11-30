@@ -54,6 +54,8 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
     private readonly InvoiceService? _invoices;
 
+    private readonly InvoicePaymentService? _invoicePayments;
+
     private readonly PaymentIntentService? _paymentIntents;
 
     private readonly ChargeService? _charges;
@@ -82,6 +84,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             _sessions = new SessionService(client);
             _subscriptions = new SubscriptionService(client);
             _invoices = new InvoiceService(client);
+            _invoicePayments = new InvoicePaymentService(client);
             _paymentIntents = new PaymentIntentService(client);
             _charges = new ChargeService(client);
             _disputes = new DisputeService(client);
@@ -298,67 +301,23 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
            string.Equals(tenantId, order.TenantId.ToString("D"), StringComparison.Ordinal) &&
            string.Equals(subscriptionId, order.SubscriptionId.ToString("D"), StringComparison.Ordinal);
 
-    private static string? FindFundingReference(Invoice invoice, out FundingReference funding)
-    {
-        funding = default;
-        var payments = invoice.Payments;
-        if (payments is null)
-        {
-            return BillingFailureCodes.BindingMismatch;
-        }
+    private static bool IsTerminalUnpaidSession(Session session, DateTimeOffset now)
+        => string.Equals(session.Status, "expired", StringComparison.Ordinal) ||
+           (string.Equals(session.Status, "open", StringComparison.Ordinal) &&
+            session.ExpiresAt != default &&
+            AsUtc(session.ExpiresAt) <= now);
 
-        if (payments.HasMore)
-        {
-            return BillingFailureCodes.BindingMismatch;
-        }
+    private static bool IsSettledInvoice(Invoice invoice)
+        => string.Equals(invoice.Status, "paid", StringComparison.Ordinal) &&
+           invoice.AmountRemaining == 0 &&
+           invoice.AmountPaid > 0;
 
-        var paymentData = payments.Data;
-        if (paymentData is null)
-        {
-            return BillingFailureCodes.BindingMismatch;
-        }
+    private static bool IsTerminalInvoice(Invoice invoice)
+        => string.Equals(invoice.Status, "void", StringComparison.Ordinal) ||
+           string.Equals(invoice.Status, "uncollectible", StringComparison.Ordinal);
 
-        if (paymentData.Count == 0)
-        {
-            return BillingFailureCodes.BindingMismatch;
-        }
-
-        InvoicePayment? paid = null;
-        var paidCount = 0;
-        foreach (var payment in paymentData)
-        {
-            if (!string.Equals(payment.Status, "paid", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            paid = payment;
-            paidCount++;
-        }
-
-        if (paidCount != 1 || paid is null)
-        {
-            return BillingFailureCodes.BindingMismatch;
-        }
-
-        var detail = paid.Payment;
-        var type = NormalizeOptional(detail?.Type);
-        var chargeId = NormalizeOptional(detail?.ChargeId);
-        var paymentIntentId = NormalizeOptional(detail?.PaymentIntentId);
-        if (string.Equals(type, "charge", StringComparison.Ordinal) && chargeId is not null)
-        {
-            funding = new FundingReference(ChargeId: chargeId, PaymentIntentId: null);
-            return null;
-        }
-
-        if (string.Equals(type, "payment_intent", StringComparison.Ordinal) && paymentIntentId is not null)
-        {
-            funding = new FundingReference(ChargeId: null, PaymentIntentId: paymentIntentId);
-            return null;
-        }
-
-        return BillingFailureCodes.BindingMismatch;
-    }
+    private static BillingEvidenceStatus UnsettledInvoiceStatus(Invoice invoice)
+        => IsTerminalInvoice(invoice) ? BillingEvidenceStatus.Canceled : BillingEvidenceStatus.Pending;
 
     private static string? TryResolveInvoicePeriod(
         Invoice invoice,
@@ -405,6 +364,23 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         periodStart = sharedStart.GetValueOrDefault();
         periodEnd = sharedEnd.GetValueOrDefault();
         return periodStart < periodEnd ? null : BillingFailureCodes.BindingMismatch;
+    }
+
+    private static string? VerifyInvoiceBinding(ReconcileState state, Invoice invoice)
+    {
+        var bindingMismatch = invoice.Livemode != IsLive(state.Mode) ||
+            (invoice.Parent?.SubscriptionDetails?.SubscriptionId is string invoiceSubscriptionId &&
+             !string.Equals(invoiceSubscriptionId, state.SubscriptionId, StringComparison.Ordinal));
+        var currencyMatches = string.Equals(
+            NormalizeCurrency(invoice.Currency),
+            state.Currency,
+            StringComparison.Ordinal);
+        return (bindingMismatch, currencyMatches) switch
+        {
+            (true, _) => BillingFailureCodes.BindingMismatch,
+            (false, true) => null,
+            (false, false) => BillingFailureCodes.CurrencyMismatch,
+        };
     }
 
     private static string? TryGetInvoiceLines(Invoice invoice, out List<InvoiceLineItem> lines)
@@ -731,6 +707,83 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
                     TryExpectedTotal(order.Lines, out _);
         failureCode = valid ? string.Empty : BillingFailureCodes.InvalidConfiguration;
         return valid;
+    }
+
+    private async Task<FundingLookup> FindFundingReferenceAsync(
+        Invoice invoice,
+        CancellationToken cancellationToken)
+    {
+        var payments = await TryLoadInvoicePaymentsAsync(invoice, cancellationToken).ConfigureAwait(false);
+        if (payments is null)
+        {
+            return FundingLookup.ProviderUnavailable();
+        }
+
+        InvoicePayment? paid = null;
+        var paidCount = 0;
+        foreach (var payment in payments)
+        {
+            if (!string.Equals(payment.Status, "paid", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            paid = payment;
+            paidCount++;
+        }
+
+        if (paidCount != 1 || paid is null)
+        {
+            return FundingLookup.Mismatch();
+        }
+
+        var detail = paid.Payment;
+        var type = NormalizeOptional(detail?.Type);
+        var chargeId = NormalizeOptional(detail?.ChargeId);
+        var paymentIntentId = NormalizeOptional(detail?.PaymentIntentId);
+        return type switch
+        {
+            "charge" when chargeId is not null =>
+                FundingLookup.Found(new FundingReference(ChargeId: chargeId, PaymentIntentId: null)),
+            "payment_intent" when paymentIntentId is not null =>
+                FundingLookup.Found(new FundingReference(ChargeId: null, PaymentIntentId: paymentIntentId)),
+            _ => FundingLookup.Mismatch(),
+        };
+    }
+
+    private async Task<List<InvoicePayment>?> TryLoadInvoicePaymentsAsync(
+        Invoice invoice,
+        CancellationToken cancellationToken)
+    {
+        List<InvoicePayment> payments = [];
+        try
+        {
+            // The invoice object only embeds the first handful of payments, so the
+            // funding record is always read from the complete paginated endpoint.
+            await foreach (var payment in _invoicePayments!
+                .ListAutoPagingAsync(
+                    new InvoicePaymentListOptions { Invoice = invoice.Id, Limit = 100 },
+                    requestOptions: null,
+                    cancellationToken)
+                .ConfigureAwait(false))
+            {
+                payments.Add(payment);
+            }
+
+            return payments;
+        }
+        catch (StripeException)
+        {
+            return null;
+        }
+        catch (HttpRequestException)
+        {
+            return null;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
     }
 
     private bool TryResolveExpectedLines(
@@ -1268,6 +1321,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
                           _sessions is null ||
                           _subscriptions is null ||
                           _invoices is null ||
+                          _invoicePayments is null ||
                           _paymentIntents is null ||
                           _charges is null ||
                           _disputes is null ||
@@ -1301,10 +1355,17 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
         state.SessionId = session.Id;
         state.SubscriptionId = state.Order.ProviderSubscriptionId ?? session.SubscriptionId;
-        return !string.IsNullOrWhiteSpace(session.SubscriptionId) &&
-               !string.IsNullOrWhiteSpace(state.Order.ProviderSubscriptionId) &&
-               !string.Equals(session.SubscriptionId, state.Order.ProviderSubscriptionId, StringComparison.Ordinal)
-            ? Reconciliation(state, BillingEvidenceStatus.Mismatch, BillingFailureCodes.BindingMismatch, sessionId: session.Id)
+        if (!string.IsNullOrWhiteSpace(session.SubscriptionId) &&
+            !string.IsNullOrWhiteSpace(state.Order.ProviderSubscriptionId) &&
+            !string.Equals(session.SubscriptionId, state.Order.ProviderSubscriptionId, StringComparison.Ordinal))
+        {
+            return Reconciliation(state, BillingEvidenceStatus.Mismatch, BillingFailureCodes.BindingMismatch, sessionId: session.Id);
+        }
+
+        // An expired unpaid session is terminal: the provider will never complete it,
+        // so the verification job must settle instead of polling forever.
+        return string.IsNullOrWhiteSpace(state.SubscriptionId) && IsTerminalUnpaidSession(session, state.Now)
+            ? Reconciliation(state, BillingEvidenceStatus.Canceled, failureCode: null, sessionId: session.Id)
             : null;
     }
 
@@ -1348,27 +1409,61 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             return Reconciliation(state, BillingEvidenceStatus.Unavailable, BillingFailureCodes.ProviderUnavailable, invoiceId: state.InvoiceId);
         }
 
-        if (invoice.Livemode != IsLive(state.Mode) ||
-            (invoice.Parent?.SubscriptionDetails?.SubscriptionId is string invoiceSubscriptionId &&
-             !string.Equals(invoiceSubscriptionId, state.SubscriptionId, StringComparison.Ordinal)))
+        var bindingFailure = VerifyInvoiceBinding(state, invoice);
+        if (bindingFailure is not null)
         {
-            return Reconciliation(state, BillingEvidenceStatus.Mismatch, BillingFailureCodes.BindingMismatch, invoiceId: invoice.Id);
+            return Reconciliation(state, BillingEvidenceStatus.Mismatch, bindingFailure, invoiceId: invoice.Id);
         }
 
-        if (!string.Equals(NormalizeCurrency(invoice.Currency), state.Currency, StringComparison.Ordinal))
+        if (!IsSettledInvoice(invoice))
         {
-            return Reconciliation(state, BillingEvidenceStatus.Mismatch, BillingFailureCodes.CurrencyMismatch, invoiceId: invoice.Id);
+            // A new renewal invoice stays open while the previous paid invoice still
+            // funds the current window. Verify the stored funding invoice explicitly,
+            // including a reversal of its payment, before reporting the renewal pending.
+            return await LoadStoredInvoiceAsync(state, invoice, cancellationToken).ConfigureAwait(false);
         }
 
+        return SettleInvoice(state, invoice);
+    }
+
+    private async Task<BillingReconciliation?> LoadStoredInvoiceAsync(
+        ReconcileState state,
+        Invoice latestInvoice,
+        CancellationToken cancellationToken)
+    {
+        var storedInvoiceId = NormalizeOptional(state.Order.ProviderInvoiceId);
+        if (storedInvoiceId is null || string.Equals(storedInvoiceId, latestInvoice.Id, StringComparison.Ordinal))
+        {
+            return Reconciliation(
+                state,
+                UnsettledInvoiceStatus(latestInvoice),
+                failureCode: null,
+                invoiceId: latestInvoice.Id);
+        }
+
+        var storedInvoice = await GetInvoiceAsync(storedInvoiceId, cancellationToken).ConfigureAwait(false);
+        if (storedInvoice is null)
+        {
+            return Reconciliation(state, BillingEvidenceStatus.Unavailable, BillingFailureCodes.ProviderUnavailable, invoiceId: storedInvoiceId);
+        }
+
+        var bindingFailure = VerifyInvoiceBinding(state, storedInvoice);
+        return (bindingFailure, IsSettledInvoice(storedInvoice)) switch
+        {
+            (not null, _) => Reconciliation(state, BillingEvidenceStatus.Mismatch, bindingFailure, invoiceId: storedInvoice.Id),
+            (null, false) => Reconciliation(
+                state,
+                UnsettledInvoiceStatus(storedInvoice),
+                failureCode: null,
+                invoiceId: storedInvoice.Id),
+            (null, true) => SettleInvoice(state, storedInvoice),
+        };
+    }
+
+    private BillingReconciliation? SettleInvoice(ReconcileState state, Invoice invoice)
+    {
         state.Invoice = invoice;
         state.InvoiceId = invoice.Id;
-        if (!string.Equals(invoice.Status, "paid", StringComparison.Ordinal) ||
-            invoice.AmountRemaining != 0 ||
-            invoice.AmountPaid <= 0)
-        {
-            return Reconciliation(state, BillingEvidenceStatus.Pending, failureCode: null, invoiceId: invoice.Id);
-        }
-
         if (invoice.AmountPaid != state.ExpectedTotal)
         {
             return Reconciliation(state, BillingEvidenceStatus.Mismatch, BillingFailureCodes.AmountMismatch, invoiceId: invoice.Id);
@@ -1397,12 +1492,14 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         CancellationToken cancellationToken)
     {
         var invoice = state.Invoice!;
-        var fundingFailure = FindFundingReference(invoice, out var funding);
-        return (fundingFailure, funding.PaymentIntentId) switch
+        var lookup = await FindFundingReferenceAsync(invoice, cancellationToken).ConfigureAwait(false);
+        return lookup switch
         {
-            ({ } failure, _) => Reconciliation(state, BillingEvidenceStatus.Mismatch, failure, invoiceId: invoice.Id),
-            (null, { } paymentIntentId) => await LoadPaymentIntentFundingAsync(state, invoice, paymentIntentId, cancellationToken).ConfigureAwait(false),
-            _ => await LoadDirectChargeFundingAsync(state, invoice, funding.ChargeId!, cancellationToken).ConfigureAwait(false),
+            { Unavailable: true } => FundingUnavailable(state, invoice),
+            { FailureCode: { } failure } => FundingMismatch(state, invoice, failure),
+            { Funding.PaymentIntentId: { } paymentIntentId } =>
+                await LoadPaymentIntentFundingAsync(state, invoice, paymentIntentId, cancellationToken).ConfigureAwait(false),
+            _ => await LoadDirectChargeFundingAsync(state, invoice, lookup.Funding.ChargeId!, cancellationToken).ConfigureAwait(false),
         };
     }
 
@@ -1709,6 +1806,18 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
     }
 
     private readonly record struct FundingReference(string? ChargeId, string? PaymentIntentId);
+
+    private sealed record FundingLookup(string? FailureCode, FundingReference Funding, bool Unavailable)
+    {
+        public static FundingLookup Found(FundingReference funding)
+            => new(FailureCode: null, funding, Unavailable: false);
+
+        public static FundingLookup Mismatch()
+            => new(BillingFailureCodes.BindingMismatch, default, Unavailable: false);
+
+        public static FundingLookup ProviderUnavailable()
+            => new(BillingFailureCodes.ProviderUnavailable, default, Unavailable: true);
+    }
 
     private sealed record ClientSettings(string ApiKey, string ApiBase);
 

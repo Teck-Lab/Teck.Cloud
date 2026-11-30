@@ -1,6 +1,7 @@
 using System.Threading.Tasks.Sources;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Shouldly;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Settings;
@@ -76,6 +77,49 @@ public sealed class ProviderReconciliationWorkerLifecycleTests
             {
                 worker?.Dispose();
             }
+        }
+    }
+
+    /// <summary>A faulting scan-scope disposal must be observed by the scan failure boundary, not hang shutdown.</summary>
+    /// <returns>The disposal-fault verification task.</returns>
+    [Fact]
+    public async Task StopCompletesWhenScanScopeDisposalFaults()
+    {
+        var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try
+        {
+            var disposalFailure = new InvalidOperationException("scope disposal failed");
+            var state = new FaultingDisposalState(disposalFailure);
+            var services = new ServiceCollection();
+            _ = services.AddScoped(_ => new FaultingDisposalProbe(state));
+            _ = services.AddScoped<ReconciliationJobStore>(provider =>
+            {
+                _ = provider.GetRequiredService<FaultingDisposalProbe>();
+                throw new InvalidOperationException("scan failed before SQL");
+            });
+            await using var root = services.BuildServiceProvider();
+            var worker = new ProviderReconciliationWorker(
+                root.GetRequiredService<IServiceScopeFactory>(),
+                TimeProvider.System,
+                Options.Create(new ProviderWorkOptions { ScanIntervalSeconds = 60 }),
+                NullLogger<ProviderReconciliationWorker>.Instance);
+            try
+            {
+                await worker.StartAsync(CancellationToken.None).ConfigureAwait(true);
+                await state.DisposalStarted.WaitAsync(deadline.Token).ConfigureAwait(true);
+                await worker.StopAsync(deadline.Token).ConfigureAwait(true);
+                await worker.ExecuteTask.ShouldNotBeNull().WaitAsync(deadline.Token).ConfigureAwait(true);
+                worker.ExecuteTask.IsCompletedSuccessfully.ShouldBeTrue("The worker must survive a faulting scope disposal.");
+                state.Disposed.ShouldBeTrue("The faulting scope must still dispose.");
+            }
+            finally
+            {
+                worker.Dispose();
+            }
+        }
+        finally
+        {
+            deadline.Dispose();
         }
     }
 
@@ -465,6 +509,34 @@ public sealed class ProviderReconciliationWorkerLifecycleTests
                     _unexpectedExceptions.Add(exception);
                 }
             }
+        }
+    }
+
+    private sealed class FaultingDisposalState(InvalidOperationException failure)
+    {
+        private readonly TaskCompletionSource _disposalStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+#pragma warning disable VSTHRD003 // Test-owned continuation; awaited only under the test's bounded deadline.
+        internal Task DisposalStarted => _disposalStarted.Task;
+#pragma warning restore VSTHRD003
+
+        internal InvalidOperationException Failure => failure;
+
+        internal bool Disposed { get; set; }
+
+        internal void MarkDisposalStarted()
+        {
+            Disposed = true;
+            _ = _disposalStarted.TrySetResult();
+        }
+    }
+
+    private sealed class FaultingDisposalProbe(FaultingDisposalState state) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync()
+        {
+            state.MarkDisposalStarted();
+            return ValueTask.FromException(state.Failure);
         }
     }
 }

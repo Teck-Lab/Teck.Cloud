@@ -10,6 +10,8 @@ namespace Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 /// <param name="CheckoutSessionId">The stored provider checkout session binding, if one was persisted.</param>
 /// <param name="ProviderSubscriptionId">The stored provider subscription binding, if one was persisted.</param>
 /// <param name="RequestedAt">The immutable intent creation time used to bound ambiguous provider creation.</param>
+/// <param name="ProviderInvoiceId">The stored provider invoice that currently funds the paid window, if one was persisted.</param>
+/// <param name="PaidThrough">The stored paid-period end, if one was persisted.</param>
 public sealed record BillingOrder(
     Guid TenantId,
     Guid OrderId,
@@ -19,4 +21,6 @@ public sealed record BillingOrder(
     IReadOnlyList<BillingVerifiedPriceLine> Lines,
     string? CheckoutSessionId,
     string? ProviderSubscriptionId,
-    DateTimeOffset RequestedAt);
+    DateTimeOffset RequestedAt,
+    string? ProviderInvoiceId,
+    DateTimeOffset? PaidThrough);

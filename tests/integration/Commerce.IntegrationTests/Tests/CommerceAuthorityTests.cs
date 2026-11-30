@@ -73,11 +73,54 @@ public sealed class CommerceAuthorityTests(CommerceKeycloakFixture keycloak)
         deniedLicense.StatusCode.ShouldBe(StatusCode.PermissionDenied);
 
         await AssertGatewayCannotCheckEntitlementAsync(stack, tenant, cancellationToken).ConfigureAwait(true);
+        await AssertAllowlistedWorkloadCannotReadLicenseAsync(stack, tenant, cancellationToken).ConfigureAwait(true);
 
         await AssertDesignatedCallersAcceptedAsync(stack, tenant, cancellationToken).ConfigureAwait(true);
     }
 
 #pragma warning disable SA1202 // Scenario helpers sit beside the tests that use them.
+    private async Task AssertAllowlistedWorkloadCannotReadLicenseAsync(
+        CommerceStack stack,
+        Guid tenant,
+        CancellationToken cancellationToken)
+    {
+        // Licensing is on the shared internal-client allowlist and now carries the licensing
+        // audience and license-read role; only its workload binding keeps it out of the RPCs.
+        var workloadToken = await CommerceFlow.ClientCredentialsTokenAsync(
+            keycloak,
+            keycloak.LicensingClientId,
+            keycloak.InternalClientSecret,
+            CommerceAuth.LicensingAudience,
+            cancellationToken).ConfigureAwait(true);
+        AssertTokenClaims(
+            workloadToken,
+            keycloak.LicensingClientId,
+            CommerceAuth.LicensingAudience,
+            CommerceAuth.LicenseReadPermission);
+
+        var deniedRead = await CommerceFlow.GetCurrentLicenseMissWithTokenAsync(
+            stack,
+            workloadToken,
+            tenant,
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            1,
+            cancellationToken).ConfigureAwait(true);
+        deniedRead.StatusCode.ShouldBe(StatusCode.PermissionDenied);
+
+        var deniedVerification = await Should.ThrowAsync<RpcException>(async () =>
+        {
+            _ = await CommerceFlow.VerifyWithTokenAsync(
+                stack,
+                workloadToken,
+                "license-document-must-not-be-read",
+                tenant,
+                Guid.NewGuid(),
+                cancellationToken).ConfigureAwait(false);
+        }).ConfigureAwait(true);
+        deniedVerification.StatusCode.ShouldBe(StatusCode.PermissionDenied);
+    }
+
     private async Task AssertGatewayCannotCheckEntitlementAsync(
         CommerceStack stack,
         Guid tenant,

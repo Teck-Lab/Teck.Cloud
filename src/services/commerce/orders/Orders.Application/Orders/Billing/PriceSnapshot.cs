@@ -51,7 +51,9 @@ public static class PriceSnapshot
             Decode(order.VerifiedPriceSnapshot),
             order.CheckoutProviderSessionId,
             order.ProviderSubscriptionId,
-            order.CheckoutRequestedAt);
+            order.CheckoutRequestedAt,
+            order.ProviderInvoiceId,
+            order.PaidThrough);
     }
 
     /// <summary>Encodes the server catalog price request immutably.</summary>

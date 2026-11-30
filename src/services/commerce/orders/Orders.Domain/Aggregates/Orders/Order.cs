@@ -604,6 +604,58 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         return Result.Success;
     }
 
+    /// <summary>Refreshes the already-bound provider checkout session without creating a new binding.</summary>
+    /// <param name="sessionId">The already-bound provider session id.</param>
+    /// <param name="checkoutUrl">The authoritative provider-hosted HTTPS URL; null clears the stored URL.</param>
+    /// <param name="expiresAt">The authoritative provider session expiry; null clears the stored expiry.</param>
+    /// <param name="mode">The verified provider account mode.</param>
+    /// <param name="accountId">The verified provider account id.</param>
+    /// <param name="now">The current UTC instant.</param>
+    /// <returns>Success, or a stable error.</returns>
+    public ErrorOr<Success> RefreshCheckoutSession(
+        string sessionId,
+        string? checkoutUrl,
+        DateTimeOffset? expiresAt,
+        string? mode,
+        string? accountId,
+        DateTimeOffset now)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)
+            || checkoutUrl?.StartsWith("https://", StringComparison.Ordinal) is false)
+        {
+            return OrderErrors.InvalidDetail;
+        }
+
+        // Refreshing never rebinds: only the session already attached to this
+        // order can receive authoritative expiry and URL facts.
+        if (CheckoutProviderSessionId is not { } bound
+            || !string.Equals(bound, sessionId, StringComparison.Ordinal))
+        {
+            return OrderErrors.StaleRevision;
+        }
+
+        var refreshedUrl = string.IsNullOrWhiteSpace(checkoutUrl) ? null : checkoutUrl;
+        var refreshedMode = mode ?? CheckoutProviderMode;
+        var refreshedAccount = accountId ?? ProviderAccountId;
+        if (string.Equals(CheckoutUrl, refreshedUrl, StringComparison.Ordinal)
+            && CheckoutExpiresAt == expiresAt
+            && string.Equals(CheckoutProviderMode, refreshedMode, StringComparison.Ordinal)
+            && string.Equals(ProviderAccountId, refreshedAccount, StringComparison.Ordinal))
+        {
+            return Result.Success;
+        }
+
+        // The provider refresh is authoritative: a null URL or expiry clears the
+        // stored value so an unusable session can never keep exposing a payable URL.
+        CheckoutUrl = refreshedUrl;
+        CheckoutExpiresAt = expiresAt;
+        CheckoutProviderMode = refreshedMode;
+        ProviderAccountId = refreshedAccount;
+        Revision = checked(Revision + 1);
+        SetUpdatedProperties(now, updatedBy: null);
+        return Result.Success;
+    }
+
     /// <summary>Releases a checkout lease, optionally recording a sanitized failure category.</summary>
     /// <param name="token">The lease token.</param>
     /// <param name="errorCategory">The sanitized failure category, or null on success.</param>

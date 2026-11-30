@@ -150,6 +150,17 @@ public static class CheckoutWorkHandler
             return false;
         }
 
+        if (command.RefreshExisting)
+        {
+            return await RefreshBindingAsync(
+                command,
+                order,
+                job,
+                unitOfWork,
+                now,
+                cancellationToken).ConfigureAwait(false);
+        }
+
         var wasBound = order.CheckoutProviderSessionId is not null;
         var bound = order.ApplyCheckoutSession(
             command.LeaseToken,
@@ -171,6 +182,33 @@ public static class CheckoutWorkHandler
         if (!wasBound)
         {
             await EnsureInitialVerificationAsync(command, jobs, now, cancellationToken).ConfigureAwait(false);
+        }
+
+        job.Complete(now);
+        _ = await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    private static async Task<ErrorOr<bool>> RefreshBindingAsync(
+        ApplyCheckoutSessionCommand command,
+        Order order,
+        ReconciliationJob job,
+        IUnitOfWork unitOfWork,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        // A refresh only enriches an existing binding under the claimed job
+        // lease; it never takes or needs a checkout create lease.
+        var refreshed = order.RefreshCheckoutSession(
+            command.SessionId,
+            command.CheckoutUrl,
+            command.ExpiresAt,
+            command.Mode,
+            command.AccountId,
+            now);
+        if (refreshed.IsError)
+        {
+            return false;
         }
 
         job.Complete(now);
