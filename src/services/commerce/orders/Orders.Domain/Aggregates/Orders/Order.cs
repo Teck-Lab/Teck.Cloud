@@ -376,12 +376,8 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     }
 
     /// <summary>Advances the database fence for an accepted pending observation.</summary>
-    /// <param name="now">The current UTC instant.</param>
-    public void AdvancePaymentFence(DateTimeOffset now)
-    {
+    public void AdvancePaymentFence() =>
         PaymentFenceVersion = checked(PaymentFenceVersion + 1);
-        SetUpdatedProperties(now, updatedBy: null);
-    }
 
     /// <summary>Applies an authoritative provider payment snapshot without deleting prior facts.</summary>
     /// <param name="paidThrough">The authoritative current paid-period end, or null when unpaid.</param>

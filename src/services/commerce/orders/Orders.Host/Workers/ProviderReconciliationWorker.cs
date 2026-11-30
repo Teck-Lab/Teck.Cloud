@@ -153,7 +153,12 @@ public sealed partial class ProviderReconciliationWorker(
 
     private static bool IsTerminalCheckoutFailure(string? failureCode) =>
         string.Equals(failureCode, BillingFailureCodes.InvalidConfiguration, StringComparison.Ordinal)
-        || string.Equals(failureCode, BillingFailureCodes.BindingMismatch, StringComparison.Ordinal);
+        || string.Equals(failureCode, BillingFailureCodes.BindingMismatch, StringComparison.Ordinal)
+        || string.Equals(failureCode, BillingFailureCodes.CheckoutNotFound, StringComparison.Ordinal);
+
+    private static bool IsApplicableCheckout(BillingCheckout checkout) =>
+        checkout.Status is BillingCheckoutStatus.Created or BillingCheckoutStatus.Pending
+        || string.Equals(checkout.FailureCode, BillingFailureCodes.CheckoutExpired, StringComparison.Ordinal);
 
     private static IReadOnlyList<Guid> ObservedReceipts(JobClaim claim, IReadOnlyList<Guid>? receiptIds) =>
         receiptIds ?? (claim.ProviderEventReceiptId is { } receiptId ? [receiptId] : []);
@@ -338,9 +343,7 @@ public sealed partial class ProviderReconciliationWorker(
             return;
         }
 
-        if (checkout.ProviderSessionId is { } session
-            && !string.Equals(checkout.FailureCode, BillingFailureCodes.BindingMismatch, StringComparison.Ordinal)
-            && !string.Equals(checkout.FailureCode, BillingFailureCodes.InvalidConfiguration, StringComparison.Ordinal))
+        if (checkout.ProviderSessionId is { } session && IsApplicableCheckout(checkout))
         {
             // An open session recovers its URL. A completed or expired session
             // is bound without a payable URL so the durable verification job can
@@ -417,7 +420,7 @@ public sealed partial class ProviderReconciliationWorker(
 
         if (checkout.ProviderSessionId is { } session
             && string.Equals(session, facts.SessionId, StringComparison.Ordinal)
-            && !string.Equals(checkout.FailureCode, BillingFailureCodes.BindingMismatch, StringComparison.Ordinal))
+            && IsApplicableCheckout(checkout))
         {
             // The provider answered for the already-bound session. Its URL and
             // expiry are authoritative even when the session is no longer usable:
@@ -532,7 +535,7 @@ public sealed partial class ProviderReconciliationWorker(
             return;
         }
 
-        if (checkout is { Status: not BillingCheckoutStatus.Unavailable, ProviderSessionId: { } session })
+        if (checkout.ProviderSessionId is { } session && IsApplicableCheckout(checkout))
         {
             await ApplySessionAsync(claim, bus, checkout, session, checkout.CheckoutUrl, receipts, now, cancellationToken)
                 .ConfigureAwait(false);
@@ -567,49 +570,89 @@ public sealed partial class ProviderReconciliationWorker(
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        // Snapshot the bounded outstanding receipts for this explicit tenant and
-        // order before any provider I/O; the handler completes exactly these ids in
-        // the same transaction as the payment and outbox, never after it.
-        var receiptIds = claim.Kind == ReconciliationKind.PaymentVerification
-            ? await receipts.ListOutstandingAsync(claim.TenantId, claim.OrderId, cancellationToken).ConfigureAwait(false)
-            : [];
-        var (busy, missing, snapshot, applied) = await ReconcilePaymentAsync(
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var remaining = claim.LeaseUntil - clock.GetUtcNow();
+        if (remaining <= TimeSpan.Zero)
+        {
+            // The lease already expired; do not touch receipts or provider state.
+            // The next claim can retry after the database lease is reclaimed.
+            return;
+        }
+
+        attempt.CancelAfter(remaining);
+        IReadOnlyList<Guid> receiptIds;
+        (bool Busy, bool Missing, BillingReconciliation? Snapshot, bool Applied) claimOutcome;
+        try
+        {
+            // Snapshot the bounded outstanding receipts inside the lease deadline;
+            // a slow receipt query must not escape the worker cancellation boundary.
+            receiptIds = claim.Kind == ReconciliationKind.PaymentVerification
+                ? await receipts.ListOutstandingAsync(claim.TenantId, claim.OrderId, attempt.Token).ConfigureAwait(false)
+                : [];
+            claimOutcome = await ReconcilePaymentAsync(
+                claim,
+                bus,
+                billing,
+                orders,
+                receiptIds,
+                now,
+                attempt.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The lease deadline won. Leave the job and its receipts untouched;
+            // the claim expires and a later worker owns a fresh attempt.
+            return;
+        }
+
+        await HandlePaymentOutcomeAsync(
             claim,
             bus,
-            billing,
-            orders,
+            receipts,
             receiptIds,
             now,
+            claimOutcome,
             cancellationToken).ConfigureAwait(false);
-        if (busy)
+    }
+
+    private async Task HandlePaymentOutcomeAsync(
+        JobClaim claim,
+        IMessageBus bus,
+        ProviderReceiptStore receipts,
+        IReadOnlyList<Guid> receiptIds,
+        DateTimeOffset now,
+        (bool Busy, bool Missing, BillingReconciliation? Snapshot, bool Applied) outcome,
+        CancellationToken cancellationToken)
+    {
+        if (outcome.Busy)
         {
             return;
         }
 
-        if (missing)
+        if (outcome.Missing)
         {
             await FailAsync(bus, claim, "order_not_found", now.AddHours(1), abandon: true, receipts, cancellationToken, receiptIds).ConfigureAwait(false);
             return;
         }
 
-        if (snapshot is null)
+        if (outcome.Snapshot is null)
         {
             await FailAsync(bus, claim, "provider_unavailable", now.AddSeconds(RetrySeconds), abandon: false, receipts, cancellationToken, receiptIds).ConfigureAwait(false);
             return;
         }
 
-        if (!IsApplicableSnapshot(snapshot))
+        if (!IsApplicableSnapshot(outcome.Snapshot))
         {
-            await FailAsync(bus, claim, FailureCategory(snapshot), now.AddSeconds(RetrySeconds), abandon: false, receipts, cancellationToken, receiptIds).ConfigureAwait(false);
+            await FailAsync(bus, claim, FailureCategory(outcome.Snapshot), now.AddSeconds(RetrySeconds), abandon: false, receipts, cancellationToken, receiptIds).ConfigureAwait(false);
             return;
         }
 
-        if (!applied)
+        if (!outcome.Applied)
         {
             // The handler rejected on a lost lease or a binding mismatch and made no
             // receipt or payment mutation. Recording the failure is itself lease
             // fenced, so an expired owner leaves the work to its next claim.
-            await FailAsync(bus, claim, RejectionCategory(snapshot), now.AddSeconds(RetrySeconds), abandon: false, receipts, cancellationToken, receiptIds).ConfigureAwait(false);
+            await FailAsync(bus, claim, RejectionCategory(outcome.Snapshot), now.AddSeconds(RetrySeconds), abandon: false, receipts, cancellationToken, receiptIds).ConfigureAwait(false);
         }
     }
 

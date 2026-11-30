@@ -29,4 +29,8 @@ public sealed record BillingReconciliation(
     long? AmountPaidMinor,
     string? Currency,
     DateTimeOffset VerifiedAtUtc,
-    string? FailureCode);
+    string? FailureCode)
+{
+    /// <summary>Gets a value indicating whether the provider still has an open renewal invoice.</summary>
+    public bool HasOpenRenewal { get; init; }
+}

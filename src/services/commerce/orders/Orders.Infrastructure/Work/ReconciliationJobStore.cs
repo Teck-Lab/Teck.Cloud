@@ -23,7 +23,7 @@ public sealed class ReconciliationJobStore(NpgsqlDataSource dataSource)
         "SET \"LeaseToken\" = @token, \"LeaseUntil\" = @leaseUntil, \"UpdatedOn\" = @now\n" +
         "FROM due\n" +
         "WHERE j.\"Id\" = due.\"Id\"\n" +
-        "RETURNING j.\"Id\", j.\"TenantId\", j.\"OrderId\", j.\"Kind\", j.\"Attempts\", j.\"ProviderEventReceiptId\";";
+        "RETURNING j.\"Id\", j.\"TenantId\", j.\"OrderId\", j.\"Kind\", j.\"Attempts\", j.\"ProviderEventReceiptId\", j.\"LeaseUntil\";";
 
     /// <summary>Claims a bounded due batch under fresh leases.</summary>
     /// <param name="now">The current UTC instant.</param>
@@ -56,6 +56,7 @@ public sealed class ReconciliationJobStore(NpgsqlDataSource dataSource)
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 var providerEventReceiptId = await reader.IsDBNullAsync(5, cancellationToken).ConfigureAwait(false) ? (Guid?)null : reader.GetGuid(5);
+                var claimedLeaseUntil = await reader.GetFieldValueAsync<DateTimeOffset>(6, cancellationToken).ConfigureAwait(false);
                 claims.Add(new JobClaim(
                     reader.GetGuid(0),
                     reader.GetString(1),
@@ -63,7 +64,8 @@ public sealed class ReconciliationJobStore(NpgsqlDataSource dataSource)
                     (ReconciliationKind)reader.GetInt32(3),
                     reader.GetInt32(4),
                     providerEventReceiptId,
-                    token));
+                    token,
+                    claimedLeaseUntil));
             }
         }
 

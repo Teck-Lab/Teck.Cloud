@@ -163,6 +163,19 @@ internal sealed class CommerceStack : IAsyncDisposable
     internal Task RemoveK1VerificationKeyAsync(CancellationToken cancellationToken) =>
         RestartLicensingWithKeyRingAsync("K2", KeyRing.K2Only(), cancellationToken);
 
+    /// <summary>Starts an auxiliary Orders host whose built-in worker is effectively paused.</summary>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>The auxiliary host.</returns>
+    internal Task<CommerceHost> StartAuxiliaryOrdersHostAsync(CancellationToken cancellationToken)
+    {
+        var grpc = FreePort.Http(FreePort.Next());
+        var http = FreePort.Http(FreePort.Next());
+        var args = CommerceTestConfiguration.Orders(Keycloak, Postgres, Rabbit, Stripe, grpc, http)
+            .Append("--CommerceOrders:ProviderWork:ScanIntervalSeconds=3600")
+            .ToArray();
+        return CommerceHost.StartAsync(BuildOrdersHost, args, http, grpc, cancellationToken);
+    }
+
     /// <summary>Starts the real Orders host with the same arguments as the full stack.</summary>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The start task.</returns>

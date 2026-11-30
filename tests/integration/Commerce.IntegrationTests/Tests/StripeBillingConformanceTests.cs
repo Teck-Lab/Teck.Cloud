@@ -245,6 +245,12 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
             cancellationToken).ConfigureAwait(true);
 
         (await PaidThroughAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBeNull();
+        (await Db.ScalarAsync(
+            stack.Postgres.Orders.ConnectionString,
+            """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 3 AND "Status" = 1 AND "IsDeleted" = FALSE""",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true))
+            .ShouldBeGreaterThanOrEqualTo(1, "The open renewal must remain actionable after the old proof is revoked.");
     }
 
     /// <summary>A refund on the PaymentIntent funding charge disables paid proof.</summary>

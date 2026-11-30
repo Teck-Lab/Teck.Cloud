@@ -64,7 +64,7 @@ public sealed class OrderPaymentFence : IAsyncDisposable
         }
 
         const string AdvanceSql =
-            "UPDATE orders.\"Orders\" SET \"PaymentFenceVersion\" = \"PaymentFenceVersion\" + 1, \"UpdatedOn\" = now() " +
+            "UPDATE orders.\"Orders\" SET \"PaymentFenceVersion\" = \"PaymentFenceVersion\" + 1 " +
             "WHERE \"TenantId\" = @tenant AND \"Id\" = @order AND \"IsDeleted\" = FALSE " +
             "RETURNING \"PaymentFenceVersion\";";
         var command = new NpgsqlCommand(AdvanceSql, connection);

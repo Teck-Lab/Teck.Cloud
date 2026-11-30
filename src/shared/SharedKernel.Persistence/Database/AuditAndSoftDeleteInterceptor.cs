@@ -41,13 +41,17 @@ public sealed class AuditAndSoftDeleteInterceptor(OperationContext operation, Ti
                 deleted.SetDeletedProperties(isDeleted: true, operation.ActorId, clock.GetUtcNow());
             }
 
+            var fenceOnly = entry.State == EntityState.Modified
+                && entry.Properties.All(property =>
+                    !property.IsModified
+                    || string.Equals(property.Metadata.Name, "PaymentFenceVersion", StringComparison.Ordinal));
             if (entry.Entity is IAuditable audit)
             {
                 if (entry.State == EntityState.Added)
                 {
                     audit.SetCreatedByProperties(operation.ActorId);
                 }
-                else if (entry.State == EntityState.Modified)
+                else if (entry.State == EntityState.Modified && !fenceOnly)
                 {
                     audit.SetUpdatedProperties(clock.GetUtcNow(), operation.ActorId);
                 }

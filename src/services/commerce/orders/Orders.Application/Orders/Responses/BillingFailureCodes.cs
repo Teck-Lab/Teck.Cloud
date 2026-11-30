@@ -27,6 +27,12 @@ public static class BillingFailureCodes
     /// <summary>No unique provider session can be verified; automatic session creation stays stopped.</summary>
     public const string CheckoutUnavailable = "checkout_unavailable";
 
+    /// <summary>The provider authoritatively reports that the checkout session expired.</summary>
+    public const string CheckoutExpired = "checkout_expired";
+
+    /// <summary>Lookup-only recovery found no provider session or subscription to adopt.</summary>
+    public const string CheckoutNotFound = "checkout_not_found";
+
     /// <summary>The provider reports an idempotency key conflict; never issue a fresh key.</summary>
     public const string IdempotencyConflict = "idempotency_conflict";
 }

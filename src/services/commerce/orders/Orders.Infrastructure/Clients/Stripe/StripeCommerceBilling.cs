@@ -954,6 +954,17 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             return ClassifySession(boundSession, order, mode);
         }
 
+        if (order.CheckoutSessionId is not null)
+        {
+            // A bound session lookup that returned no object is a transient or
+            // missing provider read, not proof that checkout never existed.
+            return CheckoutFailure(
+                BillingCheckoutStatus.Unavailable,
+                mode,
+                BillingFailureCodes.ProviderUnavailable,
+                order.CheckoutSessionId);
+        }
+
         if (order.ProviderSubscriptionId is not null)
         {
             var attempt = await ListSessionsAsync(order.ProviderSubscriptionId, cancellationToken)
@@ -1004,7 +1015,14 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
                 VerifySubscriptionBinding(candidate, order, mode, expectedCurrency) is null),
         ];
 
-        if (matches.Count != 1)
+        if (matches.Count == 0)
+        {
+            // Lookup-only recovery has no create fallback. A verified empty
+            // subscription search is terminal, not an endless retry.
+            return CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutNotFound);
+        }
+
+        if (matches.Count > 1)
         {
             return CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutUnavailable);
         }
@@ -1020,7 +1038,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
         var session = sessions.Sessions.Data?.FirstOrDefault();
         return session is null
-            ? CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutUnavailable)
+            ? CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutNotFound)
             : ClassifySession(session, order, mode);
     }
 
@@ -1069,9 +1087,16 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         }
 
         DateTimeOffset? expiresAt = session.ExpiresAt == default ? null : AsUtc(session.ExpiresAt);
+        if (string.Equals(session.Status, "expired", StringComparison.Ordinal) ||
+            (string.Equals(session.Status, "open", StringComparison.Ordinal) &&
+             expiresAt is { } expiredAt &&
+             expiredAt <= _timeProvider.GetUtcNow()))
+        {
+            return CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutExpired, session.Id);
+        }
+
         var usable = string.Equals(session.Status, "open", StringComparison.Ordinal) &&
-                     expiresAt is { } expiry &&
-                     expiry > _timeProvider.GetUtcNow() &&
+                     expiresAt is not null &&
                      _checkoutOrigin is not null &&
                      !string.IsNullOrWhiteSpace(session.Url) &&
                      IsAllowedCheckoutUrl(session.Url, _checkoutOrigin);
@@ -1431,6 +1456,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         Invoice latestInvoice,
         CancellationToken cancellationToken)
     {
+        state.HasOpenRenewal = !IsTerminalInvoice(latestInvoice);
         var storedInvoiceId = NormalizeOptional(state.Order.ProviderInvoiceId);
         if (storedInvoiceId is null || string.Equals(storedInvoiceId, latestInvoice.Id, StringComparison.Ordinal))
         {
@@ -1690,7 +1716,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             or BillingEvidenceStatus.Refunded
             or BillingEvidenceStatus.Disputed
             or BillingEvidenceStatus.Pending;
-        return Reconciliation(
+        var result = Reconciliation(
             state.Now,
             status,
             state.Mode,
@@ -1704,6 +1730,10 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             includePeriod ? state.PeriodEnd : null,
             includePeriod ? state.AmountPaid : null,
             state.Currency);
+        return result with
+        {
+            HasOpenRenewal = state.HasOpenRenewal,
+        };
     }
 
     private Event? VerifyWebhookEvent(string rawBody, string signatureHeader)
@@ -1867,6 +1897,8 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         public string? SubscriptionId { get; set; }
 
         public string? InvoiceId { get; set; }
+
+        public bool HasOpenRenewal { get; set; }
 
         public string? ChargeId { get; set; }
 

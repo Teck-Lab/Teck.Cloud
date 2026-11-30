@@ -10,6 +10,7 @@ namespace Teck.Cloud.Commerce.Orders.Infrastructure.Work;
 /// <param name="Attempts">The attempts already started.</param>
 /// <param name="ProviderEventReceiptId">The triggering provider event receipt id, when applicable.</param>
 /// <param name="LeaseToken">The lease token claimed for the batch.</param>
+/// <param name="LeaseUntil">The claimed lease expiry.</param>
 public sealed record JobClaim(
     Guid JobId,
     string TenantId,
@@ -17,4 +18,5 @@ public sealed record JobClaim(
     ReconciliationKind Kind,
     int Attempts,
     Guid? ProviderEventReceiptId,
-    Guid LeaseToken);
+    Guid LeaseToken,
+    DateTimeOffset LeaseUntil);

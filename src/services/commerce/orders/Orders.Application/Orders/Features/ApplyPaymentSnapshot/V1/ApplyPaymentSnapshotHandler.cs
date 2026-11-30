@@ -181,7 +181,7 @@ public static class ApplyPaymentSnapshotHandler
         // A failure-free re-fetch that only proves "not paid yet" must never
         // write null paid-through or touch license state; it only proves the
         // bound receipts, advances the database fence, and reschedules polling.
-        order.AdvancePaymentFence(now);
+        order.AdvancePaymentFence();
         if (job.Kind == ReconciliationKind.PaymentVerification)
         {
             await CompleteReceiptsAsync(command, receipts, now, cancellationToken).ConfigureAwait(false);
@@ -271,6 +271,19 @@ public static class ApplyPaymentSnapshotHandler
             await EnsureRenewalAsync(command.TenantId, order.Id, job.Id, periodEnd, jobs, now, cancellationToken)
                 .ConfigureAwait(false);
         }
+        else if (command.Snapshot.HasOpenRenewal)
+        {
+            // A verification-driven reversal must leave a renewal poll behind even
+            // when no renewal job existed before the revocation.
+            await EnsureRenewalAsync(
+                command.TenantId,
+                order.Id,
+                job.Id,
+                NextDueAt(now, command.RetrySeconds),
+                jobs,
+                now,
+                cancellationToken).ConfigureAwait(false);
+        }
 
         if (await HasRemainingActionableReceiptsAsync(command, receipts, cancellationToken).ConfigureAwait(false))
         {
@@ -301,6 +314,12 @@ public static class ApplyPaymentSnapshotHandler
         {
             await RequeueProbeAsync(command, order, work, now, cancellationToken).ConfigureAwait(false);
             _ = job.Reschedule(periodEnd > now ? periodEnd : NextDueAt(now, command.RetrySeconds), now);
+        }
+        else if (command.Snapshot.HasOpenRenewal)
+        {
+            // The prior paid window is revoked, but the open renewal can still
+            // become paid without a webhook; keep polling until it is resolved.
+            _ = job.Reschedule(NextDueAt(now, command.RetrySeconds), now);
         }
         else
         {
