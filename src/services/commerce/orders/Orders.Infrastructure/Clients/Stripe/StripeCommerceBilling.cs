@@ -1017,9 +1017,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
         if (matches.Count == 0)
         {
-            // Lookup-only recovery has no create fallback. A verified empty
-            // subscription search is terminal, not an endless retry.
-            return CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutNotFound);
+            return await RecoverFromSessionLookupAsync(order, mode, cancellationToken).ConfigureAwait(false);
         }
 
         if (matches.Count > 1)
@@ -1038,7 +1036,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
         var session = sessions.Sessions.Data?.FirstOrDefault();
         return session is null
-            ? CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutNotFound)
+            ? await RecoverFromSessionLookupAsync(order, mode, cancellationToken).ConfigureAwait(false)
             : ClassifySession(session, order, mode);
     }
 
@@ -1071,6 +1069,122 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         {
             return SearchAttempt.Failure(BillingFailureCodes.ProviderUnavailable, retryable: true);
         }
+    }
+
+    private async Task<BillingCheckout> RecoverFromSessionLookupAsync(
+        BillingOrder order,
+        BillingProviderMode mode,
+        CancellationToken cancellationToken)
+    {
+        // Subscription search can lag a Checkout Session that already exists.
+        // Verify the attempt window's session bindings before treating the
+        // lookup-only recovery as terminal; never create a second session.
+        var lookup = await FindBoundSessionInAttemptWindowAsync(order, mode, cancellationToken)
+            .ConfigureAwait(false);
+        var failureStatus = lookup.Retryable ? BillingCheckoutStatus.Pending : BillingCheckoutStatus.Unavailable;
+        return lookup.Sessions is { } sessions
+            ? sessions.Count switch
+            {
+                0 => CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutNotFound),
+                1 => ClassifySession(sessions[0], order, mode),
+                _ => CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutUnavailable),
+            }
+            : CheckoutFailure(failureStatus, mode, lookup.FailureCode);
+    }
+
+    private async Task<SessionLookupAttempt> FindBoundSessionInAttemptWindowAsync(
+        BillingOrder order,
+        BillingProviderMode mode,
+        CancellationToken cancellationToken)
+    {
+        var now = _timeProvider.GetUtcNow();
+        var start = order.RequestedAt == default ? now.AddHours(-1) : order.RequestedAt.AddHours(-1);
+        if (start > now)
+        {
+            start = now.AddHours(-1);
+        }
+
+        try
+        {
+            return await CollectBoundSessionsAsync(order, mode, start, now, cancellationToken).ConfigureAwait(false);
+        }
+        catch (StripeException ex)
+        {
+            return SessionLookupAttempt.Failure(
+                ex.HttpStatusCode == HttpStatusCode.NotFound
+                    ? BillingFailureCodes.CheckoutUnavailable
+                    : MapProviderFailure(ex),
+                retryable: IsAmbiguous(ex));
+        }
+        catch (HttpRequestException)
+        {
+            return SessionLookupAttempt.Failure(BillingFailureCodes.ProviderUnavailable, retryable: true);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return SessionLookupAttempt.Failure(BillingFailureCodes.ProviderUnavailable, retryable: true);
+        }
+    }
+
+    private async Task<SessionLookupAttempt> CollectBoundSessionsAsync(
+        BillingOrder order,
+        BillingProviderMode mode,
+        DateTimeOffset start,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        const int maxSessions = 1000;
+        List<Session> matches = [];
+        var inspected = 0;
+        var options = new SessionListOptions
+        {
+            Limit = 100,
+            Created = new DateRangeOptions
+            {
+                GreaterThanOrEqual = start.UtcDateTime,
+                LessThanOrEqual = now.UtcDateTime,
+            },
+        };
+
+        for (var page = 0; page < 10; page++)
+        {
+            var sessions = await _sessions!.ListAsync(options, requestOptions: null, cancellationToken)
+                .ConfigureAwait(false);
+            var pageSessions = sessions.Data;
+            if (pageSessions is null)
+            {
+                return SessionLookupAttempt.Failure(BillingFailureCodes.ProviderUnavailable, retryable: true);
+            }
+
+            foreach (var session in pageSessions)
+            {
+                inspected++;
+                if (inspected > maxSessions)
+                {
+                    return SessionLookupAttempt.Failure(BillingFailureCodes.CheckoutUnavailable, retryable: true);
+                }
+
+                if (VerifySessionBinding(session, order, mode) is null)
+                {
+                    matches.Add(session);
+                }
+            }
+
+            if (!sessions.HasMore)
+            {
+                return SessionLookupAttempt.Success(matches);
+            }
+
+            var last = pageSessions.LastOrDefault()?.Id;
+            if (string.IsNullOrWhiteSpace(last))
+            {
+                return SessionLookupAttempt.Failure(BillingFailureCodes.CheckoutUnavailable, retryable: true);
+            }
+
+            options.StartingAfter = last;
+        }
+
+        return SessionLookupAttempt.Failure(BillingFailureCodes.CheckoutUnavailable, retryable: true);
     }
 
     private BillingCheckout ClassifySession(Session session, BillingOrder order, BillingProviderMode mode)
@@ -1858,6 +1972,15 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
         public static ListAttempt Failure(string failureCode, bool retryable)
             => new(Sessions: null, FailureCode: failureCode, Retryable: retryable);
+    }
+
+    private sealed record SessionLookupAttempt(List<Session>? Sessions, string? FailureCode, bool Retryable)
+    {
+        public static SessionLookupAttempt Success(List<Session> sessions) =>
+            new(Sessions: sessions, FailureCode: null, Retryable: false);
+
+        public static SessionLookupAttempt Failure(string failureCode, bool retryable) =>
+            new(Sessions: null, FailureCode: failureCode, Retryable: retryable);
     }
 
     private sealed record SearchAttempt(StripeSearchResult<Subscription>? Results, string? FailureCode, bool Retryable)

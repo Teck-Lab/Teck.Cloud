@@ -35,7 +35,8 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         RenewalInvoiceId: null,
         SessionExpiresAt: null,
         OmitInvoicePayments: false,
-        SplitInvoicePayments: false);
+        SplitInvoicePayments: false,
+        HideSubscriptionSearch: false);
 
     private readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web);
     private readonly Dictionary<string, ProviderState> _byOrder = new(StringComparer.Ordinal);
@@ -256,6 +257,17 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         }
     }
 
+    /// <summary>Hides subscriptions from search while leaving their checkout sessions visible.</summary>
+    /// <param name="orderId">The order identifier.</param>
+    /// <param name="hidden">Whether subscription search returns no result for the order.</param>
+    public void SetSubscriptionSearchHidden(Guid orderId, bool hidden = true)
+    {
+        lock (_sync)
+        {
+            UpdateControls(orderId, controls => controls with { HideSubscriptionSearch = hidden });
+        }
+    }
+
     /// <summary>Gets the last checkout-session create form for an order.</summary>
     /// <param name="orderId">The order identifier.</param>
     /// <returns>The last submitted form fields; empty when none was recorded.</returns>
@@ -266,6 +278,17 @@ public sealed class StripeProviderFixture : IAsyncLifetime
             return _createForms.TryGetValue(orderId.ToString("D"), out var forms) && forms.Count > 0
                 ? new Dictionary<string, string>(forms[^1], StringComparer.Ordinal)
                 : new Dictionary<string, string>(StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>Counts checkout-session create requests for an order, including idempotent replays.</summary>
+    /// <param name="orderId">The order identifier.</param>
+    /// <returns>The number of POST /v1/checkout/sessions requests recorded for the order.</returns>
+    public int SessionCreateAttemptCount(Guid orderId)
+    {
+        lock (_sync)
+        {
+            return _createForms.TryGetValue(orderId.ToString("D"), out var forms) ? forms.Count : 0;
         }
     }
 
@@ -672,7 +695,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         ["invoice"] = state.Paid ? state.InvoiceId : null,
         ["url"] = "https://checkout.stripe.test/c/pay/" + state.SessionId,
         ["expires_at"] = (Controls(state.OrderId).SessionExpiresAt ?? _sessionExpiresAt).ToUnixTimeSeconds(),
-        ["created"] = Now.ToUnixTimeSeconds(),
+        ["created"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
         ["livemode"] = false,
         ["metadata"] = new JsonObject
         {
@@ -838,9 +861,23 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     {
         lock (_sync)
         {
-            var data = _bySubscription.TryGetValue(subscriptionId, out var state) && SessionJson(state.SessionId) is { } session
-                ? new JsonArray(JsonNode.Parse(session))
-                : [];
+            var data = new JsonArray();
+            if (string.IsNullOrWhiteSpace(subscriptionId))
+            {
+                foreach (var state in _bySession.Values)
+                {
+                    if (SessionJson(state.SessionId) is { } session)
+                    {
+                        data.Add(JsonNode.Parse(session));
+                    }
+                }
+            }
+            else if (_bySubscription.TryGetValue(subscriptionId, out var state) &&
+                     SessionJson(state.SessionId) is { } session)
+            {
+                data.Add(JsonNode.Parse(session));
+            }
+
             return new JsonObject
             {
                 ["object"] = "list",
@@ -855,7 +892,8 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     {
         lock (_sync)
         {
-            var orderId = _byOrder.Keys.FirstOrDefault(key => query.Contains(key, StringComparison.Ordinal));
+            var orderId = _byOrder.Keys.FirstOrDefault(key =>
+                query.Contains(key, StringComparison.Ordinal) && !Controls(_byOrder[key].OrderId).HideSubscriptionSearch);
             var data = orderId is not null && SubscriptionJson(_byOrder[orderId].SubscriptionId) is { } subscription
                 ? new JsonArray(JsonNode.Parse(subscription))
                 : [];
@@ -1077,7 +1115,8 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         string? RenewalInvoiceId,
         DateTimeOffset? SessionExpiresAt,
         bool OmitInvoicePayments,
-        bool SplitInvoicePayments);
+        bool SplitInvoicePayments,
+        bool HideSubscriptionSearch);
 
     private sealed record RenewalInvoice(
         Guid OrderId,

@@ -1004,6 +1004,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
         var connectionString = stack.Postgres.Orders.ConnectionString;
         var boundSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        stack.Stripe.SetSubscriptionSearchHidden(checkout.OrderId);
         await ExpireCheckoutAndRequeueCreateAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
 
         await BoundedWait.UntilAsync(
@@ -1094,6 +1095,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         CancellationToken cancellationToken)
     {
         stack.Stripe.State(orderId).CreateCount.ShouldBe(1);
+        stack.Stripe.SessionCreateAttemptCount(orderId).ShouldBe(1);
         (await Db.ScalarAsync(
             stack.Postgres.Orders.ConnectionString,
             """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 2 AND "Status" = 1""",
