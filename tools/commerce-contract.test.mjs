@@ -8,7 +8,8 @@ import { fileURLToPath } from "node:url";
 import { parse, stringify } from "yaml";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const contractRoot = path.join(repoRoot, "docs/contracts/commerce/v1");
+const commerceRoot = path.join(repoRoot, "docs/contracts/commerce");
+const contractRoot = path.join(commerceRoot, "v1");
 const verifier = path.join(repoRoot, "tools/verify-commerce-contract.mjs");
 const SHARED_ACTIVE_ID = "0f0e0d0c-0b0a-4999-8877-665544332211";
 const DEDICATED_APPROVED_ID = "2b3c4d5e-6f70-4a1b-9c2d-3e4f50617283";
@@ -18,11 +19,12 @@ const ADMIN_PAGE = ["example-admin-orders-page.json", "admin.openapi.yaml", "Adm
 
 function copyContract() {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-contract-"));
-  fs.cpSync(contractRoot, temporary, {
+  const copied = path.join(temporary, "commerce");
+  fs.cpSync(commerceRoot, copied, {
     recursive: true,
     filter: (source) => !/[\\/](bin|obj)([\\/]|$)/u.test(source),
   });
-  return temporary;
+  return path.join(copied, "v1");
 }
 
 function runVerifier(root) {
@@ -56,6 +58,10 @@ function mutateJson(directory, file, mutate) {
   const value = JSON.parse(fs.readFileSync(target, "utf8"));
   mutate(value);
   fs.writeFileSync(target, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+function mutateTopology(directory, mutate) {
+  mutateJson(directory, "edge-topology.json", mutate);
 }
 
 function mutateText(directory, file, from, to) {
@@ -897,6 +903,147 @@ test("checker rejects a missing internal entitlement RPC", () => {
       ),
     "missing CheckCurrentEntitlement RPC",
     /CheckCurrentEntitlement/u,
+  );
+});
+
+test("checker rejects an edge route to an unknown cluster", () => {
+  expectRejected(
+    (directory) =>
+      mutateTopology(directory, (topology) => {
+        topology.routes[0].clusterId = "orders-v9";
+      }),
+    "edge route with an unknown cluster",
+    /unknown cluster|orders-v9/iu,
+  );
+});
+
+test("checker rejects a duplicated public operation mapping", () => {
+  expectRejected(
+    (directory) =>
+      mutateTopology(directory, (topology) => {
+        topology.routes.push({ ...topology.routes[0], path: "/v1/commerce/dup" });
+      }),
+    "duplicated public operation mapping",
+    /duplicate/iu,
+  );
+});
+
+test("checker rejects a missing public operation mapping", () => {
+  expectRejected(
+    (directory) =>
+      mutateTopology(directory, (topology) => {
+        topology.routes = topology.routes.filter(
+          ({ operationId }) => operationId !== "getCommerceCatalog",
+        );
+      }),
+    "missing public operation mapping",
+    /missing|getCommerceCatalog/iu,
+  );
+});
+
+test("checker rejects a non-Orders public route", () => {
+  expectRejected(
+    (directory) =>
+      mutateTopology(directory, (topology) => {
+        topology.routes[0].clusterId = "licensing-v1";
+      }),
+    "non-Orders public route",
+    /only Orders/iu,
+  );
+});
+
+test("checker rejects a cross-realm requester", () => {
+  expectRejected(
+    (directory) =>
+      mutateTopology(directory, (topology) => {
+        topology.tokenProfiles[0].realm = "commerce-admin";
+      }),
+    "cross-realm requester",
+    /cross-realm/iu,
+  );
+});
+
+test("checker rejects a document version/id mismatch", () => {
+  expectRejected(
+    (directory) =>
+      mutateTopology(directory, (topology) => {
+        topology.documents[0].documentId = "orders-v2";
+      }),
+    "document version/id mismatch",
+    /documentId|clusterId|version/iu,
+  );
+});
+
+test("checker rejects a downgraded transport protection", () => {
+  expectRejected(
+    (directory) =>
+      mutateTopology(directory, (topology) => {
+        topology.transportProfiles[2].protectedScheme = "http";
+      }),
+    "downgraded transport protection",
+    /protectedScheme/iu,
+  );
+});
+
+test("checker rejects a public catalogue listener", () => {
+  expectRejected(
+    (directory) =>
+      mutateTopology(directory, (topology) => {
+        topology.catalogue.listener = "public";
+      }),
+    "public catalogue listener",
+    /catalogue\.listener/iu,
+  );
+});
+
+test("checker rejects an extra private v2 RPC", () => {
+  expectRejected(
+    (directory) =>
+      mutateText(
+        directory,
+        "../internal/v2/orders.proto",
+        "  rpc CheckCurrentEntitlement(CheckCurrentEntitlementRequest)\n      returns (CheckCurrentEntitlementResponse);\n",
+        "  rpc CheckCurrentEntitlement(CheckCurrentEntitlementRequest)\n      returns (CheckCurrentEntitlementResponse);\n  rpc GetCatalog(CheckCurrentEntitlementRequest) returns (CheckCurrentEntitlementResponse);\n",
+      ),
+    "extra private v2 RPC",
+    /CheckCurrentEntitlement|Orders v2|rpc/iu,
+  );
+});
+
+test("checker rejects private v2 field-number drift", () => {
+  expectRejected(
+    (directory) =>
+      mutateText(
+        directory,
+        "../internal/v2/orders.proto",
+        "  uint32 desired_revision = 4;",
+        "  uint32 desired_revision = 5;",
+      ),
+    "private v2 field-number drift",
+    /desired_revision must use field number 4/iu,
+  );
+});
+
+test("checker rejects a private v2 namespace drift", () => {
+  expectRejected(
+    (directory) =>
+      mutateText(
+        directory,
+        "../internal/v2/orders.proto",
+        "Teck.Cloud.Commerce.Orders.V2",
+        "Teck.Cloud.Commerce.Orders.V1",
+      ),
+    "private v2 namespace drift",
+    /csharp_namespace|V2/iu,
+  );
+});
+
+test("checker rejects a private v2 licensing message drift", () => {
+  expectRejected(
+    (directory) =>
+      mutateText(directory, "../internal/v2/licensing.proto", "  string key_id = 7;\n", ""),
+    "private v2 licensing message drift",
+    /LicenseClaims|key_id/iu,
   );
 });
 

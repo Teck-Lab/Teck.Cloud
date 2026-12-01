@@ -17,6 +17,18 @@ flow neither implements nor depends on them. Implementation PRs consume these
 checked-in schemas and fixtures instead of keeping a second browser model or a
 hand-maintained protocol copy.
 
+## Edge and service addendum
+
+The two-realm edge, authenticated proxy, private service cutover, transport and
+API catalogue rules are normative in
+[edge-and-service-http.md](edge-and-service-http.md); the route, document, token
+and transport topology is machine-checked in
+[edge-topology.json](edge-topology.json). The public v1 wire in this directory is
+unchanged by that addendum. [../internal/v2/orders.proto](../internal/v2/orders.proto)
+and [../internal/v2/licensing.proto](../internal/v2/licensing.proto) are the
+private cutover for the three retained RPCs; the v1 protos remain historical
+compatible source.
+
 ## Authority and the three gates
 
 - **Payment: Stripe Billing is the authority.** The payment fact comes from a

@@ -7,6 +7,8 @@ import { parse } from "yaml";
 const root =
   process.env.TECK_COMMERCE_CONTRACT_ROOT ??
   path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../docs/contracts/commerce/v1");
+const internalRoot =
+  process.env.TECK_COMMERCE_INTERNAL_V2_ROOT ?? path.resolve(root, "../internal/v2");
 
 const customer = parse(fs.readFileSync(path.join(root, "customer.openapi.yaml"), "utf8"));
 const admin = parse(fs.readFileSync(path.join(root, "admin.openapi.yaml"), "utf8"));
@@ -1687,15 +1689,333 @@ assert.deepEqual(Object.keys(licenseState.properties).sort(), [
   "tenantId",
 ]);
 
-// Protobuf structure.
-function parseProto(file) {
-  const text = fs.readFileSync(path.join(root, file), "utf8");
-  assert.match(text, /^syntax = "proto3";/m, `${file} uses proto3`);
-  assert.match(
-    text,
-    /^import "google\/protobuf\/timestamp\.proto";/m,
-    `${file} imports timestamps`,
+// Edge topology: public routes, service documents, token and transport bindings.
+function assertExactKeys(value, keys, label) {
+  assert.ok(
+    value !== null && typeof value === "object" && !Array.isArray(value),
+    `${label} must be an object`,
   );
+  assert.deepEqual(
+    Object.keys(value).sort(),
+    [...keys].sort(),
+    `${label} must declare exactly ${keys.join(", ")}`,
+  );
+}
+
+const topology = readJson("edge-topology.json");
+assert.equal(topology.schemaVersion, 1, "edge-topology.json schemaVersion must be 1");
+assert.deepEqual(
+  Object.keys(topology).sort(),
+  ["catalogue", "documents", "routes", "schemaVersion", "tokenProfiles", "transportProfiles"],
+  "edge-topology.json must declare exactly the v1 topology sections",
+);
+
+const documentsByCluster = new Map();
+const topologyDocumentIds = new Set();
+const topologyDocumentPaths = new Set();
+assert.ok(Array.isArray(topology.documents), "edge-topology.json documents must be an array");
+for (const [index, document] of topology.documents.entries()) {
+  const label = `topology document ${index}`;
+  assertExactKeys(
+    document,
+    ["clusterId", "service", "majorVersion", "documentId", "documentPath"],
+    label,
+  );
+  assert.ok(
+    ["orders", "licensing"].includes(document.service),
+    `${label} service ${document.service} must be orders or licensing`,
+  );
+  assert.ok(
+    Number.isInteger(document.majorVersion) && document.majorVersion >= 1,
+    `${label} majorVersion ${document.majorVersion} must be an integer >= 1`,
+  );
+  assert.equal(
+    document.clusterId,
+    document.documentId,
+    `${label} clusterId ${document.clusterId} must equal documentId ${document.documentId}`,
+  );
+  assert.equal(
+    document.documentId,
+    `${document.service}-v${document.majorVersion}`,
+    `${label} documentId ${document.documentId} must match the service and majorVersion (${document.service}-v${document.majorVersion})`,
+  );
+  assert.equal(
+    document.documentPath,
+    `/openapi/${document.documentId}.json`,
+    `${label} documentPath ${document.documentPath} must be /openapi/${document.documentId}.json`,
+  );
+  assert.equal(
+    topologyDocumentIds.has(document.documentId),
+    false,
+    `${label} duplicates documentId ${document.documentId}`,
+  );
+  assert.equal(
+    documentsByCluster.has(document.clusterId),
+    false,
+    `${label} duplicates clusterId ${document.clusterId}`,
+  );
+  assert.equal(
+    topologyDocumentPaths.has(document.documentPath),
+    false,
+    `${label} duplicates documentPath ${document.documentPath}`,
+  );
+  topologyDocumentIds.add(document.documentId);
+  documentsByCluster.set(document.clusterId, document);
+  topologyDocumentPaths.add(document.documentPath);
+}
+assert.deepEqual(
+  [...topologyDocumentIds].sort(),
+  ["licensing-v1", "orders-v1"],
+  "edge-topology.json must declare exactly the orders-v1 and licensing-v1 documents",
+);
+
+assert.ok(
+  Array.isArray(topology.routes) && topology.routes.length > 0,
+  "edge-topology.json routes must be a non-empty array",
+);
+const declaredOperations = [
+  ...operationsOf(customer).map(({ method, route, operation }) => ({
+    edge: "customer",
+    method: method.toUpperCase(),
+    path: route,
+    operationId: operation.operationId,
+  })),
+  ...operationsOf(admin).map(({ method, route, operation }) => ({
+    edge: "admin",
+    method: method.toUpperCase(),
+    path: route,
+    operationId: operation.operationId,
+  })),
+];
+const declaredOperationsByKey = new Map(
+  declaredOperations.map((operation) => [
+    `${operation.edge} ${operation.method} ${operation.path} ${operation.operationId}`,
+    operation,
+  ]),
+);
+const routeOperationIds = new Set();
+const routeTargets = new Set();
+const matchedOperations = new Map();
+for (const [index, route] of topology.routes.entries()) {
+  const label = `edge route ${index}`;
+  assertExactKeys(route, ["edge", "operationId", "method", "path", "clusterId"], label);
+  assert.ok(
+    ["customer", "admin"].includes(route.edge),
+    `${label} (${route.operationId}) edge must be customer or admin`,
+  );
+  assert.equal(
+    route.method,
+    route.method.toUpperCase(),
+    `${label} (${route.operationId}) method must be uppercase`,
+  );
+  assert.ok(
+    ["GET", "PUT", "POST"].includes(route.method),
+    `${label} (${route.operationId}) method ${route.method} must be GET, PUT or POST`,
+  );
+  assert.ok(
+    route.path.startsWith("/v1/"),
+    `${label} (${route.operationId}) path ${route.path} must start with /v1/`,
+  );
+  assert.equal(
+    route.path.includes("*"),
+    false,
+    `${label} (${route.operationId}) path ${route.path} must not contain a wildcard`,
+  );
+  assert.equal(
+    routeOperationIds.has(route.operationId),
+    false,
+    `duplicate edge route operationId ${route.operationId}`,
+  );
+  routeOperationIds.add(route.operationId);
+  const routeTarget = `${route.method} ${route.path}`;
+  assert.equal(
+    routeTargets.has(routeTarget),
+    false,
+    `duplicate edge route target ${routeTarget} (${route.operationId})`,
+  );
+  routeTargets.add(routeTarget);
+  const targetDocument = documentsByCluster.get(route.clusterId);
+  assert.ok(
+    targetDocument,
+    `edge route ${route.operationId} references unknown cluster ${route.clusterId}`,
+  );
+  assert.equal(
+    targetDocument.service,
+    "orders",
+    `edge route ${route.operationId} may target only Orders; ${route.clusterId} serves ${targetDocument.service}`,
+  );
+  const publicDocument = route.edge === "customer" ? customer : admin;
+  const operation = publicDocument.paths?.[route.path]?.[route.method.toLowerCase()];
+  assert.ok(
+    operation?.operationId,
+    `edge route ${route.operationId} must map to an operation at ${route.method} ${route.path} in the ${route.edge} document`,
+  );
+  assert.equal(
+    operation.operationId,
+    route.operationId,
+    `edge route ${route.operationId} must map to operationId ${route.operationId} at ${route.method} ${route.path}`,
+  );
+  const operationKey = `${route.edge} ${route.method} ${route.path} ${route.operationId}`;
+  assert.ok(
+    declaredOperationsByKey.has(operationKey),
+    `edge route ${route.operationId} invents a public operation mapping at ${route.method} ${route.path}`,
+  );
+  matchedOperations.set(operationKey, (matchedOperations.get(operationKey) ?? 0) + 1);
+}
+for (const operation of declaredOperations) {
+  const operationKey = `${operation.edge} ${operation.method} ${operation.path} ${operation.operationId}`;
+  const matches = matchedOperations.get(operationKey) ?? 0;
+  assert.equal(
+    matches,
+    1,
+    `${operation.edge} operation ${operation.operationId} ${operation.method} ${operation.path} is ${matches === 0 ? "missing from" : "duplicated in"} edge-topology.json routes`,
+  );
+}
+assert.equal(
+  topology.routes.length,
+  declaredOperations.length,
+  `edge-topology.json routes must map every public operation exactly once; ${topology.routes.length} routes cover ${declaredOperations.length} operations`,
+);
+
+const EXPECTED_TOKEN_PROFILES = new Map([
+  [
+    "commerce-customer|storefront",
+    { audience: "commerce-orders-http", authorizedParty: "commerce-customer-gateway" },
+  ],
+  [
+    "commerce-admin|admin",
+    { audience: "commerce-orders-http", authorizedParty: "commerce-admin-gateway" },
+  ],
+  [
+    "commerce-admin|commerce-orders-workload",
+    { audience: "commerce-licensing-grpc", authorizedParty: "commerce-orders-workload" },
+  ],
+  [
+    "commerce-admin|commerce-licensing-workload",
+    { audience: "commerce-orders-grpc", authorizedParty: "commerce-licensing-workload" },
+  ],
+]);
+assert.ok(
+  Array.isArray(topology.tokenProfiles),
+  "edge-topology.json tokenProfiles must be an array",
+);
+const tokenBindings = new Set();
+const matchedTokenProfiles = new Set();
+for (const [index, profile] of topology.tokenProfiles.entries()) {
+  const label = `token profile ${index} (${profile.realm}/${profile.requester})`;
+  assertExactKeys(profile, ["realm", "requester", "audience", "authorizedParty"], label);
+  const expectedRealm = profile.requester === "storefront" ? "commerce-customer" : "commerce-admin";
+  assert.equal(
+    profile.realm,
+    expectedRealm,
+    `${label} is cross-realm; ${profile.requester} must use the ${expectedRealm} realm`,
+  );
+  assert.ok(
+    ["commerce-customer", "commerce-admin"].includes(profile.realm),
+    `${label} realm ${profile.realm} must be commerce-customer or commerce-admin`,
+  );
+  const binding = `${profile.realm}|${profile.requester}`;
+  assert.equal(
+    tokenBindings.has(binding),
+    false,
+    `duplicate token profile ${profile.realm}/${profile.requester}`,
+  );
+  tokenBindings.add(binding);
+  const expected = EXPECTED_TOKEN_PROFILES.get(binding);
+  assert.ok(expected, `unknown token profile ${profile.realm}/${profile.requester}`);
+  assert.equal(
+    profile.audience,
+    expected.audience,
+    `${label} audience must be ${expected.audience}`,
+  );
+  assert.equal(
+    profile.authorizedParty,
+    expected.authorizedParty,
+    `${label} authorizedParty must be ${expected.authorizedParty}`,
+  );
+  matchedTokenProfiles.add(binding);
+}
+for (const binding of EXPECTED_TOKEN_PROFILES.keys())
+  assert.ok(
+    matchedTokenProfiles.has(binding),
+    `edge-topology.json is missing token profile ${binding}`,
+  );
+assert.equal(
+  topology.tokenProfiles.length,
+  EXPECTED_TOKEN_PROFILES.size,
+  `edge-topology.json must declare exactly ${EXPECTED_TOKEN_PROFILES.size} token profiles`,
+);
+
+const EXPECTED_TRANSPORT_PROFILES = new Map([
+  ["storefront->commerce-customer-gateway", { wire: "http", fixtureCleartext: "never" }],
+  ["admin->commerce-admin-gateway", { wire: "http", fixtureCleartext: "never" }],
+  [
+    "commerce-customer-gateway->commerce-orders-http",
+    { wire: "http", fixtureCleartext: "loopback-only" },
+  ],
+  [
+    "commerce-admin-gateway->commerce-orders-http",
+    { wire: "http", fixtureCleartext: "loopback-only" },
+  ],
+  [
+    "commerce-orders-workload->commerce-licensing-grpc",
+    { wire: "grpc", fixtureCleartext: "loopback-only" },
+  ],
+  [
+    "commerce-licensing-workload->commerce-orders-grpc",
+    { wire: "grpc", fixtureCleartext: "loopback-only" },
+  ],
+]);
+assert.ok(
+  Array.isArray(topology.transportProfiles),
+  "edge-topology.json transportProfiles must be an array",
+);
+const transportPairs = new Set();
+const matchedTransportProfiles = new Set();
+for (const [index, profile] of topology.transportProfiles.entries()) {
+  const pair = `${profile.from}->${profile.to}`;
+  const label = `transport profile ${index} (${pair})`;
+  assertExactKeys(profile, ["from", "to", "wire", "protectedScheme", "fixtureCleartext"], label);
+  assert.equal(transportPairs.has(pair), false, `duplicate transport profile ${pair}`);
+  transportPairs.add(pair);
+  const expected = EXPECTED_TRANSPORT_PROFILES.get(pair);
+  assert.ok(expected, `unknown transport profile pair ${pair}`);
+  assert.equal(profile.protectedScheme, "https", `${label} protectedScheme must be https`);
+  assert.equal(profile.wire, expected.wire, `${label} wire must be ${expected.wire}`);
+  assert.equal(
+    profile.fixtureCleartext,
+    expected.fixtureCleartext,
+    `${label} fixtureCleartext must be ${expected.fixtureCleartext}`,
+  );
+  matchedTransportProfiles.add(pair);
+}
+for (const pair of EXPECTED_TRANSPORT_PROFILES.keys())
+  assert.ok(
+    matchedTransportProfiles.has(pair),
+    `edge-topology.json is missing transport profile ${pair}`,
+  );
+assert.equal(
+  topology.transportProfiles.length,
+  EXPECTED_TRANSPORT_PROFILES.size,
+  `edge-topology.json must declare exactly ${EXPECTED_TRANSPORT_PROFILES.size} transport profiles`,
+);
+
+assertExactKeys(topology.catalogue, ["edge", "listener", "scheme", "auth"], "catalogue");
+assert.equal(topology.catalogue.edge, "admin", "catalogue.edge must be admin");
+assert.equal(topology.catalogue.listener, "loopback", "catalogue.listener must be loopback");
+assert.equal(topology.catalogue.scheme, "https", "catalogue.scheme must be https");
+assert.equal(topology.catalogue.auth, "basic", "catalogue.auth must be basic");
+
+// Protobuf structure.
+function parseProto(file, base = root, { requireTimestampImport = true } = {}) {
+  const text = fs.readFileSync(path.join(base, file), "utf8");
+  assert.match(text, /^syntax = "proto3";/m, `${file} uses proto3`);
+  if (requireTimestampImport)
+    assert.match(
+      text,
+      /^import "google\/protobuf\/timestamp\.proto";/m,
+      `${file} imports timestamps`,
+    );
   assert.doesNotMatch(text, /\brequired\b|\bextend\b|\bgroup\b/, `${file} uses no proto2 syntax`);
   const packageName = text.match(/^package ([a-z0-9_.]+);$/m)?.[1];
   const services = [...text.matchAll(/service (\w+) \{([^{}]*)\}/g)].map((match) => ({
@@ -1886,6 +2206,103 @@ assert.deepEqual(claimsFields, [
   "expires_at",
 ]);
 
+// Private v2 cutover contracts.
+const ordersV2 = parseProto("orders.proto", internalRoot, {
+  requireTimestampImport: false,
+});
+assert.equal(
+  ordersV2.packageName,
+  "teck.cloud.commerce.orders.v2",
+  "Orders v2 package must be teck.cloud.commerce.orders.v2",
+);
+assert.match(
+  ordersV2.text,
+  /^option csharp_namespace = "Teck\.Cloud\.Commerce\.Orders\.V2";$/m,
+  "Orders v2 must declare csharp_namespace Teck.Cloud.Commerce.Orders.V2",
+);
+assert.deepEqual(
+  ordersV2.services.map(({ name }) => name),
+  ["Orders"],
+  "Orders v2 defines exactly the Orders service",
+);
+assert.deepEqual(
+  ordersV2.services[0].rpcs.map(({ name, request, response }) => [name, request, response]),
+  [
+    [
+      "CheckCurrentEntitlement",
+      "CheckCurrentEntitlementRequest",
+      "CheckCurrentEntitlementResponse",
+    ],
+  ],
+  "Orders v2 exposes exactly the CheckCurrentEntitlement RPC",
+);
+assert.deepEqual(
+  [...ordersV2.messages.keys()].sort(),
+  ["CheckCurrentEntitlementRequest", "CheckCurrentEntitlementResponse"],
+  "Orders v2 defines exactly the entitlement request and response messages",
+);
+for (const messageName of ordersV2.messages.keys()) {
+  assertSequentialFields(ordersV2, messageName);
+  assert.deepEqual(
+    ordersV2.messages.get(messageName),
+    orders.messages.get(messageName),
+    `Orders v2 ${messageName} must preserve the v1 field list`,
+  );
+}
+
+const licensingV2 = parseProto("licensing.proto", internalRoot);
+assert.equal(
+  licensingV2.packageName,
+  "teck.cloud.commerce.licensing.v2",
+  "Licensing v2 package must be teck.cloud.commerce.licensing.v2",
+);
+assert.match(
+  licensingV2.text,
+  /^option csharp_namespace = "Teck\.Cloud\.Commerce\.Licensing\.V2";$/m,
+  "Licensing v2 must declare csharp_namespace Teck.Cloud.Commerce.Licensing.V2",
+);
+assert.deepEqual(
+  licensingV2.services.map(({ name }) => name),
+  ["Licensing"],
+  "Licensing v2 defines exactly the Licensing service",
+);
+assert.deepEqual(
+  licensingV2.services[0].rpcs.map(({ name }) => name),
+  ["GetCurrentLicense", "VerifyLicense"],
+  "Licensing v2 exposes exactly GetCurrentLicense and VerifyLicense",
+);
+assert.deepEqual(
+  [...licensingV2.messages.keys()].sort(),
+  [
+    "GetCurrentLicenseRequest",
+    "GetCurrentLicenseResponse",
+    "LicenseClaims",
+    "LicenseEnvelope",
+    "VerifyLicenseRequest",
+    "VerifyLicenseResponse",
+  ],
+  "Licensing v2 defines exactly the v1 message set",
+);
+assert.deepEqual(
+  [...licensingV2.enums.keys()].sort(),
+  ["RejectionCode", "Tier"],
+  "Licensing v2 defines exactly the v1 enum set",
+);
+for (const messageName of licensingV2.messages.keys()) {
+  assert.deepEqual(
+    licensingV2.messages.get(messageName),
+    licensing.messages.get(messageName),
+    `Licensing v2 ${messageName} must preserve the v1 field list`,
+  );
+  assertSequentialFields(licensingV2, messageName);
+}
+for (const enumName of licensingV2.enums.keys())
+  assert.deepEqual(
+    licensingV2.enums.get(enumName),
+    licensing.enums.get(enumName),
+    `Licensing v2 ${enumName} must preserve the v1 values`,
+  );
+
 // Schema-only harness project.
 const projectPath = path.join(root, "Commerce.Contract.Protos.csproj");
 const project = fs.readFileSync(projectPath, "utf8");
@@ -1902,6 +2319,18 @@ for (const proto of ["orders.proto", "licensing.proto"])
     new RegExp(`<Protobuf Include="${proto}" GrpcServices="None" />`),
     `${proto} compiles without server/client generation`,
   );
+const protobufEntries = [...project.matchAll(/<Protobuf\b([^>]*)\/>/g)].map((match) => match[1]);
+for (const proto of ["../internal/v2/orders.proto", "../internal/v2/licensing.proto"]) {
+  const attributes = protobufEntries.find(
+    (entry) => entry.match(/\bInclude="([^"]+)"/)?.[1] === proto,
+  );
+  assert.ok(attributes, `contract harness compiles ${proto}`);
+  assert.match(
+    attributes,
+    /\bGrpcServices="None"/,
+    `${proto} compiles without server/client generation`,
+  );
+}
 assert.ok(
   fs.existsSync(path.join(root, "packages.lock.json")),
   "protobuf harness has a checked-in package lock",
@@ -1909,5 +2338,5 @@ assert.ok(
 assert.ok(fs.existsSync(path.join(root, "README.md")), "contract README exists");
 
 console.log(
-  `Validated ${operationsOf(customer).length + operationsOf(admin).length} operations, ${fixtureFiles.length} fixtures, 2 event schemas, ${orders.messages.size + licensing.messages.size} protobuf messages and the license verification matrix.`,
+  `Validated ${operationsOf(customer).length + operationsOf(admin).length} operations, ${topology.routes.length} edge routes, ${topology.documents.length} service documents, ${topology.transportProfiles.length} transport profiles, ${fixtureFiles.length} fixtures, 2 event schemas, ${orders.messages.size + licensing.messages.size} protobuf messages and the license verification matrix.`,
 );

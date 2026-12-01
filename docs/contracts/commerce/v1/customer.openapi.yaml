@@ -8,6 +8,25 @@ info:
     accept tenant, price, provider or actor input. Prices, selections and order
     facts are server-owned snapshots. The signed license document appears only
     for the caller's own active order.
+
+    The bearer credential is a commerce-customer-realm access token issued to the
+    storefront web client. The customer edge validates the configured issuer,
+    signature, expiry, exact audience `commerce-customer-gateway` and the fixed
+    web-client authorized party `storefront`, then performs one same-realm native
+    standard token exchange with its confidential `commerce-customer-gateway`
+    client for the Orders audience. Before forwarding, the edge revalidates the
+    Orders-bound token for the same issuer and subject, exact audience
+    `commerce-orders-http` and authorized party `commerce-customer-gateway`;
+    there is no refresh grant, token cache or cross-realm exchange, and a failed
+    or unpreserved exchange never falls back to forwarding the original bearer.
+    Orders owns every operation listed here upstream. The edge forwards only the
+    delegated `Authorization` header, `Accept`, `Content-Type`,
+    `Idempotency-Key` where the operation defines it, a correlation identifier,
+    and the original path, query and body. An absent,
+    malformed, expired, wrong-issuer or wrong-audience credential is `401
+    unauthenticated`; an authenticated caller without `commerce.customer` is
+    `403 forbidden`. Gateway route admission and token exchange are separate from
+    Orders' business authorization.
 servers:
   - url: https://api.teck.cloud
 security:
@@ -421,6 +440,15 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+      description: >-
+        A commerce-customer-realm access token. The edge validates the
+        configured issuer, signature, expiry, exact audience
+        `commerce-customer-gateway` and the fixed web-client authorized party
+        `storefront`, then exchanges it in the same realm with the confidential
+        `commerce-customer-gateway` client for the Orders audience. The
+        Orders-bound token is revalidated for audience `commerce-orders-http`
+        and authorized party `commerce-customer-gateway`; it is never the
+        original bearer, and there is no refresh, cache or cross-realm fallback.
   parameters:
     OrderId:
       name: orderId
