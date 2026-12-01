@@ -1169,6 +1169,207 @@ test("checker rejects a changed frozen response status set", () => {
   );
 });
 
+// Spec model of the per-operation error allowlist. The global Problem table
+// alone admits every globally valid pair; the edge preserves a dependency
+// Problem only when the matched operation declares both the status and the
+// code, and fails closed as 503 dependency_unavailable otherwise.
+const MODEL_PROBLEM_STATUSES = new Map([
+  ["invalid_request", 400],
+  ["unauthenticated", 401],
+  ["forbidden", 403],
+  ["not_found", 404],
+  ["idempotency_conflict", 409],
+  ["stale_revision", 409],
+  ["invalid_transition", 409],
+  ["unsupported_option", 422],
+  ["dependency_unavailable", 503],
+]);
+const MODEL_OPERATION_ERROR_CODES = new Map([
+  [
+    "getCommerceCatalog",
+    { 401: ["unauthenticated"], 403: ["forbidden"], 503: ["dependency_unavailable"] },
+  ],
+  [
+    "getCommerceBasket",
+    { 401: ["unauthenticated"], 403: ["forbidden"], 503: ["dependency_unavailable"] },
+  ],
+  [
+    "putCommerceBasket",
+    {
+      400: ["invalid_request"],
+      401: ["unauthenticated"],
+      403: ["forbidden"],
+      409: ["stale_revision"],
+      422: ["unsupported_option"],
+      503: ["dependency_unavailable"],
+    },
+  ],
+  [
+    "listCommerceOrders",
+    {
+      400: ["invalid_request"],
+      401: ["unauthenticated"],
+      403: ["forbidden"],
+      404: ["not_found"],
+      503: ["dependency_unavailable"],
+    },
+  ],
+  [
+    "createCommerceOrder",
+    {
+      400: ["invalid_request"],
+      401: ["unauthenticated"],
+      403: ["forbidden"],
+      404: ["not_found"],
+      409: ["idempotency_conflict", "invalid_transition", "stale_revision"],
+      503: ["dependency_unavailable"],
+    },
+  ],
+  [
+    "getCommerceOrder",
+    {
+      400: ["invalid_request"],
+      401: ["unauthenticated"],
+      403: ["forbidden"],
+      404: ["not_found"],
+      503: ["dependency_unavailable"],
+    },
+  ],
+  [
+    "listAdminCommerceOrders",
+    {
+      400: ["invalid_request"],
+      401: ["unauthenticated"],
+      403: ["forbidden"],
+      404: ["not_found"],
+      503: ["dependency_unavailable"],
+    },
+  ],
+  [
+    "getAdminCommerceOrder",
+    {
+      400: ["invalid_request"],
+      401: ["unauthenticated"],
+      403: ["forbidden"],
+      404: ["not_found"],
+      503: ["dependency_unavailable"],
+    },
+  ],
+  [
+    "decideAdminCommerceOrder",
+    {
+      400: ["invalid_request"],
+      401: ["unauthenticated"],
+      403: ["forbidden"],
+      404: ["not_found"],
+      409: ["invalid_transition", "stale_revision"],
+      503: ["dependency_unavailable"],
+    },
+  ],
+  [
+    "recordAdminPlacementEvidence",
+    {
+      400: ["invalid_request"],
+      401: ["unauthenticated"],
+      403: ["forbidden"],
+      404: ["not_found"],
+      409: ["invalid_transition", "stale_revision"],
+      503: ["dependency_unavailable"],
+    },
+  ],
+]);
+const MODEL_FAIL_CLOSED = { httpStatus: 503, code: "dependency_unavailable" };
+
+function modelOperationProblem(operationId, httpStatus, code) {
+  if (MODEL_PROBLEM_STATUSES.get(code) !== httpStatus) return MODEL_FAIL_CLOSED;
+  const allowlist = MODEL_OPERATION_ERROR_CODES.get(operationId);
+  if (!allowlist?.[String(httpStatus)]?.includes(code)) return MODEL_FAIL_CLOSED;
+  return { httpStatus, code };
+}
+
+test("operation error allowlist preserves declared pairs and fails closed on the wrong operation", () => {
+  assert.equal(MODEL_OPERATION_ERROR_CODES.size, 10, "the model covers the ten frozen operations");
+  for (const code of ["idempotency_conflict", "stale_revision", "invalid_transition"])
+    assert.equal(
+      MODEL_PROBLEM_STATUSES.get(code),
+      409,
+      `${code} is globally valid at 409, so a rejection proves the operation allowlist decides`,
+    );
+
+  assert.deepEqual(
+    modelOperationProblem("putCommerceBasket", 409, "stale_revision"),
+    { httpStatus: 409, code: "stale_revision" },
+    "putCommerceBasket preserves its declared 409 stale_revision",
+  );
+  assert.deepEqual(
+    modelOperationProblem("putCommerceBasket", 409, "idempotency_conflict"),
+    MODEL_FAIL_CLOSED,
+    "putCommerceBasket fails closed on the globally valid but operation-disallowed 409 idempotency_conflict",
+  );
+
+  for (const code of ["idempotency_conflict", "stale_revision", "invalid_transition"])
+    assert.deepEqual(
+      modelOperationProblem("createCommerceOrder", 409, code),
+      { httpStatus: 409, code },
+      `createCommerceOrder preserves its declared 409 ${code}`,
+    );
+
+  for (const operationId of ["decideAdminCommerceOrder", "recordAdminPlacementEvidence"])
+    for (const code of ["stale_revision", "invalid_transition"])
+      assert.deepEqual(
+        modelOperationProblem(operationId, 409, code),
+        { httpStatus: 409, code },
+        `${operationId} preserves its declared 409 ${code}`,
+      );
+
+  assert.deepEqual(
+    modelOperationProblem("getCommerceCatalog", 404, "not_found"),
+    MODEL_FAIL_CLOSED,
+    "getCommerceCatalog fails closed on 404 not_found because it declares no 404",
+  );
+});
+
+test("checker rejects a per-operation error status removed from the operation responses", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ paths }) => {
+        delete paths["/v1/commerce/basket"].put.responses["422"];
+      }),
+    "per-operation error allowlist status removal",
+    /putCommerceBasket[\s\S]*per-operation error allowlist[\s\S]*missing \["422"\]/u,
+  );
+});
+
+test("checker rejects a Path Item reference in a frozen public document", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", (document) => {
+        document.components.pathItems = {
+          Unused: {
+            get: {
+              operationId: "unusedCommerceOperation",
+              responses: { 200: { description: "Unused" } },
+            },
+          },
+        };
+        document.paths["/v1/commerce/catalog"] = { $ref: "#/components/pathItems/Unused" };
+      }),
+    "Path Item reference",
+    /Path Item references are not allowed in the frozen public documents/u,
+  );
+});
+
+test("checker rejects a path-level server declaration equal to the frozen origin", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ paths }) => {
+        paths["/v1/commerce/catalog"].servers = [{ url: "https://api.teck.cloud" }];
+      }),
+    "path-level server freeze",
+    /customer path \/v1\/commerce\/catalog must not declare path-level servers[\s\S]*frozen out/u,
+  );
+});
+
 test("checker rejects a document-level security downgrade on inherited operations", () => {
   expectRejected(
     (directory) =>
@@ -1408,22 +1609,72 @@ function pinnedPackageVersion(packageName) {
   return version;
 }
 
-function nugetPackageCache() {
-  return path.resolve(process.env.NUGET_PACKAGES ?? path.join(os.homedir(), ".nuget", "packages"));
-}
+// Resolve the Google.Protobuf assembly the producer actually restored. The
+// locked producer build writes obj/project.assets.json next to the harness
+// project; its packageFolders and net10.0 target decide the package location
+// and asset, so a configured package folder or another compatible TFM is
+// honoured without guessing the NuGet cache and without restoring or
+// rebuilding the producer.
+const COMPATIBLE_PROTOBUF_ASSETS = [
+  /^lib\/net10\.0\//u,
+  /^lib\/net9\.0\//u,
+  /^lib\/net8\.0\//u,
+  /^lib\/net7\.0\//u,
+  /^lib\/net6\.0\//u,
+  /^lib\/net5\.0\//u,
+  /^lib\/netcoreapp3\.1\//u,
+  /^lib\/netstandard2\.1\//u,
+  /^lib\/netstandard2\.0\//u,
+];
 
-function googleProtobufAssembly(protobufVersion) {
-  const assembly = path.join(
-    nugetPackageCache(),
-    "google.protobuf",
-    protobufVersion,
-    "lib",
-    "net8.0",
-    "Google.Protobuf.dll",
-  );
+function googleProtobufAssembly(projectPath) {
+  const protobufVersion = pinnedPackageVersion("Google.Protobuf");
+  const assetsFile = path.join(path.dirname(projectPath), "obj", "project.assets.json");
   assert.ok(
-    fs.existsSync(assembly),
-    `Google.Protobuf ${protobufVersion} must already be restored into the NuGet package cache at ${assembly}; the descriptor reader references the cached assembly directly and never restores or rebuilds packages`,
+    fs.existsSync(assetsFile),
+    `Google.Protobuf ${protobufVersion} must be resolved from the producer's ${assetsFile}; run the locked producer build first so its restore records the package folder and asset, and never restore or rebuild the producer to inspect descriptors`,
+  );
+  const assets = JSON.parse(fs.readFileSync(assetsFile, "utf8"));
+  const packageKey = `Google.Protobuf/${protobufVersion}`;
+  const assetPaths = new Set();
+  for (const [targetName, target] of Object.entries(assets.targets ?? {})) {
+    if (targetName !== "net10.0" && !targetName.startsWith("net10.0/")) continue;
+    const entry = Object.entries(target ?? {}).find(
+      ([key]) => key.toLowerCase() === packageKey.toLowerCase(),
+    )?.[1];
+    if (!entry) continue;
+    for (const asset of [...Object.keys(entry.compile ?? {}), ...Object.keys(entry.runtime ?? {})])
+      if (asset.endsWith(".dll")) assetPaths.add(asset);
+  }
+  assert.ok(
+    assetPaths.size > 0,
+    `${assetsFile} must record a net10.0 compile or runtime asset for Google.Protobuf ${protobufVersion}; found targets ${JSON.stringify(Object.keys(assets.targets ?? {}))}`,
+  );
+  const preferred = [...assetPaths]
+    .map((asset) => ({
+      asset,
+      rank: COMPATIBLE_PROTOBUF_ASSETS.findIndex((pattern) =>
+        pattern.test(asset.replaceAll("\\", "/")),
+      ),
+    }))
+    .filter(({ rank }) => rank >= 0)
+    .sort((left, right) => left.rank - right.rank);
+  assert.ok(
+    preferred.length > 0,
+    `${assetsFile} must record a net10.0-compatible asset for Google.Protobuf ${protobufVersion}; found ${JSON.stringify([...assetPaths])}`,
+  );
+  const packageFolders = Object.keys(assets.packageFolders ?? {});
+  assert.ok(
+    packageFolders.length > 0,
+    `${assetsFile} must declare at least one package folder for Google.Protobuf ${protobufVersion}`,
+  );
+  const candidates = packageFolders.flatMap((folder) =>
+    preferred.map(({ asset }) => path.resolve(folder, "google.protobuf", protobufVersion, asset)),
+  );
+  const assembly = candidates.find((candidate) => fs.existsSync(candidate));
+  assert.ok(
+    assembly,
+    `Google.Protobuf ${protobufVersion} must resolve to an existing assembly from the package folders in ${assetsFile}; tried ${JSON.stringify(candidates)}; the descriptor reader references the restored asset directly and never restores or rebuilds packages`,
   );
   return assembly;
 }
@@ -1436,15 +1687,15 @@ function xmlText(value) {
     .replaceAll('"', "&quot;");
 }
 
-// The reader references the exact producer assembly and the cached
+// The reader references the exact producer assembly and the restored
 // Google.Protobuf assembly directly. A ProjectReference or PackageReference
 // would let the reader build restore or rebuild the producer, so the reader
 // carries neither and its restore needs no packages.
-function writeDescriptorReader(parent, harnessAssembly, protobufVersion) {
+function writeDescriptorReader(parent, harnessAssembly, protobufAssembly) {
   const readerDirectory = path.join(parent, "descriptor-reader");
   fs.mkdirSync(readerDirectory, { recursive: true });
   const harnessPath = path.resolve(harnessAssembly);
-  const protobufPath = path.resolve(googleProtobufAssembly(protobufVersion));
+  const protobufPath = path.resolve(protobufAssembly);
   fs.writeFileSync(
     path.join(readerDirectory, "reader.csproj"),
     `<Project Sdk="Microsoft.NET.Sdk">
@@ -2052,8 +2303,8 @@ function assertCompiledV2Contract(report) {
   assertPinnedDescriptorReference(licensingV2, PINNED_V1_DESCRIPTOR_REFERENCE.licensing);
 }
 
-function writeIncompleteLicensingV2Harness() {
-  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-descriptor-incomplete-"));
+function writeTemporaryHarness() {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-descriptor-harness-"));
   const contract = path.join(parent, "contract");
   const internal = path.join(parent, "internal", "v2");
   fs.mkdirSync(contract, { recursive: true });
@@ -2074,10 +2325,20 @@ function writeIncompleteLicensingV2Harness() {
     path.join(contractRoot, "packages.lock.json"),
     path.join(contract, "packages.lock.json"),
   );
-  const project = fs.readFileSync(
+  fs.copyFileSync(
     path.join(contractRoot, "Commerce.Contract.Protos.csproj"),
-    "utf8",
+    path.join(contract, "Commerce.Contract.Protos.csproj"),
   );
+  return {
+    parent,
+    contract,
+    project: path.join(contract, "Commerce.Contract.Protos.csproj"),
+  };
+}
+
+function writeIncompleteLicensingV2Harness() {
+  const harness = writeTemporaryHarness();
+  const project = fs.readFileSync(harness.project, "utf8");
   const withoutLicensing = project.replace(
     '    <Protobuf Include="../internal/v2/licensing.proto" GrpcServices="None"\n              OutputDir="$(IntermediateOutputPath)internal-v2" />\n',
     "",
@@ -2087,8 +2348,8 @@ function writeIncompleteLicensingV2Harness() {
     project,
     "the incomplete harness must omit the licensing v2 proto from the compiled project",
   );
-  fs.writeFileSync(path.join(contract, "Commerce.Contract.Protos.csproj"), withoutLicensing);
-  return { parent, project: path.join(contract, "Commerce.Contract.Protos.csproj") };
+  fs.writeFileSync(harness.project, withoutLicensing);
+  return harness;
 }
 
 function compiledHarnessAssembly(projectPath) {
@@ -2122,7 +2383,7 @@ test("protobuf contract compiles with locked restore and exposes the frozen v2 d
     const readerDirectory = writeDescriptorReader(
       temporary,
       harnessAssembly,
-      pinnedPackageVersion("Google.Protobuf"),
+      googleProtobufAssembly(projectPath),
     );
     const report = readCompiledDescriptors(readerDirectory, harnessAssembly);
     assert.equal(
@@ -2150,7 +2411,7 @@ test("checker rejects a fresh build that omits the licensing v2 descriptor", () 
     const readerDirectory = writeDescriptorReader(
       temporary,
       harnessAssembly,
-      pinnedPackageVersion("Google.Protobuf"),
+      googleProtobufAssembly(incomplete.project),
     );
     const report = readCompiledDescriptors(readerDirectory, harnessAssembly);
     let failure;
@@ -2181,5 +2442,77 @@ test("checker rejects a fresh build that omits the licensing v2 descriptor", () 
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true });
     fs.rmSync(incomplete.parent, { recursive: true, force: true });
+  }
+});
+
+test("checker rejects a compiled v1 field that drifts from the pinned baseline", () => {
+  const harness = writeTemporaryHarness();
+  const ordersProto = path.join(harness.contract, "orders.proto");
+  const source = fs.readFileSync(ordersProto, "utf8");
+  const anchor = "message CheckCurrentEntitlementRequest {\n  string tenant_id = 1;";
+  assert.ok(
+    source.includes(anchor),
+    "the retained v1 field-baseline mutation anchor exists in orders.proto",
+  );
+  fs.writeFileSync(
+    ordersProto,
+    source.replace(anchor, "message CheckCurrentEntitlementRequest {\n  bytes tenant_id = 1;"),
+  );
+  const temporary = fs.mkdtempSync(
+    path.join(os.tmpdir(), "teck-commerce-descriptor-baseline-negative-"),
+  );
+  try {
+    // One locked producer build of the mutated temp harness. The descriptor
+    // reader only reads the assembly it produced.
+    buildProtobufContract(harness.project);
+    const harnessAssembly = compiledHarnessAssembly(harness.project);
+    assert.ok(
+      fs.existsSync(harnessAssembly),
+      `the locked producer build must emit the mutated harness assembly at ${harnessAssembly}`,
+    );
+    const readerDirectory = writeDescriptorReader(
+      temporary,
+      harnessAssembly,
+      googleProtobufAssembly(harness.project),
+    );
+    const report = readCompiledDescriptors(readerDirectory, harnessAssembly);
+    let failure;
+    try {
+      assertCompiledV2Contract(report);
+    } catch (error) {
+      failure = error;
+    }
+    assert.ok(
+      failure,
+      "a mutated retained v1 field must fail at the compiled pinned-v1 descriptor assertion",
+    );
+    assert.match(
+      failure.message,
+      /teck\.cloud\.commerce\.orders\.v1/u,
+      "the descriptor diagnostic names the v1 Orders package",
+    );
+    assert.match(
+      failure.message,
+      /CheckCurrentEntitlementRequest/u,
+      "the descriptor diagnostic names the retained v1 message",
+    );
+    assert.match(
+      failure.message,
+      /tenant_id/u,
+      "the descriptor diagnostic names the mutated v1 field",
+    );
+    assert.match(
+      failure.message,
+      /published v1 contract/u,
+      "the descriptor diagnostic names the pinned published v1 baseline",
+    );
+    assert.doesNotMatch(
+      failure.message,
+      /missing its descriptor|must exist after dotnet build|ENOENT|no such file/iu,
+      "the field-baseline failure is not a descriptor-omission or generated-file check",
+    );
+  } finally {
+    fs.rmSync(temporary, { recursive: true, force: true });
+    fs.rmSync(harness.parent, { recursive: true, force: true });
   }
 });

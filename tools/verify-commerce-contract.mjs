@@ -118,6 +118,196 @@ const FROZEN_RESPONSE_STATUSES = new Map(
   FROZEN_PUBLIC_OPERATIONS.map((operation) => [frozenOperationKey(operation), operation[4]]),
 );
 
+// Frozen per-operation Problem allowlist. The global PROBLEM_CODES table alone
+// is not enough: the public edge preserves a dependency Problem only when the
+// matched operation declares both the HTTP status and the code, so a globally
+// valid pair on the wrong operation (for example 409 idempotency_conflict on
+// putCommerceBasket) must fail closed as 503 dependency_unavailable. This map
+// is hardcoded from the frozen contract and is never derived from the OpenAPI
+// documents it validates.
+const FROZEN_OPERATION_ERROR_CODES = new Map([
+  [
+    "getCommerceCatalog",
+    {
+      401: ["unauthenticated"],
+      403: ["forbidden"],
+      503: ["dependency_unavailable"],
+    },
+  ],
+  [
+    "getCommerceBasket",
+    {
+      401: ["unauthenticated"],
+      403: ["forbidden"],
+      503: ["dependency_unavailable"],
+    },
+  ],
+  [
+    "putCommerceBasket",
+    {
+      400: ["invalid_request"],
+      401: ["unauthenticated"],
+      403: ["forbidden"],
+      409: ["stale_revision"],
+      422: ["unsupported_option"],
+      503: ["dependency_unavailable"],
+    },
+  ],
+  [
+    "listCommerceOrders",
+    {
+      400: ["invalid_request"],
+      401: ["unauthenticated"],
+      403: ["forbidden"],
+      404: ["not_found"],
+      503: ["dependency_unavailable"],
+    },
+  ],
+  [
+    "createCommerceOrder",
+    {
+      400: ["invalid_request"],
+      401: ["unauthenticated"],
+      403: ["forbidden"],
+      404: ["not_found"],
+      409: ["idempotency_conflict", "invalid_transition", "stale_revision"],
+      503: ["dependency_unavailable"],
+    },
+  ],
+  [
+    "getCommerceOrder",
+    {
+      400: ["invalid_request"],
+      401: ["unauthenticated"],
+      403: ["forbidden"],
+      404: ["not_found"],
+      503: ["dependency_unavailable"],
+    },
+  ],
+  [
+    "listAdminCommerceOrders",
+    {
+      400: ["invalid_request"],
+      401: ["unauthenticated"],
+      403: ["forbidden"],
+      404: ["not_found"],
+      503: ["dependency_unavailable"],
+    },
+  ],
+  [
+    "getAdminCommerceOrder",
+    {
+      400: ["invalid_request"],
+      401: ["unauthenticated"],
+      403: ["forbidden"],
+      404: ["not_found"],
+      503: ["dependency_unavailable"],
+    },
+  ],
+  [
+    "decideAdminCommerceOrder",
+    {
+      400: ["invalid_request"],
+      401: ["unauthenticated"],
+      403: ["forbidden"],
+      404: ["not_found"],
+      409: ["invalid_transition", "stale_revision"],
+      503: ["dependency_unavailable"],
+    },
+  ],
+  [
+    "recordAdminPlacementEvidence",
+    {
+      400: ["invalid_request"],
+      401: ["unauthenticated"],
+      403: ["forbidden"],
+      404: ["not_found"],
+      409: ["invalid_transition", "stale_revision"],
+      503: ["dependency_unavailable"],
+    },
+  ],
+]);
+const FROZEN_OPERATION_409_CODES = {
+  createCommerceOrder: ["idempotency_conflict", "invalid_transition", "stale_revision"],
+  decideAdminCommerceOrder: ["invalid_transition", "stale_revision"],
+  putCommerceBasket: ["stale_revision"],
+  recordAdminPlacementEvidence: ["invalid_transition", "stale_revision"],
+};
+const FROZEN_OPERATION_IDS = FROZEN_PUBLIC_OPERATIONS.map(([, , , operationId]) => operationId);
+
+// The inventory half of the per-operation allowlist: exactly one entry for
+// every frozen operation, no extra entries, and the specified 409 code sets.
+function assertFrozenOperationErrorInventory() {
+  assert.equal(
+    FROZEN_OPERATION_ERROR_CODES.size,
+    FROZEN_OPERATION_IDS.length,
+    `frozen per-operation error allowlist must contain exactly one entry for each of the ${FROZEN_OPERATION_IDS.length} frozen operations; found ${FROZEN_OPERATION_ERROR_CODES.size} entries`,
+  );
+  const configured = [...FROZEN_OPERATION_ERROR_CODES.keys()];
+  const missing = FROZEN_OPERATION_IDS.filter(
+    (operationId) => !FROZEN_OPERATION_ERROR_CODES.has(operationId),
+  );
+  const unexpected = configured.filter(
+    (operationId) => !FROZEN_OPERATION_IDS.includes(operationId),
+  );
+  assert.deepEqual(
+    [...configured].sort(),
+    [...FROZEN_OPERATION_IDS].sort(),
+    `frozen per-operation error allowlist must name exactly the frozen operations ${JSON.stringify([...FROZEN_OPERATION_IDS].sort())}; missing ${JSON.stringify(missing)}, unexpected ${JSON.stringify(unexpected)}`,
+  );
+  const configured409 = Object.fromEntries(
+    configured
+      .filter((operationId) => FROZEN_OPERATION_ERROR_CODES.get(operationId)["409"])
+      .map((operationId) => [
+        operationId,
+        [...FROZEN_OPERATION_ERROR_CODES.get(operationId)["409"]].sort(),
+      ]),
+  );
+  assert.deepEqual(
+    configured409,
+    FROZEN_OPERATION_409_CODES,
+    `frozen per-operation error allowlist must pin exactly the specified 409 code sets; found ${JSON.stringify(configured409)}`,
+  );
+}
+
+// The per-operation half: the operation must declare every allowlisted status,
+// every declared error status must be allowlisted, and every allowlisted code
+// must keep its global status mapping.
+function assertOperationErrorAllowlist(operationLabel, operationId, operation) {
+  const allowlist = FROZEN_OPERATION_ERROR_CODES.get(operationId);
+  assert.ok(
+    allowlist,
+    `${operationLabel} has no per-operation error allowlist entry; ${operationId} is not a frozen operation in FROZEN_OPERATION_ERROR_CODES`,
+  );
+  const declaredStatuses = Object.keys(operation.responses ?? {});
+  const allowedStatuses = Object.keys(allowlist);
+  for (const status of allowedStatuses) {
+    const codes = allowlist[status];
+    assert.ok(
+      declaredStatuses.includes(status),
+      `${operationLabel} per-operation error allowlist declares status ${status} with codes ${JSON.stringify(codes)}, but the operation responses are missing ${JSON.stringify([status])}; declared statuses ${JSON.stringify(declaredStatuses)} and allowlisted statuses ${JSON.stringify(allowedStatuses)}`,
+    );
+  }
+  const declaredErrorStatuses = declaredStatuses.filter((status) => /^[45]\d\d$/u.test(status));
+  for (const status of declaredErrorStatuses)
+    assert.ok(
+      Object.hasOwn(allowlist, status),
+      `${operationLabel} declares error response status ${status}, but the per-operation error allowlist has no entry for it; allowed error statuses ${JSON.stringify(allowedStatuses)}`,
+    );
+  for (const [status, codes] of Object.entries(allowlist)) {
+    assert.ok(
+      Array.isArray(codes) && codes.length > 0,
+      `${operationLabel} per-operation error allowlist status ${status} must map to a nonempty code list; found ${JSON.stringify(codes)}`,
+    );
+    for (const code of codes)
+      assert.equal(
+        PROBLEM_CODES.get(code),
+        Number(status),
+        `${operationLabel} per-operation error allowlist maps status ${status} to code ${code}, but the global problem code table does not define ${code} at HTTP status ${status}; operation codes ${JSON.stringify(codes)}`,
+      );
+  }
+}
+
 function schemaErrors(schema, value, pointer = "$", seen = new Set(), document = customer) {
   if (schema.$ref) {
     assert.ok(!seen.has(schema.$ref), `cyclic schema reference ${schema.$ref}`);
@@ -236,6 +426,11 @@ function operationsOf(document, label = "OpenAPI") {
   const operations = [];
   for (const [route, pathItem] of Object.entries(document.paths ?? {})) {
     if (!pathItem || typeof pathItem !== "object" || Array.isArray(pathItem)) continue;
+    assert.equal(
+      Object.hasOwn(pathItem, "$ref"),
+      false,
+      `${label} path ${route} must be an inline Path Item; Path Item references are not allowed in the frozen public documents because a referenced path could bypass the route, bearer and effective-origin checks`,
+    );
     for (const method of HTTP_METHODS) {
       const operation = pathItem[method];
       if (!operation || typeof operation !== "object" || Array.isArray(operation)) continue;
@@ -307,6 +502,12 @@ function assertFrozenEdgeOrigin(document, label) {
         pathItem.servers,
         FROZEN_PUBLIC_SERVERS,
         `${label} path ${route} must not declare a path-level server override for operation(s) ${operationIds}; the frozen origin ${frozen} is inherited from the document; found path servers ${JSON.stringify(pathItem.servers)}`,
+      );
+      // The equality check above keeps the effective-origin diagnostic for a
+      // non-frozen override; a value equal to the frozen origin used to pass
+      // here, so every path-level servers key is structurally rejected.
+      assert.fail(
+        `${label} path ${route} must not declare path-level servers for operation(s) ${operationIds}: path-level server declarations are frozen out regardless of value, so every operation inherits the document-level frozen origin ${frozen}; found path servers ${JSON.stringify(pathItem.servers)}`,
       );
     }
   }
@@ -391,6 +592,10 @@ function assertProjection(value, forbidden, label) {
 // checked independently of the documents under test.
 const topology = readJson("edge-topology.json");
 
+// The allowlist inventory is fixed before any document is inspected, so a
+// missing, duplicated or extra operation entry reports itself first.
+assertFrozenOperationErrorInventory();
+
 // Document-level structure and authentication. This runs before the example
 // mounts so a mutated operation surface reports its own invariant first.
 for (const [name, document] of [
@@ -427,6 +632,7 @@ for (const [name, document] of [
         `${operationLabel} declares no security override, so the document-level security must require exactly one bearerAuth entry with an empty scopes array and no second scheme; found ${JSON.stringify(document.security)}`,
       );
     }
+    assertOperationErrorAllowlist(operationLabel, operation.operationId, operation);
     const frozenStatuses = FROZEN_RESPONSE_STATUSES.get(
       `${name} ${method.toUpperCase()} ${route} ${operation.operationId}`,
     );

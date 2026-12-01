@@ -334,18 +334,26 @@ Each stable HTTP code is frozen to exactly one gRPC status/code pair:
 This table is the normative wire map; `customer.openapi.yaml` mirrors it as the
 document-level `x-commerce-error-wire` extension and
 `tools/commerce-wire.test.mjs` executes it. The public edge validates an Orders
-HTTP dependency response at the HTTP level, using the response status and the
-Problem `code`. A non-OK Orders response is valid only when its media type is
-`application/problem+json`, its HTTP status is one of the frozen statuses above,
-its `code` is allowlisted, and that `code` maps to exactly that status. The
-three `409` codes stay distinct: `idempotency_conflict`, `stale_revision` and
+HTTP dependency response at the HTTP level against the matched public
+operation, using the response status and the Problem `code`. A non-OK Orders
+response is valid only when its media type is `application/problem+json`, its
+HTTP status is declared by the matched operation in the frozen OpenAPI, its
+`code` is in that operation's allowed code set for that status (the
+per-operation error allowlist in
+[edge-and-service-http.md](edge-and-service-http.md#62-layer-behavior)), and
+that `code` maps to exactly that status. A status/code pair that is globally
+valid but not allowed for the matched operation is malformed and fails closed
+exactly like any other malformed dependency response. The three `409` codes
+stay distinct: `idempotency_conflict`, `stale_revision` and
 `invalid_transition` are never collapsed or crossed, and every valid scoped
-`404`, `409` and `422` passes through unchanged; the edge never converts one of
-them to `503`. An Orders HTTP dependency response is malformed when the media
-type is not `application/problem+json`, when the status is not a frozen status,
-when the `code` is missing, unknown or not allowlisted, when the `code` does not
-map to the observed status, when the Problem body is otherwise malformed, or
-when a success response carries a Problem. Malformed responses fail closed as
+`404`, `409` and `422` that the matched operation admits passes through
+unchanged; the edge never converts one of them to `503`. An Orders HTTP
+dependency response is malformed when the media type is not
+`application/problem+json`, when the status is not declared by the
+matched operation, when the `code` is missing, unknown or not in the matched
+operation's allowed code set for that status, when the `code` does not map to
+the observed status, when the Problem body is otherwise malformed, or when a
+success response carries a Problem. Malformed responses fail closed as
 `503 dependency_unavailable`, never as a guessed 4xx, and the edge never
 forwards a dependency's message text, details or status string.
 

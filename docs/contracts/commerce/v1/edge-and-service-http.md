@@ -656,21 +656,63 @@ and gRPC pairs. No other 409 code is introduced.
   projection. The gateway's own decisions are limited to credential validity,
   route admission and dependency availability.
 - On the edge→Orders HTTP hop the edge validates the frozen HTTP status and the
-  allowlisted Problem `code`: the media type must be `application/problem+json`,
-  the status must be a frozen status, the `code` must be allowlisted, and the
-  `code` must map to that exact status. The three `409` codes
-  (`idempotency_conflict`, `stale_revision` and `invalid_transition`) stay
-  distinct, and valid `404`, `409` and `422` outcomes pass through unchanged.
-  Only a malformed response (including a success response that carries a
-  Problem), an unknown or non-allowlisted `code` or a status/code mismatch fails
-  closed as `503 dependency_unavailable`. The `teck-commerce-error-code` trailer,
-  its exact lowercase ASCII spelling and its frozen gRPC status/code pair are
-  validated by the calling workload on private RPCs only; the edge does not
-  parse trailers on the HTTP hop.
+  Problem `code` against the matched public operation: the media type must be
+  `application/problem+json`, the status must be one the matched operation
+  declares in the frozen OpenAPI, the `code` must be in that operation's
+  allowed code set for that status (per-operation error allowlist below), and
+  the `code` must map to that exact status. A status/code pair that is globally
+  valid but not allowed for the matched operation is malformed. The three `409`
+  codes (`idempotency_conflict`, `stale_revision` and `invalid_transition`)
+  stay distinct, and valid `404`, `409` and `422` outcomes admitted by the
+  matched operation pass through unchanged. Only a malformed response
+  (including a success response that carries a Problem), an unknown or
+  non-allowlisted `code`, a `code` outside the matched operation's set or a
+  status/code mismatch fails closed as `503 dependency_unavailable`. The
+  `teck-commerce-error-code` trailer, its exact lowercase ASCII spelling and
+  its frozen gRPC status/code pair are validated by the calling workload on
+  private RPCs only; the edge does not parse trailers on the HTTP hop.
 - Problem `detail` is sanitized or absent. `403` does not disclose which
   internal role is missing; `404` does not disclose another tenant's resource;
   `503` does not disclose dependency text. `Retry-After` may be present on
   `503` as an integer.
+
+**Per-operation error allowlist.** The edge preserves an Orders Problem
+response only when the matched public operation both declares that HTTP status
+in the frozen OpenAPI and the response `code` is in that operation's allowed
+code set for that status. A pair that is globally valid but not allowed for the
+matched operation is a malformed dependency response: the edge fails closed as
+the existing sanitized `503 dependency_unavailable`. It never passes the pair
+through, never remaps it to a nearby allowed pair and never exposes it to the
+caller.
+
+| Operation (`RouteId`)          | Allowed error status and `code` pairs                                                                                                                                            |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `getCommerceCatalog`           | `401 unauthenticated`; `403 forbidden`; `503 dependency_unavailable`                                                                                                             |
+| `getCommerceBasket`            | `401 unauthenticated`; `403 forbidden`; `503 dependency_unavailable`                                                                                                             |
+| `putCommerceBasket`            | `400 invalid_request`; `401 unauthenticated`; `403 forbidden`; `409 stale_revision`; `422 unsupported_option`; `503 dependency_unavailable`                                      |
+| `listCommerceOrders`           | `400 invalid_request`; `401 unauthenticated`; `403 forbidden`; `404 not_found`; `503 dependency_unavailable`                                                                     |
+| `createCommerceOrder`          | `400 invalid_request`; `401 unauthenticated`; `403 forbidden`; `404 not_found`; `409 idempotency_conflict`, `stale_revision`, `invalid_transition`; `503 dependency_unavailable` |
+| `getCommerceOrder`             | `400 invalid_request`; `401 unauthenticated`; `403 forbidden`; `404 not_found`; `503 dependency_unavailable`                                                                     |
+| `listAdminCommerceOrders`      | `400 invalid_request`; `401 unauthenticated`; `403 forbidden`; `404 not_found`; `503 dependency_unavailable`                                                                     |
+| `getAdminCommerceOrder`        | `400 invalid_request`; `401 unauthenticated`; `403 forbidden`; `404 not_found`; `503 dependency_unavailable`                                                                     |
+| `decideAdminCommerceOrder`     | `400 invalid_request`; `401 unauthenticated`; `403 forbidden`; `404 not_found`; `409 stale_revision`, `invalid_transition`; `503 dependency_unavailable`                         |
+| `recordAdminPlacementEvidence` | `400 invalid_request`; `401 unauthenticated`; `403 forbidden`; `404 not_found`; `409 stale_revision`, `invalid_transition`; `503 dependency_unavailable`                         |
+
+A status that is not listed in an operation's row is not declared by that
+operation, so no `code` is allowed for it and the response is malformed. The
+success statuses `200` and `201` are not error classes and carry no Problem
+pair; a success response that carries a Problem is malformed. The three `409`
+codes stay distinct: `putCommerceBasket` admits only `stale_revision` and never
+`idempotency_conflict` or `invalid_transition`; an Orders `409` carrying
+either excluded code on that operation is globally valid but malformed for the
+operation and fails closed as `503 dependency_unavailable`.
+`createCommerceOrder` admits all three `409` codes;
+`decideAdminCommerceOrder` and `recordAdminPlacementEvidence` admit
+`stale_revision` and `invalid_transition`. No read route (`getCommerceCatalog`,
+`getCommerceBasket`, `listCommerceOrders`, `getCommerceOrder`,
+`listAdminCommerceOrders`, `getAdminCommerceOrder`) admits `409`. A valid
+scoped `404`, `409` or `422` outcome that the matched operation admits passes
+through unchanged; the edge never converts it to `503`.
 
 ## 7. Private workloads
 
