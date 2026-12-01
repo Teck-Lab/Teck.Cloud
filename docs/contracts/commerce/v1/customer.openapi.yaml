@@ -317,8 +317,10 @@ paths:
         The order can exist before checkout is available: `checkoutUrl` is null
         after a retryable provider failure while the intent stays bound to the
         order. Replays return the current `checkoutUrl` while the order is still
-        payable, otherwise null. For the returned order, the customer gateway
-        populates `license` only after confirming the current grant generation.
+        payable, otherwise null. For the returned order, the Orders HTTP host,
+        which owns the public response projection, populates `license` only
+        after confirming the current grant generation; the public edge performs
+        no license lookup and holds no Licensing credential.
         A Licensing `NOT_FOUND` in the initial phase (`phase: initial`) permits
         the single `GetCustomerOrder` reread within the original tenant and
         subject scope. As for list and detail, `licensingConfirmation` takes
@@ -1297,8 +1299,8 @@ x-commerce-error-wire:
       GetCurrentLicense call, including a well-formed PERMISSION_DENIED with
       the forbidden trailer, fails closed to whole-response
       `503 dependency_unavailable`, with no second reread, retry, cursor or
-      partial result. A clean OK is not an error, but the gateway must still
-      confirm the exact
+      partial result. A clean OK is not an error, but the Orders HTTP host must
+      still confirm the exact
       tenant, order, subscription and desired generation grant; a malformed OK
       remains fail-closed. Ordinary caller authorization denials and
       Orders-scoped `404 not_found` are unaffected.

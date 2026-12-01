@@ -225,9 +225,17 @@ terminal. `probe_unavailable` remains `verifying` and is retried. `active`
 requires a current paid period, approved decision, fresh ready proof, and a
 matching active grant for the current desired generation.
 
-## Internal gRPC contract
+## Internal gRPC contract (historical v1 compatible source)
 
-HTTP messages map to Orders RPCs rather than a second state model: `GetCatalog`,
+This section documents the frozen v1 message shapes; it is not a live dispatch.
+No live v1 gRPC host exists. The runtime private contract is v2 with exactly
+three RPCs — `Orders/CheckCurrentEntitlement`, `Licensing/GetCurrentLicense` and
+`Licensing/VerifyLicense` — defined in
+[../internal/v2/orders.proto](../internal/v2/orders.proto) and
+[../internal/v2/licensing.proto](../internal/v2/licensing.proto).
+
+In the historical v1 mapping, HTTP messages map to Orders RPCs rather than a
+second state model: `GetCatalog`,
 `GetBasket`, `PutBasket`, `CreateOrder`, `ListCustomerOrders`,
 `GetCustomerOrder`, `ListAdminOrders`, `GetAdminOrder`, `DecideOrder`,
 `RecordPlacementEvidence`, and the internal `CheckCurrentEntitlement`. Licensing
@@ -245,8 +253,10 @@ exposes `GetCurrentLicense` and `VerifyLicense`.
   a matching revision never substitutes for the target or grants access.
 - `CheckCurrentEntitlement` takes `{tenantId, orderId, subscriptionId,
   desiredRevision}` and answers `{eligible}` from Orders' own durable facts. It
-  is callable only by the scoped Licensing workload and creates no synchronous
-  call cycle, because Orders never calls Licensing.
+  is callable only by the scoped Licensing workload, and the v2
+  `CheckCurrentEntitlement` path keeps no synchronous down-call to Licensing.
+  The separate customer license projection is the exception: it is Orders →
+  Licensing, as fixed by the addendum (sections 5.7 and 7).
 - `GetCurrentLicense` takes the same binding and returns the customer license
   envelope, or `NOT_FOUND` when no active grant matches the desired generation.
 - `VerifyLicense` is an authorized workload API, not an edge endpoint. It takes

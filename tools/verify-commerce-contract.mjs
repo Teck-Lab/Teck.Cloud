@@ -42,6 +42,39 @@ const ORDER_STATUSES = [
 const SAFE_INTEGER = 9007199254740991;
 const MAX_UINT32 = 4294967295;
 
+// Frozen public v1 wire. This hardcoded inventory is the authority for the ten
+// public operations; the verifier must never derive the expected surface from
+// the OpenAPI documents or the edge topology it is validating.
+const FROZEN_PUBLIC_OPERATIONS = [
+  ["customer", "GET", "/v1/commerce/catalog", "getCommerceCatalog"],
+  ["customer", "GET", "/v1/commerce/basket", "getCommerceBasket"],
+  ["customer", "PUT", "/v1/commerce/basket", "putCommerceBasket"],
+  ["customer", "GET", "/v1/commerce/orders", "listCommerceOrders"],
+  ["customer", "POST", "/v1/commerce/orders", "createCommerceOrder"],
+  ["customer", "GET", "/v1/commerce/orders/{orderId}", "getCommerceOrder"],
+  ["admin", "GET", "/v1/admin/commerce/tenants/{tenantId}/orders", "listAdminCommerceOrders"],
+  [
+    "admin",
+    "GET",
+    "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}",
+    "getAdminCommerceOrder",
+  ],
+  [
+    "admin",
+    "POST",
+    "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision",
+    "decideAdminCommerceOrder",
+  ],
+  [
+    "admin",
+    "POST",
+    "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence",
+    "recordAdminPlacementEvidence",
+  ],
+];
+const frozenOperationKey = (operation) => operation.join(" ");
+const FROZEN_OPERATION_KEYS = new Set(FROZEN_PUBLIC_OPERATIONS.map(frozenOperationKey));
+
 function schemaErrors(schema, value, pointer = "$", seen = new Set(), document = customer) {
   if (schema.$ref) {
     assert.ok(!seen.has(schema.$ref), `cyclic schema reference ${schema.$ref}`);
@@ -239,6 +272,96 @@ function assertProjection(value, forbidden, label) {
   }
 }
 
+// Edge topology is read up front so the frozen operation inventory can be
+// checked independently of the documents under test.
+const topology = readJson("edge-topology.json");
+
+// Document-level structure and authentication. This runs before the example
+// mounts so a mutated operation surface reports its own invariant first.
+for (const [name, document] of [
+  ["customer", customer],
+  ["admin", admin],
+]) {
+  assert.equal(document.openapi, "3.1.0", `${name} OpenAPI must use 3.1.0`);
+  assert.equal(document.info.version, "1.0.0", `${name} contract must be versioned 1.0.0`);
+  assert.equal(
+    document.servers?.[0]?.url,
+    "https://api.teck.cloud",
+    `${name} server must be HTTPS`,
+  );
+  assert.ok(document.components.securitySchemes.bearerAuth, `${name} must declare bearer auth`);
+  assert.deepEqual(
+    document.security,
+    [{ bearerAuth: [] }],
+    `${name} OpenAPI document security must require exactly [{bearerAuth: []}]`,
+  );
+  const operations = operationsOf(document);
+  const operationIds = operations.map(({ operation }) => operation.operationId);
+  assert.equal(new Set(operationIds).size, operationIds.length, `${name} operationIds are unique`);
+  for (const { method, route, operation } of operations) {
+    assert.notEqual(method, "delete", `${name} forbids delete on ${route}`);
+    assert.doesNotMatch(route, /\/(delete|purge|provision|deprovision)(\/|$)/i);
+    assert.ok(operation.responses, `${operation.operationId} must define responses`);
+    assert.ok(
+      operation["x-required-permission"],
+      `${operation.operationId} must define a required permission`,
+    );
+    assert.ok(Array.isArray(operation.tags) && operation.tags.length > 0);
+    const effectiveSecurity = operation.security ?? document.security;
+    assert.deepEqual(
+      effectiveSecurity,
+      [{ bearerAuth: [] }],
+      `${name} operation ${operation.operationId} (${method.toUpperCase()} ${route}) must require exactly one bearerAuth entry with an empty scopes array and no second scheme; effective security is ${JSON.stringify(effectiveSecurity)}`,
+    );
+  }
+  const serialized = JSON.stringify(document.paths);
+  assert.doesNotMatch(
+    serialized,
+    /mark-?paid|force-?paid|force-?ready|manual-?ready|provision-?evidence/i,
+    `${name} exposes no payment or readiness override`,
+  );
+}
+
+// Frozen public operation inventory: each document must expose exactly the
+// frozen operations for its edge, so renaming or removing an operation in both
+// the document and the topology cannot pass.
+assert.equal(
+  FROZEN_OPERATION_KEYS.size,
+  FROZEN_PUBLIC_OPERATIONS.length,
+  "frozen public operation inventory must not repeat an operation",
+);
+for (const [edge, document] of [
+  ["customer", customer],
+  ["admin", admin],
+]) {
+  const frozen = new Map(
+    FROZEN_PUBLIC_OPERATIONS.filter(([candidateEdge]) => candidateEdge === edge).map(
+      (operation) => [frozenOperationKey(operation), operation[3]],
+    ),
+  );
+  const observed = new Map(
+    operationsOf(document).map(({ method, route, operation }) => [
+      `${edge} ${method.toUpperCase()} ${route} ${operation.operationId}`,
+      operation.operationId,
+    ]),
+  );
+  for (const [key, operationId] of frozen)
+    assert.ok(
+      observed.has(key),
+      `frozen public operation inventory: ${edge} OpenAPI is missing the frozen operation ${key} (${operationId})`,
+    );
+  for (const [key, operationId] of observed)
+    assert.ok(
+      frozen.has(key),
+      `frozen public operation inventory: ${edge} OpenAPI exposes operation ${operationId} at ${key}, which is not a frozen public operation`,
+    );
+  assert.equal(
+    observed.size,
+    frozen.size,
+    `frozen public operation inventory: ${edge} OpenAPI must expose exactly ${frozen.size} operations; found ${observed.size}`,
+  );
+}
+
 // OpenAPI structure and authority.
 const requiredResponseExamples = [
   [customer, "getCommerceCatalog", "200", { catalog: "Catalog" }, "CatalogResponse"],
@@ -319,40 +442,6 @@ for (const [document, operationId, status, slots, schemaName] of requiredRespons
       `${operationId} ${status} application/json ${slot} must reference ${component}`,
     );
   mountedResponses.push({ document, operationId, status, media, slots, schemaName });
-}
-
-for (const [name, document] of [
-  ["customer", customer],
-  ["admin", admin],
-]) {
-  assert.equal(document.openapi, "3.1.0", `${name} OpenAPI must use 3.1.0`);
-  assert.equal(document.info.version, "1.0.0", `${name} contract must be versioned 1.0.0`);
-  assert.equal(
-    document.servers?.[0]?.url,
-    "https://api.teck.cloud",
-    `${name} server must be HTTPS`,
-  );
-  assert.ok(document.components.securitySchemes.bearerAuth, `${name} must declare bearer auth`);
-  assert.deepEqual(Object.keys(document.security?.[0] ?? {}), ["bearerAuth"]);
-  const operations = operationsOf(document);
-  const operationIds = operations.map(({ operation }) => operation.operationId);
-  assert.equal(new Set(operationIds).size, operationIds.length, `${name} operationIds are unique`);
-  for (const { method, route, operation } of operations) {
-    assert.notEqual(method, "delete", `${name} forbids delete on ${route}`);
-    assert.doesNotMatch(route, /\/(delete|purge|provision|deprovision)(\/|$)/i);
-    assert.ok(operation.responses, `${operation.operationId} must define responses`);
-    assert.ok(
-      operation["x-required-permission"],
-      `${operation.operationId} must define a required permission`,
-    );
-    assert.ok(Array.isArray(operation.tags) && operation.tags.length > 0);
-  }
-  const serialized = JSON.stringify(document.paths);
-  assert.doesNotMatch(
-    serialized,
-    /mark-?paid|force-?paid|force-?ready|manual-?ready|provision-?evidence/i,
-    `${name} exposes no payment or readiness override`,
-  );
 }
 
 const customerRoutes = [
@@ -1702,7 +1791,6 @@ function assertExactKeys(value, keys, label) {
   );
 }
 
-const topology = readJson("edge-topology.json");
 assert.equal(topology.schemaVersion, 1, "edge-topology.json schemaVersion must be 1");
 assert.deepEqual(
   Object.keys(topology).sort(),
@@ -1877,6 +1965,29 @@ assert.equal(
   `edge-topology.json routes must map every public operation exactly once; ${topology.routes.length} routes cover ${declaredOperations.length} operations`,
 );
 
+// Frozen public operation inventory: the topology must match the hardcoded
+// ten-operation surface exactly, so a route mutation cannot be validated
+// against a coordinated document mutation.
+const observedTopologyOperations = new Set();
+for (const [index, route] of topology.routes.entries()) {
+  const key = `${route.edge} ${route.method} ${route.path} ${route.operationId}`;
+  assert.ok(
+    FROZEN_OPERATION_KEYS.has(key),
+    `frozen public operation inventory: edge-topology.json route ${index} (${key}) is not one of the ${FROZEN_PUBLIC_OPERATIONS.length} frozen public operations`,
+  );
+  observedTopologyOperations.add(key);
+}
+for (const key of FROZEN_OPERATION_KEYS)
+  assert.ok(
+    observedTopologyOperations.has(key),
+    `frozen public operation inventory: edge-topology.json is missing ${key}`,
+  );
+assert.equal(
+  observedTopologyOperations.size,
+  FROZEN_PUBLIC_OPERATIONS.length,
+  `frozen public operation inventory: edge-topology.json must declare exactly ${FROZEN_PUBLIC_OPERATIONS.length} public operations; found ${observedTopologyOperations.size}`,
+);
+
 const EXPECTED_TOKEN_PROFILES = new Map([
   [
     "commerce-customer|storefront",
@@ -2020,12 +2131,21 @@ function parseProto(file, base = root, { requireTimestampImport = true } = {}) {
   const packageName = text.match(/^package ([a-z0-9_.]+);$/m)?.[1];
   const services = [...text.matchAll(/service (\w+) \{([^{}]*)\}/g)].map((match) => ({
     name: match[1],
-    rpcs: [...match[2].matchAll(/rpc\s+(\w+)\s*\(\s*(\w+)\s*\)\s*returns\s*\(\s*(\w+)\s*\)/g)].map(
-      (rpc) => ({ name: rpc[1], request: rpc[2], response: rpc[3] }),
-    ),
+    rpcs: [
+      ...match[2].matchAll(
+        /rpc\s+(\w+)\s*\(\s*(stream\s+)?(\w+)\s*\)\s*returns\s*\(\s*(stream\s+)?(\w+)\s*\)/g,
+      ),
+    ].map((rpc) => ({
+      name: rpc[1],
+      request: rpc[3],
+      response: rpc[5],
+      clientStreaming: Boolean(rpc[2]),
+      serverStreaming: Boolean(rpc[4]),
+    })),
   }));
+  const messageMatches = [...text.matchAll(/message (\w+) \{([^{}]*)\}/g)];
   const messages = new Map();
-  for (const match of text.matchAll(/message (\w+) \{([^{}]*)\}/g)) {
+  for (const match of messageMatches) {
     const fields = [
       ...match[2].matchAll(
         /^\s*(?:(optional|repeated) )?([A-Za-z_.][\w.]*) ([a-z][a-z0-9_]*) = (\d+);$/gm,
@@ -2046,7 +2166,15 @@ function parseProto(file, base = root, { requireTimestampImport = true } = {}) {
     }));
     enums.set(match[1], values);
   }
-  return { file, text, packageName, services, messages, enums };
+  return {
+    file,
+    text,
+    packageName,
+    services,
+    messages,
+    messageNames: messageMatches.map((match) => match[1]),
+    enums,
+  };
 }
 
 function assertSequentialFields(proto, messageName) {
@@ -2064,6 +2192,33 @@ function assertSequentialFields(proto, messageName) {
       `${messageName}.${field.name} must not use reserved field numbers`,
     );
   return fields;
+}
+
+function assertNonStreaming(proto) {
+  assert.ok(proto.services.length > 0, `${proto.file} defines at least one service`);
+  for (const service of proto.services)
+    for (const rpc of service.rpcs)
+      assert.equal(
+        rpc.clientStreaming || rpc.serverStreaming,
+        false,
+        `${proto.file} ${service.name}.${rpc.name} must be non-streaming with no stream request or response; every frozen RPC is a unary call`,
+      );
+}
+
+function assertSingleMessageResolution(proto) {
+  const definitions = new Map();
+  for (const name of proto.messageNames) definitions.set(name, (definitions.get(name) ?? 0) + 1);
+  for (const service of proto.services)
+    for (const rpc of service.rpcs)
+      for (const [kind, type] of [
+        ["request", rpc.request],
+        ["response", rpc.response],
+      ])
+        assert.equal(
+          definitions.get(type) ?? 0,
+          1,
+          `${proto.file} ${service.name}.${rpc.name} ${kind} ${type} must resolve to exactly one message defined in ${proto.file}`,
+        );
 }
 
 const orders = parseProto("orders.proto");
@@ -2089,6 +2244,7 @@ assert.deepEqual(
     "CheckCurrentEntitlement",
   ],
 );
+assertNonStreaming(orders);
 const orderRpc = new Map(orders.services[0].rpcs.map((rpc) => [rpc.name, rpc]));
 assert.equal(orderRpc.get("GetBasket").response, "Basket");
 assert.equal(orderRpc.get("PutBasket").response, "Basket");
@@ -2163,6 +2319,7 @@ assert.deepEqual(
   licensing.services[0].rpcs.map(({ name }) => name),
   ["GetCurrentLicense", "VerifyLicense"],
 );
+assertNonStreaming(licensing);
 for (const messageName of licensing.messages.keys()) assertSequentialFields(licensing, messageName);
 assert.deepEqual(
   licensing.messages.get("GetCurrentLicenseRequest").map(({ name, number }) => [name, number]),
@@ -2236,6 +2393,8 @@ assert.deepEqual(
   ],
   "Orders v2 exposes exactly the CheckCurrentEntitlement RPC",
 );
+assertNonStreaming(ordersV2);
+assertSingleMessageResolution(ordersV2);
 assert.deepEqual(
   [...ordersV2.messages.keys()].sort(),
   ["CheckCurrentEntitlementRequest", "CheckCurrentEntitlementResponse"],
@@ -2267,10 +2426,15 @@ assert.deepEqual(
   "Licensing v2 defines exactly the Licensing service",
 );
 assert.deepEqual(
-  licensingV2.services[0].rpcs.map(({ name }) => name),
-  ["GetCurrentLicense", "VerifyLicense"],
-  "Licensing v2 exposes exactly GetCurrentLicense and VerifyLicense",
+  licensingV2.services[0].rpcs.map(({ name, request, response }) => [name, request, response]),
+  [
+    ["GetCurrentLicense", "GetCurrentLicenseRequest", "GetCurrentLicenseResponse"],
+    ["VerifyLicense", "VerifyLicenseRequest", "VerifyLicenseResponse"],
+  ],
+  "Licensing v2 exposes exactly GetCurrentLicense and VerifyLicense with their frozen v1 request and response types",
 );
+assertNonStreaming(licensingV2);
+assertSingleMessageResolution(licensingV2);
 assert.deepEqual(
   [...licensingV2.messages.keys()].sort(),
   [

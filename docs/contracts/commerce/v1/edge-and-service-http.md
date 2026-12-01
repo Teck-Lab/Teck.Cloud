@@ -38,12 +38,14 @@ This addendum changes none of the following:
   baseline JSON wire shape.
 
 The only permitted edits to the two OpenAPI documents for this addendum are
-prose in `info.description`, in
-`components.securitySchemes.bearerAuth.description`, and in the single
-`getCommerceOrder` operation `description` that names the license-enrichment
-owner. Paths, verbs, `operationId`s, `x-required-permission`, parameters,
-responses, media types, schemas and examples remain frozen and byte-identical
-in meaning.
+documentation prose in `info.description`, in
+`components.securitySchemes.bearerAuth.description`, in the
+`createCommerceOrder` and `getCommerceOrder` operation `description` fields,
+and in the documentation `description` fields inside the
+`x-commerce-error-wire` extension. Every structural element remains frozen:
+paths, verbs, `operationId`s, `x-required-permission`, parameters, responses,
+media types, schemas, examples and every wire-bearing value of the extension
+(`operation`, `phase`, `when`, `action` and the status/code pairs).
 
 ### 1.2 Normative sources and precedence
 
@@ -353,6 +355,14 @@ The edge must not:
 - use client credentials as a fallback for a user exchange;
 - forward the original ingress bearer upstream.
 
+The token-exchange HTTP client disables automatic redirects. Any redirect
+response from the token endpoint is a malformed dependency response: it is
+never followed, no credential is re-sent to the redirect location, and the edge
+fails closed with the existing sanitized `503 dependency_unavailable`. The
+original ingress bearer is never forwarded as a fallback. A valid, authorized
+issuer refusing the requested audience or organization scope remains
+`403 forbidden` per section 4.5; it is not a dependency failure.
+
 Each request performs its own exchange and uses its own result.
 
 ### 4.5 Exchanged token validation and fail-closed preservation
@@ -375,14 +385,27 @@ authorized party cannot be preserved, or if the exchange result is malformed,
 the edge fails closed. It never forwards the original bearer, never retries as a
 different client, never falls back to another realm and never returns a cached
 or partial business response. A transient identity-provider failure is a
-sanitized `503 dependency_unavailable`; a valid, authorized identity provider
-refusing the requested audience or organization scope is `403 forbidden`.
+sanitized `503 dependency_unavailable`. A redirect from the token endpoint is a
+malformed dependency response, not a transient failure: it is never followed and
+maps to the same sanitized `503 dependency_unavailable`. A valid, authorized
+identity provider refusing the requested audience or organization scope is
+`403 forbidden`.
 
-### 4.6 Issuer dispatch and metadata
+### 4.6 Issuer binding and metadata
 
-The edge reads `iss` only to dispatch to one of the two configured issuer
-handlers. An issuer that is not one of the two exact configured values is
-unknown and is rejected with `401 unauthenticated`.
+Each edge registers exactly one configured realm handler: the Customer edge has
+only the `commerce-customer` handler and the Admin edge has only the
+`commerce-admin` handler. An edge never dispatches between realms and never
+holds both handlers. The edge reads `iss` only to compare the token against
+that single configured issuer. A token whose `iss` is not exactly that value is
+rejected with `401 unauthenticated` before any token exchange, and no
+metadata or key discovery is consulted for that unknown issuer.
+
+Accepting both delegated HTTP issuers — `CommerceCustomerHttp` for customer
+routes and `CommerceAdminHttp` for admin routes — belongs to the Orders HTTP
+host, which registers the separate issuer-bound handlers of section 5.1. It is
+not an edge behavior, and no edge configuration contains another realm's issuer
+or client.
 
 The edge must not:
 
@@ -392,8 +415,9 @@ The edge must not:
 - use discovery metadata from a host different from the configured realm;
 - treat a key or certificate URL from the token as trust.
 
-Only the configured realm metadata and keys are used. After dispatch, the token
-is fully validated; a handler match alone is not authentication.
+Only the configured realm metadata and keys of that one issuer are used. After
+the issuer comparison, the token is fully validated; a handler match alone is
+not authentication.
 
 ## 5. Service enforcement
 
@@ -674,13 +698,16 @@ Two failure classes stay separate:
   malformed or mismatched binding is `INVALID_ARGUMENT` with the
   `invalid_request` trailer; a well-formed binding that is not owned or visible
   is `NOT_FOUND` with `not_found`. No data is read and no state changes.
-- **Unverified or unavailable transport.** A missing, plaintext, non-loopback
-  or invalid-TLS protected connection, a disallowed h2c destination or a
-  certificate/hostname failure is rejected before credential use. The caller
-  receives the safe `UNAVAILABLE` result with the `dependency_unavailable`
-  trailer, or the HTTP boundary returns `503 dependency_unavailable`. It is
-  never a positive entitlement result, a false `eligible: false`, an empty
-  license or an auth success.
+- **Unverified or unavailable transport.** A protected connection is rejected
+  before credential use when it is missing, plaintext where TLS is required, or
+  fails certificate or hostname validation; a disallowed h2c destination is
+  rejected the same way. The literal-loopback destination and loopback-bound
+  listener requirements apply only to the isolated cleartext profile of
+  section 8.4. A validated HTTPS destination may be any configured host and is
+  not required to be loopback. The caller receives the safe `UNAVAILABLE`
+  result with the `dependency_unavailable` trailer, or the HTTP boundary
+  returns `503 dependency_unavailable`. It is never a positive entitlement
+  result, a false `eligible: false`, an empty license or an auth success.
 
 An HTTP bearer from the same realm is not accepted at a private RPC. A customer
 or admin HTTP token is not accepted even if its signature validates, because
@@ -822,7 +849,19 @@ cluster ID, distinct routes and a distinct document identity; replicas of
 ### 9.2 Service publication
 
 The owning service publishes its own versioned document from its owning host at
-the fixed path `/openapi/{id}.json`. The document must declare:
+the fixed path `/openapi/{id}.json`, served only on the service's private
+listener/cluster network. The path is never served on a public edge listener,
+public ingress or any listener reachable by a browser. Only the Admin gateway's
+server-side catalogue fetch may retrieve the document, using the trusted
+per-version cluster origin from section 9.4 over the validated private
+transport. That fetch carries only configured workload/server authentication if
+the cluster requires it, and never a user token, cookie, incoming Basic
+credential or forwarded user `Authorization`. The only browser-facing catalogue
+surface remains the Admin gateway's loopback-bound section 9.3 listener, which
+never forwards its Basic credential. The loopback listener alone does not prove
+private access; the publication boundary above is required independently.
+
+The document must declare:
 
 - `openapi` 3.x;
 - `info.version` whose major matches the document's `majorVersion`;
@@ -900,7 +939,17 @@ generated manifest. A small gateway-owned fetch/cache lives in the existing
 shared gateway project. It owns its `HttpClient` configuration and does not
 reuse a user-scoped client.
 
-Cache semantics per document ID:
+Cache semantics per validated source binding:
+
+The cache key and entry identity are the validated source binding
+`{documentId, owning service, majorVersion, clusterId, configured cluster
+origin}`. Stored bytes, `ETag`/validators, the validated timestamp and any
+in-flight refresh belong to that binding only. If trusted configuration changes
+any component of the binding — a removed key, a changed origin, a changed major
+version or a changed document ID — the gateway evicts the entry, never serves
+bytes fetched under the old binding, and aborts or rejects the in-flight
+refresh so its result cannot populate the new binding. A document is never
+reused across bindings or document IDs.
 
 - one in-flight refresh per key; concurrent misses wait for that refresh and do
   not start parallel fetches;

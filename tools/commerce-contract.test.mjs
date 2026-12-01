@@ -18,28 +18,37 @@ const CUSTOMER_PAGE = ["example-orders-page.json", "customer.openapi.yaml", "Ord
 const ADMIN_PAGE = ["example-admin-orders-page.json", "admin.openapi.yaml", "AdminOrdersPage"];
 
 function copyContract() {
-  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-contract-"));
-  const copied = path.join(temporary, "commerce");
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-contract-"));
+  const copied = path.join(parent, "commerce");
   fs.cpSync(commerceRoot, copied, {
     recursive: true,
     filter: (source) => !/[\\/](bin|obj)([\\/]|$)/u.test(source),
   });
-  return path.join(copied, "v1");
+  return {
+    root: path.join(copied, "v1"),
+    internalRoot: path.join(copied, "internal", "v2"),
+    parent,
+    cleanup: () => fs.rmSync(parent, { recursive: true, force: true }),
+  };
 }
 
-function runVerifier(root) {
+function runVerifier(root, internalRoot = path.resolve(root, "../internal/v2")) {
   return spawnSync(process.execPath, [verifier], {
     encoding: "utf8",
-    env: { ...process.env, TECK_COMMERCE_CONTRACT_ROOT: root },
+    env: {
+      ...process.env,
+      TECK_COMMERCE_CONTRACT_ROOT: root,
+      TECK_COMMERCE_INTERNAL_V2_ROOT: internalRoot,
+    },
     timeout: 120_000,
   });
 }
 
 function expectRejected(mutate, label, expectedDiagnostic) {
-  const temporary = copyContract();
+  const contract = copyContract();
   try {
-    mutate(temporary);
-    const result = runVerifier(temporary);
+    mutate(contract.root);
+    const result = runVerifier(contract.root, contract.internalRoot);
     assert.equal(result.error, undefined, `${label} verifier process starts`);
     assert.equal(result.signal, null, `${label} verifier process is not signalled`);
     assert.equal(result.status, 1, `${label} exits with a contract assertion failure`);
@@ -49,8 +58,13 @@ function expectRejected(mutate, label, expectedDiagnostic) {
       /ERR_MODULE_NOT_FOUND|matches OpenAPI example|fixture parity/u,
     );
   } finally {
-    fs.rmSync(temporary, { recursive: true, force: true });
+    contract.cleanup();
   }
+  assert.equal(
+    fs.existsSync(contract.parent),
+    false,
+    `${label} removes the whole temporary contract tree, including internal/v2`,
+  );
 }
 
 function mutateJson(directory, file, mutate) {
@@ -235,25 +249,28 @@ test("checker rejects desiredRevision in either public order schema", () => {
 });
 
 test("checker accepts grant-pending replay with exact same-intent Admin evidence", () => {
-  const temporary = copyContract();
+  const contract = copyContract();
   try {
-    setGrantPendingReplay(temporary);
-    const { response: replay } = readFixture(temporary, "example-checkout-replay-paid.json");
-    const { response: created } = readFixture(temporary, "example-checkout-created-shared.json");
+    setGrantPendingReplay(contract.root);
+    const { response: replay } = readFixture(contract.root, "example-checkout-replay-paid.json");
+    const { response: created } = readFixture(
+      contract.root,
+      "example-checkout-created-shared.json",
+    );
     assert.equal(replay.order.orderId, created.order.orderId);
     assert.equal(replay.order.subscriptionId, created.order.subscriptionId);
     assert.equal(replay.order.license, null);
     assert.equal(replay.checkoutUrl, null);
-    insertSharedAdminSnapshot(temporary, (order) => {
+    insertSharedAdminSnapshot(contract.root, (order) => {
       order.status = replay.order.status;
       order.revision = replay.order.revision;
       order.updatedAt = replay.order.updatedAt;
       order.fulfillment.observedAt = replay.order.updatedAt;
     });
-    const result = runVerifier(temporary);
+    const result = runVerifier(contract.root, contract.internalRoot);
     assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
   } finally {
-    fs.rmSync(temporary, { recursive: true, force: true });
+    contract.cleanup();
   }
 });
 
@@ -270,20 +287,20 @@ for (const fulfillment of [
   { status: "verifying", failureCode: "probe_unavailable" },
 ]) {
   test(`checker accepts a same-intent replay with ${fulfillment.status} placement`, () => {
-    const temporary = copyContract();
+    const contract = copyContract();
     try {
-      setPendingReadinessReplay(temporary);
-      const { response: replay } = readFixture(temporary, "example-checkout-replay-paid.json");
-      insertSharedAdminSnapshot(temporary, (order) => {
+      setPendingReadinessReplay(contract.root);
+      const { response: replay } = readFixture(contract.root, "example-checkout-replay-paid.json");
+      insertSharedAdminSnapshot(contract.root, (order) => {
         order.status = replay.order.status;
         order.revision = replay.order.revision;
         order.updatedAt = replay.order.updatedAt;
         Object.assign(order.fulfillment, fulfillment, { observedAt: null });
       });
-      const result = runVerifier(temporary);
+      const result = runVerifier(contract.root, contract.internalRoot);
       assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
     } finally {
-      fs.rmSync(temporary, { recursive: true, force: true });
+      contract.cleanup();
     }
   });
 }
@@ -1061,7 +1078,147 @@ test("checker rejects a delete operation on the customer gateway", () => {
   );
 });
 
-test("protobuf contract compiles with locked restore", () => {
+test("checker rejects a consistently renamed public operation", () => {
+  expectRejected(
+    (directory) => {
+      mutateText(
+        directory,
+        "customer.openapi.yaml",
+        "operationId: getCommerceCatalog\n",
+        "operationId: getCommerceCatalogRenamed\n",
+      );
+      mutateTopology(directory, (topology) => {
+        const route = topology.routes.find(
+          ({ operationId }) => operationId === "getCommerceCatalog",
+        );
+        assert.ok(route, "catalog route exists");
+        route.operationId = "getCommerceCatalogRenamed";
+      });
+    },
+    "consistently renamed public operation",
+    /frozen public operation inventory|frozen operation/u,
+  );
+});
+
+test("checker rejects an operation removed from both inputs", () => {
+  expectRejected(
+    (directory) => {
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ paths }) => {
+        delete paths["/v1/commerce/catalog"];
+      });
+      mutateTopology(directory, (topology) => {
+        topology.routes = topology.routes.filter(
+          ({ operationId }) => operationId !== "getCommerceCatalog",
+        );
+      });
+    },
+    "operation removed from both inputs",
+    /frozen public operation inventory|frozen operation/u,
+  );
+});
+
+test("checker rejects an extra security scheme on one operation", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ paths }) => {
+        paths["/v1/commerce/basket"].get.security = [{ bearerAuth: [], apiKey: [] }];
+      }),
+    "extra operation security scheme",
+    /getCommerceBasket[\s\S]*bearerAuth/u,
+  );
+});
+
+test("checker rejects an operation with an empty security array", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ paths }) => {
+        paths["/v1/commerce/orders"].get.security = [];
+      }),
+    "empty operation security array",
+    /bearerAuth/u,
+  );
+});
+
+test("checker rejects a streaming private v2 RPC", () => {
+  expectRejected(
+    (directory) =>
+      mutateText(
+        directory,
+        "../internal/v2/orders.proto",
+        "rpc CheckCurrentEntitlement(CheckCurrentEntitlementRequest)",
+        "rpc CheckCurrentEntitlement(stream CheckCurrentEntitlementRequest)",
+      ),
+    "streaming private v2 RPC",
+    /stream/u,
+  );
+});
+
+test("checker rejects a Licensing v2 request/response swap", () => {
+  expectRejected(
+    (directory) =>
+      mutateText(
+        directory,
+        "../internal/v2/licensing.proto",
+        "  rpc GetCurrentLicense(GetCurrentLicenseRequest) returns (GetCurrentLicenseResponse);",
+        "  rpc GetCurrentLicense(GetCurrentLicenseResponse) returns (GetCurrentLicenseRequest);",
+      ),
+    "Licensing v2 request/response swap",
+    /GetCurrentLicenseRequest/u,
+  );
+});
+
+test("checker rejects a missing v2 harness entry", () => {
+  expectRejected(
+    (directory) =>
+      mutateText(
+        directory,
+        "Commerce.Contract.Protos.csproj",
+        '    <Protobuf Include="../internal/v2/licensing.proto" GrpcServices="None"\n              OutputDir="$(IntermediateOutputPath)internal-v2" />\n',
+        "",
+      ),
+    "missing licensing v2 harness entry",
+    /contract harness compiles .*internal\/v2\/licensing\.proto/u,
+  );
+});
+
+function generatedV2Sources(projectDir, file) {
+  const objDir = path.join(projectDir, "obj");
+  if (!fs.existsSync(objDir)) return [];
+  const found = [];
+  const visit = (directory) => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const child = path.join(directory, entry.name);
+      if (entry.isDirectory()) visit(child);
+      else if (entry.isFile() && entry.name === file && path.basename(directory) === "internal-v2")
+        found.push(child);
+    }
+  };
+  visit(objDir);
+  return found;
+}
+
+function assertCompiledV2Output(projectDir) {
+  for (const [file, namespace, label] of [
+    ["Orders.cs", "namespace Teck.Cloud.Commerce.Orders.V2", "compiled Orders v2 output"],
+    ["Licensing.cs", "namespace Teck.Cloud.Commerce.Licensing.V2", "compiled Licensing v2 output"],
+  ]) {
+    const generated = generatedV2Sources(projectDir, file);
+    assert.ok(
+      generated.length > 0,
+      `${label}: obj/**/internal-v2/${file} must exist after dotnet build`,
+    );
+    for (const source of generated) {
+      const text = fs.readFileSync(source, "utf8");
+      assert.ok(text.trim().length > 0, `${label}: ${source} must not be empty`);
+      assert.ok(
+        text.includes(namespace),
+        `${label}: ${source} must contain the exact declaration ${namespace}`,
+      );
+    }
+  }
+}
+
+function buildProtobufContract() {
   const version = spawnSync("dotnet", ["--version"], { encoding: "utf8", timeout: 60_000 });
   assert.equal(
     version.error,
@@ -1092,4 +1249,34 @@ test("protobuf contract compiles with locked restore", () => {
     },
   );
   assert.equal(build.status, 0, `protobuf compilation failed\n${build.stdout}${build.stderr}`);
+}
+
+test("protobuf contract compiles with locked restore", () => {
+  buildProtobufContract();
+  assertCompiledV2Output(contractRoot);
+});
+
+test("checker rejects missing compiled v2 output", () => {
+  buildProtobufContract();
+  const generated = generatedV2Sources(contractRoot, "Orders.cs");
+  assert.ok(generated.length > 0, "the build produces Orders v2 output");
+  const relative = path.relative(path.join(contractRoot, "obj"), generated[0]);
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-compiled-"));
+  try {
+    const projectDir = path.join(temporary, "project");
+    fs.cpSync(path.dirname(generated[0]), path.join(projectDir, "obj", path.dirname(relative)), {
+      recursive: true,
+    });
+    assertCompiledV2Output(projectDir);
+    const copied = generatedV2Sources(projectDir, "Orders.cs");
+    assert.equal(copied.length, 1, "the copied build output contains Orders v2");
+    fs.rmSync(copied[0]);
+    assert.throws(
+      () => assertCompiledV2Output(projectDir),
+      /compiled Orders v2 output/u,
+      "a missing generated Orders.cs is a compiled-output failure",
+    );
+  } finally {
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
 });
