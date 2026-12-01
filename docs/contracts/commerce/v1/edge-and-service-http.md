@@ -38,10 +38,12 @@ This addendum changes none of the following:
   baseline JSON wire shape.
 
 The only permitted edits to the two OpenAPI documents for this addendum are
-prose in `info.description` and in
-`components.securitySchemes.bearerAuth.description`. Paths, verbs,
-`operationId`s, `x-required-permission`, parameters, responses, media types,
-schemas and examples remain byte-identical in meaning.
+prose in `info.description`, in
+`components.securitySchemes.bearerAuth.description`, and in the single
+`getCommerceOrder` operation `description` that names the license-enrichment
+owner. Paths, verbs, `operationId`s, `x-required-permission`, parameters,
+responses, media types, schemas and examples remain frozen and byte-identical
+in meaning.
 
 ### 1.2 Normative sources and precedence
 
@@ -1104,12 +1106,12 @@ Retry-After: 2
 Admin allow: record the final decision.
 
 ```http
-POST /v1/admin/commerce/tenants/11111111-1111-4111-8111-111111111111/orders/22222222-2222-4222-8222-222222222222/decision HTTP/1.1
+POST /v1/admin/commerce/tenants/11111111-1111-4111-8111-111111111111/orders/2b3c4d5e-6f70-4a1b-9c2d-3e4f50617283/decision HTTP/1.1
 Host: api.example.com
 Authorization: Bearer <redacted>
 Content-Type: application/json
 
-{"decision":"approve","reason":"<redacted-reason>","expectedRevision":4}
+{"decision":"approve","reason":"Verified purchase order and tenant intent.","expectedRevision":2}
 ```
 
 ```http
@@ -1122,18 +1124,20 @@ Cache-Control: no-store
 
 The body is the full frozen `AdminOrder`; the exact checked-in fixture is
 `example-admin-order-approved.json` (also the `AdminOrderApproved` response
-example in `admin.openapi.yaml`).
+example in `admin.openapi.yaml`). The request URL, body and `expectedRevision`
+are the checked-in `example-admin-decision-approve.json`; the decision advances
+that order from revision 2 to 3.
 
 Admin deny: the same decision request with an authenticated caller that lacks
 `CommerceOrdersDecide`.
 
 ```http
-POST /v1/admin/commerce/tenants/11111111-1111-4111-8111-111111111111/orders/22222222-2222-4222-8222-222222222222/decision HTTP/1.1
+POST /v1/admin/commerce/tenants/11111111-1111-4111-8111-111111111111/orders/2b3c4d5e-6f70-4a1b-9c2d-3e4f50617283/decision HTTP/1.1
 Host: api.example.com
 Authorization: Bearer <redacted>
 Content-Type: application/json
 
-{"decision":"approve","reason":"<redacted-reason>","expectedRevision":4}
+{"decision":"approve","reason":"Verified purchase order and tenant intent.","expectedRevision":2}
 ```
 
 ```http
