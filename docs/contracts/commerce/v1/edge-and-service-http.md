@@ -47,12 +47,12 @@ schemas and examples remain byte-identical in meaning.
 
 The normative sources are disjoint:
 
-| Source | Governs |
-| --- | --- |
-| [README.md](README.md) and the two OpenAPI documents | Public v1 HTTP message shapes, statuses, Problem codes, cursors, revisions, idempotency and license envelope |
-| [../internal/v2/orders.proto](../internal/v2/orders.proto) and [../internal/v2/licensing.proto](../internal/v2/licensing.proto) | Private v2 gRPC packages, messages, field numbers, presence and retained RPC set |
-| [edge-topology.json](edge-topology.json) | The enumerated route, document, token-profile, transport-profile and catalogue values |
-| This document | Edge process ownership, proxy admission, realm and principal delegation, service enforcement, private workload identity, transport policy and catalogue behavior |
+| Source                                                                                                                          | Governs                                                                                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [README.md](README.md) and the two OpenAPI documents                                                                            | Public v1 HTTP message shapes, statuses, Problem codes, cursors, revisions, idempotency and license envelope                                                     |
+| [../internal/v2/orders.proto](../internal/v2/orders.proto) and [../internal/v2/licensing.proto](../internal/v2/licensing.proto) | Private v2 gRPC packages, messages, field numbers, presence and retained RPC set                                                                                 |
+| [edge-topology.json](edge-topology.json)                                                                                        | The enumerated route, document, token-profile, transport-profile and catalogue values                                                                            |
+| This document                                                                                                                   | Edge process ownership, proxy admission, realm and principal delegation, service enforcement, private workload identity, transport policy and catalogue behavior |
 
 A value repeated in this document and in `edge-topology.json` must agree
 exactly. A conflict is not resolved by choosing the more permissive source; it
@@ -92,18 +92,18 @@ These are the only public routes. Each row is a distinct YARP route whose
 `RouteId` equals the OpenAPI `operationId`. The route forwards the same verb,
 the exact path and the original query string to `orders-v1`.
 
-| Edge | Method | Path | Operation ID (`RouteId`) | Cluster ID |
-| --- | --- | --- | --- | --- |
-| customer | `GET` | `/v1/commerce/catalog` | `getCommerceCatalog` | `orders-v1` |
-| customer | `GET` | `/v1/commerce/basket` | `getCommerceBasket` | `orders-v1` |
-| customer | `PUT` | `/v1/commerce/basket` | `putCommerceBasket` | `orders-v1` |
-| customer | `GET` | `/v1/commerce/orders` | `listCommerceOrders` | `orders-v1` |
-| customer | `POST` | `/v1/commerce/orders` | `createCommerceOrder` | `orders-v1` |
-| customer | `GET` | `/v1/commerce/orders/{orderId}` | `getCommerceOrder` | `orders-v1` |
-| admin | `GET` | `/v1/admin/commerce/tenants/{tenantId}/orders` | `listAdminCommerceOrders` | `orders-v1` |
-| admin | `GET` | `/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}` | `getAdminCommerceOrder` | `orders-v1` |
-| admin | `POST` | `/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision` | `decideAdminCommerceOrder` | `orders-v1` |
-| admin | `POST` | `/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence` | `recordAdminPlacementEvidence` | `orders-v1` |
+| Edge     | Method | Path                                                                        | Operation ID (`RouteId`)       | Cluster ID  |
+| -------- | ------ | --------------------------------------------------------------------------- | ------------------------------ | ----------- |
+| customer | `GET`  | `/v1/commerce/catalog`                                                      | `getCommerceCatalog`           | `orders-v1` |
+| customer | `GET`  | `/v1/commerce/basket`                                                       | `getCommerceBasket`            | `orders-v1` |
+| customer | `PUT`  | `/v1/commerce/basket`                                                       | `putCommerceBasket`            | `orders-v1` |
+| customer | `GET`  | `/v1/commerce/orders`                                                       | `listCommerceOrders`           | `orders-v1` |
+| customer | `POST` | `/v1/commerce/orders`                                                       | `createCommerceOrder`          | `orders-v1` |
+| customer | `GET`  | `/v1/commerce/orders/{orderId}`                                             | `getCommerceOrder`             | `orders-v1` |
+| admin    | `GET`  | `/v1/admin/commerce/tenants/{tenantId}/orders`                              | `listAdminCommerceOrders`      | `orders-v1` |
+| admin    | `GET`  | `/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}`                    | `getAdminCommerceOrder`        | `orders-v1` |
+| admin    | `POST` | `/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision`           | `decideAdminCommerceOrder`     | `orders-v1` |
+| admin    | `POST` | `/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence` | `recordAdminPlacementEvidence` | `orders-v1` |
 
 The Customer edge owns exactly the six customer rows. The Admin edge owns
 exactly the four admin rows. The union is the complete operation set of both
@@ -113,12 +113,12 @@ outside this table.
 The route's required permission or role is not encoded in the topology table; it
 is fixed by the OpenAPI `x-required-permission` extension:
 
-| Routes | Required authorization |
-| --- | --- |
-| All customer routes | `commerce.customer` permission on the customer-realm delegated token |
-| Admin list and detail routes | `CommerceOrdersRead` |
-| Admin decision route | `CommerceOrdersDecide` |
-| Admin placement-evidence route | `CommercePlacementRecord` |
+| Routes                         | Required authorization                                               |
+| ------------------------------ | -------------------------------------------------------------------- |
+| All customer routes            | `commerce.customer` permission on the customer-realm delegated token |
+| Admin list and detail routes   | `CommerceOrdersRead`                                                 |
+| Admin decision route           | `CommerceOrdersDecide`                                               |
+| Admin placement-evidence route | `CommercePlacementRecord`                                            |
 
 ### 2.3 Route admission rules
 
@@ -174,9 +174,9 @@ registration, no v1 reflection entry and no dual-version call path.
 
 The runtime private contract is v2 only:
 
-| Service | Package | C# namespace |
-| --- | --- | --- |
-| Orders | `teck.cloud.commerce.orders.v2` | `Teck.Cloud.Commerce.Orders.V2` |
+| Service   | Package                            | C# namespace                       |
+| --------- | ---------------------------------- | ---------------------------------- |
+| Orders    | `teck.cloud.commerce.orders.v2`    | `Teck.Cloud.Commerce.Orders.V2`    |
 | Licensing | `teck.cloud.commerce.licensing.v2` | `Teck.Cloud.Commerce.Licensing.V2` |
 
 `orders-v1` and `licensing-v1` are HTTP API document identities used by the
@@ -185,11 +185,11 @@ runtime. The gRPC package version is `v2` in both directions.
 
 ### 3.2 Exactly three retained RPCs
 
-| Service | RPC | Request | Response |
-| --- | --- | --- | --- |
-| Orders | `CheckCurrentEntitlement` | `CheckCurrentEntitlementRequest` | `CheckCurrentEntitlementResponse` |
-| Licensing | `GetCurrentLicense` | `GetCurrentLicenseRequest` | `GetCurrentLicenseResponse` |
-| Licensing | `VerifyLicense` | `VerifyLicenseRequest` | `VerifyLicenseResponse` |
+| Service   | RPC                       | Request                          | Response                          |
+| --------- | ------------------------- | -------------------------------- | --------------------------------- |
+| Orders    | `CheckCurrentEntitlement` | `CheckCurrentEntitlementRequest` | `CheckCurrentEntitlementResponse` |
+| Licensing | `GetCurrentLicense`       | `GetCurrentLicenseRequest`       | `GetCurrentLicenseResponse`       |
+| Licensing | `VerifyLicense`           | `VerifyLicenseRequest`           | `VerifyLicenseResponse`           |
 
 Field numbers, types, presence and nullability are unchanged from the v1
 messages with the same names:
@@ -249,10 +249,10 @@ document identity, public v2 event or public v2 wire exists in this contract.
 The two realms are separate trust domains. The issuer is part of every identity
 tuple, so the same client ID in both realms is never interchangeable.
 
-| Realm | Configured issuer | Web client (`azp` at ingress) | Edge client | Ingress audience | Delegated audience | Delegated `azp` | Authorization |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `commerce-customer` | `<commerce-customer-issuer>` | `storefront` | `commerce-customer-gateway` | `commerce-customer-gateway` | `commerce-orders-http` | `commerce-customer-gateway` | `commerce.customer` permission |
-| `commerce-admin` | `<commerce-admin-issuer>` | `admin` | `commerce-admin-gateway` | `commerce-admin-gateway` | `commerce-orders-http` | `commerce-admin-gateway` | `CommerceOrdersRead`, `CommerceOrdersDecide`, `CommercePlacementRecord` |
+| Realm               | Configured issuer            | Web client (`azp` at ingress) | Edge client                 | Ingress audience            | Delegated audience     | Delegated `azp`             | Authorization                                                           |
+| ------------------- | ---------------------------- | ----------------------------- | --------------------------- | --------------------------- | ---------------------- | --------------------------- | ----------------------------------------------------------------------- |
+| `commerce-customer` | `<commerce-customer-issuer>` | `storefront`                  | `commerce-customer-gateway` | `commerce-customer-gateway` | `commerce-orders-http` | `commerce-customer-gateway` | `commerce.customer` permission                                          |
+| `commerce-admin`    | `<commerce-admin-issuer>`    | `admin`                       | `commerce-admin-gateway`    | `commerce-admin-gateway`    | `commerce-orders-http` | `commerce-admin-gateway`    | `CommerceOrdersRead`, `CommerceOrdersDecide`, `CommercePlacementRecord` |
 
 The delegated audience/authorized-party pairs above are exactly the two HTTP
 `tokenProfiles` in `edge-topology.json`; the two workload rows in section 7 are
@@ -326,16 +326,16 @@ do not carry identity.
 For every admitted request, the edge performs one native Keycloak standard token
 exchange (RFC 8693) against the token endpoint of the same realm:
 
-| Field | Customer edge | Admin edge |
-| --- | --- | --- |
-| `grant_type` | `urn:ietf:params:oauth:grant-type:token-exchange` | same |
-| `client_id` | `commerce-customer-gateway` | `commerce-admin-gateway` |
-| `client_secret` | configured confidential secret | configured confidential secret |
-| `subject_token` | the validated ingress access token | the validated ingress access token |
-| `subject_token_type` | `urn:ietf:params:oauth:token-type:access_token` | same |
-| `requested_token_type` | `urn:ietf:params:oauth:token-type:access_token` | same |
-| `audience` | `commerce-orders-http` | `commerce-orders-http` |
-| `scope` | `organization:<alias>` for the single validated organization | absent; no organization scope is requested |
+| Field                  | Customer edge                                                | Admin edge                                 |
+| ---------------------- | ------------------------------------------------------------ | ------------------------------------------ |
+| `grant_type`           | `urn:ietf:params:oauth:grant-type:token-exchange`            | same                                       |
+| `client_id`            | `commerce-customer-gateway`                                  | `commerce-admin-gateway`                   |
+| `client_secret`        | configured confidential secret                               | configured confidential secret             |
+| `subject_token`        | the validated ingress access token                           | the validated ingress access token         |
+| `subject_token_type`   | `urn:ietf:params:oauth:token-type:access_token`              | same                                       |
+| `requested_token_type` | `urn:ietf:params:oauth:token-type:access_token`              | same                                       |
+| `audience`             | `commerce-orders-http`                                       | `commerce-orders-http`                     |
+| `scope`                | `organization:<alias>` for the single validated organization | absent; no organization scope is requested |
 
 The customer edge must use the existing `ExchangeForOrganizationAsync` path with
 the alias from the validated native organization claim. It must not construct
@@ -402,12 +402,12 @@ Orders and Licensing register four named JWT bearer schemes using the existing
 `AddKeycloakWebApiAuthentication`/`AddKeycloakAuthorization` conventions. Each
 scheme is a full issuer-bound handler, not a permissive shared handler:
 
-| Scheme | Realm | Required issuer | Required audience | Required `azp` | Surfaces |
-| --- | --- | --- | --- | --- | --- |
-| `CommerceCustomerHttp` | `commerce-customer` | configured customer issuer | `commerce-orders-http` | `commerce-customer-gateway` | Orders customer HTTP routes |
-| `CommerceAdminHttp` | `commerce-admin` | configured admin issuer | `commerce-orders-http` | `commerce-admin-gateway` | Orders admin HTTP routes |
-| `CommerceOrdersGrpc` | `commerce-admin` | configured admin issuer | `commerce-orders-grpc` | `commerce-licensing-workload` | Orders `CheckCurrentEntitlement` |
-| `CommerceLicensingGrpc` | `commerce-admin` | configured admin issuer | `commerce-licensing-grpc` | `commerce-orders-workload` | Licensing `GetCurrentLicense`, `VerifyLicense` |
+| Scheme                  | Realm               | Required issuer            | Required audience         | Required `azp`                | Surfaces                                       |
+| ----------------------- | ------------------- | -------------------------- | ------------------------- | ----------------------------- | ---------------------------------------------- |
+| `CommerceCustomerHttp`  | `commerce-customer` | configured customer issuer | `commerce-orders-http`    | `commerce-customer-gateway`   | Orders customer HTTP routes                    |
+| `CommerceAdminHttp`     | `commerce-admin`    | configured admin issuer    | `commerce-orders-http`    | `commerce-admin-gateway`      | Orders admin HTTP routes                       |
+| `CommerceOrdersGrpc`    | `commerce-admin`    | configured admin issuer    | `commerce-orders-grpc`    | `commerce-licensing-workload` | Orders `CheckCurrentEntitlement`               |
+| `CommerceLicensingGrpc` | `commerce-admin`    | configured admin issuer    | `commerce-licensing-grpc` | `commerce-orders-workload`    | Licensing `GetCurrentLicense`, `VerifyLicense` |
 
 Each scheme validates signature, exact `iss`, exact audience, exact `azp`,
 `exp`, `nbf` and a bounded clock skew. `MapInboundClaims` stays false, so the
@@ -566,17 +566,17 @@ The frozen v1 table in [README.md](README.md) remains normative for codes, HTTP
 statuses and gRPC pairs. This table fixes which layer produces each result. No
 new code or pair is introduced.
 
-| HTTP | `code` | gRPC status/code | Cause at the edge or service |
-| --- | --- | --- | --- |
-| 400 | `invalid_request` | 3 `INVALID_ARGUMENT` | Malformed UUID, body, query or required request data |
-| 401 | `unauthenticated` | 16 `UNAUTHENTICATED` | Absent, malformed, unsigned, expired, not-yet-valid, wrong-issuer, wrong-audience, wrong-`azp` or wrong-realm credential; malformed token |
-| 403 | `forbidden` | 7 `PERMISSION_DENIED` | Authenticated caller lacks the route permission or named role; single-organization/active-directory failure; disabled/unknown target tenant; valid issuer refuses the requested exchange scope |
-| 404 | `not_found` | 5 `NOT_FOUND` | Absent resource or a resource outside the caller's tenant and subject scope |
-| 409 | `idempotency_conflict` | 6 `ALREADY_EXISTS` | Same idempotency key with a changed basket revision |
-| 409 | `stale_revision` | 10 `ABORTED` | Expected revision does not match current revision |
-| 409 | `invalid_transition` | 9 `FAILED_PRECONDITION` | Illegal order-state transition or decision replay |
-| 422 | `unsupported_option` | 9 `FAILED_PRECONDITION` | Offer or add-on not currently offered |
-| 503 | `dependency_unavailable` | 14 `UNAVAILABLE` | Keycloak metadata/token endpoint, Orders, Licensing, tenant directory/cache or catalogue upstream unavailable; invalid TLS; malformed dependency response; exchange preservation failure; no valid catalogue copy |
+| HTTP | `code`                   | gRPC status/code        | Cause at the edge or service                                                                                                                                                                                      |
+| ---- | ------------------------ | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400  | `invalid_request`        | 3 `INVALID_ARGUMENT`    | Malformed UUID, body, query or required request data                                                                                                                                                              |
+| 401  | `unauthenticated`        | 16 `UNAUTHENTICATED`    | Absent, malformed, unsigned, expired, not-yet-valid, wrong-issuer, wrong-audience, wrong-`azp` or wrong-realm credential; malformed token                                                                         |
+| 403  | `forbidden`              | 7 `PERMISSION_DENIED`   | Authenticated caller lacks the route permission or named role; single-organization/active-directory failure; disabled/unknown target tenant; valid issuer refuses the requested exchange scope                    |
+| 404  | `not_found`              | 5 `NOT_FOUND`           | Absent resource or a resource outside the caller's tenant and subject scope                                                                                                                                       |
+| 409  | `idempotency_conflict`   | 6 `ALREADY_EXISTS`      | Same idempotency key with a changed basket revision                                                                                                                                                               |
+| 409  | `stale_revision`         | 10 `ABORTED`            | Expected revision does not match current revision                                                                                                                                                                 |
+| 409  | `invalid_transition`     | 9 `FAILED_PRECONDITION` | Illegal order-state transition or decision replay                                                                                                                                                                 |
+| 422  | `unsupported_option`     | 9 `FAILED_PRECONDITION` | Offer or add-on not currently offered                                                                                                                                                                             |
+| 503  | `dependency_unavailable` | 14 `UNAVAILABLE`        | Keycloak metadata/token endpoint, Orders, Licensing, tenant directory/cache or catalogue upstream unavailable; invalid TLS; malformed dependency response; exchange preservation failure; no valid catalogue copy |
 
 The three 409 rows are the complete frozen 409 set: `idempotency_conflict`,
 `stale_revision` and `invalid_transition` keep their existing statuses, shapes
@@ -619,10 +619,10 @@ and gRPC pairs. No other 409 code is introduced.
 Private RPCs use client-credentials workloads in the `commerce-admin` realm.
 There is no end-user, edge or gateway token at a private RPC.
 
-| Client | Realm | Grant | Audience | Authorized party | RPC | Operation permission |
-| --- | --- | --- | --- | --- | --- | --- |
-| `commerce-orders-workload` | `commerce-admin` | client credentials | `commerce-licensing-grpc` | `commerce-orders-workload` | Licensing `GetCurrentLicense`, `VerifyLicense` | `CommerceLicenseRead`, `CommerceLicenseVerify` |
-| `commerce-licensing-workload` | `commerce-admin` | client credentials | `commerce-orders-grpc` | `commerce-licensing-workload` | Orders `CheckCurrentEntitlement` | `CommerceEntitlementCheck` |
+| Client                        | Realm            | Grant              | Audience                  | Authorized party              | RPC                                            | Operation permission                           |
+| ----------------------------- | ---------------- | ------------------ | ------------------------- | ----------------------------- | ---------------------------------------------- | ---------------------------------------------- |
+| `commerce-orders-workload`    | `commerce-admin` | client credentials | `commerce-licensing-grpc` | `commerce-orders-workload`    | Licensing `GetCurrentLicense`, `VerifyLicense` | `CommerceLicenseRead`, `CommerceLicenseVerify` |
+| `commerce-licensing-workload` | `commerce-admin` | client credentials | `commerce-orders-grpc`    | `commerce-licensing-workload` | Orders `CheckCurrentEntitlement`               | `CommerceEntitlementCheck`                     |
 
 The audiences are distinct and are not interchangeable. A token for
 `commerce-licensing-grpc` is rejected by Orders, and a token for
@@ -693,14 +693,14 @@ realm alone.
 
 The six configured hops are fixed by `edge-topology.json`:
 
-| From | To | Wire | Protected scheme | Fixture cleartext |
-| --- | --- | --- | --- | --- |
-| `storefront` | `commerce-customer-gateway` | `http` | `https` | `never` |
-| `admin` | `commerce-admin-gateway` | `http` | `https` | `never` |
-| `commerce-customer-gateway` | `commerce-orders-http` | `http` | `https` | `loopback-only` |
-| `commerce-admin-gateway` | `commerce-orders-http` | `http` | `https` | `loopback-only` |
-| `commerce-orders-workload` | `commerce-licensing-grpc` | `grpc` | `https` | `loopback-only` |
-| `commerce-licensing-workload` | `commerce-orders-grpc` | `grpc` | `https` | `loopback-only` |
+| From                          | To                          | Wire   | Protected scheme | Fixture cleartext |
+| ----------------------------- | --------------------------- | ------ | ---------------- | ----------------- |
+| `storefront`                  | `commerce-customer-gateway` | `http` | `https`          | `never`           |
+| `admin`                       | `commerce-admin-gateway`    | `http` | `https`          | `never`           |
+| `commerce-customer-gateway`   | `commerce-orders-http`      | `http` | `https`          | `loopback-only`   |
+| `commerce-admin-gateway`      | `commerce-orders-http`      | `http` | `https`          | `loopback-only`   |
+| `commerce-orders-workload`    | `commerce-licensing-grpc`   | `grpc` | `https`          | `loopback-only`   |
+| `commerce-licensing-workload` | `commerce-orders-grpc`      | `grpc` | `https`          | `loopback-only`   |
 
 `protectedScheme: https` is the production requirement for every hop.
 `fixtureCleartext: never` means the hop is validated HTTPS even in an isolated
@@ -806,10 +806,10 @@ they serve the same compatible document identity, version and operation set.
 
 The v1 documents are:
 
-| Cluster / document ID | Service | Major version | Document path |
-| --- | --- | --- | --- |
-| `orders-v1` | `orders` | 1 | `/openapi/orders-v1.json` |
-| `licensing-v1` | `licensing` | 1 | `/openapi/licensing-v1.json` |
+| Cluster / document ID | Service     | Major version | Document path                |
+| --------------------- | ----------- | ------------- | ---------------------------- |
+| `orders-v1`           | `orders`    | 1             | `/openapi/orders-v1.json`    |
+| `licensing-v1`        | `licensing` | 1             | `/openapi/licensing-v1.json` |
 
 `orders-v1` is the only business cluster for the public routes and is used by
 both edges. The Customer gateway maps only `orders-v1`; the Admin gateway maps
@@ -1156,7 +1156,7 @@ the `storefront` web client, with the selected organization claim.
   "sub": "<redacted-subject>",
   "aud": ["commerce-customer-gateway"],
   "azp": "storefront",
-  "organization": {"acme": {"id": "11111111-1111-4111-8111-111111111111"}},
+  "organization": { "acme": { "id": "11111111-1111-4111-8111-111111111111" } },
   "exp": 1790000000
 }
 ```
@@ -1181,7 +1181,7 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 ```
 
 ```json
-{"access_token":"<redacted>","expires_in":300,"token_type":"Bearer"}
+{ "access_token": "<redacted>", "expires_in": 300, "token_type": "Bearer" }
 ```
 
 The response has no `refresh_token` and no cached copy is kept. The exchanged
@@ -1193,7 +1193,7 @@ token is validated before forwarding; its claims must match:
   "sub": "<redacted-subject>",
   "aud": ["commerce-orders-http"],
   "azp": "commerce-customer-gateway",
-  "organization": {"acme": {"id": "11111111-1111-4111-8111-111111111111"}},
+  "organization": { "acme": { "id": "11111111-1111-4111-8111-111111111111" } },
   "exp": 1790000000
 }
 ```
@@ -1310,20 +1310,20 @@ diagnostic must name the broken invariant. `tools/commerce-contract.test.mjs`
 applies each mutation to a throwaway copy of the contract tree and asserts both
 the non-zero exit and the named diagnostic.
 
-| Rejecting mutation | Diagnostic must name |
-| --- | --- |
-| A route references a cluster that is not in `documents` (`orders-v9`) | `unknown cluster` and the offending cluster ID |
-| The same `operationId` is mapped twice | `duplicate` and the operation ID |
-| An OpenAPI operation has no route | `missing` and the operation ID |
-| A public route maps to a non-Orders cluster (`licensing-v1`) | `only Orders` and the offending route/cluster |
-| A token profile puts `storefront` in `commerce-admin`, or an admin/workload principal in `commerce-customer` | `cross-realm` and the realm/requester |
-| A document's `documentId`, `clusterId` and `${service}-v${major}` disagree (`orders-v2`, version 1) | `documentId`, `clusterId` or `version` and the offending value |
-| A transport profile changes `protectedScheme` from `https` to `http` | `protectedScheme` and the `(from, to)` pair |
-| `catalogue.listener` is not `loopback` | `catalogue.listener` |
-| Orders v2 gains an extra RPC such as `GetCatalog` | `Orders v2`, `rpc` or the offending RPC name |
-| Orders v2 changes `desired_revision` from field `4` to `5` | `desired_revision must use field number 4` |
-| Orders v2 changes `csharp_namespace` to `Teck.Cloud.Commerce.Orders.V1` | `csharp_namespace` or `V2` |
-| Licensing v2 removes `LicenseClaims.key_id = 7` | `LicenseClaims` or `key_id` |
+| Rejecting mutation                                                                                           | Diagnostic must name                                           |
+| ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| A route references a cluster that is not in `documents` (`orders-v9`)                                        | `unknown cluster` and the offending cluster ID                 |
+| The same `operationId` is mapped twice                                                                       | `duplicate` and the operation ID                               |
+| An OpenAPI operation has no route                                                                            | `missing` and the operation ID                                 |
+| A public route maps to a non-Orders cluster (`licensing-v1`)                                                 | `only Orders` and the offending route/cluster                  |
+| A token profile puts `storefront` in `commerce-admin`, or an admin/workload principal in `commerce-customer` | `cross-realm` and the realm/requester                          |
+| A document's `documentId`, `clusterId` and `${service}-v${major}` disagree (`orders-v2`, version 1)          | `documentId`, `clusterId` or `version` and the offending value |
+| A transport profile changes `protectedScheme` from `https` to `http`                                         | `protectedScheme` and the `(from, to)` pair                    |
+| `catalogue.listener` is not `loopback`                                                                       | `catalogue.listener`                                           |
+| Orders v2 gains an extra RPC such as `GetCatalog`                                                            | `Orders v2`, `rpc` or the offending RPC name                   |
+| Orders v2 changes `desired_revision` from field `4` to `5`                                                   | `desired_revision must use field number 4`                     |
+| Orders v2 changes `csharp_namespace` to `Teck.Cloud.Commerce.Orders.V1`                                      | `csharp_namespace` or `V2`                                     |
+| Licensing v2 removes `LicenseClaims.key_id = 7`                                                              | `LicenseClaims` or `key_id`                                    |
 
 The verifier also rejects unknown top-level topology keys, unknown route or
 document fields, duplicate `(method, path)` pairs, a non-uppercase method, a
