@@ -44,36 +44,74 @@ const MAX_UINT32 = 4294967295;
 
 // Frozen public v1 wire. This hardcoded inventory is the authority for the ten
 // public operations; the verifier must never derive the expected surface from
-// the OpenAPI documents or the edge topology it is validating.
+// the OpenAPI documents or the edge topology it is validating. Each entry also
+// freezes the exact response status set so a status cannot be silently added or
+// removed while every example mount still resolves.
 const FROZEN_PUBLIC_OPERATIONS = [
-  ["customer", "GET", "/v1/commerce/catalog", "getCommerceCatalog"],
-  ["customer", "GET", "/v1/commerce/basket", "getCommerceBasket"],
-  ["customer", "PUT", "/v1/commerce/basket", "putCommerceBasket"],
-  ["customer", "GET", "/v1/commerce/orders", "listCommerceOrders"],
-  ["customer", "POST", "/v1/commerce/orders", "createCommerceOrder"],
-  ["customer", "GET", "/v1/commerce/orders/{orderId}", "getCommerceOrder"],
-  ["admin", "GET", "/v1/admin/commerce/tenants/{tenantId}/orders", "listAdminCommerceOrders"],
+  ["customer", "GET", "/v1/commerce/catalog", "getCommerceCatalog", ["200", "401", "403", "503"]],
+  ["customer", "GET", "/v1/commerce/basket", "getCommerceBasket", ["200", "401", "403", "503"]],
+  [
+    "customer",
+    "PUT",
+    "/v1/commerce/basket",
+    "putCommerceBasket",
+    ["200", "400", "401", "403", "409", "422", "503"],
+  ],
+  [
+    "customer",
+    "GET",
+    "/v1/commerce/orders",
+    "listCommerceOrders",
+    ["200", "400", "401", "403", "404", "503"],
+  ],
+  [
+    "customer",
+    "POST",
+    "/v1/commerce/orders",
+    "createCommerceOrder",
+    ["201", "400", "401", "403", "404", "409", "503"],
+  ],
+  [
+    "customer",
+    "GET",
+    "/v1/commerce/orders/{orderId}",
+    "getCommerceOrder",
+    ["200", "400", "401", "403", "404", "503"],
+  ],
+  [
+    "admin",
+    "GET",
+    "/v1/admin/commerce/tenants/{tenantId}/orders",
+    "listAdminCommerceOrders",
+    ["200", "400", "401", "403", "404", "503"],
+  ],
   [
     "admin",
     "GET",
     "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}",
     "getAdminCommerceOrder",
+    ["200", "400", "401", "403", "404", "503"],
   ],
   [
     "admin",
     "POST",
     "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision",
     "decideAdminCommerceOrder",
+    ["200", "400", "401", "403", "404", "409", "503"],
   ],
   [
     "admin",
     "POST",
     "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence",
     "recordAdminPlacementEvidence",
+    ["200", "400", "401", "403", "404", "409", "503"],
   ],
 ];
-const frozenOperationKey = (operation) => operation.join(" ");
+const frozenOperationKey = (operation) => operation.slice(0, 4).join(" ");
 const FROZEN_OPERATION_KEYS = new Set(FROZEN_PUBLIC_OPERATIONS.map(frozenOperationKey));
+const FROZEN_RESPONSE_STATUSES = new Map(
+  FROZEN_PUBLIC_OPERATIONS.map((operation) => [frozenOperationKey(operation), operation[4]]),
+);
 
 function schemaErrors(schema, value, pointer = "$", seen = new Set(), document = customer) {
   if (schema.$ref) {
@@ -187,14 +225,44 @@ function assertMatches(document, schema, value, label) {
   assert.deepEqual(errors, [], `${label}: ${errors.join("; ")}`);
 }
 
-function operationsOf(document) {
-  return Object.entries(document.paths).flatMap(([route, pathItem]) =>
-    Object.entries(pathItem)
-      .filter(
-        ([, operation]) => operation && typeof operation === "object" && operation.operationId,
-      )
-      .map(([method, operation]) => ({ method: method.toLowerCase(), route, operation })),
+const HTTP_METHODS = ["get", "put", "post", "delete", "patch", "head", "options", "trace"];
+
+function operationsOf(document, label = "OpenAPI") {
+  const operations = [];
+  for (const [route, pathItem] of Object.entries(document.paths ?? {})) {
+    if (!pathItem || typeof pathItem !== "object" || Array.isArray(pathItem)) continue;
+    for (const method of HTTP_METHODS) {
+      const operation = pathItem[method];
+      if (!operation || typeof operation !== "object" || Array.isArray(operation)) continue;
+      assert.ok(
+        typeof operation.operationId === "string" && operation.operationId.trim().length > 0,
+        `${label} operation ${method.toUpperCase()} ${route} must declare an operationId`,
+      );
+      operations.push({ method, route, operation });
+    }
+  }
+  return operations;
+}
+
+function assertBearerAuthScheme(document, label) {
+  const bearerAuth = document.components?.securitySchemes?.bearerAuth;
+  assert.ok(
+    bearerAuth && typeof bearerAuth === "object" && !Array.isArray(bearerAuth),
+    `${label} must declare components.securitySchemes.bearerAuth as an HTTP bearer scheme`,
   );
+  const expected = { type: "http", scheme: "bearer", bearerFormat: "JWT" };
+  const { description, ...declared } = bearerAuth;
+  assert.deepEqual(
+    declared,
+    expected,
+    `${label} components.securitySchemes.bearerAuth must declare exactly the HTTP bearer semantics ${JSON.stringify(expected)} and may add only a description string; found ${JSON.stringify(bearerAuth)}`,
+  );
+  if (Object.hasOwn(bearerAuth, "description"))
+    assert.equal(
+      typeof description,
+      "string",
+      `${label} components.securitySchemes.bearerAuth description must be a string`,
+    );
 }
 
 function collectPropertyNames(schemas) {
@@ -289,16 +357,12 @@ for (const [name, document] of [
     "https://api.teck.cloud",
     `${name} server must be HTTPS`,
   );
-  assert.ok(document.components.securitySchemes.bearerAuth, `${name} must declare bearer auth`);
-  assert.deepEqual(
-    document.security,
-    [{ bearerAuth: [] }],
-    `${name} OpenAPI document security must require exactly [{bearerAuth: []}]`,
-  );
-  const operations = operationsOf(document);
+  const operations = operationsOf(document, name);
   const operationIds = operations.map(({ operation }) => operation.operationId);
   assert.equal(new Set(operationIds).size, operationIds.length, `${name} operationIds are unique`);
+  assertBearerAuthScheme(document, name);
   for (const { method, route, operation } of operations) {
+    const operationLabel = `${name} operation ${operation.operationId} (${method.toUpperCase()} ${route})`;
     assert.notEqual(method, "delete", `${name} forbids delete on ${route}`);
     assert.doesNotMatch(route, /\/(delete|purge|provision|deprovision)(\/|$)/i);
     assert.ok(operation.responses, `${operation.operationId} must define responses`);
@@ -307,12 +371,33 @@ for (const [name, document] of [
       `${operation.operationId} must define a required permission`,
     );
     assert.ok(Array.isArray(operation.tags) && operation.tags.length > 0);
-    const effectiveSecurity = operation.security ?? document.security;
-    assert.deepEqual(
-      effectiveSecurity,
-      [{ bearerAuth: [] }],
-      `${name} operation ${operation.operationId} (${method.toUpperCase()} ${route}) must require exactly one bearerAuth entry with an empty scopes array and no second scheme; effective security is ${JSON.stringify(effectiveSecurity)}`,
+    if (Object.hasOwn(operation, "security")) {
+      assert.deepEqual(
+        operation.security,
+        [{ bearerAuth: [] }],
+        `${operationLabel} must, when it declares an explicit security override, require exactly one bearerAuth entry with an empty scopes array and no second scheme; found ${JSON.stringify(operation.security)}`,
+      );
+    } else {
+      assert.deepEqual(
+        document.security,
+        [{ bearerAuth: [] }],
+        `${operationLabel} declares no security override, so the document-level security must require exactly one bearerAuth entry with an empty scopes array and no second scheme; found ${JSON.stringify(document.security)}`,
+      );
+    }
+    const frozenStatuses = FROZEN_RESPONSE_STATUSES.get(
+      `${name} ${method.toUpperCase()} ${route} ${operation.operationId}`,
     );
+    if (frozenStatuses) {
+      const observed = Object.keys(operation.responses).sort();
+      const expected = [...frozenStatuses].sort();
+      const missing = expected.filter((status) => !observed.includes(status));
+      const unexpected = observed.filter((status) => !expected.includes(status));
+      assert.deepEqual(
+        observed,
+        expected,
+        `${operationLabel} responses must be exactly ${JSON.stringify(expected)}; missing ${JSON.stringify(missing)}, unexpected ${JSON.stringify(unexpected)}`,
+      );
+    }
   }
   const serialized = JSON.stringify(document.paths);
   assert.doesNotMatch(

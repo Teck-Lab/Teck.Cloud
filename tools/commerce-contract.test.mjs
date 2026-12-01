@@ -636,7 +636,7 @@ for (const file of [
   });
 }
 
-for (const destination of ["removed", "200 JSON", "201 problem+json"]) {
+for (const destination of ["removed", "409 JSON", "201 problem+json"]) {
   test(`checker rejects a paid replay mount ${destination}`, () => {
     expectRejected(
       (directory) =>
@@ -647,8 +647,8 @@ for (const destination of ["removed", "200 JSON", "201 problem+json"]) {
           const { paidReplay } = json.examples;
           delete json.examples.paidReplay;
           const media = { schema: json.schema, examples: { paidReplay } };
-          if (destination === "200 JSON") {
-            responses["200"] = {
+          if (destination === "409 JSON") {
+            responses["409"] = {
               description: "Misplaced replay",
               content: { "application/json": media },
             };
@@ -1100,6 +1100,71 @@ test("checker rejects a consistently renamed public operation", () => {
   );
 });
 
+test("checker rejects a coordinated GET to POST method flip", () => {
+  expectRejected(
+    (directory) => {
+      mutateOpenApi(directory, "admin.openapi.yaml", ({ paths }) => {
+        const pathItem = paths["/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}"];
+        pathItem.post = pathItem.get;
+        delete pathItem.get;
+      });
+      mutateTopology(directory, (topology) => {
+        const route = topology.routes.find(
+          ({ operationId }) => operationId === "getAdminCommerceOrder",
+        );
+        assert.ok(route, "admin order detail route exists");
+        route.method = "POST";
+      });
+    },
+    "coordinated GET to POST method flip",
+    /frozen public operation inventory/u,
+  );
+});
+
+test("checker rejects an operation without an operationId", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ paths }) => {
+        delete paths["/v1/commerce/catalog"].get.operationId;
+      }),
+    "operation without an operationId",
+    /customer operation GET \/v1\/commerce\/catalog must declare an operationId/u,
+  );
+});
+
+test("checker rejects a non-bearer security scheme", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "admin.openapi.yaml", (document) => {
+        document.components.securitySchemes.bearerAuth.scheme = "basic";
+      }),
+    "non-bearer security scheme",
+    /bearerAuth[\s\S]*HTTP bearer semantics/u,
+  );
+});
+
+test("checker rejects a changed frozen response status set", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "admin.openapi.yaml", ({ paths }) => {
+        delete paths["/v1/admin/commerce/tenants/{tenantId}/orders"].get.responses["403"];
+      }),
+    "changed frozen response status set",
+    /listAdminCommerceOrders[\s\S]*missing \["403"\]/u,
+  );
+});
+
+test("checker rejects a document-level security downgrade on inherited operations", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", (document) => {
+        document.security = [];
+      }),
+    "document-level security downgrade",
+    /getCommerceCatalog[\s\S]*document-level security[\s\S]*bearerAuth/u,
+  );
+});
+
 test("checker rejects an operation removed from both inputs", () => {
   expectRejected(
     (directory) => {
@@ -1181,44 +1246,160 @@ test("checker rejects a missing v2 harness entry", () => {
   );
 });
 
-function generatedV2Sources(projectDir, file) {
-  const objDir = path.join(projectDir, "obj");
-  if (!fs.existsSync(objDir)) return [];
-  const found = [];
-  const visit = (directory) => {
-    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-      const child = path.join(directory, entry.name);
-      if (entry.isDirectory()) visit(child);
-      else if (entry.isFile() && entry.name === file && path.basename(directory) === "internal-v2")
-        found.push(child);
+// Compiled contract proof. The protobuf text parser above only understands the
+// declarations this contract uses, and generated .cs files can survive in a
+// stale obj tree, so the real proof is the Google.Protobuf reflection
+// descriptor of a freshly rebuilt assembly. A tiny console reader loads the
+// harness assembly by reflection and prints its FileDescriptors as JSON; it
+// never references a generated message type at compile time, so an omitted
+// proto is reported as a missing descriptor instead of breaking the reader.
+const DESCRIPTOR_READER_SOURCE = `using System.Reflection;
+using System.Text.Json;
+using Google.Protobuf.Reflection;
+
+internal static class Program
+{
+    private static readonly string[] TypeNames =
+    [
+        "Teck.Cloud.Commerce.Orders.V1.GetCatalogRequest",
+        "Teck.Cloud.Commerce.Licensing.V1.GetCurrentLicenseRequest",
+        "Teck.Cloud.Commerce.Orders.V2.CheckCurrentEntitlementRequest",
+        "Teck.Cloud.Commerce.Licensing.V2.GetCurrentLicenseRequest",
+    ];
+
+    private static void Main(string[] args)
+    {
+        var assemblyPath = args.Length > 0
+            ? args[0]
+            : Path.Combine(AppContext.BaseDirectory, "Commerce.Contract.Protos.dll");
+        var assembly = Assembly.LoadFrom(Path.GetFullPath(assemblyPath));
+        var reports = new List<object>();
+        foreach (var typeName in TypeNames)
+        {
+            var type = assembly.GetType(typeName, throwOnError: false);
+            var descriptor = type
+                ?.GetProperty("Descriptor", BindingFlags.Public | BindingFlags.Static)
+                ?.GetValue(null) as MessageDescriptor;
+            if (descriptor is null)
+            {
+                reports.Add(new { typeName, missing = true });
+                continue;
+            }
+
+            reports.Add(new { typeName, missing = false, file = DescribeFile(descriptor.File) });
+        }
+
+        Console.WriteLine(JsonSerializer.Serialize(reports));
     }
-  };
-  visit(objDir);
-  return found;
+
+    private static object DescribeFile(FileDescriptor file) => new
+    {
+        package = file.Package,
+        services = file.Services.Select(service => new
+        {
+            fullName = service.FullName,
+            methods = service.Methods.Select(method => new
+            {
+                name = method.Name,
+                inputType = "." + method.InputType.FullName,
+                outputType = "." + method.OutputType.FullName,
+                clientStreaming = method.IsClientStreaming,
+                serverStreaming = method.IsServerStreaming,
+            }).ToArray(),
+        }).ToArray(),
+        messages = AllMessages(file.MessageTypes).Select(message => new
+        {
+            name = message.Name,
+            fullName = message.FullName,
+            fields = message.Fields.InDeclarationOrder().Select(DescribeField).ToArray(),
+        }).ToArray(),
+        enums = AllEnums(file.EnumTypes, file.MessageTypes).Select(descriptor => new
+        {
+            name = descriptor.Name,
+            fullName = descriptor.FullName,
+            values = descriptor.Values.Select(value => new
+            {
+                name = value.Name,
+                number = value.Number,
+            }).ToArray(),
+        }).ToArray(),
+    };
+
+    private static IEnumerable<MessageDescriptor> AllMessages(IEnumerable<MessageDescriptor> messages)
+    {
+        foreach (var message in messages)
+        {
+            yield return message;
+            foreach (var nested in AllMessages(message.NestedTypes))
+                yield return nested;
+        }
+    }
+
+    private static IEnumerable<EnumDescriptor> AllEnums(
+        IEnumerable<EnumDescriptor> enums,
+        IEnumerable<MessageDescriptor> messages)
+    {
+        foreach (var descriptor in enums)
+            yield return descriptor;
+        foreach (var message in messages)
+            foreach (var descriptor in AllEnums(message.EnumTypes, message.NestedTypes))
+                yield return descriptor;
+    }
+
+    private static object DescribeField(FieldDescriptor field) => new
+    {
+        name = field.Name,
+        number = field.FieldNumber,
+        type = field.FieldType.ToString(),
+        typeName = field.FieldType == FieldType.Message
+            ? "." + field.MessageType.FullName
+            : field.FieldType == FieldType.Enum
+                ? "." + field.EnumType.FullName
+                : null,
+        repeated = field.IsRepeated,
+        optional = field.ContainingOneof is { IsSynthetic: true },
+        presence = field.HasPresence,
+    };
+}`;
+
+function pinnedPackageVersion(packageName) {
+  const props = fs.readFileSync(path.join(repoRoot, "Directory.Packages.props"), "utf8");
+  const version = props.match(
+    new RegExp(`<PackageVersion Include="${RegExp.escape(packageName)}" Version="([^"]+)" />`, "u"),
+  )?.[1];
+  assert.ok(version, `${packageName} must be pinned in Directory.Packages.props`);
+  return version;
 }
 
-function assertCompiledV2Output(projectDir) {
-  for (const [file, namespace, label] of [
-    ["Orders.cs", "namespace Teck.Cloud.Commerce.Orders.V2", "compiled Orders v2 output"],
-    ["Licensing.cs", "namespace Teck.Cloud.Commerce.Licensing.V2", "compiled Licensing v2 output"],
-  ]) {
-    const generated = generatedV2Sources(projectDir, file);
-    assert.ok(
-      generated.length > 0,
-      `${label}: obj/**/internal-v2/${file} must exist after dotnet build`,
-    );
-    for (const source of generated) {
-      const text = fs.readFileSync(source, "utf8");
-      assert.ok(text.trim().length > 0, `${label}: ${source} must not be empty`);
-      assert.ok(
-        text.includes(namespace),
-        `${label}: ${source} must contain the exact declaration ${namespace}`,
-      );
-    }
-  }
+function writeDescriptorReader(parent, harnessProject, protobufVersion) {
+  const readerDirectory = path.join(parent, "descriptor-reader");
+  fs.mkdirSync(readerDirectory, { recursive: true });
+  fs.writeFileSync(
+    path.join(readerDirectory, "reader.csproj"),
+    `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>CommerceDescriptorReader</AssemblyName>
+    <NuGetAudit>false</NuGetAudit>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Google.Protobuf" Version="${protobufVersion}" />
+    <ProjectReference Include="${path.resolve(harnessProject)}" />
+  </ItemGroup>
+</Project>
+`,
+  );
+  fs.writeFileSync(path.join(readerDirectory, "Program.cs"), DESCRIPTOR_READER_SOURCE);
+  return readerDirectory;
 }
 
-function buildProtobufContract() {
+function buildProtobufContract(
+  projectPath = path.join(contractRoot, "Commerce.Contract.Protos.csproj"),
+) {
   const version = spawnSync("dotnet", ["--version"], { encoding: "utf8", timeout: 60_000 });
   assert.equal(
     version.error,
@@ -1227,21 +1408,14 @@ function buildProtobufContract() {
   );
   assert.equal(version.status, 0, version.stderr);
   assert.ok(
-    fs.existsSync(path.join(contractRoot, "packages.lock.json")),
+    fs.existsSync(path.join(path.dirname(projectPath), "packages.lock.json")),
     "the protobuf harness must keep a checked-in package lock",
   );
   const build = spawnSync(
     "dotnet",
-    [
-      "build",
-      path.join(contractRoot, "Commerce.Contract.Protos.csproj"),
-      "-p:RestoreLockedMode=true",
-      "-nologo",
-      "-v",
-      "minimal",
-    ],
+    ["build", projectPath, "-p:RestoreLockedMode=true", "-t:Rebuild", "-nologo", "-v", "minimal"],
     {
-      cwd: repoRoot,
+      cwd: path.dirname(projectPath),
       encoding: "utf8",
       timeout: 600_000,
       maxBuffer: 32 * 1024 * 1024,
@@ -1251,32 +1425,353 @@ function buildProtobufContract() {
   assert.equal(build.status, 0, `protobuf compilation failed\n${build.stdout}${build.stderr}`);
 }
 
-test("protobuf contract compiles with locked restore", () => {
+function readCompiledDescriptors(readerDirectory, harnessAssembly) {
+  const build = spawnSync(
+    "dotnet",
+    [
+      "build",
+      path.join(readerDirectory, "reader.csproj"),
+      "-nologo",
+      "-v",
+      "minimal",
+      "-p:NuGetAudit=false",
+      "-p:RestoreIgnoreFailedSources=true",
+    ],
+    {
+      cwd: readerDirectory,
+      encoding: "utf8",
+      timeout: 600_000,
+      maxBuffer: 32 * 1024 * 1024,
+      env: { ...process.env, DOTNET_NOLOGO: "true", DOTNET_CLI_TELEMETRY_OPTOUT: "1" },
+    },
+  );
+  assert.equal(
+    build.error,
+    undefined,
+    "dotnet SDK is required to read the compiled protobuf descriptors",
+  );
+  assert.equal(build.status, 0, `descriptor reader build failed\n${build.stdout}${build.stderr}`);
+  const readerAssembly = path.join(
+    readerDirectory,
+    "bin",
+    "Debug",
+    "net10.0",
+    "CommerceDescriptorReader.dll",
+  );
+  assert.ok(fs.existsSync(readerAssembly), "descriptor reader assembly exists after its build");
+  assert.ok(
+    fs.existsSync(harnessAssembly),
+    `compiled harness assembly exists at ${harnessAssembly}`,
+  );
+  const run = spawnSync("dotnet", [readerAssembly, harnessAssembly], {
+    cwd: readerDirectory,
+    encoding: "utf8",
+    timeout: 120_000,
+    maxBuffer: 32 * 1024 * 1024,
+    env: { ...process.env, DOTNET_NOLOGO: "true", DOTNET_CLI_TELEMETRY_OPTOUT: "1" },
+  });
+  assert.equal(run.status, 0, `descriptor reader failed\n${run.stdout}${run.stderr}`);
+  const line = run.stdout.trim().split(/\r?\n/u).at(-1);
+  assert.ok(line, "descriptor reader emitted a JSON report");
+  return JSON.parse(line);
+}
+
+const ORDERS_V2_METHODS = [
+  {
+    name: "CheckCurrentEntitlement",
+    inputType: ".teck.cloud.commerce.orders.v2.CheckCurrentEntitlementRequest",
+    outputType: ".teck.cloud.commerce.orders.v2.CheckCurrentEntitlementResponse",
+    clientStreaming: false,
+    serverStreaming: false,
+  },
+];
+const LICENSING_V2_METHODS = [
+  {
+    name: "GetCurrentLicense",
+    inputType: ".teck.cloud.commerce.licensing.v2.GetCurrentLicenseRequest",
+    outputType: ".teck.cloud.commerce.licensing.v2.GetCurrentLicenseResponse",
+    clientStreaming: false,
+    serverStreaming: false,
+  },
+  {
+    name: "VerifyLicense",
+    inputType: ".teck.cloud.commerce.licensing.v2.VerifyLicenseRequest",
+    outputType: ".teck.cloud.commerce.licensing.v2.VerifyLicenseResponse",
+    clientStreaming: false,
+    serverStreaming: false,
+  },
+];
+const LICENSING_V2_MESSAGES = [
+  "GetCurrentLicenseRequest",
+  "GetCurrentLicenseResponse",
+  "LicenseClaims",
+  "LicenseEnvelope",
+  "VerifyLicenseRequest",
+  "VerifyLicenseResponse",
+];
+
+function descriptorFileFor(report, { packageName, typeName, description }) {
+  const entry = report.find((candidate) => candidate.typeName === typeName);
+  const file = entry && entry.missing === false ? entry.file : null;
+  assert.ok(
+    file,
+    `compiled contract ${packageName} is missing its descriptor: the compiled assembly could not resolve message type ${typeName}, so ${description} cannot be inspected`,
+  );
+  assert.equal(
+    file.package,
+    packageName,
+    `compiled message type ${typeName} must belong to package ${packageName}; found ${file.package}`,
+  );
+  return file;
+}
+
+function assertCompiledService(file, serviceFullName, expectedMethods) {
+  assert.deepEqual(
+    file.services.map((service) => service.fullName),
+    [serviceFullName],
+    `compiled ${file.package} must declare exactly the ${serviceFullName} service; found ${JSON.stringify(file.services.map((service) => service.fullName))}`,
+  );
+  assert.deepEqual(
+    file.services[0].methods,
+    expectedMethods,
+    `compiled ${file.package} service ${serviceFullName} must expose exactly ${expectedMethods.map((method) => `${method.name}(${method.inputType}) returns (${method.outputType})`).join(", ")} as unary calls; found ${JSON.stringify(file.services[0].methods)}`,
+  );
+}
+
+function assertCompiledDeclarationSet(actual, expected, kind, packageName) {
+  const observed = [...actual].sort();
+  const wanted = [...expected].sort();
+  assert.deepEqual(
+    observed,
+    wanted,
+    `compiled ${packageName} must declare exactly the ${kind} ${JSON.stringify(wanted)}; found ${JSON.stringify(observed)}`,
+  );
+}
+
+function normalizeDescriptorField(field, packageName) {
+  const ownPrefix = `.${packageName}.`;
+  return {
+    ...field,
+    typeName: field.typeName?.startsWith(ownPrefix)
+      ? field.typeName.slice(ownPrefix.length)
+      : field.typeName,
+  };
+}
+
+function assertPreservesV1FieldList(v2File, v1File, messageName) {
+  const v2Message = v2File.messages.find((message) => message.name === messageName);
+  const v1Message = v1File.messages.find((message) => message.name === messageName);
+  assert.ok(v2Message, `compiled ${v2File.package} must declare message ${messageName}`);
+  assert.ok(v1Message, `compiled ${v1File.package} must declare the v1 message ${messageName}`);
+  const v2Fields = v2Message.fields.map((field) => normalizeDescriptorField(field, v2File.package));
+  const v1Fields = v1Message.fields.map((field) => normalizeDescriptorField(field, v1File.package));
+  assert.equal(
+    v2Fields.length,
+    v1Fields.length,
+    `compiled ${v2File.package} ${messageName} must preserve every v1 field; v2 declares ${v2Fields.length} fields but v1 declares ${v1Fields.length}`,
+  );
+  for (const [index, v1Field] of v1Fields.entries()) {
+    const v2Field = v2Fields[index];
+    assert.equal(
+      v2Field.name,
+      v1Field.name,
+      `compiled ${v2File.package} ${messageName} field ${index + 1} must preserve the v1 name ${v1Field.name}; found ${v2Field.name}`,
+    );
+    assert.deepEqual(
+      v2Field,
+      v1Field,
+      `compiled ${v2File.package} ${messageName}.${v2Field.name} must preserve the v1 field contract (number ${v1Field.number}, type ${v1Field.type}, repeated ${v1Field.repeated}, optional ${v1Field.optional}, presence ${v1Field.presence}); found ${JSON.stringify(v2Field)}`,
+    );
+  }
+}
+
+function assertPreservesV1EnumValues(v2File, v1File, enumName) {
+  const v2Enum = v2File.enums.find((descriptor) => descriptor.name === enumName);
+  const v1Enum = v1File.enums.find((descriptor) => descriptor.name === enumName);
+  assert.ok(v2Enum, `compiled ${v2File.package} must declare enum ${enumName}`);
+  assert.ok(v1Enum, `compiled ${v1File.package} must declare the v1 enum ${enumName}`);
+  assert.deepEqual(
+    v2Enum.values,
+    v1Enum.values,
+    `compiled ${v2File.package} ${enumName} must preserve the v1 enum values ${JSON.stringify(v1Enum.values)}; found ${JSON.stringify(v2Enum.values)}`,
+  );
+}
+
+function assertCompiledV2Contract(report) {
+  const ordersV2 = descriptorFileFor(report, {
+    packageName: "teck.cloud.commerce.orders.v2",
+    typeName: "Teck.Cloud.Commerce.Orders.V2.CheckCurrentEntitlementRequest",
+    description: "service Orders with its CheckCurrentEntitlement method",
+  });
+  const licensingV2 = descriptorFileFor(report, {
+    packageName: "teck.cloud.commerce.licensing.v2",
+    typeName: "Teck.Cloud.Commerce.Licensing.V2.GetCurrentLicenseRequest",
+    description: "service Licensing with GetCurrentLicense and VerifyLicense",
+  });
+  const ordersV1 = descriptorFileFor(report, {
+    packageName: "teck.cloud.commerce.orders.v1",
+    typeName: "Teck.Cloud.Commerce.Orders.V1.GetCatalogRequest",
+    description: "the compiled v1 Orders message contract",
+  });
+  const licensingV1 = descriptorFileFor(report, {
+    packageName: "teck.cloud.commerce.licensing.v1",
+    typeName: "Teck.Cloud.Commerce.Licensing.V1.GetCurrentLicenseRequest",
+    description: "the compiled v1 Licensing message contract",
+  });
+
+  assertCompiledService(ordersV2, "teck.cloud.commerce.orders.v2.Orders", ORDERS_V2_METHODS);
+  assertCompiledService(
+    licensingV2,
+    "teck.cloud.commerce.licensing.v2.Licensing",
+    LICENSING_V2_METHODS,
+  );
+  assert.equal(
+    ordersV2.services.flatMap((service) => service.methods).length +
+      licensingV2.services.flatMap((service) => service.methods).length,
+    3,
+    "compiled v2 contracts must expose exactly three unary methods across orders.v2 and licensing.v2",
+  );
+  assertCompiledDeclarationSet(
+    ordersV2.messages.map((message) => message.name),
+    ["CheckCurrentEntitlementRequest", "CheckCurrentEntitlementResponse"],
+    "messages",
+    ordersV2.package,
+  );
+  assertCompiledDeclarationSet(
+    licensingV2.messages.map((message) => message.name),
+    LICENSING_V2_MESSAGES,
+    "messages",
+    licensingV2.package,
+  );
+  assertCompiledDeclarationSet(
+    ordersV2.enums.map((descriptor) => descriptor.name),
+    [],
+    "enums",
+    ordersV2.package,
+  );
+  assertCompiledDeclarationSet(
+    licensingV2.enums.map((descriptor) => descriptor.name),
+    ["RejectionCode", "Tier"],
+    "enums",
+    licensingV2.package,
+  );
+  for (const messageName of ["CheckCurrentEntitlementRequest", "CheckCurrentEntitlementResponse"])
+    assertPreservesV1FieldList(ordersV2, ordersV1, messageName);
+  for (const messageName of LICENSING_V2_MESSAGES)
+    assertPreservesV1FieldList(licensingV2, licensingV1, messageName);
+  for (const enumName of ["RejectionCode", "Tier"])
+    assertPreservesV1EnumValues(licensingV2, licensingV1, enumName);
+}
+
+function writeIncompleteLicensingV2Harness() {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-descriptor-incomplete-"));
+  const contract = path.join(parent, "contract");
+  const internal = path.join(parent, "internal", "v2");
+  fs.mkdirSync(contract, { recursive: true });
+  fs.mkdirSync(internal, { recursive: true });
+  for (const file of ["orders.proto", "licensing.proto"]) {
+    fs.copyFileSync(path.join(contractRoot, file), path.join(contract, file));
+    fs.copyFileSync(path.join(commerceRoot, "internal", "v2", file), path.join(internal, file));
+  }
+  for (const file of [
+    "Directory.Build.props",
+    "Directory.Packages.props",
+    "stylecop.json",
+    "nuget.config",
+    "global.json",
+  ])
+    fs.copyFileSync(path.join(repoRoot, file), path.join(parent, file));
+  fs.copyFileSync(
+    path.join(contractRoot, "packages.lock.json"),
+    path.join(contract, "packages.lock.json"),
+  );
+  const project = fs.readFileSync(
+    path.join(contractRoot, "Commerce.Contract.Protos.csproj"),
+    "utf8",
+  );
+  const withoutLicensing = project.replace(
+    '    <Protobuf Include="../internal/v2/licensing.proto" GrpcServices="None"\n              OutputDir="$(IntermediateOutputPath)internal-v2" />\n',
+    "",
+  );
+  assert.notEqual(
+    withoutLicensing,
+    project,
+    "the incomplete harness must omit the licensing v2 proto from the compiled project",
+  );
+  fs.writeFileSync(path.join(contract, "Commerce.Contract.Protos.csproj"), withoutLicensing);
+  return { parent, project: path.join(contract, "Commerce.Contract.Protos.csproj") };
+}
+
+function compiledHarnessAssembly(projectPath) {
+  return path.join(
+    path.dirname(projectPath),
+    "bin",
+    "Debug",
+    "net10.0",
+    "Commerce.Contract.Protos.dll",
+  );
+}
+
+test("protobuf contract compiles with locked restore and exposes the frozen v2 descriptors", () => {
   buildProtobufContract();
-  assertCompiledV2Output(contractRoot);
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-descriptor-"));
+  try {
+    const readerDirectory = writeDescriptorReader(
+      temporary,
+      path.join(contractRoot, "Commerce.Contract.Protos.csproj"),
+      pinnedPackageVersion("Google.Protobuf"),
+    );
+    const report = readCompiledDescriptors(
+      readerDirectory,
+      compiledHarnessAssembly(path.join(contractRoot, "Commerce.Contract.Protos.csproj")),
+    );
+    assertCompiledV2Contract(report);
+  } finally {
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
 });
 
-test("checker rejects missing compiled v2 output", () => {
-  buildProtobufContract();
-  const generated = generatedV2Sources(contractRoot, "Orders.cs");
-  assert.ok(generated.length > 0, "the build produces Orders v2 output");
-  const relative = path.relative(path.join(contractRoot, "obj"), generated[0]);
-  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-compiled-"));
+test("checker rejects a fresh build that omits the licensing v2 descriptor", () => {
+  const incomplete = writeIncompleteLicensingV2Harness();
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-descriptor-negative-"));
   try {
-    const projectDir = path.join(temporary, "project");
-    fs.cpSync(path.dirname(generated[0]), path.join(projectDir, "obj", path.dirname(relative)), {
-      recursive: true,
-    });
-    assertCompiledV2Output(projectDir);
-    const copied = generatedV2Sources(projectDir, "Orders.cs");
-    assert.equal(copied.length, 1, "the copied build output contains Orders v2");
-    fs.rmSync(copied[0]);
-    assert.throws(
-      () => assertCompiledV2Output(projectDir),
-      /compiled Orders v2 output/u,
-      "a missing generated Orders.cs is a compiled-output failure",
+    buildProtobufContract(incomplete.project);
+    const readerDirectory = writeDescriptorReader(
+      temporary,
+      incomplete.project,
+      pinnedPackageVersion("Google.Protobuf"),
+    );
+    const report = readCompiledDescriptors(
+      readerDirectory,
+      compiledHarnessAssembly(incomplete.project),
+    );
+    let failure;
+    try {
+      assertCompiledV2Contract(report);
+    } catch (error) {
+      failure = error;
+    }
+    assert.ok(
+      failure,
+      "an omitted licensing v2 proto must fail at the compiled descriptor assertion, not at a missing file",
+    );
+    assert.match(
+      failure.message,
+      /teck\.cloud\.commerce\.licensing\.v2/u,
+      "the descriptor diagnostic names the missing licensing v2 package",
+    );
+    assert.match(
+      failure.message,
+      /service Licensing with GetCurrentLicense and VerifyLicense/u,
+      "the descriptor diagnostic names the missing Licensing service",
+    );
+    assert.doesNotMatch(
+      failure.message,
+      /must exist after dotnet build|ENOENT|no such file/iu,
+      "the descriptor failure is not a generated-file check",
     );
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true });
+    fs.rmSync(incomplete.parent, { recursive: true, force: true });
   }
 });

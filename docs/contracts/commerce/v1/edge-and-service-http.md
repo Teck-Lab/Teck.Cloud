@@ -40,7 +40,8 @@ This addendum changes none of the following:
 The only permitted edits to the two OpenAPI documents for this addendum are
 documentation prose in `info.description`, in
 `components.securitySchemes.bearerAuth.description`, in the
-`createCommerceOrder` and `getCommerceOrder` operation `description` fields,
+`createCommerceOrder`, `getCommerceOrder`, `decideAdminCommerceOrder` and
+`recordAdminPlacementEvidence` operation `description` fields,
 and in the documentation `description` fields inside the
 `x-commerce-error-wire` extension. Every structural element remains frozen:
 paths, verbs, `operationId`s, `x-required-permission`, parameters, responses,
@@ -418,6 +419,31 @@ The edge must not:
 Only the configured realm metadata and keys of that one issuer are used. After
 the issuer comparison, the token is fully validated; a handler match alone is
 not authentication.
+
+### 4.7 Administrative MFA assurance
+
+Administrative API requests are admitted only through the assurance boundary
+fixed by [Identity MFA and session assurance](../../../identity-mfa.md). The
+Admin BFF enforces native ACR 2 and original `auth_time` freshness on every
+administrative API request and before delegation. The Admin edge/BFF registers
+`AddKeycloakAssurance()` and applies
+`RequireKeycloakAssurance("2", TimeSpan.FromMinutes(5))` alongside the
+platform-role policy. The helper accepts exactly one authenticated identity, one
+matching `acr` and one integer `auth_time`; a missing, duplicate, malformed,
+future or stale `acr` or `auth_time` is rejected before any token exchange or
+forwarding. Native refresh may renew tokens but never renews the authentication
+age. Only the Admin edge exposes administrative routes; login, logout and
+session renewal remain native session operations, not a way to bypass the
+administrative policy.
+
+Keycloak's native standard token exchange produces ACR 1 even after a browser
+ACR 2, while retaining the original `auth_time` and scoped roles. That is
+documented non-browser grant behavior, not a reason to fabricate or copy
+assurance claims. The exchanged Orders token therefore must not be required to
+carry ACR 2, and no `acr` or other assurance claim may be invented, upgraded or
+copied from the ingress token. The Orders HTTP host validates only the issuer,
+audience, authorized party and role fixed by sections 5.1 and 5.2; it does not
+recheck ACR 2. The customer edge has no ACR 2 requirement.
 
 ## 5. Service enforcement
 
@@ -813,8 +839,10 @@ Before acquiring a token or forwarding a request, the process must validate:
 Missing, invalid or disallowed destinations, bindings or certificates fail
 startup. A reload validates the same rules before applying; an invalid reload is
 rejected, not partially applied. The transport decision is made before
-`AddCommerceOperationCredentials` can acquire or attach a token, so a cleartext
-or invalid destination never receives a bearer.
+`AddCommerceOperationCredentials` can acquire or attach a token, so a
+disallowed cleartext or invalid destination never receives a bearer. Only the
+isolated loopback cleartext profile of section 8.4 is permitted; the public
+Storefront and Admin to edge hops are always validated HTTPS.
 
 The protected origin is the configured absolute origin and the actual bound
 listener and TLS state. The process must not infer scheme, host or port from
@@ -953,15 +981,19 @@ reused across bindings or document IDs.
 
 - one in-flight refresh per key; concurrent misses wait for that refresh and do
   not start parallel fetches;
-- `If-None-Match` with the stored `ETag`; `304 Not Modified` reuses the stored
-  bytes and refreshes the validated timestamp;
+- `If-None-Match` with the stored `ETag`; a `304 Not Modified` refreshes
+  freshness only when it answers this entry's own matching conditional request
+  for the same validated source binding and the entry is still the active
+  same-binding entry. A `304` without that matching conditional request, or for
+  a nonactive or evicted entry, is a malformed dependency response, does not
+  refresh freshness, and fails closed under the existing sanitized rules;
 - a 2 second deadline per refresh and a 1 MiB maximum body;
 - validation failure (XML, HTML, invalid OpenAPI, unexpected ID, unexpected
   version, external `$ref`, oversize or timeout) never replaces good bytes;
 - a fresh validated document is served for 60 seconds (TTL);
 - after TTL, a transient failure may serve the last validated document for at
-  most 10 minutes counted from the last validated `200` or `304`, with exactly
-  `Warning: 110 "Response is stale"`;
+  most 10 minutes counted from the last validated `200` or matching `304`, with
+  exactly `Warning: 110 "Response is stale"`;
 - a cached document is never shared across document IDs;
 - no valid copy, or a copy older than the 10 minute stale limit, is a sanitized
   `503 dependency_unavailable` with no upstream body or detail;

@@ -52,9 +52,11 @@ nonstale readiness proof. A higher monotonic desired generation supersedes prior
 facts. `CustomerOrder` carries this generation internally as optional protobuf
 `desired_revision = 11`, positive only when its status is `active`; it is neither
 the order revision nor the signed-license revision and is never serialized on
-customer or Admin HTTP. For all three customer entry points, the gateway uses
-validated delegated tenant context and the same Orders snapshot's order,
-subscription and desired generation to retrieve the current license. Orders publishes desired state through its outbox; Licensing answers with
+customer or Admin HTTP. For all three customer entry points, the Orders HTTP
+host uses validated delegated tenant context and the same Orders snapshot
+binding of order, subscription and desired generation to retrieve the current
+license; the public edge performs no license lookup. Orders publishes desired
+state through its outbox; Licensing answers with
 a versioned event that Orders applies through a durable inbox. License expiry is
 clamped to `min(paidPeriodEnd, probeObservedAt + 15 minutes)`. The customer UI
 distinguishes pending payment, pending approval, pending readiness, active,
@@ -331,20 +333,25 @@ Each stable HTTP code is frozen to exactly one gRPC status/code pair:
 
 This table is the normative wire map; `customer.openapi.yaml` mirrors it as the
 document-level `x-commerce-error-wire` extension and
-`tools/commerce-wire.test.mjs` executes it. Every Orders or Licensing failure
-that reaches the edge carries exactly one lowercase ASCII value in the
-`teck-commerce-error-code` trailer. The gateway matches that value exactly
-against this table and rejects any other form. It never forwards a dependency's
-message text, details or status string. A dependency response is malformed when
-the trailer is missing on a non-OK response, repeated, non-ASCII or otherwise
-invalid, when the value is unknown, or when the value's frozen gRPC status/code
-pair does not equal the observed status; a success response that carries the
-error trailer is also malformed. Malformed, unknown, missing and mismatched
-responses fail closed as `503 dependency_unavailable`, never as a guessed 4xx.
+`tools/commerce-wire.test.mjs` executes it. The public edge projects Orders HTTP
+dependency failures. Every failure that reaches the edge from the Orders HTTP
+host carries exactly one lowercase ASCII value in the
+`teck-commerce-error-code` trailer. The edge matches that value exactly against
+this table and rejects any other form. It never forwards a dependency's message
+text, details or status string. An Orders HTTP dependency response is malformed
+when the trailer is missing on a non-OK response, repeated, non-ASCII or
+otherwise invalid, when the value is unknown, or when the value's frozen gRPC
+status/code pair does not equal the observed status; a success response that
+carries the error trailer is also malformed. Malformed, unknown, missing and
+mismatched responses fail closed as `503 dependency_unavailable`, never as a
+guessed 4xx. Licensing trailer interpretation, the `licensingConfirmation` phase
+rules and the initial-only reread are enforced by the Orders HTTP host, not the
+public edge; the edge holds no Licensing credential and makes no Licensing call.
 
 One call class takes precedence over the generic map. The `confirmation`
-`GetCurrentLicense` lookup is the internal workload confirmation performed after
-a still-active Orders reread. The extension declares its sibling
+`GetCurrentLicense` lookup is the internal workload confirmation performed by
+the Orders HTTP host after a still-active Orders reread. The extension declares
+its sibling
 `licensingConfirmation` mapping as `operation: GetCurrentLicense`, `phase:
 confirmation`, `when: unsuccessful`, `action: fail-closed`, evaluated ahead of
 the ordinary `codes` table and the initial-only `licensingNotFound` exception.
@@ -356,7 +363,7 @@ but the Orders HTTP host must still confirm the exact tenant, order,
 subscription and desired generation grant; a malformed OK, such as one carrying
 an error trailer, remains
 fail-closed. This is an internal workload failure, distinct from caller
-authorization: ordinary gateway or Orders denials keep `403 forbidden`, and an
+authorization: ordinary edge or Orders denials keep `403 forbidden`, and an
 Orders `NOT_FOUND` keeps the scoped `404 not_found`.
 
 Licensing `NOT_FOUND` on `GetCurrentLicense` is the one deliberate exception to
