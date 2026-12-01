@@ -333,20 +333,31 @@ Each stable HTTP code is frozen to exactly one gRPC status/code pair:
 
 This table is the normative wire map; `customer.openapi.yaml` mirrors it as the
 document-level `x-commerce-error-wire` extension and
-`tools/commerce-wire.test.mjs` executes it. The public edge projects Orders HTTP
-dependency failures. Every failure that reaches the edge from the Orders HTTP
-host carries exactly one lowercase ASCII value in the
-`teck-commerce-error-code` trailer. The edge matches that value exactly against
-this table and rejects any other form. It never forwards a dependency's message
-text, details or status string. An Orders HTTP dependency response is malformed
-when the trailer is missing on a non-OK response, repeated, non-ASCII or
-otherwise invalid, when the value is unknown, or when the value's frozen gRPC
-status/code pair does not equal the observed status; a success response that
-carries the error trailer is also malformed. Malformed, unknown, missing and
-mismatched responses fail closed as `503 dependency_unavailable`, never as a
-guessed 4xx. Licensing trailer interpretation, the `licensingConfirmation` phase
-rules and the initial-only reread are enforced by the Orders HTTP host, not the
-public edge; the edge holds no Licensing credential and makes no Licensing call.
+`tools/commerce-wire.test.mjs` executes it. The public edge validates an Orders
+HTTP dependency response at the HTTP level, using the response status and the
+Problem `code`. A non-OK Orders response is valid only when its media type is
+`application/problem+json`, its HTTP status is one of the frozen statuses above,
+its `code` is allowlisted, and that `code` maps to exactly that status. The
+three `409` codes stay distinct: `idempotency_conflict`, `stale_revision` and
+`invalid_transition` are never collapsed or crossed, and every valid scoped
+`404`, `409` and `422` passes through unchanged; the edge never converts one of
+them to `503`. An Orders HTTP dependency response is malformed when the media
+type is not `application/problem+json`, when the status is not a frozen status,
+when the `code` is missing, unknown or not allowlisted, when the `code` does not
+map to the observed status, when the Problem body is otherwise malformed, or
+when a success response carries a Problem. Malformed responses fail closed as
+`503 dependency_unavailable`, never as a guessed 4xx, and the edge never
+forwards a dependency's message text, details or status string.
+
+The `teck-commerce-error-code` trailer is a private gRPC contract, not part of
+the edge → Orders HTTP hop. Its exact lowercase ASCII value and its frozen
+gRPC status/code pair are validated only by the calling workload on private
+RPCs: Orders validating Licensing (`GetCurrentLicense`, `VerifyLicense`) and
+Licensing validating Orders (`CheckCurrentEntitlement`). The edge does not read
+trailers on the HTTP hop. Licensing trailer interpretation, the
+`licensingConfirmation` phase rules and the initial-only reread are enforced by
+the Orders HTTP host, not the public edge; the edge holds no Licensing
+credential and makes no Licensing call.
 
 One call class takes precedence over the generic map. The `confirmation`
 `GetCurrentLicense` lookup is the internal workload confirmation performed by

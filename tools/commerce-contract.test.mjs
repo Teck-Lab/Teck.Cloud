@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -810,6 +811,20 @@ test("checker rejects protobuf desired_revision presence being removed", () => {
   );
 });
 
+test("checker rejects drift in the published v1 retained descriptor baseline", () => {
+  expectRejected(
+    (directory) =>
+      mutateText(
+        directory,
+        "orders.proto",
+        "message CheckCurrentEntitlementRequest {\n  string tenant_id = 1;",
+        "message CheckCurrentEntitlementRequest {\n  bytes tenant_id = 1;",
+      ),
+    "published v1 retained message drift",
+    /orders\.proto CheckCurrentEntitlementRequest must match the published v1 contract at commit 32e6421d7595582600ceaa9411bc26454ee966d3/u,
+  );
+});
+
 test("checker rejects a customer example that leaks the internal generation", () => {
   expectRejected(
     (directory) => {
@@ -1165,6 +1180,28 @@ test("checker rejects a document-level security downgrade on inherited operation
   );
 });
 
+test("checker rejects a path-level server origin override", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ paths }) => {
+        paths["/v1/commerce/catalog"].servers = [{ url: "http://api.teck.cloud" }];
+      }),
+    "path-level server origin override",
+    /customer operation getCommerceCatalog \(GET \/v1\/commerce\/catalog\) effective servers must be exactly \[\{"url":"https:\/\/api\.teck\.cloud"\}\][\s\S]*path \[\{"url":"http:\/\/api\.teck\.cloud"\}\][\s\S]*resolve to \[\{"url":"http:\/\/api\.teck\.cloud"\}\]/u,
+  );
+});
+
+test("checker rejects an operation-level server origin override", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ paths }) => {
+        paths["/v1/commerce/catalog"].get.servers = [{ url: "https://evil.example" }];
+      }),
+    "operation-level server origin override",
+    /customer operation getCommerceCatalog \(GET \/v1\/commerce\/catalog\) effective servers must be exactly \[\{"url":"https:\/\/api\.teck\.cloud"\}\][\s\S]*operation \[\{"url":"https:\/\/evil\.example"\}\][\s\S]*resolve to \[\{"url":"https:\/\/evil\.example"\}\]/u,
+  );
+});
+
 test("checker rejects an operation removed from both inputs", () => {
   expectRejected(
     (directory) => {
@@ -1371,9 +1408,43 @@ function pinnedPackageVersion(packageName) {
   return version;
 }
 
-function writeDescriptorReader(parent, harnessProject, protobufVersion) {
+function nugetPackageCache() {
+  return path.resolve(process.env.NUGET_PACKAGES ?? path.join(os.homedir(), ".nuget", "packages"));
+}
+
+function googleProtobufAssembly(protobufVersion) {
+  const assembly = path.join(
+    nugetPackageCache(),
+    "google.protobuf",
+    protobufVersion,
+    "lib",
+    "net8.0",
+    "Google.Protobuf.dll",
+  );
+  assert.ok(
+    fs.existsSync(assembly),
+    `Google.Protobuf ${protobufVersion} must already be restored into the NuGet package cache at ${assembly}; the descriptor reader references the cached assembly directly and never restores or rebuilds packages`,
+  );
+  return assembly;
+}
+
+function xmlText(value) {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+// The reader references the exact producer assembly and the cached
+// Google.Protobuf assembly directly. A ProjectReference or PackageReference
+// would let the reader build restore or rebuild the producer, so the reader
+// carries neither and its restore needs no packages.
+function writeDescriptorReader(parent, harnessAssembly, protobufVersion) {
   const readerDirectory = path.join(parent, "descriptor-reader");
   fs.mkdirSync(readerDirectory, { recursive: true });
+  const harnessPath = path.resolve(harnessAssembly);
+  const protobufPath = path.resolve(googleProtobufAssembly(protobufVersion));
   fs.writeFileSync(
     path.join(readerDirectory, "reader.csproj"),
     `<Project Sdk="Microsoft.NET.Sdk">
@@ -1387,18 +1458,35 @@ function writeDescriptorReader(parent, harnessProject, protobufVersion) {
     <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Google.Protobuf" Version="${protobufVersion}" />
-    <ProjectReference Include="${path.resolve(harnessProject)}" />
+    <Reference Include="Commerce.Contract.Protos">
+      <HintPath>${xmlText(harnessPath)}</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Google.Protobuf">
+      <HintPath>${xmlText(protobufPath)}</HintPath>
+    </Reference>
   </ItemGroup>
 </Project>
 `,
   );
   fs.writeFileSync(path.join(readerDirectory, "Program.cs"), DESCRIPTOR_READER_SOURCE);
+  const generated = fs.readFileSync(path.join(readerDirectory, "reader.csproj"), "utf8");
+  assert.doesNotMatch(
+    generated,
+    /<(?:ProjectReference|PackageReference)\b/u,
+    "the descriptor reader must reference assemblies directly, never the producer project or a package",
+  );
+  assert.match(
+    generated,
+    /<Reference Include="Commerce\.Contract\.Protos">[\s\S]*<HintPath>[^<]*Commerce\.Contract\.Protos\.dll<\/HintPath>[\s\S]*<Private>false<\/Private>/u,
+    "the descriptor reader references the exact producer assembly and never copies it",
+  );
   return readerDirectory;
 }
 
 function buildProtobufContract(
   projectPath = path.join(contractRoot, "Commerce.Contract.Protos.csproj"),
+  { rebuild = true } = {},
 ) {
   const version = spawnSync("dotnet", ["--version"], { encoding: "utf8", timeout: 60_000 });
   assert.equal(
@@ -1413,7 +1501,15 @@ function buildProtobufContract(
   );
   const build = spawnSync(
     "dotnet",
-    ["build", projectPath, "-p:RestoreLockedMode=true", "-t:Rebuild", "-nologo", "-v", "minimal"],
+    [
+      "build",
+      projectPath,
+      "-p:RestoreLockedMode=true",
+      ...(rebuild ? ["-t:Rebuild"] : []),
+      "-nologo",
+      "-v",
+      "minimal",
+    ],
     {
       cwd: path.dirname(projectPath),
       encoding: "utf8",
@@ -1558,43 +1654,335 @@ function normalizeDescriptorField(field, packageName) {
   };
 }
 
-function assertPreservesV1FieldList(v2File, v1File, messageName) {
-  const v2Message = v2File.messages.find((message) => message.name === messageName);
-  const v1Message = v1File.messages.find((message) => message.name === messageName);
-  assert.ok(v2Message, `compiled ${v2File.package} must declare message ${messageName}`);
-  assert.ok(v1Message, `compiled ${v1File.package} must declare the v1 message ${messageName}`);
-  const v2Fields = v2Message.fields.map((field) => normalizeDescriptorField(field, v2File.package));
-  const v1Fields = v1Message.fields.map((field) => normalizeDescriptorField(field, v1File.package));
-  assert.equal(
-    v2Fields.length,
-    v1Fields.length,
-    `compiled ${v2File.package} ${messageName} must preserve every v1 field; v2 declares ${v2Fields.length} fields but v1 declares ${v1Fields.length}`,
-  );
-  for (const [index, v1Field] of v1Fields.entries()) {
-    const v2Field = v2Fields[index];
-    assert.equal(
-      v2Field.name,
-      v1Field.name,
-      `compiled ${v2File.package} ${messageName} field ${index + 1} must preserve the v1 name ${v1Field.name}; found ${v2Field.name}`,
+// Frozen reference for the retained v1 wire. Transcribed from the published v1
+// contract at commit 32e6421d7595582600ceaa9411bc26454ee966d3; the published
+// proto blobs are 404c5b912e549fe9364782113da1039222fa998f (orders.proto) and
+// 3de6dedcf81f2731082df12a4e96d50441908dab (licensing.proto), both identical
+// to the working-tree files. Each field records the compiled descriptor shape
+// after normalizing the declaring package out of typeName, so the retained v1
+// baseline and the v2 cutover are compared against the same immutable
+// expectation rather than against descriptors compiled from mutable inputs.
+const PINNED_V1_DESCRIPTOR_REFERENCE = {
+  orders: {
+    messages: {
+      CheckCurrentEntitlementRequest: [
+        {
+          name: "tenant_id",
+          number: 1,
+          type: "String",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+        {
+          name: "order_id",
+          number: 2,
+          type: "String",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+        {
+          name: "subscription_id",
+          number: 3,
+          type: "String",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+        {
+          name: "desired_revision",
+          number: 4,
+          type: "UInt32",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+      ],
+      CheckCurrentEntitlementResponse: [
+        {
+          name: "eligible",
+          number: 1,
+          type: "Bool",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+      ],
+    },
+    enums: {},
+  },
+  licensing: {
+    messages: {
+      LicenseEnvelope: [
+        {
+          name: "document",
+          number: 1,
+          type: "String",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+        {
+          name: "key_id",
+          number: 2,
+          type: "String",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+        {
+          name: "revision",
+          number: 3,
+          type: "UInt32",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+        {
+          name: "expires_at",
+          number: 4,
+          type: "Message",
+          typeName: ".google.protobuf.Timestamp",
+          repeated: false,
+          optional: false,
+          presence: true,
+        },
+      ],
+      GetCurrentLicenseRequest: [
+        {
+          name: "tenant_id",
+          number: 1,
+          type: "String",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+        {
+          name: "order_id",
+          number: 2,
+          type: "String",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+        {
+          name: "subscription_id",
+          number: 3,
+          type: "String",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+        {
+          name: "desired_revision",
+          number: 4,
+          type: "UInt32",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+      ],
+      GetCurrentLicenseResponse: [
+        {
+          name: "license",
+          number: 1,
+          type: "Message",
+          typeName: "LicenseEnvelope",
+          repeated: false,
+          optional: false,
+          presence: true,
+        },
+      ],
+      VerifyLicenseRequest: [
+        {
+          name: "document",
+          number: 1,
+          type: "String",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+        {
+          name: "expected_tenant_id",
+          number: 2,
+          type: "String",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+        {
+          name: "expected_subscription_id",
+          number: 3,
+          type: "String",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+      ],
+      VerifyLicenseResponse: [
+        {
+          name: "valid",
+          number: 1,
+          type: "Bool",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+        {
+          name: "claims",
+          number: 2,
+          type: "Message",
+          typeName: "LicenseClaims",
+          repeated: false,
+          optional: false,
+          presence: true,
+        },
+        {
+          name: "rejection",
+          number: 3,
+          type: "Enum",
+          typeName: "RejectionCode",
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+      ],
+      LicenseClaims: [
+        {
+          name: "tenant_id",
+          number: 1,
+          type: "String",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+        {
+          name: "order_id",
+          number: 2,
+          type: "String",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+        {
+          name: "subscription_id",
+          number: 3,
+          type: "String",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+        {
+          name: "tier",
+          number: 4,
+          type: "Enum",
+          typeName: "Tier",
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+        {
+          name: "add_on_codes",
+          number: 5,
+          type: "String",
+          typeName: null,
+          repeated: true,
+          optional: false,
+          presence: false,
+        },
+        {
+          name: "revision",
+          number: 6,
+          type: "UInt32",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+        {
+          name: "key_id",
+          number: 7,
+          type: "String",
+          typeName: null,
+          repeated: false,
+          optional: false,
+          presence: false,
+        },
+        {
+          name: "expires_at",
+          number: 8,
+          type: "Message",
+          typeName: ".google.protobuf.Timestamp",
+          repeated: false,
+          optional: false,
+          presence: true,
+        },
+      ],
+    },
+    enums: {
+      Tier: [
+        { name: "TIER_UNSPECIFIED", number: 0 },
+        { name: "TIER_SHARED", number: 1 },
+        { name: "TIER_DEDICATED", number: 2 },
+      ],
+      RejectionCode: [
+        { name: "REJECTION_CODE_UNSPECIFIED", number: 0 },
+        { name: "REJECTION_CODE_INVALID_SIGNATURE", number: 1 },
+        { name: "REJECTION_CODE_EXPIRED", number: 2 },
+        { name: "REJECTION_CODE_REVOKED", number: 3 },
+        { name: "REJECTION_CODE_WRONG_BINDING", number: 4 },
+        { name: "REJECTION_CODE_UNKNOWN_KEY", number: 5 },
+      ],
+    },
+  },
+};
+
+function assertPinnedDescriptorReference(file, reference) {
+  for (const [messageName, fields] of Object.entries(reference.messages)) {
+    const message = file.messages.find((candidate) => candidate.name === messageName);
+    assert.ok(
+      message,
+      `compiled ${file.package} must declare the retained message ${messageName} from the published v1 contract at commit 32e6421d7595582600ceaa9411bc26454ee966d3`,
     );
+    const observed = message.fields.map((field) => normalizeDescriptorField(field, file.package));
     assert.deepEqual(
-      v2Field,
-      v1Field,
-      `compiled ${v2File.package} ${messageName}.${v2Field.name} must preserve the v1 field contract (number ${v1Field.number}, type ${v1Field.type}, repeated ${v1Field.repeated}, optional ${v1Field.optional}, presence ${v1Field.presence}); found ${JSON.stringify(v2Field)}`,
+      observed,
+      fields,
+      `compiled ${file.package} ${messageName} must match the retained field shape of the published v1 contract at commit 32e6421d7595582600ceaa9411bc26454ee966d3; expected ${JSON.stringify(fields)}; found ${JSON.stringify(observed)}`,
     );
   }
-}
-
-function assertPreservesV1EnumValues(v2File, v1File, enumName) {
-  const v2Enum = v2File.enums.find((descriptor) => descriptor.name === enumName);
-  const v1Enum = v1File.enums.find((descriptor) => descriptor.name === enumName);
-  assert.ok(v2Enum, `compiled ${v2File.package} must declare enum ${enumName}`);
-  assert.ok(v1Enum, `compiled ${v1File.package} must declare the v1 enum ${enumName}`);
-  assert.deepEqual(
-    v2Enum.values,
-    v1Enum.values,
-    `compiled ${v2File.package} ${enumName} must preserve the v1 enum values ${JSON.stringify(v1Enum.values)}; found ${JSON.stringify(v2Enum.values)}`,
-  );
+  for (const [enumName, values] of Object.entries(reference.enums)) {
+    const descriptor = file.enums.find((candidate) => candidate.name === enumName);
+    assert.ok(
+      descriptor,
+      `compiled ${file.package} must declare the retained enum ${enumName} from the published v1 contract at commit 32e6421d7595582600ceaa9411bc26454ee966d3`,
+    );
+    assert.deepEqual(
+      descriptor.values,
+      values,
+      `compiled ${file.package} ${enumName} must match the retained enum values of the published v1 contract at commit 32e6421d7595582600ceaa9411bc26454ee966d3; expected ${JSON.stringify(values)}; found ${JSON.stringify(descriptor.values)}`,
+    );
+  }
 }
 
 function assertCompiledV2Contract(report) {
@@ -1655,12 +2043,13 @@ function assertCompiledV2Contract(report) {
     "enums",
     licensingV2.package,
   );
-  for (const messageName of ["CheckCurrentEntitlementRequest", "CheckCurrentEntitlementResponse"])
-    assertPreservesV1FieldList(ordersV2, ordersV1, messageName);
-  for (const messageName of LICENSING_V2_MESSAGES)
-    assertPreservesV1FieldList(licensingV2, licensingV1, messageName);
-  for (const enumName of ["RejectionCode", "Tier"])
-    assertPreservesV1EnumValues(licensingV2, licensingV1, enumName);
+  // Anchor both compiled generations to the published v1 baseline. The v1
+  // check fails loudly when its source drifts; the v2 check proves the cutover
+  // preserves the retained wire without trusting the mutable v1 compilation.
+  assertPinnedDescriptorReference(ordersV1, PINNED_V1_DESCRIPTOR_REFERENCE.orders);
+  assertPinnedDescriptorReference(licensingV1, PINNED_V1_DESCRIPTOR_REFERENCE.licensing);
+  assertPinnedDescriptorReference(ordersV2, PINNED_V1_DESCRIPTOR_REFERENCE.orders);
+  assertPinnedDescriptorReference(licensingV2, PINNED_V1_DESCRIPTOR_REFERENCE.licensing);
 }
 
 function writeIncompleteLicensingV2Harness() {
@@ -1712,18 +2101,39 @@ function compiledHarnessAssembly(projectPath) {
   );
 }
 
+function sha256File(file) {
+  return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
 test("protobuf contract compiles with locked restore and exposes the frozen v2 descriptors", () => {
+  // Exactly one producer build: the locked, rebuilt harness. The descriptor
+  // reader only reads the assembly it produced.
   buildProtobufContract();
+  const projectPath = path.join(contractRoot, "Commerce.Contract.Protos.csproj");
+  const harnessAssembly = compiledHarnessAssembly(projectPath);
+  assert.ok(
+    fs.existsSync(harnessAssembly),
+    `the single locked producer build must emit the harness assembly at ${harnessAssembly}`,
+  );
+  const digest = sha256File(harnessAssembly);
+  const { mtimeMs } = fs.statSync(harnessAssembly);
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-descriptor-"));
   try {
     const readerDirectory = writeDescriptorReader(
       temporary,
-      path.join(contractRoot, "Commerce.Contract.Protos.csproj"),
+      harnessAssembly,
       pinnedPackageVersion("Google.Protobuf"),
     );
-    const report = readCompiledDescriptors(
-      readerDirectory,
-      compiledHarnessAssembly(path.join(contractRoot, "Commerce.Contract.Protos.csproj")),
+    const report = readCompiledDescriptors(readerDirectory, harnessAssembly);
+    assert.equal(
+      sha256File(harnessAssembly),
+      digest,
+      "building and running the descriptor reader must leave the producer assembly byte-identical",
+    );
+    assert.equal(
+      fs.statSync(harnessAssembly).mtimeMs,
+      mtimeMs,
+      "building and running the descriptor reader must not rewrite or touch the producer assembly",
     );
     assertCompiledV2Contract(report);
   } finally {
@@ -1735,16 +2145,14 @@ test("checker rejects a fresh build that omits the licensing v2 descriptor", () 
   const incomplete = writeIncompleteLicensingV2Harness();
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-descriptor-negative-"));
   try {
-    buildProtobufContract(incomplete.project);
+    buildProtobufContract(incomplete.project, { rebuild: false });
+    const harnessAssembly = compiledHarnessAssembly(incomplete.project);
     const readerDirectory = writeDescriptorReader(
       temporary,
-      incomplete.project,
+      harnessAssembly,
       pinnedPackageVersion("Google.Protobuf"),
     );
-    const report = readCompiledDescriptors(
-      readerDirectory,
-      compiledHarnessAssembly(incomplete.project),
-    );
+    const report = readCompiledDescriptors(readerDirectory, harnessAssembly);
     let failure;
     try {
       assertCompiledV2Contract(report);

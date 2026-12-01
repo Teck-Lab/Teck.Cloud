@@ -655,9 +655,18 @@ and gRPC pairs. No other 409 code is introduced.
   business outcomes originate in Orders and pass through the frozen Problem
   projection. The gateway's own decisions are limited to credential validity,
   route admission and dependency availability.
-- The `teck-commerce-error-code` trailer is validated exactly. Missing,
-  repeated, non-ASCII, unknown or pair-mismatched trailers, and a success
-  carrying the trailer, fail closed as `503 dependency_unavailable`.
+- On the edge→Orders HTTP hop the edge validates the frozen HTTP status and the
+  allowlisted Problem `code`: the media type must be `application/problem+json`,
+  the status must be a frozen status, the `code` must be allowlisted, and the
+  `code` must map to that exact status. The three `409` codes
+  (`idempotency_conflict`, `stale_revision` and `invalid_transition`) stay
+  distinct, and valid `404`, `409` and `422` outcomes pass through unchanged.
+  Only a malformed response (including a success response that carries a
+  Problem), an unknown or non-allowlisted `code` or a status/code mismatch fails
+  closed as `503 dependency_unavailable`. The `teck-commerce-error-code` trailer,
+  its exact lowercase ASCII spelling and its frozen gRPC status/code pair are
+  validated by the calling workload on private RPCs only; the edge does not
+  parse trailers on the HTTP hop.
 - Problem `detail` is sanitized or absent. `403` does not disclose which
   internal role is missing; `404` does not disclose another tenant's resource;
   `503` does not disclose dependency text. `Retry-After` may be present on
@@ -830,11 +839,15 @@ Before acquiring a token or forwarding a request, the process must validate:
 
 - every configured destination URI, scheme, host and port;
 - that an isolated cleartext destination is a literal loopback address;
-- that every cleartext listener is loopback-bound;
+- that only the four isolated hops of section 8.4 may have a cleartext listener,
+  that each such listener is loopback-bound on the explicitly configured port,
+  and that no other listener is cleartext;
 - that every HTTPS listener has a valid certificate and key;
 - that h2c is permitted only for the four isolated hops and only under
   `IsolatedDevelopment`;
-- that no protected route is bound to a plaintext or alternate port.
+- that no protected route is bound to an alternate port, and that the only
+  cleartext receiver for a protected route is one of the four isolated loopback
+  listeners of section 8.4.
 
 Missing, invalid or disallowed destinations, bindings or certificates fail
 startup. A reload validates the same rules before applying; an invalid reload is
@@ -848,8 +861,13 @@ The protected origin is the configured absolute origin and the actual bound
 listener and TLS state. The process must not infer scheme, host or port from
 `Host`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`,
 `Forwarded` or `X-Real-IP`. A request that reaches a protected path on an
-alternate or plaintext port is rejected before credential parsing; it is not
-authenticated on the wrong listener and then rejected later.
+alternate port, or in cleartext anywhere other than at the four isolated
+loopback cleartext receivers of section 8.4, is rejected before credential
+parsing; it is not authenticated on the wrong listener and then rejected later.
+Those four receivers accept cleartext only from the literal loopback address on
+their explicitly configured port. The public Storefront and Admin to edge hops
+remain validated HTTPS only, and every other protected path and alternate port
+remains rejected.
 
 ## 9. API catalogue
 

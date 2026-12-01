@@ -42,6 +42,11 @@ const ORDER_STATUSES = [
 const SAFE_INTEGER = 9007199254740991;
 const MAX_UINT32 = 4294967295;
 
+// Frozen effective public origin. Every public operation resolves its servers
+// through operation -> path -> document inheritance; each effective value is
+// pinned to this single HTTPS origin with no variables and no second entry.
+const FROZEN_PUBLIC_SERVERS = [{ url: "https://api.teck.cloud" }];
+
 // Frozen public v1 wire. This hardcoded inventory is the authority for the ten
 // public operations; the verifier must never derive the expected surface from
 // the OpenAPI documents or the edge topology it is validating. Each entry also
@@ -265,6 +270,48 @@ function assertBearerAuthScheme(document, label) {
     );
 }
 
+// Public clients only ever call the frozen edge origin. OpenAPI lets a path or
+// an operation override the document servers, so the verifier walks every
+// declaration and every operation's effective servers instead of trusting the
+// document-level first entry.
+function assertFrozenEdgeOrigin(document, label) {
+  const frozen = JSON.stringify(FROZEN_PUBLIC_SERVERS);
+  assert.deepEqual(
+    document.servers,
+    FROZEN_PUBLIC_SERVERS,
+    `${label} document-level servers must be exactly ${frozen}: one frozen HTTPS origin with no variables and no second entry; found ${JSON.stringify(document.servers)}`,
+  );
+  for (const [route, pathItem] of Object.entries(document.paths ?? {})) {
+    if (!pathItem || typeof pathItem !== "object" || Array.isArray(pathItem)) continue;
+    const operations = HTTP_METHODS.map((method) => [method, pathItem[method]]).filter(
+      ([, operation]) => operation && typeof operation === "object" && !Array.isArray(operation),
+    );
+    for (const [method, operation] of operations) {
+      const operationLabel = `${label} operation ${operation.operationId} (${method.toUpperCase()} ${route})`;
+      const effective = operation.servers ?? pathItem.servers ?? document.servers;
+      assert.deepEqual(
+        effective,
+        FROZEN_PUBLIC_SERVERS,
+        `${operationLabel} effective servers must be exactly ${frozen}: a single entry, the exact HTTPS URL, no variables, no second server and no path- or operation-level override; document ${JSON.stringify(document.servers)}, path ${JSON.stringify(pathItem.servers)} and operation ${JSON.stringify(operation.servers)} resolve to ${JSON.stringify(effective)}`,
+      );
+      assert.equal(
+        Object.hasOwn(operation, "servers"),
+        false,
+        `${operationLabel} must not declare an operation-level server override; the frozen origin ${frozen} is inherited from the path or document; found operation servers ${JSON.stringify(operation.servers)}`,
+      );
+    }
+    if (Object.hasOwn(pathItem, "servers")) {
+      const operationIds =
+        operations.map(([, { operationId }]) => operationId).join(", ") || "(none declared)";
+      assert.deepEqual(
+        pathItem.servers,
+        FROZEN_PUBLIC_SERVERS,
+        `${label} path ${route} must not declare a path-level server override for operation(s) ${operationIds}; the frozen origin ${frozen} is inherited from the document; found path servers ${JSON.stringify(pathItem.servers)}`,
+      );
+    }
+  }
+}
+
 function collectPropertyNames(schemas) {
   const names = new Set();
   const visit = (node) => {
@@ -352,11 +399,7 @@ for (const [name, document] of [
 ]) {
   assert.equal(document.openapi, "3.1.0", `${name} OpenAPI must use 3.1.0`);
   assert.equal(document.info.version, "1.0.0", `${name} contract must be versioned 1.0.0`);
-  assert.equal(
-    document.servers?.[0]?.url,
-    "https://api.teck.cloud",
-    `${name} server must be HTTPS`,
-  );
+  assertFrozenEdgeOrigin(document, name);
   const operations = operationsOf(document, name);
   const operationIds = operations.map(({ operation }) => operation.operationId);
   assert.equal(new Set(operationIds).size, operationIds.length, `${name} operationIds are unique`);
@@ -2306,6 +2349,95 @@ function assertSingleMessageResolution(proto) {
         );
 }
 
+// Published v1 source baseline. These declarations are frozen at commit
+// 32e6421d7595582600ceaa9411bc26454ee966d3 (orders.proto blob
+// 404c5b912e549fe9364782113da1039222fa998f, licensing.proto blob
+// 3de6dedcf81f2731082df12a4e96d50441908dab; both are byte-identical to the
+// files in this tree today). The cutover compares v2 against this hardcoded
+// baseline, never against the mutable v1 files, so a mutated v1 source fails
+// its own baseline assertion instead of silently redefining what v2 must keep.
+const PUBLISHED_V1_RETAINED_MESSAGES = {
+  orders: {
+    CheckCurrentEntitlementRequest: [
+      { label: null, type: "string", name: "tenant_id", number: 1 },
+      { label: null, type: "string", name: "order_id", number: 2 },
+      { label: null, type: "string", name: "subscription_id", number: 3 },
+      { label: null, type: "uint32", name: "desired_revision", number: 4 },
+    ],
+    CheckCurrentEntitlementResponse: [{ label: null, type: "bool", name: "eligible", number: 1 }],
+  },
+  licensing: {
+    LicenseEnvelope: [
+      { label: null, type: "string", name: "document", number: 1 },
+      { label: null, type: "string", name: "key_id", number: 2 },
+      { label: null, type: "uint32", name: "revision", number: 3 },
+      { label: null, type: "google.protobuf.Timestamp", name: "expires_at", number: 4 },
+    ],
+    GetCurrentLicenseRequest: [
+      { label: null, type: "string", name: "tenant_id", number: 1 },
+      { label: null, type: "string", name: "order_id", number: 2 },
+      { label: null, type: "string", name: "subscription_id", number: 3 },
+      { label: null, type: "uint32", name: "desired_revision", number: 4 },
+    ],
+    GetCurrentLicenseResponse: [
+      { label: null, type: "LicenseEnvelope", name: "license", number: 1 },
+    ],
+    VerifyLicenseRequest: [
+      { label: null, type: "string", name: "document", number: 1 },
+      { label: null, type: "string", name: "expected_tenant_id", number: 2 },
+      { label: null, type: "string", name: "expected_subscription_id", number: 3 },
+    ],
+    VerifyLicenseResponse: [
+      { label: null, type: "bool", name: "valid", number: 1 },
+      { label: null, type: "LicenseClaims", name: "claims", number: 2 },
+      { label: null, type: "RejectionCode", name: "rejection", number: 3 },
+    ],
+    LicenseClaims: [
+      { label: null, type: "string", name: "tenant_id", number: 1 },
+      { label: null, type: "string", name: "order_id", number: 2 },
+      { label: null, type: "string", name: "subscription_id", number: 3 },
+      { label: null, type: "Tier", name: "tier", number: 4 },
+      { label: "repeated", type: "string", name: "add_on_codes", number: 5 },
+      { label: null, type: "uint32", name: "revision", number: 6 },
+      { label: null, type: "string", name: "key_id", number: 7 },
+      { label: null, type: "google.protobuf.Timestamp", name: "expires_at", number: 8 },
+    ],
+  },
+};
+const PUBLISHED_V1_RETAINED_ENUMS = {
+  orders: {},
+  licensing: {
+    Tier: [
+      { name: "TIER_UNSPECIFIED", number: 0 },
+      { name: "TIER_SHARED", number: 1 },
+      { name: "TIER_DEDICATED", number: 2 },
+    ],
+    RejectionCode: [
+      { name: "REJECTION_CODE_UNSPECIFIED", number: 0 },
+      { name: "REJECTION_CODE_INVALID_SIGNATURE", number: 1 },
+      { name: "REJECTION_CODE_EXPIRED", number: 2 },
+      { name: "REJECTION_CODE_REVOKED", number: 3 },
+      { name: "REJECTION_CODE_WRONG_BINDING", number: 4 },
+      { name: "REJECTION_CODE_UNKNOWN_KEY", number: 5 },
+    ],
+  },
+};
+
+function assertPublishedV1Baseline(proto, baseline, label) {
+  for (const [messageName, fields] of Object.entries(PUBLISHED_V1_RETAINED_MESSAGES[baseline]))
+    assert.deepEqual(
+      proto.messages.get(messageName),
+      fields,
+      `${label} ${messageName} must match the published v1 contract at commit 32e6421d7595582600ceaa9411bc26454ee966d3; expected ${JSON.stringify(fields)}; found ${JSON.stringify(proto.messages.get(messageName))}`,
+    );
+  for (const [enumName, values] of Object.entries(PUBLISHED_V1_RETAINED_ENUMS[baseline]))
+    assert.deepEqual(
+      proto.enums.get(enumName),
+      values,
+      `${label} ${enumName} must match the published v1 contract at commit 32e6421d7595582600ceaa9411bc26454ee966d3; expected ${JSON.stringify(values)}; found ${JSON.stringify(proto.enums.get(enumName))}`,
+    );
+}
+
 const orders = parseProto("orders.proto");
 assert.equal(orders.packageName, "teck.cloud.commerce.orders.v1");
 assert.deepEqual(
@@ -2393,6 +2525,7 @@ for (const enumName of [
   assert.match(values[0].name, /_UNSPECIFIED$/, `${enumName} first value is UNSPECIFIED`);
   assert.equal(new Set(values.map(({ number }) => number)).size, values.length);
 }
+assertPublishedV1Baseline(orders, "orders", "orders.proto");
 
 const licensing = parseProto("licensing.proto");
 assert.equal(licensing.packageName, "teck.cloud.commerce.licensing.v1");
@@ -2447,6 +2580,7 @@ assert.deepEqual(claimsFields, [
   "key_id",
   "expires_at",
 ]);
+assertPublishedV1Baseline(licensing, "licensing", "licensing.proto");
 
 // Private v2 cutover contracts.
 const ordersV2 = parseProto("orders.proto", internalRoot, {
