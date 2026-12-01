@@ -216,16 +216,15 @@ positive result.
 
 ### 3.3 No detail, list or replay desired-generation field
 
-Orders v2 intentionally contains only the two `CheckCurrentEntitlement`
-messages. It has no customer-order detail message, no order-list message, no
-checkout replay message and no serialized order projection. Consequently it has
-no detail/list/replay field for the desired entitlement generation.
-
-In the v2 private schema, `desired_revision` appears only as the request binding
-on `CheckCurrentEntitlementRequest`. The desired generation remains an
+Orders v2 has no detail/list/replay field for the desired entitlement
+generation: in Orders v2 the `desired_revision` request binding appears only on
+`CheckCurrentEntitlementRequest`. Licensing v2 keeps its existing
+`GetCurrentLicenseRequest.desired_revision = 4` customer license binding
+unchanged; that field is the Licensing-side request binding and is not an
+Orders detail, list or replay projection. The desired generation remains an
 in-process Orders application value that Orders reads from its authoritative
-primary state. It is not added to a v2 response, not serialized on public HTTP
-and not exported to any edge.
+primary state. It is not added to an Orders v2 response, not serialized on
+public HTTP and not exported to any edge.
 
 ### 3.4 Coordinated replacement
 
@@ -967,8 +966,9 @@ The published events remain exactly:
 - `commerce.license-state.v1` (Licensing → Orders).
 
 They keep their existing exchange, queue, routing, message identity
-(`messageId`), deduplication behavior and baseline JSON wire shape. Neither the
-v1 JSON Schemas nor the v1 examples, fixtures or public HTTP may change.
+(`messageId`), deduplication behavior and baseline `application/json` wire
+shape and content type. Neither the v1 JSON Schemas nor the v1 examples,
+fixtures or public HTTP may change.
 
 This JSON compatibility is the only explicit exception to the default binary
 serializer for published Commerce events. MemoryPack remains the default for
@@ -1007,8 +1007,13 @@ HTTP/1.1 201 Created
 Content-Type: application/json
 Cache-Control: no-store
 
-{"orderId":"22222222-2222-4222-8222-222222222222","subscriptionId":"33333333-3333-4333-8333-333333333333","status":"pendingPayment","revision":1,"license":null}
+{"order":{"orderId":"0f0e0d0c-0b0a-4999-8877-665544332211","subscriptionId":"1a1b1c1d-2e2f-4a3b-8c4d-5e6f708192a3","tier":"shared","addOnCodes":[],"total":{"amountMinor":1000,"currency":"USD"},"status":"pendingPayment","revision":1,"createdAt":"2026-11-23T19:00:00Z","updatedAt":"2026-11-23T19:00:00Z","license":null},"checkoutUrl":"https://checkout.stripe.com/c/pay/cs_test_shared_example"}
 ```
+
+The body is the frozen `CreateOrderResponse` envelope `{order,
+checkoutUrl}`; the exact checked-in fixture is
+`example-checkout-created-shared.json` (`example-checkout-pending.json` shows
+the same envelope with `checkoutUrl:null` while checkout is unavailable).
 
 Customer deny: absent credential.
 
@@ -1112,8 +1117,12 @@ HTTP/1.1 200 OK
 Content-Type: application/json
 Cache-Control: no-store
 
-{"orderId":"22222222-2222-4222-8222-222222222222","status":"pendingReadiness","revision":5,"approval":{"status":"approved","actorId":"<redacted-subject>","reason":"<redacted-reason>","occurredAt":"2026-12-01T10:00:00Z"},"audit":[{"orderId":"22222222-2222-4222-8222-222222222222","actorId":"<redacted-subject>","action":"approve","reason":"<redacted-reason>","occurredAt":"2026-12-01T10:00:00Z"}]}
+{"orderId":"2b3c4d5e-6f70-4a1b-9c2d-3e4f50617283","subscriptionId":"4c5d6e7f-8091-4b2c-8d3e-4f5061728394","tier":"dedicated","addOnCodes":["replicaReadAccess"],"total":{"amountMinor":3500,"currency":"USD"},"status":"pendingReadiness","revision":3,"createdAt":"2026-11-23T19:05:00Z","updatedAt":"2026-11-23T20:05:00Z","payment":{"status":"paid","paidThrough":"2026-12-23T20:00:00Z"},"approval":{"status":"approved","actorId":"f0e1d2c3-b4a5-4968-8778-99aabbccddee","reason":"Verified purchase order and tenant intent.","occurredAt":"2026-11-23T20:05:00Z"},"fulfillment":{"status":"awaitingEvidence","placementId":null,"evidenceReference":null,"observedAt":null,"failureCode":null},"audit":[{"orderId":"2b3c4d5e-6f70-4a1b-9c2d-3e4f50617283","actorId":"f0e1d2c3-b4a5-4968-8778-99aabbccddee","action":"approve","reason":"Verified purchase order and tenant intent.","occurredAt":"2026-11-23T20:05:00Z"}]}
 ```
+
+The body is the full frozen `AdminOrder`; the exact checked-in fixture is
+`example-admin-order-approved.json` (also the `AdminOrderApproved` response
+example in `admin.openapi.yaml`).
 
 Admin deny: the same decision request with an authenticated caller that lacks
 `CommerceOrdersDecide`.

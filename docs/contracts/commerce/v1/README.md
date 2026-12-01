@@ -82,9 +82,11 @@ customer `pendingReadiness` with no license.
 caller's own tenant and subject. An order outside that scope returns the same
 `404 not_found` shape as an absent order.
 
-For an active Orders snapshot the customer gateway obtains the license for that
-exact desired generation. If the grant is absent, revoked or mismatched
-(including Licensing `NOT_FOUND`), only the initial license lookup
+For an active Orders snapshot the Orders HTTP host owns the customer license
+projection and obtains the license for that exact desired generation through
+its private Licensing workload identity; the public edge holds no Licensing
+credential and performs no license lookup. If the grant is absent, revoked or
+mismatched (including Licensing `NOT_FOUND`), only the initial license lookup
 (`phase: initial`) permits exactly one `GetCustomerOrder` reread of that order
 using the original authenticated tenant and subject; Licensing `NOT_FOUND` is
 never emitted as an HTTP 404 by itself. If that reread finds the order gone or
@@ -95,8 +97,8 @@ once with the `confirmation` license lookup. That internal workload confirmation
 is governed by `licensingConfirmation`: every non-OK `GetCurrentLicense` result,
 including a well-formed `PERMISSION_DENIED` with the `forbidden` trailer,
 fails closed before the ordinary code table or the initial-only exception. A
-clean OK is not an error, but the gateway must still confirm the exact tenant,
-order, subscription and
+clean OK is not an error, but the Orders HTTP host must still confirm the exact
+tenant, order, subscription and
 desired generation grant; a malformed OK stays fail-closed. The same
 whole-response outcome applies to a confirmation-phase miss, a still-unconfirmed
 active generation, an absent/zero active generation, or Orders or Licensing
@@ -338,10 +340,11 @@ confirmation`, `when: unsuccessful`, `action: fail-closed`, evaluated ahead of
 the ordinary `codes` table and the initial-only `licensingNotFound` exception.
 Every non-OK result of that call, including a well-formed `PERMISSION_DENIED`
 with the `forbidden` trailer, fails closed to whole-response `503
-dependency_unavailable`. The gateway does not reread Orders again, retry, or
-emit a cursor or partial result. A clean OK is not an error, but the gateway
-must still confirm the exact tenant, order, subscription and desired generation
-grant; a malformed OK, such as one carrying an error trailer, remains
+dependency_unavailable`. The Orders HTTP host does not reread Orders again or
+retry, and no cursor or partial result is emitted. A clean OK is not an error,
+but the Orders HTTP host must still confirm the exact tenant, order,
+subscription and desired generation grant; a malformed OK, such as one carrying
+an error trailer, remains
 fail-closed. This is an internal workload failure, distinct from caller
 authorization: ordinary gateway or Orders denials keep `403 forbidden`, and an
 Orders `NOT_FOUND` keeps the scoped `404 not_found`.

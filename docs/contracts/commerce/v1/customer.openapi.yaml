@@ -377,9 +377,11 @@ paths:
         Tenant and subject scope come from authentication. An order outside that
         scope returns the same `404 not_found` shape as an absent order. Only a
         currently active order exposes `license`; every other status returns
-        `license: null`. The customer gateway reads the license from Licensing
-        only for an eligible order, using the Orders snapshot's desired generation
-        with validated delegated tenant context; order revision is not that
+        `license: null`. The Orders HTTP host reads the license from Licensing
+        only for an eligible order, using the Orders snapshot's desired
+        generation with validated delegated tenant context; the public customer
+        edge holds no Licensing credential and performs no license lookup; order
+        revision is not that
         generation. On an absent, revoked or mismatching grant (including
         Licensing `NOT_FOUND`), only the initial license lookup (`phase:
         initial`) permits one reread with the original authenticated tenant and
