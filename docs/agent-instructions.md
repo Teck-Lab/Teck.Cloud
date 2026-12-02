@@ -62,21 +62,22 @@ an open gap, even when the shared library builds.
 Read these when changing the corresponding behavior, rather than copying their
 contents into more instruction files:
 
-| Concern                                           | Source                                                                                                           |
-| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Layout, Nx graph and ownership                    | [architecture](architecture.md)                                                                                  |
-| Domain/Application/Infrastructure/Host and slices | [service structure](service-structure.md)                                                                        |
-| Shared contracts and actual wiring                | [foundation](shared-foundation.md), [runtime](shared-runtime.md), [migration audit](infrastructure-migration.md) |
-| CQRS, domain/integration events, transactions     | [messaging](messaging.md), [runtime](shared-runtime.md)                                                          |
-| Tenant authority and isolation                    | [multi-tenancy](multi-tenancy.md)                                                                                |
-| Identity authentication and organization lookup   | [Keycloak composition](keycloak-authservices.md), [identity tenancy](identity-tenancy.md)                        |
-| Read/write loading and projections                | [specifications](specifications.md)                                                                              |
-| Redis, distributed/output caching                 | [caching](caching.md), [Sentinel](redis-sentinel.md)                                                             |
-| OTEL, logs, health and redaction                  | [observability](observability.md), [health](health.md)                                                           |
-| Test selection, mocks and data                    | [testing](testing.md), [tooling](test-tooling.md)                                                                |
-| Analyzer/package/build enforcement                | [.NET quality](dotnet-quality.md), [coverage](coverage.md)                                                       |
-| Aspire and deployed KIND tests                    | [local development](local-development.md)                                                                        |
-| CI, provenance and deferred work                  | [CI](ci.md), [supply chain](supply-chain.md), [roadmap](ci-roadmap.md)                                           |
+| Concern                                            | Source                                                                                                           |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Layout, Nx graph and ownership                     | [architecture](architecture.md)                                                                                  |
+| Change plans, behavior specs and proof feasibility | [OpenSpec project guidance](../openspec/config.yaml), [CI](ci.md), [testing](testing.md)                         |
+| Domain/Application/Infrastructure/Host and slices  | [service structure](service-structure.md)                                                                        |
+| Shared contracts and actual wiring                 | [foundation](shared-foundation.md), [runtime](shared-runtime.md), [migration audit](infrastructure-migration.md) |
+| CQRS, domain/integration events, transactions      | [messaging](messaging.md), [runtime](shared-runtime.md)                                                          |
+| Tenant authority and isolation                     | [multi-tenancy](multi-tenancy.md)                                                                                |
+| Identity authentication and organization lookup    | [Keycloak composition](keycloak-authservices.md), [identity tenancy](identity-tenancy.md)                        |
+| Read/write loading and projections                 | [specifications](specifications.md)                                                                              |
+| Redis, distributed/output caching                  | [caching](caching.md), [Sentinel](redis-sentinel.md)                                                             |
+| OTEL, logs, health and redaction                   | [observability](observability.md), [health](health.md)                                                           |
+| Test selection, mocks and data                     | [testing](testing.md), [tooling](test-tooling.md)                                                                |
+| Analyzer/package/build enforcement                 | [.NET quality](dotnet-quality.md), [coverage](coverage.md)                                                       |
+| Aspire and deployed KIND tests                     | [local development](local-development.md)                                                                        |
+| CI, provenance and deferred work                   | [CI](ci.md), [supply chain](supply-chain.md), [roadmap](ci-roadmap.md)                                           |
 
 ## New service layers
 
