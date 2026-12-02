@@ -1,0 +1,72 @@
+# Commerce Edge Contract
+
+## Purpose
+
+Preserve the Commerce v1 contract while defining the authenticated edge, private catalogue, and private v2 service routing boundaries.
+
+## ADDED Requirements
+
+### Requirement: Published Commerce v1 wire remains compatible
+
+The provider SHALL retain the published paths, schemas, examples, statuses, media types, and broker event contracts for both PostgreSQL tiers. The published v1 licence event routes SHALL retain `application/json`, message identity, payload fields, and deduplication semantics.
+
+#### Scenario: Consumers use the published shared and dedicated examples
+
+- **WHEN** consumers use the published catalog, basket, checkout, order, staff decision, placement evidence, or licence example for either tier
+- **THEN** the example still validates against its published schema and unchanged response contract
+
+#### Scenario: Approved prose or structural edit is checked
+
+- **WHEN** an approved documentation-only leaf changes without changing the contract
+- **THEN** the default verifier accepts the edit
+- **WHEN** an unapproved description, example value, schema, operation, or route changes
+- **THEN** the default verifier rejects the change without needing a caller-supplied override
+
+### Requirement: The Commerce edge authorizes and forwards the service-owned result
+
+The customer and staff edges SHALL accept only the corresponding realm and audience, apply the declared permissions, and preserve service-owned tenant and subject scoping and published status and media types.
+
+#### Scenario: Read an untouched authenticated basket
+
+- **WHEN** a caller with matching realm, audience, tenant and subject reads an untouched basket
+- **THEN** the service returns `200` with the published empty representation; the edge does not invent a basket `404`
+
+#### Scenario: Reject an unauthorized staff action
+
+- **WHEN** a customer token reaches the staff edge, or the staff caller lacks permission for a staff action
+- **THEN** the request is denied at the appropriate boundary and no order decision changes
+
+#### Scenario: Upstream result is not safe to forward
+
+- **WHEN** an upstream success body is malformed, carries a Problem, or does not match the declared contract, or the upstream Problem status disagrees with the HTTP status
+- **THEN** the edge returns sanitized `503 dependency_unavailable` rather than forwarding the body
+
+### Requirement: Non-production catalogue preserves version and active trust
+
+The non-production catalogue SHALL allow authorized staff to choose configured service versions independently. It SHALL be unavailable publicly, forbid external resolution during validation and rendering, and bind fetched documents to the active trust generation.
+
+#### Scenario: Staff selects a configured version, without public access
+
+- **WHEN** authorized staff select a configured service and version in a non-production environment
+- **THEN** only that configured document is returned and no external content is resolved during validation or rendering
+- **WHEN** a public caller requests the catalogue
+- **THEN** the catalogue is unavailable to that caller
+
+#### Scenario: Trust rotates during a refresh
+
+- **WHEN** trust rotates while an earlier document fetch is in progress
+- **THEN** a result from retired trust cannot populate, replace, or revalidate the active binding, and subsequent fetches use the active trust policy
+
+### Requirement: Private v2 service routing is compatible with published clients
+
+Private v2 routing SHALL remain limited to the required service workloads. Published v1 IDL and public wire SHALL remain unchanged. Service ownership SHALL enforce paid, approved, and currently verified readiness before granting entitlements.
+
+#### Scenario: Unqualified or unauthorized entitlement request
+
+- **WHEN** a caller is not an allowed private workload or the order lacks payment, approval, or current matching readiness evidence
+- **THEN** no entitlement is granted
+
+#### Scenario: Durable events arrive late, reordered or duplicated
+
+- **WHEN** an already processed or superseded desired-state or licence-state event is replayed, including after restart
+- **THEN** the same order and tenant state is retained without an extra grant or stale activation
