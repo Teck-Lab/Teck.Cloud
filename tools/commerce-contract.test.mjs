@@ -33,8 +33,8 @@ function copyContract() {
   };
 }
 
-function runVerifier(root, internalRoot = path.resolve(root, "../internal/v2")) {
-  return spawnSync(process.execPath, [verifier], {
+function runVerifier(root, internalRoot = path.resolve(root, "../internal/v2"), args = []) {
+  return spawnSync(process.execPath, [verifier, ...args], {
     encoding: "utf8",
     env: {
       ...process.env,
@@ -45,21 +45,49 @@ function runVerifier(root, internalRoot = path.resolve(root, "../internal/v2")) 
   });
 }
 
+// Approved documentation prose paths. They are the only description leaves
+// excluded from the structural projection; every other description is
+// structural. Keep this identical to APPROVED_DESCRIPTION_POINTERS in the
+// verifier: the published pins are asserted directly in the tests below, so a
+// drift between the two projections fails immediately.
+const APPROVED_DESCRIPTION_PATHS = {
+  "customer.openapi.yaml": new Set([
+    "/info/description",
+    "/components/securitySchemes/bearerAuth/description",
+    "/paths//v1/commerce/orders/post/description",
+    "/paths//v1/commerce/orders/{orderId}/get/description",
+    "/x-commerce-error-wire/description",
+    "/x-commerce-error-wire/licensingNotFound/description",
+    "/x-commerce-error-wire/licensingConfirmation/description",
+  ]),
+  "admin.openapi.yaml": new Set([
+    "/info/description",
+    "/components/securitySchemes/bearerAuth/description",
+    "/paths//v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision/post/description",
+    "/paths//v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence/post/description",
+  ]),
+};
+const PUBLISHED_STRUCTURE_DIGESTS = {
+  "customer.openapi.yaml": "33e0448427f38beb88af62933580e46284c46a2d1a6af0d2b05271fea271bc8d",
+  "admin.openapi.yaml": "321df8d16aafc210e7314ad3d7ceea2f638a6d974d90d28561c7eced6cdf3d00",
+};
+
 // The structural freeze rejects every alternative OpenAPI example value. A few
 // semantic tests deliberately build a coherent alternative contract (pairing a
 // mutated fixture with the matching OpenAPI example) to prove the lifecycle
-// checker does not over-constrain a valid state. Those tests run the same
-// verifier with its pinned structure digests recomputed for the variant, so
-// every semantic assertion is still exercised while the production pins stay
-// strict. This projection mirrors FROZEN_OPENAPI_STRUCTURE_DIGESTS in the
-// verifier: object keys sorted recursively and only `description` removed.
-function canonicalStructure(value) {
-  if (Array.isArray(value)) return value.map(canonicalStructure);
+// checker does not over-constrain a valid state. Those tests pass the variant's
+// approved-path-only digests through the verifier's explicit --structure-pins
+// test entry point, so every semantic assertion is still exercised while the
+// production invocation keeps the published pins strict.
+function canonicalStructure(value, approved, pointer = "") {
+  if (Array.isArray(value))
+    return value.map((item, index) => canonicalStructure(item, approved, `${pointer}/${index}`));
   if (value && typeof value === "object") {
     const projected = {};
     for (const key of Object.keys(value).sort()) {
-      if (key === "description") continue;
-      projected[key] = canonicalStructure(value[key]);
+      const next = `${pointer}/${key}`;
+      if (key === "description" && approved.has(next)) continue;
+      projected[key] = canonicalStructure(value[key], approved, next);
     }
     return projected;
   }
@@ -67,43 +95,51 @@ function canonicalStructure(value) {
 }
 
 function structureDigestOf(root, file) {
+  const approved = APPROVED_DESCRIPTION_PATHS[file];
+  assert.ok(approved, `${file} has a test-side approved description projection`);
   return createHash("sha256")
     .update(
-      JSON.stringify(canonicalStructure(parse(fs.readFileSync(path.join(root, file), "utf8")))),
+      JSON.stringify(
+        canonicalStructure(parse(fs.readFileSync(path.join(root, file), "utf8")), approved),
+      ),
     )
     .digest("hex");
 }
 
-function runVerifierForStructureVariant(root, internalRoot = path.resolve(root, "../internal/v2")) {
-  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-structure-variant-"));
+function writeStructurePins(root) {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-structure-pins-"));
+  const file = path.join(parent, "structure-pins.json");
   try {
-    fs.symlinkSync(path.join(repoRoot, "node_modules"), path.join(parent, "node_modules"), "dir");
-    const source = fs.readFileSync(verifier, "utf8");
-    const pins = ["customer.openapi.yaml", "admin.openapi.yaml"]
-      .map((file) => `  [${JSON.stringify(file)}, "${structureDigestOf(root, file)}"],`)
-      .join("\n");
-    const patched = source.replace(
-      /const FROZEN_OPENAPI_STRUCTURE_DIGESTS = new Map\(\[[\s\S]*?\n\]\);/u,
-      `const FROZEN_OPENAPI_STRUCTURE_DIGESTS = new Map([\n${pins}\n]);`,
+    fs.writeFileSync(
+      file,
+      `${JSON.stringify(
+        Object.fromEntries(
+          Object.keys(APPROVED_DESCRIPTION_PATHS).map((document) => [
+            document,
+            structureDigestOf(root, document),
+          ]),
+        ),
+        null,
+        2,
+      )}\n`,
     );
-    assert.notEqual(
-      patched,
-      source,
-      "the structure-variant harness rewrites the frozen-openapi digest pins",
-    );
-    const patchedVerifier = path.join(parent, "verify-commerce-contract.mjs");
-    fs.writeFileSync(patchedVerifier, patched);
-    return spawnSync(process.execPath, [patchedVerifier], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        TECK_COMMERCE_CONTRACT_ROOT: root,
-        TECK_COMMERCE_INTERNAL_V2_ROOT: internalRoot,
-      },
-      timeout: 120_000,
-    });
-  } finally {
+  } catch (error) {
     fs.rmSync(parent, { recursive: true, force: true });
+    throw error;
+  }
+  return { file, cleanup: () => fs.rmSync(parent, { recursive: true, force: true }) };
+}
+
+function expectStructureVariantAccepted(contract) {
+  const pins = writeStructurePins(contract.root);
+  try {
+    const result = runVerifier(contract.root, contract.internalRoot, [
+      "--structure-pins",
+      pins.file,
+    ]);
+    assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  } finally {
+    pins.cleanup();
   }
 }
 
@@ -330,8 +366,7 @@ test("checker accepts grant-pending replay with exact same-intent Admin evidence
       order.updatedAt = replay.order.updatedAt;
       order.fulfillment.observedAt = replay.order.updatedAt;
     });
-    const result = runVerifierForStructureVariant(contract.root, contract.internalRoot);
-    assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+    expectStructureVariantAccepted(contract);
   } finally {
     contract.cleanup();
   }
@@ -360,8 +395,7 @@ for (const fulfillment of [
         order.updatedAt = replay.order.updatedAt;
         Object.assign(order.fulfillment, fulfillment, { observedAt: null });
       });
-      const result = runVerifierForStructureVariant(contract.root, contract.internalRoot);
-      assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+      expectStructureVariantAccepted(contract);
     } finally {
       contract.cleanup();
     }
@@ -1393,6 +1427,137 @@ test("operation error allowlist preserves declared pairs and fails closed on the
   );
 });
 
+// Spec model of the success and Problem forwarding rules. Section 5.6 and the
+// frozen failClosed extension require the malformed/Problem-body rule to run
+// before the declared success status/media check, and require a Problem body's
+// `status` to equal the actual HTTP status before any code allowlist decides.
+const MODEL_SUCCESS_MEDIA_TYPE = "application/json";
+const MODEL_PROBLEM_MEDIA_TYPE = "application/problem+json";
+const MODEL_SUCCESS_RESPONSES = new Map([
+  ["getCommerceCatalog", { status: 200, mediaType: "application/json" }],
+  ["getCommerceBasket", { status: 200, mediaType: "application/json" }],
+  ["putCommerceBasket", { status: 200, mediaType: "application/json" }],
+  ["listCommerceOrders", { status: 200, mediaType: "application/json" }],
+  ["createCommerceOrder", { status: 201, mediaType: "application/json" }],
+  ["getCommerceOrder", { status: 200, mediaType: "application/json" }],
+  ["listAdminCommerceOrders", { status: 200, mediaType: "application/json" }],
+  ["getAdminCommerceOrder", { status: 200, mediaType: "application/json" }],
+  ["decideAdminCommerceOrder", { status: 200, mediaType: "application/json" }],
+  ["recordAdminPlacementEvidence", { status: 200, mediaType: "application/json" }],
+]);
+
+function modelProblemErrors(problem) {
+  if (problem === null || typeof problem !== "object" || Array.isArray(problem)) return ["body"];
+  const errors = [];
+  if (typeof problem.type !== "string" || problem.type.length === 0) errors.push("type");
+  if (typeof problem.title !== "string" || problem.title.length === 0) errors.push("title");
+  if (![...MODEL_PROBLEM_STATUSES.values()].includes(problem.status)) errors.push("status");
+  if (!MODEL_PROBLEM_STATUSES.has(problem.code)) errors.push("code");
+  if (
+    problem.detail !== undefined &&
+    (typeof problem.detail !== "string" || problem.detail.length > 1024)
+  )
+    errors.push("detail");
+  if (
+    problem.instance !== undefined &&
+    (typeof problem.instance !== "string" || problem.instance.length > 512)
+  )
+    errors.push("instance");
+  return errors;
+}
+
+function modelLooksLikeProblem(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    ["type", "title", "status", "code"].every((key) => Object.hasOwn(value, key))
+  );
+}
+
+function modelSuccessOutcome(operationId, httpStatus, mediaType, body) {
+  const frozen = MODEL_SUCCESS_RESPONSES.get(operationId);
+  if (!frozen) return MODEL_FAIL_CLOSED;
+  // The malformed/Problem-body rule runs first: a Problem body is never a
+  // success, even when the status and media type are declared.
+  if (modelLooksLikeProblem(body)) return MODEL_FAIL_CLOSED;
+  if (httpStatus !== frozen.status) return MODEL_FAIL_CLOSED;
+  if (mediaType !== frozen.mediaType) return MODEL_FAIL_CLOSED;
+  return { httpStatus, mediaType };
+}
+
+function modelErrorOutcome(operationId, httpStatus, mediaType, problem) {
+  const allowlist = MODEL_OPERATION_ERROR_CODES.get(operationId);
+  if (!allowlist?.[String(httpStatus)]) return MODEL_FAIL_CLOSED;
+  if (mediaType !== MODEL_PROBLEM_MEDIA_TYPE) return MODEL_FAIL_CLOSED;
+  if (modelProblemErrors(problem).length > 0) return MODEL_FAIL_CLOSED;
+  if (problem.status !== httpStatus) return MODEL_FAIL_CLOSED;
+  if (!allowlist[String(httpStatus)].includes(problem.code)) return MODEL_FAIL_CLOSED;
+  return { httpStatus, mediaType, code: problem.code };
+}
+
+test("success and Problem forwarding applies the malformed and Problem-body rules first", () => {
+  const notFound = {
+    type: "https://api.teck.cloud/problems/not-found",
+    title: "Resource not available",
+    status: 404,
+    code: "not_found",
+    detail: "The resource does not exist or is not visible to this principal.",
+  };
+  assert.deepEqual(
+    modelSuccessOutcome("createCommerceOrder", 201, "application/json", {
+      ...notFound,
+      status: 503,
+      code: "dependency_unavailable",
+    }),
+    MODEL_FAIL_CLOSED,
+    "a declared 201 application/json success whose body is a Problem fails closed",
+  );
+  assert.deepEqual(
+    modelSuccessOutcome("createCommerceOrder", 201, "application/problem+json", {
+      orderId: "5e6f7081-92a3-4b5c-8d6e-7f8091a2b3c4",
+    }),
+    MODEL_FAIL_CLOSED,
+    "a success with an undeclared media type fails closed",
+  );
+  assert.deepEqual(
+    modelSuccessOutcome("createCommerceOrder", 201, MODEL_SUCCESS_MEDIA_TYPE, {
+      orderId: "5e6f7081-92a3-4b5c-8d6e-7f8091a2b3c4",
+    }),
+    { httpStatus: 201, mediaType: MODEL_SUCCESS_MEDIA_TYPE },
+    "a declared success status and media type with an ordinary body passes",
+  );
+  assert.deepEqual(
+    modelErrorOutcome("getCommerceOrder", 404, MODEL_PROBLEM_MEDIA_TYPE, {
+      ...notFound,
+      type: "https://api.teck.cloud/problems/invalid-request",
+      status: 400,
+      code: "invalid_request",
+    }),
+    MODEL_FAIL_CLOSED,
+    "a Problem status that differs from the actual HTTP status fails closed",
+  );
+  assert.deepEqual(
+    modelErrorOutcome("getCommerceOrder", 404, MODEL_PROBLEM_MEDIA_TYPE, notFound),
+    { httpStatus: 404, mediaType: MODEL_PROBLEM_MEDIA_TYPE, code: "not_found" },
+    "a declared code/status pair passes",
+  );
+  assert.deepEqual(
+    modelErrorOutcome("getCommerceOrder", 404, "application/json", notFound),
+    MODEL_FAIL_CLOSED,
+    "an error with the wrong media type fails closed",
+  );
+  assert.deepEqual(
+    modelErrorOutcome("getCommerceOrder", 404, MODEL_PROBLEM_MEDIA_TYPE, {
+      type: "https://api.teck.cloud/problems/not-found",
+      title: "Resource not available",
+      status: 404,
+    }),
+    MODEL_FAIL_CLOSED,
+    "a malformed Problem body fails closed",
+  );
+});
+
 test("checker rejects a per-operation error status removed from the operation responses", () => {
   expectRejected(
     (directory) =>
@@ -1453,6 +1618,17 @@ test("checker rejects a mounted Problem component missing an allowed code", () =
   );
 });
 
+test("checker rejects a mounted Problem example whose status differs from the response", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ components }) => {
+        components.examples.InvalidRequestProblem.value.status = 404;
+      }),
+    "mounted Problem status mismatch",
+    /customer operation putCommerceBasket[\s\S]*Problem response 400 example invalidRequest status must equal the mounted response status 400; found 404/u,
+  );
+});
+
 test("checker rejects document-level webhooks", () => {
   expectRejected(
     (directory) =>
@@ -1497,8 +1673,192 @@ test("checker rejects an unchecked structural OpenAPI change by digest", () => {
         ];
       }),
     "unchecked structural drift",
-    /customer\.openapi\.yaml structural digest [0-9a-f]{64} must equal the published v1 contract structure [0-9a-f]{64}; this projection excludes only description fields[\s\S]*structural drift/u,
+    /customer\.openapi\.yaml structural digest [0-9a-f]{64} must equal the published v1 contract structure [0-9a-f]{64}; this projection excludes only the approved description prose paths[\s\S]*structural drift/u,
   );
+});
+
+test("approved-path structural pins cover every other description", () => {
+  for (const [file, digest] of Object.entries(PUBLISHED_STRUCTURE_DIGESTS))
+    assert.equal(
+      structureDigestOf(contractRoot, file),
+      digest,
+      `${file} checked-in document projects to the published approved-path structural digest`,
+    );
+  const contract = copyContract();
+  try {
+    const baseline = structureDigestOf(contract.root, "customer.openapi.yaml");
+    mutateOpenApi(contract.root, "customer.openapi.yaml", (document) => {
+      document.info.description = "Approved customer gateway prose may change.";
+    });
+    assert.equal(
+      structureDigestOf(contract.root, "customer.openapi.yaml"),
+      baseline,
+      "an approved prose edit is excluded from the structural projection",
+    );
+    mutateOpenApi(contract.root, "customer.openapi.yaml", ({ components }) => {
+      components.schemas.Basket.properties.revision.description = "Unapproved prose.";
+    });
+    assert.notEqual(
+      structureDigestOf(contract.root, "customer.openapi.yaml"),
+      baseline,
+      "a description outside the approved set stays in the structural projection",
+    );
+  } finally {
+    contract.cleanup();
+  }
+});
+
+test("checker accepts edits to approved documentation prose", () => {
+  const contract = copyContract();
+  try {
+    mutateOpenApi(contract.root, "customer.openapi.yaml", (document) => {
+      document.info.description = "Updated customer gateway overview.";
+      document.components.securitySchemes.bearerAuth.description = "Updated customer bearer prose.";
+      document.paths["/v1/commerce/orders"].post.description = "Updated create-order prose.";
+      document.paths["/v1/commerce/orders/{orderId}"].get.description = "Updated detail prose.";
+      document["x-commerce-error-wire"].description = "Updated error wire prose.";
+      document["x-commerce-error-wire"].licensingNotFound.description = "Updated not-found prose.";
+      document["x-commerce-error-wire"].licensingConfirmation.description =
+        "Updated confirmation prose.";
+    });
+    mutateOpenApi(contract.root, "admin.openapi.yaml", (document) => {
+      document.info.description = "Updated admin gateway overview.";
+      document.components.securitySchemes.bearerAuth.description = "Updated admin bearer prose.";
+      document.paths[
+        "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision"
+      ].post.description = "Updated decision prose.";
+      document.paths[
+        "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence"
+      ].post.description = "Updated placement evidence prose.";
+    });
+    const result = runVerifier(contract.root, contract.internalRoot);
+    assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  } finally {
+    contract.cleanup();
+  }
+});
+
+test("checker rejects a description added to a frozen schema property", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ components }) => {
+        components.schemas.Basket.properties.revision.description = "Unapproved prose.";
+      }),
+    "non-approved schema property description",
+    /customer\.openapi\.yaml non-approved description \/components\/schemas\/Basket\/properties\/revision\/description is structural and may not be added/u,
+  );
+});
+
+test("checker rejects a description added inside a mounted example value", () => {
+  expectRejected(
+    (directory) => {
+      mutateJson(directory, "example-basket-empty.json", ({ response }) => {
+        response.description = "Unapproved example prose.";
+      });
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ components }) => {
+        components.examples.EmptyBasket.value.description = "Unapproved example prose.";
+      });
+    },
+    "non-approved example description",
+    /customer\.openapi\.yaml non-approved description \/components\/examples\/EmptyBasket\/value\/description is structural and may not be added/u,
+  );
+});
+
+test("checker rejects an edit to a frozen non-approved description", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ components }) => {
+        components.responses.NotFound.description = "Edited frozen response prose.";
+      }),
+    "non-approved response description",
+    /customer\.openapi\.yaml non-approved description \/components\/responses\/NotFound\/description is structural and must not change/u,
+  );
+});
+
+test("checker honors --structure-pins only when the option is passed", () => {
+  const contract = copyContract();
+  try {
+    mutateOpenApi(contract.root, "customer.openapi.yaml", ({ paths }) => {
+      paths["/v1/commerce/catalog"].get.parameters = [
+        { name: "locale", in: "query", required: false, schema: { type: "string" } },
+      ];
+    });
+    const pins = writeStructurePins(contract.root);
+    try {
+      fs.copyFileSync(pins.file, path.join(contract.root, "structure-pins.json"));
+      const withoutOption = runVerifier(contract.root, contract.internalRoot);
+      assert.equal(withoutOption.status, 1, `${withoutOption.stdout}${withoutOption.stderr}`);
+      assert.match(
+        withoutOption.stderr,
+        /customer\.openapi\.yaml structural digest [0-9a-f]{64} must equal the published v1 contract structure/u,
+        "the published pins stay mandatory when the option is absent even with a sidecar pins file",
+      );
+      const withOption = runVerifier(contract.root, contract.internalRoot, [
+        "--structure-pins",
+        pins.file,
+      ]);
+      assert.equal(withOption.status, 0, `${withOption.stdout}${withOption.stderr}`);
+    } finally {
+      pins.cleanup();
+    }
+  } finally {
+    contract.cleanup();
+  }
+});
+
+test("checker keeps the description surface check with --structure-pins", () => {
+  const contract = copyContract();
+  try {
+    mutateOpenApi(contract.root, "customer.openapi.yaml", ({ components }) => {
+      components.responses.NotFound.description = "Edited despite variant pins.";
+    });
+    const pins = writeStructurePins(contract.root);
+    try {
+      const result = runVerifier(contract.root, contract.internalRoot, [
+        "--structure-pins",
+        pins.file,
+      ]);
+      assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
+      assert.match(
+        result.stderr,
+        /customer\.openapi\.yaml non-approved description \/components\/responses\/NotFound\/description is structural and must not change/u,
+      );
+    } finally {
+      pins.cleanup();
+    }
+  } finally {
+    contract.cleanup();
+  }
+});
+
+test("checker rejects malformed --structure-pins input", () => {
+  const contract = copyContract();
+  const pins = writeStructurePins(contract.root);
+  try {
+    const incomplete = path.join(path.dirname(pins.file), "incomplete-pins.json");
+    const parsed = JSON.parse(fs.readFileSync(pins.file, "utf8"));
+    delete parsed["admin.openapi.yaml"];
+    fs.writeFileSync(incomplete, JSON.stringify(parsed));
+    const missing = runVerifier(contract.root, contract.internalRoot, [
+      "--structure-pins",
+      incomplete,
+    ]);
+    assert.equal(missing.status, 1, `${missing.stdout}${missing.stderr}`);
+    assert.match(
+      missing.stderr,
+      /--structure-pins .* must define admin\.openapi\.yaml as a 64-character lowercase SHA-256 digest/u,
+    );
+    fs.writeFileSync(incomplete, "{ not json");
+    const malformed = runVerifier(contract.root, contract.internalRoot, [
+      "--structure-pins",
+      incomplete,
+    ]);
+    assert.equal(malformed.status, 1, `${malformed.stdout}${malformed.stderr}`);
+    assert.match(malformed.stderr, /--structure-pins .* must be readable JSON/u);
+  } finally {
+    pins.cleanup();
+    contract.cleanup();
+  }
 });
 
 test("checker rejects an external OpenAPI schema reference", () => {

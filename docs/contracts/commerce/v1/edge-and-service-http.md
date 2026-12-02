@@ -510,9 +510,18 @@ For a customer route, Orders must:
    `AddKeycloakTenantStore`; an unknown, disabled or inactive organization is
    `403 forbidden`;
 4. establish `OperationScope.Tenant` with that UUID;
-5. enforce ownership by the pair `(tenantId, sub)`. An order, basket or other
-   resource outside that pair is indistinguishable from an absent resource and
-   returns `404 not_found`.
+5. enforce ownership by the pair `(tenantId, sub)`. An order outside that pair
+   is indistinguishable from an absent order and returns the scoped
+   `404 not_found` where the matched operation declares it.
+
+The basket is scoped to the authenticated `(tenantId, sub)` by construction:
+both basket operations address only the caller's own basket and return its
+`200` representation, including the untouched
+`{selection: null, revision: 0, total: null}`; neither basket operation returns
+`404`. The scoped `404 not_found` applies only to operations that declare it —
+`listCommerceOrders`, `getCommerceOrder`, `createCommerceOrder`'s checkout
+replay and the admin order routes — where an absent resource and one outside the
+validated tenant and subject scope are indistinguishable.
 
 The customer edge does not resolve or forward tenant authority. The organization
 UUID travels only in the delegated token claims that Keycloak issued and that
@@ -573,19 +582,27 @@ destination.
 
 ### 5.6 Response hygiene and retries
 
-The edge forwards a successful upstream response only when the matched public
-operation declares that exact success status and the declared success media
-type. Every operation has exactly one declared 2xx: `201` for
-`createCommerceOrder` and `200` for the other nine, all `application/json`. The
-edge then forwards that declared status, `application/json`, the body and the
-allowed headers unchanged, except for the stripping of cookies and hop-by-hop
-or credential-bearing headers.
+The edge forwards a successful upstream response only after both checks pass,
+in this order:
+
+1. the matched public operation declares that exact success status and the
+   declared success media type. Every operation has exactly one declared 2xx:
+   `201` for `createCommerceOrder` and `200` for the other nine, all
+   `application/json`;
+2. the response body is not a Problem and matches the declared success body for
+   that operation.
+
+Only then does the edge forward that declared status, `application/json`, the
+body and the allowed headers unchanged, except for the stripping of cookies and
+hop-by-hop or credential-bearing headers.
 
 A successful upstream status or media type not declared for the matched
 operation — for example `200` on `createCommerceOrder`, whose declared success
 is `201`, or a non-`application/json` success media type — is an undeclared
-response. It is a malformed dependency response and is sanitized to
-`503 dependency_unavailable`; it is never forwarded, rewritten or passed
+response. A successful response that carries a Problem, or whose body is
+malformed or does not match the declared success body, is not a declared
+success either. Both are malformed dependency responses and are sanitized to
+`503 dependency_unavailable`; they are never forwarded, rewritten or passed
 through as success.
 
 The edge does not follow upstream redirects and does not emit a redirect that
@@ -594,7 +611,11 @@ response and sanitized to `503 dependency_unavailable`.
 
 Problem responses are projected from the allowlisted v1 fields only:
 `type`, `title`, `status`, `code`, optional sanitized `detail`, optional
-`instance`, and optional `Retry-After` on `503`. Upstream exception text, stack
+`instance`, and optional `Retry-After` on `503`. For every Problem response, in
+addition to the status/code mapping rules in section 6, the body `status` must
+equal the actual upstream HTTP status; a missing, non-integer or mismatched
+`status` is a malformed dependency response and fails closed as
+`503 dependency_unavailable` before projection. Upstream exception text, stack
 traces, SQL text, dependency status strings, tokens, cookies and tenant data are
 never included.
 
@@ -1058,12 +1079,19 @@ origin, effective upstream trust policy}`. The trust-policy component covers
 the active TLS trust store/CA set, the hostname-verification policy and the
 identity of the configured client/server authentication material used for that
 fetch. Stored bytes, `ETag`/validators, the validated timestamp and any
-in-flight refresh belong to that binding only. If trusted configuration changes
-any component of the binding — a removed key, a changed origin, a changed major
-version, a changed document ID or any trust-policy change — the gateway evicts
-the entry, never serves bytes or validators fetched under the old binding, and
-aborts or rejects the in-flight refresh so its result cannot populate the new
-binding. A document is never reused across bindings or document IDs.
+in-flight refresh belong to that binding only. Every fetch and refresh starts
+under the trust generation active at that moment and records that generation.
+A trust-policy rotation retires the affected pooled connections, so no new
+fetch can reuse a connection authenticated under the superseded policy, and
+the gateway starts new fetches only under the active trust generation. If
+trusted configuration changes any component of the binding — a removed key, a
+changed origin, a changed major version, a changed document ID or any
+trust-policy change — the gateway evicts the entry, never serves bytes or
+validators fetched under the old binding, aborts or rejects the in-flight
+refresh, and accepts a refresh result only when it was started under the
+still-active trust generation. A result started under an older generation can
+never populate the new binding, replace stored bytes or refresh freshness. A
+document is never reused across bindings or document IDs.
 
 - one in-flight refresh per key; concurrent misses wait for that refresh and do
   not start parallel fetches;
@@ -1091,6 +1119,11 @@ binding. A document is never reused across bindings or document IDs.
   ID to another;
 - no user credential, Basic header, token or cookie is written into a document,
   error or log.
+
+Runtime enforcement of the catalogue confinement and trust-generation rules in
+this section is TECCL-12 verification. The static checker over the checked-in
+public documents validates only those documents; it is not runtime proof of the
+gateway's fetch, cache, connection or trust-policy behavior.
 
 ### 9.6 Rendering
 

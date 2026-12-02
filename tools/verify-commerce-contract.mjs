@@ -1,3 +1,14 @@
+// Commerce contract verifier.
+//
+// Usage: node tools/verify-commerce-contract.mjs [--structure-pins <json-file>]
+//
+// With no arguments the verifier enforces the published structural digests of
+// the two frozen OpenAPI documents unconditionally. `--structure-pins` is a
+// test-only semantic entry point: it supplies an alternative pair of digests
+// computed with the same approved-path-only projection so lifecycle tests can
+// exercise coherent alternative example sets without rewriting this source.
+// It is honored only when passed explicitly and changes nothing except the two
+// pin values; the approved-prose and structural checks always run.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -256,20 +267,343 @@ const FROZEN_SUCCESS_RESPONSES = new Map([
   ["recordAdminPlacementEvidence", { status: "200", mediaType: "application/json" }],
 ]);
 
+// Approved documentation prose. Section 1.1 of edge-and-service-http.md
+// permits edits only to these exact `description` leaves, so they are the only
+// keys removed from the structural projection. Pointers use RFC 6901 escaping
+// and are built from raw property names, so a path key that itself starts with
+// "/" remains one segment (`/paths/~1v1~1commerce~1catalog/get`).
+const escapeDescriptionPointerSegment = (segment) =>
+  String(segment).replaceAll("~", "~0").replaceAll("/", "~1");
+const descriptionPointer = (...segments) =>
+  segments.map((segment) => `/${escapeDescriptionPointerSegment(segment)}`).join("");
+const appendDescriptionPointer = (pointer, segment) =>
+  `${pointer}/${escapeDescriptionPointerSegment(segment)}`;
+const displayDescriptionPointer = (pointer) =>
+  pointer
+    .split("/")
+    .map((part) => part.replaceAll("~1", "/").replaceAll("~0", "~"))
+    .join("/");
+
+const APPROVED_DESCRIPTION_POINTERS = new Map([
+  [
+    "customer.openapi.yaml",
+    new Set([
+      descriptionPointer("info", "description"),
+      descriptionPointer("components", "securitySchemes", "bearerAuth", "description"),
+      descriptionPointer("paths", "/v1/commerce/orders", "post", "description"),
+      descriptionPointer("paths", "/v1/commerce/orders/{orderId}", "get", "description"),
+      descriptionPointer("x-commerce-error-wire", "description"),
+      descriptionPointer("x-commerce-error-wire", "licensingNotFound", "description"),
+      descriptionPointer("x-commerce-error-wire", "licensingConfirmation", "description"),
+    ]),
+  ],
+  [
+    "admin.openapi.yaml",
+    new Set([
+      descriptionPointer("info", "description"),
+      descriptionPointer("components", "securitySchemes", "bearerAuth", "description"),
+      descriptionPointer(
+        "paths",
+        "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision",
+        "post",
+        "description",
+      ),
+      descriptionPointer(
+        "paths",
+        "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence",
+        "post",
+        "description",
+      ),
+    ]),
+  ],
+]);
+
+// Every `description` outside the approved prose set is structural. This
+// manifest freezes the published prose, by SHA-256 of the exact string value,
+// so an addition, removal or edit fails with the offending pointer instead of
+// only a digest mismatch. The digests were computed from the same published v1
+// contract at 32e6421d7595582600ceaa9411bc26454ee966d3 as the structural pins
+// below; the checked-in documents must carry the same values. It is the
+// actionable-diagnostics mirror of the pinned structural digest and is never
+// regenerated from the document under validation.
+const FROZEN_STRUCTURAL_DESCRIPTION_DIGESTS = new Map([
+  [
+    "customer.openapi.yaml",
+    new Map([
+      [
+        "/paths/~1v1~1commerce~1catalog/get/description",
+        "3b17b187aa7b11516c2917693baf6e367a411932dda50c3fbe9cd3b449483676",
+      ],
+      [
+        "/paths/~1v1~1commerce~1catalog/get/responses/200/description",
+        "389669d58b2b8571eab98ebd7e873c78ac6a691b4b24e742d97a0c4295bcc04e",
+      ],
+      [
+        "/paths/~1v1~1commerce~1basket/get/description",
+        "34fb13cdc28b8215e5d799028a1af296da0894ab0ab12a5bb26b6fdf3460347c",
+      ],
+      [
+        "/paths/~1v1~1commerce~1basket/get/responses/200/description",
+        "3e94453b32f60e2dbddb82777199a8ac3458a5b9f9b1ec3f12a839c304a15356",
+      ],
+      [
+        "/paths/~1v1~1commerce~1basket/put/description",
+        "f96ac9b985457b4ee44c1138644f3dcb7403a52081a6f76c74c1787a262479c1",
+      ],
+      [
+        "/paths/~1v1~1commerce~1basket/put/responses/200/description",
+        "35af891c37e6cd1cff0afe7545246d14d2718d28b1acf1239beade01feb798b9",
+      ],
+      [
+        "/paths/~1v1~1commerce~1orders/get/description",
+        "4106d85ad7a019df6a11c6e207918e12cb965e58e930cd3b925252101599420f",
+      ],
+      [
+        "/paths/~1v1~1commerce~1orders/get/responses/200/description",
+        "2d8faa6d0784c9370c2121915578e1865a3ee41534ac665a27e5805af9d0022b",
+      ],
+      [
+        "/paths/~1v1~1commerce~1orders/get/x-commerce-paging-example/description",
+        "5e27efdbfde913b0115d78f098c9a838e8a2445b95d127aa073d704bb256ebff",
+      ],
+      [
+        "/paths/~1v1~1commerce~1orders/post/responses/201/description",
+        "41a24a3b689e2099d5716644a0a9306820c4005cdd628f1f26dddec61b0aedc3",
+      ],
+      [
+        "/paths/~1v1~1commerce~1orders~1{orderId}/get/responses/200/description",
+        "ae7503dcac583d93128598c74efde63e6aa5bf701e6fdf97062dfa90941ffe0b",
+      ],
+      [
+        "/components/schemas/Revision/description",
+        "fffcfed85d7a0dc2020d209df1bf52ba72b4b6231baa94f99caf54eece48884b",
+      ],
+      [
+        "/components/schemas/BasketRevision/description",
+        "90c80883e7fb5b5204c185b5421f8048bb077dd3aa5f0d2b6616c3dcb72e2b65",
+      ],
+      [
+        "/components/schemas/Money/properties/amountMinor/description",
+        "846308a17bbf9b553ee4fe709d00482926478f4b33f849999485b8883c9b9801",
+      ],
+      [
+        "/components/schemas/Money/properties/currency/description",
+        "35a046d940bdf973227c7f1bdcaf50f54fa3b5905fb1d00d3b97a3d66ad4b615",
+      ],
+      [
+        "/components/schemas/Tier/description",
+        "c1f6e23cecbf388f96ffdbd9d795fca6aa8881413beeeb0148e4b38df8212955",
+      ],
+      [
+        "/components/schemas/OrderStatus/description",
+        "918e848578f4cba982c5fe75937abefc8525f58163afa301798c95270fb7d5f3",
+      ],
+      [
+        "/components/schemas/Offer/properties/offerId/description",
+        "d93c4e8b4cf90453d80285d230472b0588a67055d3cfee3cb6c8e5386e4bb816",
+      ],
+      [
+        "/components/schemas/License/properties/document/description",
+        "5546dd230b34cb5049e2cee14612c16bc2d04dc94be0bb1ea2a0ec4f80740984",
+      ],
+      [
+        "/components/schemas/License/properties/keyId/description",
+        "c9c78f46bb3a01b726514e3a19e8ae4aeeac460e63b12a65715645b179f5759a",
+      ],
+      [
+        "/components/schemas/License/properties/expiresAt/description",
+        "7c64f412ef9c8dbe1ddd512cb21a4ed979db2068afb2b38852a532615ebd7ec2",
+      ],
+      [
+        "/components/responses/ValidationProblem/description",
+        "3060c63f9e54f125c8b9ab0f60a36e215d53da8e67b59d11240bdcb8540f205a",
+      ],
+      [
+        "/components/responses/Unauthenticated/description",
+        "753236ef23a2543929650c22e77d659edabac3790e3c55a7bfdbe904d17a0abd",
+      ],
+      [
+        "/components/responses/Forbidden/description",
+        "c5293f8640061a42111eafa7b799e548036e559ec0d27afefb79daa755aeac2a",
+      ],
+      [
+        "/components/responses/NotFound/description",
+        "2f7c76f2aa0a208a4f34d7d88e5cff4d386c1679f5342b3bee2c9c1171d54bb4",
+      ],
+      [
+        "/components/responses/StaleRevision/description",
+        "161641fa1f321e2fe9ff13a093c55d4bbf51cb2688f027528c18b82c007d3880",
+      ],
+      [
+        "/components/responses/IdempotencyConflict/description",
+        "b2bfb3723e833866570d66b6e66dbef156005154d679e097e256047bedf2604d",
+      ],
+      [
+        "/components/responses/InvalidTransition/description",
+        "e1d1ad8d722a855ee9907cf3e5c42bcf5c2e3c0d2da1561c00f44814e2d9e4f0",
+      ],
+      [
+        "/components/responses/Conflict/description",
+        "41366f8fc55409eb8c378e7fa8cfba044c37ef6015637fe5ddfd07b89f4c8e76",
+      ],
+      [
+        "/components/responses/UnsupportedOption/description",
+        "42ce42fb4797647b74a32d0fa8a5012ce984074a91c7adb18183d7c3b602ac16",
+      ],
+      [
+        "/components/responses/Unavailable/description",
+        "197e021469c98b9af41fd2bea1e3f2ae09fac05d867b4d1b3e88b8a7d6697a2c",
+      ],
+    ]),
+  ],
+  [
+    "admin.openapi.yaml",
+    new Map([
+      [
+        "/paths/~1v1~1admin~1commerce~1tenants~1{tenantId}~1orders/get/description",
+        "e0251b3eb375cea724155a1b82b901191626b9d8e2b0cf0d18eb5a28f93a0cbf",
+      ],
+      [
+        "/paths/~1v1~1admin~1commerce~1tenants~1{tenantId}~1orders/get/responses/200/description",
+        "0122fa184d02ace9ed9fe6ad1135c4b4409d87a5153bed4a4b3cad391cffa386",
+      ],
+      [
+        "/paths/~1v1~1admin~1commerce~1tenants~1{tenantId}~1orders~1{orderId}/get/description",
+        "9c44f3bc076f088c5ecab9984715d745a530193c2fc14410bbeb02a9dd61afab",
+      ],
+      [
+        "/paths/~1v1~1admin~1commerce~1tenants~1{tenantId}~1orders~1{orderId}/get/responses/200/description",
+        "9e18103e2b870b130584b0aa67d69d2550da29e69ffd8c2e5ff709384f418dd1",
+      ],
+      [
+        "/paths/~1v1~1admin~1commerce~1tenants~1{tenantId}~1orders~1{orderId}~1decision/post/responses/200/description",
+        "a59ddbf7d1c6c7dc17149801936694ca2ce7561e87d35ac73de831c8b15d7131",
+      ],
+      [
+        "/paths/~1v1~1admin~1commerce~1tenants~1{tenantId}~1orders~1{orderId}~1placement-evidence/post/responses/200/description",
+        "d410f301710e2144b6408f077f64ac06823002d0066dd9480bf5988654bc868c",
+      ],
+      [
+        "/components/schemas/TenantId/description",
+        "10bcb5e818a463983c908f790882f560b40b7af4ba8270d472fe3b2cfe07ba33",
+      ],
+      [
+        "/components/schemas/Revision/description",
+        "0f0fff8270b67889eb5196403caec67ef04ca38e54260987162719ae7025f755",
+      ],
+      [
+        "/components/schemas/Money/properties/amountMinor/description",
+        "846308a17bbf9b553ee4fe709d00482926478f4b33f849999485b8883c9b9801",
+      ],
+      [
+        "/components/schemas/Money/properties/currency/description",
+        "35a046d940bdf973227c7f1bdcaf50f54fa3b5905fb1d00d3b97a3d66ad4b615",
+      ],
+      [
+        "/components/schemas/OrderStatus/description",
+        "8b14e63e7254a3917db6b426151dec9c9026c14ca8abb1abcee280e0d842ebd6",
+      ],
+      [
+        "/components/schemas/Fulfillment/properties/status/description",
+        "8ce6913ca47b8f88b0cbfb30308a4a91b0146d0e38a05545644770eccccbf565",
+      ],
+      [
+        "/components/schemas/DecisionRequest/properties/reason/description",
+        "4577875cbb725f31bcb25302a8887ee7d5e1c12bae477315040ff27398b05fa4",
+      ],
+      [
+        "/components/schemas/PlacementEvidenceRequest/properties/evidenceReference/description",
+        "0159f513a975a33d8b32ec416d6c8461c8d87d8c01deb68a88c0277f567f8b6c",
+      ],
+      [
+        "/components/responses/ValidationProblem/description",
+        "3060c63f9e54f125c8b9ab0f60a36e215d53da8e67b59d11240bdcb8540f205a",
+      ],
+      [
+        "/components/responses/Unauthenticated/description",
+        "753236ef23a2543929650c22e77d659edabac3790e3c55a7bfdbe904d17a0abd",
+      ],
+      [
+        "/components/responses/Forbidden/description",
+        "df0918de331a2f667e78c439f26bb561a268cf251d7124ec1881d0c2f294df85",
+      ],
+      [
+        "/components/responses/NotFound/description",
+        "2f7c76f2aa0a208a4f34d7d88e5cff4d386c1679f5342b3bee2c9c1171d54bb4",
+      ],
+      [
+        "/components/responses/Conflict/description",
+        "3d6298a3f668ac08bb6b3cf3bb782bd4c518ebf24e13c22b1e81b2bc044f169f",
+      ],
+      [
+        "/components/responses/Unavailable/description",
+        "197e021469c98b9af41fd2bea1e3f2ae09fac05d867b4d1b3e88b8a7d6697a2c",
+      ],
+    ]),
+  ],
+]);
+
 // Structural freeze of the published v1 OpenAPI documents.
 //
 // The digest is the SHA-256 of the canonical structural projection: object keys
-// sorted recursively, every `description` key removed (the only approved prose
-// leaf for this addendum) and every other value preserved. The pinned values
-// were computed from the checked-in documents at 191f345f, which are
-// structurally identical to the published v1 contract at
-// 32e6421d7595582600ceaa9411bc26454ee966d3 when both revisions are projected
-// this way: only description prose differs. The addendum may change
-// descriptions; any other structural change must fail this freeze.
+// sorted recursively, exactly the approved `description` leaves above removed,
+// and every other value preserved. The pinned values were computed from the
+// published v1 contract at 32e6421d7595582600ceaa9411bc26454ee966d3, and the
+// checked-in documents must project to the same values. Editing an approved
+// prose leaf does not change this digest; adding, removing or editing any
+// other description does.
 const FROZEN_OPENAPI_STRUCTURE_DIGESTS = new Map([
-  ["customer.openapi.yaml", "5f1a97eef115968e5074efcd1aef517425cb5b4dc2211f24b9e9520f71c1c56f"],
-  ["admin.openapi.yaml", "05b55cfb5f51e7ceaeb7bd702f0f4eeaf34bb018abb804e7382bb2f9be85e8ed"],
+  ["customer.openapi.yaml", "33e0448427f38beb88af62933580e46284c46a2d1a6af0d2b05271fea271bc8d"],
+  ["admin.openapi.yaml", "321df8d16aafc210e7314ad3d7ceea2f638a6d974d90d28561c7eced6cdf3d00"],
 ]);
+
+// Test-only semantic entry point. The lifecycle tests deliberately build an
+// alternative-but-coherent example set and pass its approved-path projection
+// digests here so every semantic check still runs. A production invocation
+// passes no arguments and therefore always enforces the published pins above:
+// the option is never discovered from the filesystem or the environment. Only
+// the two pin values change; the approved-prose and structural checks are
+// identical in both modes.
+const STRUCTURE_PINS_OPTION = "--structure-pins";
+
+function readStructurePinsOption(argv) {
+  const indexes = argv.flatMap((argument, index) =>
+    argument === STRUCTURE_PINS_OPTION ? [index] : [],
+  );
+  if (indexes.length === 0) return null;
+  assert.equal(indexes.length, 1, `${STRUCTURE_PINS_OPTION} may be passed at most once`);
+  const file = argv[indexes[0] + 1];
+  assert.ok(
+    file && !file.startsWith("-"),
+    `${STRUCTURE_PINS_OPTION} requires the path to a JSON pins file after the option`,
+  );
+  let pins;
+  try {
+    pins = JSON.parse(fs.readFileSync(path.resolve(file), "utf8"));
+  } catch (error) {
+    assert.fail(`${STRUCTURE_PINS_OPTION} ${file} must be readable JSON: ${error.message}`);
+  }
+  const pinnedDocuments = [...FROZEN_OPENAPI_STRUCTURE_DIGESTS.keys()];
+  assert.ok(
+    pins && typeof pins === "object" && !Array.isArray(pins),
+    `${STRUCTURE_PINS_OPTION} ${file} must contain a JSON object mapping ${JSON.stringify(pinnedDocuments)} to lowercase SHA-256 digests; found ${JSON.stringify(pins)}`,
+  );
+  for (const document of pinnedDocuments)
+    assert.match(
+      String(pins[document]),
+      /^[0-9a-f]{64}$/u,
+      `${STRUCTURE_PINS_OPTION} ${file} must define ${document} as a 64-character lowercase SHA-256 digest; found ${JSON.stringify(pins[document])}`,
+    );
+  assert.deepEqual(
+    Object.keys(pins).sort(),
+    [...pinnedDocuments].sort(),
+    `${STRUCTURE_PINS_OPTION} ${file} must define exactly ${JSON.stringify([...pinnedDocuments].sort())} and no other document; found ${JSON.stringify(Object.keys(pins).sort())}`,
+  );
+  return new Map(pinnedDocuments.map((document) => [document, pins[document]]));
+}
+
+const ACTIVE_STRUCTURE_DIGESTS =
+  readStructurePinsOption(process.argv.slice(2)) ?? FROZEN_OPENAPI_STRUCTURE_DIGESTS;
 
 // The inventory half of the per-operation allowlist: exactly one entry for
 // every frozen operation, no extra entries, and the specified 409 code sets.
@@ -689,18 +1023,91 @@ function assertMountedProblemResponses(document, operationLabel, operationId, op
   }
 }
 
-// The structural digest excludes only the approved prose leaf, so every other
+// Each approved description is a permission to edit documentation prose, not a
+// permission to delete it: the leaf must still exist as nonblank text. Every
+// other description is structural. The frozen baseline below names the exact
+// offending pointer, so an addition, removal or edit reports the construct
+// instead of only the opaque digest mismatch.
+function collectDescriptionLeaves(value, pointer = "", leaves = new Map()) {
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => {
+      collectDescriptionLeaves(item, appendDescriptionPointer(pointer, index), leaves);
+    });
+    return leaves;
+  }
+  if (!value || typeof value !== "object") return leaves;
+  for (const key of Object.keys(value)) {
+    const next = appendDescriptionPointer(pointer, key);
+    if (key === "description") {
+      leaves.set(next, value[key]);
+      continue;
+    }
+    collectDescriptionLeaves(value[key], next, leaves);
+  }
+  return leaves;
+}
+
+function assertApprovedDescriptionSurface(document, file) {
+  const approved = APPROVED_DESCRIPTION_POINTERS.get(file);
+  const frozen = FROZEN_STRUCTURAL_DESCRIPTION_DIGESTS.get(file);
+  assert.ok(approved, `${file} has no approved description prose allowlist`);
+  assert.ok(frozen, `${file} has no frozen structural description baseline`);
+  const editable = JSON.stringify([...approved].map(displayDescriptionPointer));
+  for (const pointer of approved) {
+    const value = pointerValue(document, pointer);
+    const shown = displayDescriptionPointer(pointer);
+    assert.equal(
+      typeof value,
+      "string",
+      `${file} approved description ${shown} must exist as documentation prose; found ${JSON.stringify(value)}`,
+    );
+    assert.notEqual(
+      value.trim(),
+      "",
+      `${file} approved description ${shown} must be nonblank documentation prose`,
+    );
+  }
+  const observed = collectDescriptionLeaves(document);
+  for (const [pointer, digest] of frozen) {
+    const shown = displayDescriptionPointer(pointer);
+    assert.ok(
+      observed.has(pointer),
+      `${file} non-approved description ${shown} is structural and may not be removed; the only editable description prose paths are ${editable}`,
+    );
+    const value = observed.get(pointer);
+    assert.equal(
+      typeof value,
+      "string",
+      `${file} non-approved description ${shown} must be a string; found ${JSON.stringify(value)}`,
+    );
+    const actual = createHash("sha256").update(value).digest("hex");
+    assert.equal(
+      actual,
+      digest,
+      `${file} non-approved description ${shown} is structural and must not change (published v1 prose sha256 ${digest}; found ${actual}); the only editable description prose paths are ${editable}`,
+    );
+  }
+  for (const pointer of observed.keys())
+    assert.ok(
+      approved.has(pointer) || frozen.has(pointer),
+      `${file} non-approved description ${displayDescriptionPointer(pointer)} is structural and may not be added; the only editable description prose paths are ${editable}`,
+    );
+}
+
+// The structural digest excludes only the approved prose leaves, so every other
 // part of the document is frozen: paths, verbs, operations, callbacks,
 // parameters, responses, media types, schemas, examples, extensions, servers
-// and security. The explicit checks below run first so those failures name the
-// offending construct instead of only a digest mismatch.
-function canonicalStructure(value) {
-  if (Array.isArray(value)) return value.map(canonicalStructure);
+// and security. The description surface check runs first so a mutated prose
+// leaf names its pointer instead of only changing the digest.
+function canonicalStructure(value, approved, pointer = "") {
+  if (Array.isArray(value))
+    return value.map((item, index) => canonicalStructure(item, approved, `${pointer}/${index}`));
   if (value && typeof value === "object") {
     const projected = {};
     for (const key of Object.keys(value).sort()) {
-      if (key === "description") continue;
-      projected[key] = canonicalStructure(value[key]);
+      const next = appendDescriptionPointer(pointer, key);
+      if (key === "description" && approved.has(next)) continue;
+      projected[key] = canonicalStructure(value[key], approved, next);
     }
     return projected;
   }
@@ -708,18 +1115,19 @@ function canonicalStructure(value) {
 }
 
 function assertFrozenOpenApiStructure(document, file) {
-  const expected = FROZEN_OPENAPI_STRUCTURE_DIGESTS.get(file);
-  assert.ok(
-    expected,
-    `${file} has no pinned structural digest in FROZEN_OPENAPI_STRUCTURE_DIGESTS`,
-  );
+  assertApprovedDescriptionSurface(document, file);
+  const expected = ACTIVE_STRUCTURE_DIGESTS.get(file);
+  assert.ok(expected, `${file} has no active structural digest pin`);
+  const approved = APPROVED_DESCRIPTION_POINTERS.get(file);
+  assert.ok(approved, `${file} has no approved description prose allowlist`);
+  const editable = JSON.stringify([...approved].map(displayDescriptionPointer));
   const actual = createHash("sha256")
-    .update(JSON.stringify(canonicalStructure(document)))
+    .update(JSON.stringify(canonicalStructure(document, approved)))
     .digest("hex");
   assert.equal(
     actual,
     expected,
-    `${file} structural digest ${actual} must equal the published v1 contract structure ${expected}; this projection excludes only description fields (the approved prose leaf), so any other change to paths, verbs, operations, callbacks, parameters, responses, media types, schemas, examples, extensions, servers or security is structural drift`,
+    `${file} structural digest ${actual} must equal the published v1 contract structure ${expected}; this projection excludes only the approved description prose paths ${editable}, so any other change to paths, verbs, operations, callbacks, parameters, responses, media types, schemas, examples, extensions, servers or security is structural drift`,
   );
 }
 
