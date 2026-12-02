@@ -7,8 +7,9 @@ Make the Commerce addendum reviewable against the current base and OpenSpec guid
 ## What Changes
 
 - Record the published v1 compatibility, authenticated edge, private catalogue, and private v2 service behavior in one capability spec. No breaking public wire change.
-- Treat the ancestry-preserving upstream sync and exact-head renewal as operational checkpoints, not product requirements. The existing contract PR keeps its target and contract diff.
+- Treat the guarded upstream squash and exact-head renewal as operational checkpoints, not product requirements. Verify that the landed integration tree equals the tested tree without claiming that the squash preserves main ancestry. The existing contract PR keeps its target and contract diff.
 - Keep independent contract review, applicable CI, and repository-owner security triage distinct. No scanner configuration change, deployment, or data migration.
+- Require actual same-attempt sanitized Application E2E job logs for assembled acceptance, not independent archive downloads or samples.
 
 ## Capabilities
 
@@ -22,4 +23,4 @@ Make the Commerce addendum reviewable against the current base and OpenSpec guid
 
 ## Impact
 
-Teck.Cloud only. Coordination owns the upstream synchronization and candidate provenance; the contract provider, read-only consumer, and independent reviewer renew exact-head evidence. The backend owns runtime catalogue, authorization, replay, and cache proof; Web and assembled acceptance retain their existing owners and stage dependencies. The design maps public acceptance to exact evidence surfaces and records repository-owner access and transport proof gates.
+Teck.Cloud only. Coordination owns synchronization and candidate provenance; the contract provider, read-only consumer, and independent reviewer renew exact-head evidence. Backend and Web acceptance retain their existing owners and stage dependencies. The Stage 3 owner supplies actual Application E2E run and job links for the child, landed integration and final parent candidates; independent review and delivery verify each job's sanitized evidence through GitHub MCP. Public acceptance criteria are unchanged.

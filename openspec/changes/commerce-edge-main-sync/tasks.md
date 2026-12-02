@@ -2,8 +2,8 @@
 
 ## 1. Verify and land the independent upstream sync
 
-- [ ] 1.1 Obtain owner-attested merge method, signing, effective classic/inherited restrictions, required checks and their app IDs, authorized App actor and the enforceable sync writer window. Independently review the three-path candidate and verify S1 from the actual Actions checkout, ordered parents, tree and passing required checks before the ancestry-preserving merge.
-- [ ] 1.2 Coordination verifies the landed integration parents and tree against S1. Record the landed SHA and run links; stop on mismatch without rewriting history.
+- [ ] 1.1 Re-read repository/inherited branch rules and classic protections; obtain authorized owner attestation where visibility is incomplete. Confirm squash, signing, required checks and their Apps, authorized actor and the enforceable writer window before mutation. For a required sync, independently review S1 using exact pins, actual Actions checkout, ordered parents, the complete three-path manifest and passing required checks before the guarded squash; otherwise verify the equivalent checkpoint.
+- [ ] 1.2 Coordination verifies the merged PR, live integration squash with exactly one parent (the checked base), and equality of tested, landed and pinned source trees and authorized path/mode/blob manifests. Record landed SHA and exact-run links; stop on mismatch without rewriting history or claiming source ancestry.
 
 ## 2. Renew proof on the existing contract candidate
 
@@ -15,4 +15,4 @@
 
 - [ ] 3.1 Run the Stage 2A backend matrix (B1-B5, applicable C1-C5) on the replacement candidate, including durable restart, tenant denials, same-origin trust rotation with retired-refresh fencing, confined reference handling through the actual staff render surface, and cross-instance Redis.
 - [ ] 3.2 Hakon runs Stage 2B builds and exact-head Web tests (W1-W6, applicable C2 and C4), including separate sessions, scoped paging, checkout recovery and offline UI behavior.
-- [ ] 3.3 Verify the real Stage 3 target and demonstrate independent custodian, review and delivery sample-byte access before handoff. For E1-E4 and integrated C1-C5, require three distinct PR-initiated evidence attempts at the child, landed integration and final parent gates, with actual checkout provenance, validated Commerce selection, exact-case evidence and independently read original archive bytes. Keep D1-D3 historical.
+- [ ] 3.3 Verify the real Commerce E2E target and validated selection. For E1-E4 and integrated C1-C5 require three distinct PR-event candidates: the Stage 3 child tested merge tree, the parent synchronize attempt matching the landed integration tree, and the final parent candidate after the last main refresh or ref change. For each, the owner supplies actual checkout and job provenance plus the single validated `COMMERCE_E2E_EVIDENCE` record; independent review and delivery read the same-attempt sanitized job log through GitHub MCP and verify both-tier, negative, transport, Redis and v1 proof. Keep D1-D3 historical.
