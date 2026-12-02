@@ -1,0 +1,48 @@
+schema: spec-driven
+
+context: |
+  Teck.Cloud is an Nx and Bun monorepo with .NET services, Next.js applications,
+  React Native, Aspire, and Kubernetes deployment resources. Start with the root
+  AGENTS.md and the scoped instructions for each affected area. Verify existing
+  contracts, callers, registrations, tests, and CI targets before choosing a design.
+
+  Use docs/architecture.md for ownership and dependency boundaries,
+  docs/testing.md for real test layers, and docs/ci.md for CI and publication.
+  docs/specifications.md describes Ardalis query specifications, not OpenSpec.
+
+  Separate source checks, CI-runner checks, and post-deployment checks. The current
+  CI container lane builds candidate images on its runner but does not publish
+  them to a registry. A green build is evidence for that build, not evidence that
+  an image can be pulled elsewhere or that a deployment works. Propose a pull by
+  digest only if the plan identifies an actual published image, registry access,
+  and the environment that will pull it.
+
+rules:
+  proposal:
+    - State the user-visible outcome, boundaries, and externally relevant constraints.
+    - Map every acceptance criterion to a named capability or an explicit non-behavioral deliverable; do not create a spec requirement for a pure refactor or tooling change.
+    - Identify affected owners, repositories, contracts, migrations, and decisions that must be resolved before implementation. Keep the proposal concise; put the detailed approach in design.
+
+  specs:
+    - Describe observable behavior, inputs, outputs, error and recovery paths, compatibility, authorization, and tenant isolation where relevant. Include scenarios that could falsify each requirement.
+    - Reuse existing capability paths and contracts; distinguish behavior changes from implementation details. State consumer and provider expectations for shared interfaces.
+
+  design:
+    - Explain the current boundary, chosen approach, alternatives rejected, dependencies, migration, rollback, and material risks. Trace each acceptance criterion to the proposed implementation and proof.
+    - Add a Verification plan section. For each acceptance criterion, name the check, execution surface (local, CI runner, or deployed environment), exact target revision or artifact, prerequisites and access, expected evidence, and when the check runs. Mark any currently unavailable proof as an open decision; do not silently substitute a weaker check.
+    - Verify that each proposed command, target, service, artifact, and environment exists in this repository or its configured CI before treating the plan as ready. Distinguish tests of source, tests using locally built candidate images, CI checks, and checks against a real deployment.
+    - CI-built images are runner-local unless a workflow actually publishes them. Do not prescribe pulling them from a registry or another machine without a published digest and working credentials. Use the existing CI result and artifacts for CI evidence; use a local build or an existing E2E lane for runtime proof where applicable.
+    - Resolve questions that would change the contract, design, or task breakdown before tasks are finalized. State remaining deferrable questions explicitly.
+
+  tasks:
+    - Group implementation, tests, and documentation with the behavior they support. Each tracked task must name a feasible verification method at the smallest real boundary that can expose its defect.
+    - Include negative and recovery checks for material security, tenancy, persistence, and messaging paths. Preserve the existing coverage ratchet and affected-project selection.
+    - Use the verification surfaces and prerequisites established in design. Do not add a registry pull, deployment, or broad test run merely because a CI image build completed.
+
+operations:
+  apply:
+    guidance:
+      - Check the actual branch, available dependencies, baseline failures, and target commands before running the plan. Record which planned checks ran and any unavailable evidence.
+  archive:
+    guidance:
+      - Sync only accepted behavior into main specs; keep implementation-only details and transient CI evidence out of the behavior contract.

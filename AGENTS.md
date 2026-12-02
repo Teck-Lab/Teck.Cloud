@@ -45,6 +45,10 @@ Before designing tests, read the relevant tests guidance below.
   for foundation changes.
 - Run checks appropriate to the changed paths; report what actually passed and
   what remains unverified. Empty target sets and documentation are not evidence.
+- For substantive behavior changes, use the [OpenSpec project guidance](openspec/config.yaml)
+  to plan contracts and feasible verification before implementation. Confirm a
+  proposed CI or runtime check can access its target artifact; CI-built images
+  are not registry images unless a publication step supplies a digest.
 - Use Conventional Commits. Agent remote publication uses the configured GitHub
   App MCP and verified signatures, never personal Git/gh credentials.
 - Runtime agent roles and orchestration skills belong in the host/plugin.
