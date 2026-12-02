@@ -45,6 +45,68 @@ function runVerifier(root, internalRoot = path.resolve(root, "../internal/v2")) 
   });
 }
 
+// The structural freeze rejects every alternative OpenAPI example value. A few
+// semantic tests deliberately build a coherent alternative contract (pairing a
+// mutated fixture with the matching OpenAPI example) to prove the lifecycle
+// checker does not over-constrain a valid state. Those tests run the same
+// verifier with its pinned structure digests recomputed for the variant, so
+// every semantic assertion is still exercised while the production pins stay
+// strict. This projection mirrors FROZEN_OPENAPI_STRUCTURE_DIGESTS in the
+// verifier: object keys sorted recursively and only `description` removed.
+function canonicalStructure(value) {
+  if (Array.isArray(value)) return value.map(canonicalStructure);
+  if (value && typeof value === "object") {
+    const projected = {};
+    for (const key of Object.keys(value).sort()) {
+      if (key === "description") continue;
+      projected[key] = canonicalStructure(value[key]);
+    }
+    return projected;
+  }
+  return value;
+}
+
+function structureDigestOf(root, file) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify(canonicalStructure(parse(fs.readFileSync(path.join(root, file), "utf8")))),
+    )
+    .digest("hex");
+}
+
+function runVerifierForStructureVariant(root, internalRoot = path.resolve(root, "../internal/v2")) {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-structure-variant-"));
+  try {
+    fs.symlinkSync(path.join(repoRoot, "node_modules"), path.join(parent, "node_modules"), "dir");
+    const source = fs.readFileSync(verifier, "utf8");
+    const pins = ["customer.openapi.yaml", "admin.openapi.yaml"]
+      .map((file) => `  [${JSON.stringify(file)}, "${structureDigestOf(root, file)}"],`)
+      .join("\n");
+    const patched = source.replace(
+      /const FROZEN_OPENAPI_STRUCTURE_DIGESTS = new Map\(\[[\s\S]*?\n\]\);/u,
+      `const FROZEN_OPENAPI_STRUCTURE_DIGESTS = new Map([\n${pins}\n]);`,
+    );
+    assert.notEqual(
+      patched,
+      source,
+      "the structure-variant harness rewrites the frozen-openapi digest pins",
+    );
+    const patchedVerifier = path.join(parent, "verify-commerce-contract.mjs");
+    fs.writeFileSync(patchedVerifier, patched);
+    return spawnSync(process.execPath, [patchedVerifier], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        TECK_COMMERCE_CONTRACT_ROOT: root,
+        TECK_COMMERCE_INTERNAL_V2_ROOT: internalRoot,
+      },
+      timeout: 120_000,
+    });
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+}
+
 function expectRejected(mutate, label, expectedDiagnostic) {
   const contract = copyContract();
   try {
@@ -268,7 +330,7 @@ test("checker accepts grant-pending replay with exact same-intent Admin evidence
       order.updatedAt = replay.order.updatedAt;
       order.fulfillment.observedAt = replay.order.updatedAt;
     });
-    const result = runVerifier(contract.root, contract.internalRoot);
+    const result = runVerifierForStructureVariant(contract.root, contract.internalRoot);
     assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
   } finally {
     contract.cleanup();
@@ -298,7 +360,7 @@ for (const fulfillment of [
         order.updatedAt = replay.order.updatedAt;
         Object.assign(order.fulfillment, fulfillment, { observedAt: null });
       });
-      const result = runVerifier(contract.root, contract.internalRoot);
+      const result = runVerifierForStructureVariant(contract.root, contract.internalRoot);
       assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
     } finally {
       contract.cleanup();
@@ -658,7 +720,9 @@ for (const destination of ["removed", "409 JSON", "201 problem+json"]) {
           }
         }),
       `checkout paid replay mount ${destination}`,
-      /createCommerceOrder 201 application\/json paidReplay must reference PaidCheckoutReplay/u,
+      destination === "201 problem+json"
+        ? /createCommerceOrder[\s\S]*201 success content must be exactly the frozen success media type application\/json[\s\S]*additional media types \["application\/problem\+json"\]/u
+        : /createCommerceOrder 201 application\/json paidReplay must reference PaidCheckoutReplay/u,
     );
   });
 }
@@ -1337,6 +1401,138 @@ test("checker rejects a per-operation error status removed from the operation re
       }),
     "per-operation error allowlist status removal",
     /putCommerceBasket[\s\S]*per-operation error allowlist[\s\S]*missing \["422"\]/u,
+  );
+});
+
+test("checker rejects a checkout success declared under the wrong status", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ paths }) => {
+        const responses = paths["/v1/commerce/orders"].post.responses;
+        responses["200"] = responses["201"];
+        delete responses["201"];
+      }),
+    "checkout success status",
+    /createCommerceOrder[\s\S]*frozen success status 201[\s\S]*found 2xx statuses \["200"\]/u,
+  );
+});
+
+test("checker rejects an extra success media type", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ paths }) => {
+        paths["/v1/commerce/catalog"].get.responses["200"].content["text/plain"] = {
+          schema: { type: "string" },
+        };
+      }),
+    "extra success media type",
+    /getCommerceCatalog[\s\S]*200 success content[\s\S]*additional media types \["text\/plain"\]/u,
+  );
+});
+
+test("checker rejects a same-status 409 component that advertises disallowed codes", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ paths }) => {
+        paths["/v1/commerce/basket"].put.responses["409"].$ref = "#/components/responses/Conflict";
+      }),
+    "same-status 409 component swap",
+    /putCommerceBasket[\s\S]*Problem response 409[\s\S]*disallowed \["idempotency_conflict","invalid_transition"\]/u,
+  );
+});
+
+test("checker rejects a mounted Problem component missing an allowed code", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ components }) => {
+        delete components.responses.Conflict.content["application/problem+json"].examples
+          .idempotencyConflict;
+      }),
+    "missing mounted 409 code",
+    /createCommerceOrder[\s\S]*Problem response 409[\s\S]*missing \["idempotency_conflict"\]/u,
+  );
+});
+
+test("checker rejects document-level webhooks", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", (document) => {
+        document.webhooks = {
+          orderChanged: {
+            post: {
+              operationId: "orderChangedWebhook",
+              responses: { 200: { description: "Acknowledged" } },
+            },
+          },
+        };
+      }),
+    "document-level webhooks",
+    /customer OpenAPI must not declare webhooks[\s\S]*\["orderChanged"\]/u,
+  );
+});
+
+test("checker rejects operation callbacks", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "admin.openapi.yaml", ({ paths }) => {
+        paths["/v1/admin/commerce/tenants/{tenantId}/orders"].get.callbacks = {
+          orderChanged: {
+            "{$request.query.callbackUrl}": {
+              post: { responses: { 200: { description: "Acknowledged" } } },
+            },
+          },
+        };
+      }),
+    "operation callbacks",
+    /listAdminCommerceOrders[\s\S]*must not declare callbacks[\s\S]*\["orderChanged"\]/u,
+  );
+});
+
+test("checker rejects an unchecked structural OpenAPI change by digest", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ paths }) => {
+        paths["/v1/commerce/catalog"].get.parameters = [
+          { name: "locale", in: "query", required: false, schema: { type: "string" } },
+        ];
+      }),
+    "unchecked structural drift",
+    /customer\.openapi\.yaml structural digest [0-9a-f]{64} must equal the published v1 contract structure [0-9a-f]{64}; this projection excludes only description fields[\s\S]*structural drift/u,
+  );
+});
+
+test("checker rejects an external OpenAPI schema reference", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ paths }) => {
+        paths["/v1/commerce/catalog"].get.responses["200"].content["application/json"].schema = {
+          $ref: "https://example.test/catalog.schema.json",
+        };
+      }),
+    "external schema reference",
+    /reference "https:\/\/example\.test\/catalog\.schema\.json" must resolve inside the validated document[\s\S]*outside the validated boundary/u,
+  );
+});
+
+test("checker rejects an unresolved dynamic schema reference", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ components }) => {
+        components.schemas.CatalogResponse.properties.offers.items.$dynamicRef = "#missingAnchor";
+      }),
+    "unresolved dynamic reference",
+    /reference "#missingAnchor" has no \$anchor or \$dynamicAnchor named missingAnchor inside the validated document/u,
+  );
+});
+
+test("checker rejects an embedded schema base URI", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ components }) => {
+        components.schemas.CatalogResponse.$id = "https://example.test/catalog.schema.json";
+      }),
+    "embedded schema base URI",
+    /components\/schemas\/CatalogResponse\/\$id declares \$id, which changes the base URI/u,
   );
 });
 

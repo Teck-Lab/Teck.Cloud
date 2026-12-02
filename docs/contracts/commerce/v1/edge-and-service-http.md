@@ -573,11 +573,24 @@ destination.
 
 ### 5.6 Response hygiene and retries
 
-Successful upstream status, media type, body and headers are returned unchanged,
-except for the stripping of cookies and hop-by-hop or credential-bearing
-headers. The edge does not follow upstream redirects and does not emit a
-redirect that could carry a token; an upstream 3xx is treated as a malformed
-dependency response and sanitized to `503 dependency_unavailable`.
+The edge forwards a successful upstream response only when the matched public
+operation declares that exact success status and the declared success media
+type. Every operation has exactly one declared 2xx: `201` for
+`createCommerceOrder` and `200` for the other nine, all `application/json`. The
+edge then forwards that declared status, `application/json`, the body and the
+allowed headers unchanged, except for the stripping of cookies and hop-by-hop
+or credential-bearing headers.
+
+A successful upstream status or media type not declared for the matched
+operation — for example `200` on `createCommerceOrder`, whose declared success
+is `201`, or a non-`application/json` success media type — is an undeclared
+response. It is a malformed dependency response and is sanitized to
+`503 dependency_unavailable`; it is never forwarded, rewritten or passed
+through as success.
+
+The edge does not follow upstream redirects and does not emit a redirect that
+could carry a token; an upstream 3xx is treated as a malformed dependency
+response and sanitized to `503 dependency_unavailable`.
 
 Problem responses are projected from the allowlisted v1 fields only:
 `type`, `title`, `status`, `code`, optional sanitized `detail`, optional
@@ -1010,6 +1023,16 @@ The fetched document is validated before use:
 - `x-teck-document-id` must equal the requested ID;
 - `info.version` must declare the matching major version;
 - every `$ref` must be local; an external `$ref` is rejected;
+- every OpenAPI 3.1 Schema Object reference must otherwise resolve inside the
+  same validated document, including `$dynamicRef`/`$dynamicAnchor` resolution
+  and any `$id` base-URI change. Absolute, relative-to-another-base, file,
+  `http(s)`, `data` or otherwise external references, unresolved local
+  references, `$id` base-URI changes that alter resolution, and dynamic anchors
+  that escape the document are rejected;
+- validation and rendering never fetch, resolve or proxy a reference outside
+  the document — no network, file-system or user-supplied resolution — and a
+  document that cannot be fully validated under that confinement is not served
+  or cached;
 - `servers` entries are stripped, so clients never call a backend origin;
 - documented operations must belong to the declared service contract; an
   operation outside it is rejected;
@@ -1031,13 +1054,16 @@ Cache semantics per validated source binding:
 
 The cache key and entry identity are the validated source binding
 `{documentId, owning service, majorVersion, clusterId, configured cluster
-origin}`. Stored bytes, `ETag`/validators, the validated timestamp and any
+origin, effective upstream trust policy}`. The trust-policy component covers
+the active TLS trust store/CA set, the hostname-verification policy and the
+identity of the configured client/server authentication material used for that
+fetch. Stored bytes, `ETag`/validators, the validated timestamp and any
 in-flight refresh belong to that binding only. If trusted configuration changes
 any component of the binding — a removed key, a changed origin, a changed major
-version or a changed document ID — the gateway evicts the entry, never serves
-bytes fetched under the old binding, and aborts or rejects the in-flight
-refresh so its result cannot populate the new binding. A document is never
-reused across bindings or document IDs.
+version, a changed document ID or any trust-policy change — the gateway evicts
+the entry, never serves bytes or validators fetched under the old binding, and
+aborts or rejects the in-flight refresh so its result cannot populate the new
+binding. A document is never reused across bindings or document IDs.
 
 - one in-flight refresh per key; concurrent misses wait for that refresh and do
   not start parallel fetches;
@@ -1049,7 +1075,8 @@ reused across bindings or document IDs.
   refresh freshness, and fails closed under the existing sanitized rules;
 - a 2 second deadline per refresh and a 1 MiB maximum body;
 - validation failure (XML, HTML, invalid OpenAPI, unexpected ID, unexpected
-  version, external `$ref`, oversize or timeout) never replaces good bytes;
+  version, external, unresolved or escaping reference, oversize or timeout)
+  never replaces good bytes;
 - a fresh validated document is served for 60 seconds (TTL);
 - after TTL, a transient failure may serve the last validated document for at
   most 10 minutes counted from the last validated `200` or matching `304`, with

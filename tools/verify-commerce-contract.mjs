@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -235,6 +236,41 @@ const FROZEN_OPERATION_409_CODES = {
 };
 const FROZEN_OPERATION_IDS = FROZEN_PUBLIC_OPERATIONS.map(([, , , operationId]) => operationId);
 
+// Frozen success surface. Each public operation has exactly one successful
+// response, with one exact status and one exact media type. The edge forwards a
+// successful upstream response unchanged, so a success status or media type
+// that is not declared here would let the edge publish a shape the contract
+// never froze: a 200 checkout, a success Problem or an extra success media type
+// must all fail closed instead of passing through.
+const FROZEN_SUCCESS_MEDIA_TYPE = "application/json";
+const FROZEN_SUCCESS_RESPONSES = new Map([
+  ["getCommerceCatalog", { status: "200", mediaType: "application/json" }],
+  ["getCommerceBasket", { status: "200", mediaType: "application/json" }],
+  ["putCommerceBasket", { status: "200", mediaType: "application/json" }],
+  ["listCommerceOrders", { status: "200", mediaType: "application/json" }],
+  ["createCommerceOrder", { status: "201", mediaType: "application/json" }],
+  ["getCommerceOrder", { status: "200", mediaType: "application/json" }],
+  ["listAdminCommerceOrders", { status: "200", mediaType: "application/json" }],
+  ["getAdminCommerceOrder", { status: "200", mediaType: "application/json" }],
+  ["decideAdminCommerceOrder", { status: "200", mediaType: "application/json" }],
+  ["recordAdminPlacementEvidence", { status: "200", mediaType: "application/json" }],
+]);
+
+// Structural freeze of the published v1 OpenAPI documents.
+//
+// The digest is the SHA-256 of the canonical structural projection: object keys
+// sorted recursively, every `description` key removed (the only approved prose
+// leaf for this addendum) and every other value preserved. The pinned values
+// were computed from the checked-in documents at 191f345f, which are
+// structurally identical to the published v1 contract at
+// 32e6421d7595582600ceaa9411bc26454ee966d3 when both revisions are projected
+// this way: only description prose differs. The addendum may change
+// descriptions; any other structural change must fail this freeze.
+const FROZEN_OPENAPI_STRUCTURE_DIGESTS = new Map([
+  ["customer.openapi.yaml", "5f1a97eef115968e5074efcd1aef517425cb5b4dc2211f24b9e9520f71c1c56f"],
+  ["admin.openapi.yaml", "05b55cfb5f51e7ceaeb7bd702f0f4eeaf34bb018abb804e7382bb2f9be85e8ed"],
+]);
+
 // The inventory half of the per-operation allowlist: exactly one entry for
 // every frozen operation, no extra entries, and the specified 409 code sets.
 function assertFrozenOperationErrorInventory() {
@@ -306,6 +342,385 @@ function assertOperationErrorAllowlist(operationLabel, operationId, operation) {
         `${operationLabel} per-operation error allowlist maps status ${status} to code ${code}, but the global problem code table does not define ${code} at HTTP status ${status}; operation codes ${JSON.stringify(codes)}`,
       );
   }
+}
+
+// Resolve a fragment reference inside the validated document only. External
+// files, URLs, embedded base URIs and unresolved anchors are outside the
+// validated boundary: admitting any of them would let the published OpenAPI
+// describe a schema this verifier never inspected.
+function pointerValue(document, pointer) {
+  const parts = pointer
+    .split("/")
+    .slice(1)
+    .map((part) => part.replaceAll("~1", "/").replaceAll("~0", "~"));
+  let current = document;
+  for (const part of parts) {
+    if (current === null || typeof current !== "object" || !Object.hasOwn(current, part))
+      return undefined;
+    current = current[part];
+  }
+  return current;
+}
+
+function collectDocumentAnchors(document) {
+  const anchors = new Set();
+  const visit = (node) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const child of node) visit(child);
+      return;
+    }
+    for (const key of ["$anchor", "$dynamicAnchor"])
+      if (typeof node[key] === "string") anchors.add(node[key]);
+    for (const child of Object.values(node)) visit(child);
+  };
+  visit(document);
+  return anchors;
+}
+
+// OpenAPI 3.1 schema references must resolve inside the validated document,
+// including dynamic references and anchors. A base-URI change ($id) would
+// retarget resolution outside this boundary, so it fails closed too.
+function assertLocalReferenceBoundary(document, label) {
+  const anchors = collectDocumentAnchors(document);
+  const assertReference = (reference, pointer) => {
+    assert.equal(
+      typeof reference,
+      "string",
+      `${label} ${pointer} must be a string reference; found ${JSON.stringify(reference)}`,
+    );
+    assert.match(
+      reference,
+      /^#/u,
+      `${label} ${pointer} reference ${JSON.stringify(reference)} must resolve inside the validated document; external files, URLs and base-URI changes are outside the validated boundary`,
+    );
+    if (reference === "#") return;
+    if (reference.startsWith("#/")) {
+      assert.notEqual(
+        pointerValue(document, reference),
+        undefined,
+        `${label} ${pointer} reference ${reference} does not resolve inside the validated document`,
+      );
+      return;
+    }
+    const anchor = reference.slice(1);
+    assert.ok(
+      anchors.has(anchor),
+      `${label} ${pointer} reference ${JSON.stringify(reference)} has no $anchor or $dynamicAnchor named ${anchor} inside the validated document`,
+    );
+  };
+  const visit = (node, pointer) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const [index, child] of node.entries()) visit(child, `${pointer}/${index}`);
+      return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      const childPointer = `${pointer}/${key}`;
+      if (key === "$id")
+        assert.fail(
+          `${label} ${childPointer} declares $id, which changes the base URI; every OpenAPI 3.1 schema reference must resolve inside the validated document instead of being retargeted outside it`,
+        );
+      if (key === "$ref" || key === "$dynamicRef") assertReference(value, childPointer);
+      visit(value, childPointer);
+    }
+  };
+  visit(document, "$");
+}
+
+function resolveResponseObject(document, response, label) {
+  let current = response;
+  const seen = new Set();
+  while (
+    current &&
+    typeof current === "object" &&
+    !Array.isArray(current) &&
+    current.$ref !== undefined
+  ) {
+    const reference = current.$ref;
+    assert.equal(
+      typeof reference,
+      "string",
+      `${label} response $ref must be a string; found ${JSON.stringify(reference)}`,
+    );
+    assert.match(
+      reference,
+      /^#\//u,
+      `${label} response $ref ${JSON.stringify(reference)} must resolve inside the validated document; external files, URLs and base-URI changes are outside the validated boundary`,
+    );
+    assert.ok(!seen.has(reference), `${label} response $ref ${reference} is cyclic`);
+    seen.add(reference);
+    const target = pointerValue(document, reference);
+    assert.ok(
+      target && typeof target === "object" && !Array.isArray(target),
+      `${label} response $ref ${reference} does not resolve inside the validated document`,
+    );
+    current = target;
+  }
+  assert.ok(
+    current && typeof current === "object" && !Array.isArray(current),
+    `${label} must be a Response Object; found ${JSON.stringify(current)}`,
+  );
+  return current;
+}
+
+function resolveExampleValue(document, example, label) {
+  let current = example;
+  const seen = new Set();
+  while (
+    current &&
+    typeof current === "object" &&
+    !Array.isArray(current) &&
+    current.$ref !== undefined
+  ) {
+    const reference = current.$ref;
+    assert.equal(
+      typeof reference,
+      "string",
+      `${label} example $ref must be a string; found ${JSON.stringify(reference)}`,
+    );
+    assert.match(
+      reference,
+      /^#\//u,
+      `${label} example $ref ${JSON.stringify(reference)} must resolve inside the validated document; external files, URLs and base-URI changes are outside the validated boundary`,
+    );
+    assert.ok(!seen.has(reference), `${label} example $ref ${reference} is cyclic`);
+    seen.add(reference);
+    current = pointerValue(document, reference);
+    assert.ok(
+      current && typeof current === "object" && !Array.isArray(current),
+      `${label} example $ref ${reference} does not resolve inside the validated document`,
+    );
+  }
+  assert.ok(
+    current && typeof current === "object" && !Array.isArray(current),
+    `${label} must be an Example Object; found ${JSON.stringify(current)}`,
+  );
+  assert.equal(
+    Object.hasOwn(current, "externalValue"),
+    false,
+    `${label} must not use externalValue; examples must be inline in the validated document`,
+  );
+  assert.ok(Object.hasOwn(current, "value"), `${label} must mount an inline example value`);
+  return current.value;
+}
+
+function assertNoWebhooks(document, label) {
+  assert.equal(
+    Object.hasOwn(document, "webhooks"),
+    false,
+    `${label} OpenAPI must not declare webhooks; the frozen public v1 wire has exactly ten path operations and no webhook operations; found ${JSON.stringify(Object.keys(document.webhooks ?? {}))}`,
+  );
+  assert.equal(
+    Object.hasOwn(document.components ?? {}, "callbacks"),
+    false,
+    `${label} OpenAPI components must not declare callbacks; the frozen public v1 wire has no callback operations; found ${JSON.stringify(Object.keys(document.components?.callbacks ?? {}))}`,
+  );
+}
+
+function assertNoOperationCallbacks(operationLabel, operation) {
+  assert.equal(
+    Object.hasOwn(operation, "callbacks"),
+    false,
+    `${operationLabel} must not declare callbacks; the frozen public v1 wire has no callback operations; found ${JSON.stringify(Object.keys(operation.callbacks ?? {}))}`,
+  );
+}
+
+function assertFrozenSuccessInventory() {
+  const configured = [...FROZEN_SUCCESS_RESPONSES.keys()];
+  const missing = FROZEN_OPERATION_IDS.filter(
+    (operationId) => !FROZEN_SUCCESS_RESPONSES.has(operationId),
+  );
+  const unexpected = configured.filter(
+    (operationId) => !FROZEN_OPERATION_IDS.includes(operationId),
+  );
+  assert.equal(
+    FROZEN_SUCCESS_RESPONSES.size,
+    FROZEN_OPERATION_IDS.length,
+    `frozen success surface must contain exactly one entry for each of the ${FROZEN_OPERATION_IDS.length} frozen operations; found ${FROZEN_SUCCESS_RESPONSES.size} entries; missing ${JSON.stringify(missing)}, unexpected ${JSON.stringify(unexpected)}`,
+  );
+  assert.deepEqual(
+    [...configured].sort(),
+    [...FROZEN_OPERATION_IDS].sort(),
+    `frozen success surface must name exactly the frozen operations ${JSON.stringify([...FROZEN_OPERATION_IDS].sort())}; missing ${JSON.stringify(missing)}, unexpected ${JSON.stringify(unexpected)}`,
+  );
+  for (const [edge, method, route, operationId, statuses] of FROZEN_PUBLIC_OPERATIONS) {
+    const frozen = FROZEN_SUCCESS_RESPONSES.get(operationId);
+    const successStatuses = statuses.filter((status) => /^2\d\d$/u.test(status));
+    assert.deepEqual(
+      successStatuses,
+      [frozen.status],
+      `frozen success surface for ${edge} ${method} ${route} (${operationId}) must be the only 2xx status in the frozen response status set; found ${JSON.stringify(successStatuses)} and declared ${frozen.status}`,
+    );
+    assert.equal(
+      frozen.mediaType,
+      FROZEN_SUCCESS_MEDIA_TYPE,
+      `frozen success surface for ${operationId} must use the frozen success media type ${FROZEN_SUCCESS_MEDIA_TYPE}; found ${frozen.mediaType}`,
+    );
+  }
+}
+
+// The success response is the one 2xx response and it must carry exactly the
+// frozen status and media type. The edge returns a successful upstream response
+// unchanged, so anything else (a 200 checkout, a missing success content, an
+// extra media type or a Problem-typed success) must fail before it is forwarded.
+function assertFrozenSuccessResponse(document, operationLabel, operationId, operation) {
+  const frozen = FROZEN_SUCCESS_RESPONSES.get(operationId);
+  assert.ok(
+    frozen,
+    `${operationLabel} has no frozen success surface entry; ${operationId} is not a frozen operation in FROZEN_SUCCESS_RESPONSES`,
+  );
+  const declaredStatuses = Object.keys(operation.responses ?? {});
+  const successStatuses = declaredStatuses.filter((status) => /^2\d\d$/u.test(status));
+  assert.deepEqual(
+    successStatuses,
+    [frozen.status],
+    `${operationLabel} must declare exactly one 2xx response at the frozen success status ${frozen.status} and no other 2xx status; found 2xx statuses ${JSON.stringify(successStatuses)} among ${JSON.stringify(declaredStatuses)}`,
+  );
+  const response = resolveResponseObject(
+    document,
+    operation.responses[frozen.status],
+    `${operationLabel} ${frozen.status} success response`,
+  );
+  const content = response.content;
+  assert.ok(
+    content && typeof content === "object" && !Array.isArray(content),
+    `${operationLabel} ${frozen.status} success response must declare content with the frozen success media type ${frozen.mediaType}; found ${JSON.stringify(content)}`,
+  );
+  const mediaTypes = Object.keys(content);
+  const missing = mediaTypes.includes(frozen.mediaType) ? [] : [frozen.mediaType];
+  const additional = mediaTypes.filter((mediaType) => mediaType !== frozen.mediaType);
+  assert.deepEqual(
+    mediaTypes,
+    [frozen.mediaType],
+    `${operationLabel} ${frozen.status} success content must be exactly the frozen success media type ${frozen.mediaType} and nothing else; missing ${JSON.stringify(missing)}, additional media types ${JSON.stringify(additional)}; found ${JSON.stringify(mediaTypes)}`,
+  );
+  const schema = content[frozen.mediaType]?.schema;
+  if (schema && typeof schema === "object" && !Array.isArray(schema))
+    assert.notEqual(
+      schema.$ref,
+      "#/components/schemas/Problem",
+      `${operationLabel} ${frozen.status} ${frozen.mediaType} success response must not mount the Problem schema; a successful upstream response cannot carry a Problem body`,
+    );
+}
+
+// Every mounted error response must advertise exactly the per-operation
+// allowlist codes for its status. Checking only the response status keys would
+// let a same-status component swap (for example mounting Conflict where
+// StaleRevision is required) advertise a code the edge must reject. The mounted
+// example values are also checked against the Problem schema, the response
+// status and the code's frozen status mapping.
+function assertMountedProblemResponses(document, operationLabel, operationId, operation) {
+  const allowlist = FROZEN_OPERATION_ERROR_CODES.get(operationId);
+  assert.ok(
+    allowlist,
+    `${operationLabel} has no per-operation error allowlist entry; ${operationId} is not a frozen operation in FROZEN_OPERATION_ERROR_CODES`,
+  );
+  const problemSchema = document.components?.schemas?.Problem;
+  assert.ok(problemSchema, `${operationLabel} document must define components.schemas.Problem`);
+  for (const [status, codes] of Object.entries(allowlist)) {
+    const declared = operation.responses?.[status];
+    assert.ok(
+      declared,
+      `${operationLabel} per-operation error allowlist status ${status} has no mounted response`,
+    );
+    const response = resolveResponseObject(
+      document,
+      declared,
+      `${operationLabel} Problem response ${status}`,
+    );
+    const content = response.content;
+    assert.ok(
+      content && typeof content === "object" && !Array.isArray(content),
+      `${operationLabel} Problem response ${status} must declare content; found ${JSON.stringify(content)}`,
+    );
+    const mediaTypes = Object.keys(content);
+    const missingMedia = mediaTypes.includes("application/problem+json")
+      ? []
+      : ["application/problem+json"];
+    const additionalMedia = mediaTypes.filter(
+      (mediaType) => mediaType !== "application/problem+json",
+    );
+    assert.deepEqual(
+      mediaTypes,
+      ["application/problem+json"],
+      `${operationLabel} Problem response ${status} content must be exactly ["application/problem+json"]; missing ${JSON.stringify(missingMedia)}, additional media types ${JSON.stringify(additionalMedia)}; found ${JSON.stringify(mediaTypes)}`,
+    );
+    const media = content["application/problem+json"];
+    assert.equal(
+      media?.schema?.$ref,
+      "#/components/schemas/Problem",
+      `${operationLabel} Problem response ${status} must mount the Problem component schema at #/components/schemas/Problem; found ${JSON.stringify(media?.schema)}`,
+    );
+    const examples = media?.examples;
+    assert.ok(
+      examples &&
+        typeof examples === "object" &&
+        !Array.isArray(examples) &&
+        Object.keys(examples).length > 0,
+      `${operationLabel} Problem response ${status} must mount at least one example`,
+    );
+    const mountedCodes = new Set();
+    for (const [slot, example] of Object.entries(examples)) {
+      const label = `${operationLabel} Problem response ${status} example ${slot}`;
+      const value = resolveExampleValue(document, example, label);
+      assert.equal(
+        value.status,
+        Number(status),
+        `${label} status must equal the mounted response status ${status}; found ${JSON.stringify(value.status)}`,
+      );
+      assert.equal(
+        typeof value.code,
+        "string",
+        `${label} code must be a string; found ${JSON.stringify(value.code)}`,
+      );
+      assertMatches(document, problemSchema, value, label);
+      mountedCodes.add(value.code);
+    }
+    const expected = [...new Set(codes)].sort();
+    const observed = [...mountedCodes].sort();
+    const missing = expected.filter((code) => !mountedCodes.has(code));
+    const disallowed = observed.filter((code) => !expected.includes(code));
+    assert.deepEqual(
+      observed,
+      expected,
+      `${operationLabel} Problem response ${status} must advertise exactly the per-operation allowlist codes ${JSON.stringify(expected)}; mounted ${JSON.stringify(observed)}, missing ${JSON.stringify(missing)}, disallowed ${JSON.stringify(disallowed)}`,
+    );
+  }
+}
+
+// The structural digest excludes only the approved prose leaf, so every other
+// part of the document is frozen: paths, verbs, operations, callbacks,
+// parameters, responses, media types, schemas, examples, extensions, servers
+// and security. The explicit checks below run first so those failures name the
+// offending construct instead of only a digest mismatch.
+function canonicalStructure(value) {
+  if (Array.isArray(value)) return value.map(canonicalStructure);
+  if (value && typeof value === "object") {
+    const projected = {};
+    for (const key of Object.keys(value).sort()) {
+      if (key === "description") continue;
+      projected[key] = canonicalStructure(value[key]);
+    }
+    return projected;
+  }
+  return value;
+}
+
+function assertFrozenOpenApiStructure(document, file) {
+  const expected = FROZEN_OPENAPI_STRUCTURE_DIGESTS.get(file);
+  assert.ok(
+    expected,
+    `${file} has no pinned structural digest in FROZEN_OPENAPI_STRUCTURE_DIGESTS`,
+  );
+  const actual = createHash("sha256")
+    .update(JSON.stringify(canonicalStructure(document)))
+    .digest("hex");
+  assert.equal(
+    actual,
+    expected,
+    `${file} structural digest ${actual} must equal the published v1 contract structure ${expected}; this projection excludes only description fields (the approved prose leaf), so any other change to paths, verbs, operations, callbacks, parameters, responses, media types, schemas, examples, extensions, servers or security is structural drift`,
+  );
 }
 
 function schemaErrors(schema, value, pointer = "$", seen = new Set(), document = customer) {
@@ -595,6 +1010,7 @@ const topology = readJson("edge-topology.json");
 // The allowlist inventory is fixed before any document is inspected, so a
 // missing, duplicated or extra operation entry reports itself first.
 assertFrozenOperationErrorInventory();
+assertFrozenSuccessInventory();
 
 // Document-level structure and authentication. This runs before the example
 // mounts so a mutated operation surface reports its own invariant first.
@@ -604,6 +1020,8 @@ for (const [name, document] of [
 ]) {
   assert.equal(document.openapi, "3.1.0", `${name} OpenAPI must use 3.1.0`);
   assert.equal(document.info.version, "1.0.0", `${name} contract must be versioned 1.0.0`);
+  assertNoWebhooks(document, name);
+  assertLocalReferenceBoundary(document, name);
   assertFrozenEdgeOrigin(document, name);
   const operations = operationsOf(document, name);
   const operationIds = operations.map(({ operation }) => operation.operationId);
@@ -633,6 +1051,8 @@ for (const [name, document] of [
       );
     }
     assertOperationErrorAllowlist(operationLabel, operation.operationId, operation);
+    assertNoOperationCallbacks(operationLabel, operation);
+    assertFrozenSuccessResponse(document, operationLabel, operation.operationId, operation);
     const frozenStatuses = FROZEN_RESPONSE_STATUSES.get(
       `${name} ${method.toUpperCase()} ${route} ${operation.operationId}`,
     );
@@ -776,6 +1196,21 @@ for (const [document, operationId, status, slots, schemaName] of requiredRespons
       `${operationId} ${status} application/json ${slot} must reference ${component}`,
     );
   mountedResponses.push({ document, operationId, status, media, slots, schemaName });
+}
+
+// Mounted Problem responses are validated after the success example mounts so
+// a misplaced success example keeps its own actionable diagnostic. This pass
+// resolves each component response and compares the advertised code set with
+// the per-operation allowlist, which catches a same-status component swap that
+// changes the advertised codes without changing the response status keys.
+for (const [name, document] of [
+  ["customer", customer],
+  ["admin", admin],
+]) {
+  for (const { method, route, operation } of operationsOf(document, name)) {
+    const operationLabel = `${name} operation ${operation.operationId} (${method.toUpperCase()} ${route})`;
+    assertMountedProblemResponses(document, operationLabel, operation.operationId, operation);
+  }
 }
 
 const customerRoutes = [
@@ -2061,6 +2496,13 @@ assert.equal(
 const failedFulfillment = readJson("example-admin-order-failed.json").order.fulfillment;
 assert.equal(failedFulfillment.status, "failed", "the failed fulfillment state has an example");
 assert.equal(failedFulfillment.failureCode, "binding_mismatch", "failed fulfillment sets a code");
+
+// Structural freeze of the two published OpenAPI documents. This runs after
+// every targeted OpenAPI check so a specific regression keeps its actionable
+// diagnostic; anything the earlier checks do not name fails here. Only
+// description fields (the approved prose leaf) are excluded from the digest.
+assertFrozenOpenApiStructure(customer, "customer.openapi.yaml");
+assertFrozenOpenApiStructure(admin, "admin.openapi.yaml");
 
 // Event schema metadata and shared shape.
 for (const [name, schema] of [
