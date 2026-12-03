@@ -18,9 +18,15 @@ The provider SHALL retain the published paths, schemas, examples, statuses, medi
 #### Scenario: Approved prose or structural edit is checked
 
 - **WHEN** an approved documentation-only leaf changes without changing the contract
-- **THEN** the default verifier accepts the edit
+- **THEN** the production verifier accepts the edit
 - **WHEN** an unapproved description, example value, schema, operation, or route changes
-- **THEN** the default verifier rejects the change without needing a caller-supplied override
+- **THEN** the production verifier rejects the change using its published structural digest pins
+
+#### Scenario: Production verification cannot select alternate structural pins
+
+- **WHEN** a caller supplies a verifier argument
+- **THEN** the production verifier rejects it before fixture validation and does not replace the published pins
+- **AND** imported semantic tests may use in-memory fixture pins without changing the production language or wire contract
 
 ### Requirement: The Commerce edge authorizes and forwards the service-owned result
 
