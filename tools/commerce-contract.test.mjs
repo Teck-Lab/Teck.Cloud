@@ -5,8 +5,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse, stringify } from "yaml";
+
+import { verifyCommerceContract } from "./verify-commerce-contract.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const commerceRoot = path.join(repoRoot, "docs/contracts/commerce");
@@ -76,9 +78,9 @@ const PUBLISHED_STRUCTURE_DIGESTS = {
 // semantic tests deliberately build a coherent alternative contract (pairing a
 // mutated fixture with the matching OpenAPI example) to prove the lifecycle
 // checker does not over-constrain a valid state. Those tests pass the variant's
-// approved-path-only digests through the verifier's explicit --structure-pins
-// test entry point, so every semantic assertion is still exercised while the
-// production invocation keeps the published pins strict.
+// approved-path-only digests to the imported validator in memory, so every
+// semantic assertion is still exercised while the CLI keeps the published pins
+// strict.
 function canonicalStructure(value, approved, pointer = "") {
   if (Array.isArray(value))
     return value.map((item, index) => canonicalStructure(item, approved, `${pointer}/${index}`));
@@ -106,41 +108,24 @@ function structureDigestOf(root, file) {
     .digest("hex");
 }
 
-function writeStructurePins(root) {
-  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-structure-pins-"));
-  const file = path.join(parent, "structure-pins.json");
-  try {
-    fs.writeFileSync(
-      file,
-      `${JSON.stringify(
-        Object.fromEntries(
-          Object.keys(APPROVED_DESCRIPTION_PATHS).map((document) => [
-            document,
-            structureDigestOf(root, document),
-          ]),
-        ),
-        null,
-        2,
-      )}\n`,
-    );
-  } catch (error) {
-    fs.rmSync(parent, { recursive: true, force: true });
-    throw error;
-  }
-  return { file, cleanup: () => fs.rmSync(parent, { recursive: true, force: true }) };
+function structureDigestsForFixture(root) {
+  return new Map(
+    Object.keys(APPROVED_DESCRIPTION_PATHS).map((document) => [
+      document,
+      structureDigestOf(root, document),
+    ]),
+  );
 }
 
 function expectStructureVariantAccepted(contract) {
-  const pins = writeStructurePins(contract.root);
-  try {
-    const result = runVerifier(contract.root, contract.internalRoot, [
-      "--structure-pins",
-      pins.file,
-    ]);
-    assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
-  } finally {
-    pins.cleanup();
-  }
+  const summary = verifyCommerceContract({
+    root: contract.root,
+    internalRoot: contract.internalRoot,
+    structureDigests: structureDigestsForFixture(contract.root),
+  });
+  assert.equal(summary.fixtures, 36, "the accepted fixture variant validates all 36 fixtures");
+  assert.equal(summary.licenseMatrix, true, "the accepted fixture variant validates the matrix");
+  assert.equal(summary.operations, 10, "the accepted fixture variant validates ten operations");
 }
 
 function expectRejected(mutate, label, expectedDiagnostic) {
@@ -1775,7 +1760,46 @@ test("checker rejects an edit to a frozen non-approved description", () => {
   );
 });
 
-test("checker honors --structure-pins only when the option is passed", () => {
+test("verifier CLI validates without arguments and rejects every argument with usage", () => {
+  const cleanEnv = { ...process.env };
+  delete cleanEnv.TECK_COMMERCE_CONTRACT_ROOT;
+  delete cleanEnv.TECK_COMMERCE_INTERNAL_V2_ROOT;
+  const untouched = spawnSync(process.execPath, [verifier], {
+    encoding: "utf8",
+    cwd: repoRoot,
+    env: cleanEnv,
+    timeout: 120_000,
+  });
+  assert.equal(untouched.status, 0, `${untouched.stdout}${untouched.stderr}`);
+  assert.equal(
+    untouched.stdout,
+    "Validated 10 operations, 10 edge routes, 2 service documents, 6 transport profiles, 36 fixtures, 2 event schemas, 38 protobuf messages and the license verification matrix.\n",
+  );
+  assert.equal(untouched.stderr, "");
+
+  const pins = path.join(os.tmpdir(), "anything.json");
+  for (const args of [
+    ["--structure-pins", pins],
+    ["--structure-pins", pins, "--any-other-argument"],
+    ["--any-other-argument"],
+  ]) {
+    const result = spawnSync(process.execPath, [verifier, ...args], {
+      encoding: "utf8",
+      cwd: repoRoot,
+      env: {
+        ...cleanEnv,
+        TECK_COMMERCE_CONTRACT_ROOT: path.join(os.tmpdir(), "teck-missing-contract"),
+        TECK_COMMERCE_INTERNAL_V2_ROOT: path.join(os.tmpdir(), "teck-missing-internal"),
+      },
+      timeout: 120_000,
+    });
+    assert.equal(result.status, 1, `${args.join(" ")} exits with a usage error`);
+    assert.equal(result.stdout, "", `${args.join(" ")} validates nothing`);
+    assert.equal(result.stderr, "usage: node tools/verify-commerce-contract.mjs\n");
+  }
+});
+
+test("imported verifier accepts a structural variant with explicit fixture digests", () => {
   const contract = copyContract();
   try {
     mutateOpenApi(contract.root, "customer.openapi.yaml", ({ paths }) => {
@@ -1783,82 +1807,106 @@ test("checker honors --structure-pins only when the option is passed", () => {
         { name: "locale", in: "query", required: false, schema: { type: "string" } },
       ];
     });
-    const pins = writeStructurePins(contract.root);
-    try {
-      fs.copyFileSync(pins.file, path.join(contract.root, "structure-pins.json"));
-      const withoutOption = runVerifier(contract.root, contract.internalRoot);
-      assert.equal(withoutOption.status, 1, `${withoutOption.stdout}${withoutOption.stderr}`);
-      assert.match(
-        withoutOption.stderr,
-        /customer\.openapi\.yaml structural digest [0-9a-f]{64} must equal the published v1 contract structure/u,
-        "the published pins stay mandatory when the option is absent even with a sidecar pins file",
-      );
-      const withOption = runVerifier(contract.root, contract.internalRoot, [
-        "--structure-pins",
-        pins.file,
-      ]);
-      assert.equal(withOption.status, 0, `${withOption.stdout}${withOption.stderr}`);
-    } finally {
-      pins.cleanup();
-    }
+    const variant = verifyCommerceContract({
+      root: contract.root,
+      internalRoot: contract.internalRoot,
+      structureDigests: structureDigestsForFixture(contract.root),
+    });
+    assert.equal(variant.fixtures, 36);
+    assert.equal(variant.licenseMatrix, true);
+    assert.equal(variant.operations, 10);
+    assert.throws(
+      () =>
+        verifyCommerceContract({
+          root: contract.root,
+          internalRoot: contract.internalRoot,
+          structureDigests: new Map(Object.entries(PUBLISHED_STRUCTURE_DIGESTS)),
+        }),
+      /customer\.openapi\.yaml structural digest [0-9a-f]{64} must equal the published v1 contract structure [0-9a-f]{64}; this projection excludes only the approved description prose paths[\s\S]*structural drift/u,
+    );
   } finally {
     contract.cleanup();
   }
 });
 
-test("checker keeps the description surface check with --structure-pins", () => {
+test("imported verifier keeps the description surface check with fixture digests", () => {
   const contract = copyContract();
   try {
     mutateOpenApi(contract.root, "customer.openapi.yaml", ({ components }) => {
-      components.responses.NotFound.description = "Edited despite variant pins.";
+      components.responses.NotFound.description = "Edited despite fixture digests.";
     });
-    const pins = writeStructurePins(contract.root);
-    try {
-      const result = runVerifier(contract.root, contract.internalRoot, [
-        "--structure-pins",
-        pins.file,
-      ]);
-      assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
-      assert.match(
-        result.stderr,
-        /customer\.openapi\.yaml non-approved description \/components\/responses\/NotFound\/description is structural and must not change/u,
-      );
-    } finally {
-      pins.cleanup();
-    }
+    assert.throws(
+      () =>
+        verifyCommerceContract({
+          root: contract.root,
+          internalRoot: contract.internalRoot,
+          structureDigests: structureDigestsForFixture(contract.root),
+        }),
+      /customer\.openapi\.yaml non-approved description \/components\/responses\/NotFound\/description is structural and must not change/u,
+    );
   } finally {
     contract.cleanup();
   }
 });
 
-test("checker rejects malformed --structure-pins input", () => {
+test("imported verifier keeps per-call structure digests across repeated calls", () => {
   const contract = copyContract();
-  const pins = writeStructurePins(contract.root);
   try {
-    const incomplete = path.join(path.dirname(pins.file), "incomplete-pins.json");
-    const parsed = JSON.parse(fs.readFileSync(pins.file, "utf8"));
-    delete parsed["admin.openapi.yaml"];
-    fs.writeFileSync(incomplete, JSON.stringify(parsed));
-    const missing = runVerifier(contract.root, contract.internalRoot, [
-      "--structure-pins",
-      incomplete,
-    ]);
-    assert.equal(missing.status, 1, `${missing.stdout}${missing.stderr}`);
-    assert.match(
-      missing.stderr,
-      /--structure-pins .* must define admin\.openapi\.yaml as a 64-character lowercase SHA-256 digest/u,
+    const clean = verifyCommerceContract({
+      root: contract.root,
+      internalRoot: contract.internalRoot,
+    });
+    assert.equal(clean.fixtures, 36);
+    assert.equal(clean.licenseMatrix, true);
+    mutateOpenApi(contract.root, "customer.openapi.yaml", ({ paths }) => {
+      paths["/v1/commerce/catalog"].get.parameters = [
+        { name: "locale", in: "query", required: false, schema: { type: "string" } },
+      ];
+    });
+    const variant = verifyCommerceContract({
+      root: contract.root,
+      internalRoot: contract.internalRoot,
+      structureDigests: structureDigestsForFixture(contract.root),
+    });
+    assert.equal(variant.fixtures, 36);
+    assert.throws(
+      () =>
+        verifyCommerceContract({
+          root: contract.root,
+          internalRoot: contract.internalRoot,
+          structureDigests: new Map(Object.entries(PUBLISHED_STRUCTURE_DIGESTS)),
+        }),
+      /customer\.openapi\.yaml structural digest [0-9a-f]{64} must equal the published v1 contract structure/u,
+      "a later call with published pins is not affected by the earlier variant call",
     );
-    fs.writeFileSync(incomplete, "{ not json");
-    const malformed = runVerifier(contract.root, contract.internalRoot, [
-      "--structure-pins",
-      incomplete,
-    ]);
-    assert.equal(malformed.status, 1, `${malformed.stdout}${malformed.stderr}`);
-    assert.match(malformed.stderr, /--structure-pins .* must be readable JSON/u);
   } finally {
-    pins.cleanup();
     contract.cleanup();
   }
+});
+
+test("importing the verifier validates nothing", () => {
+  const missing = path.join(os.tmpdir(), "teck-commerce-import-missing");
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import ${JSON.stringify(pathToFileURL(verifier).href)}; console.log("imported")`,
+    ],
+    {
+      encoding: "utf8",
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        TECK_COMMERCE_CONTRACT_ROOT: path.join(missing, "contract"),
+        TECK_COMMERCE_INTERNAL_V2_ROOT: path.join(missing, "internal"),
+      },
+      timeout: 120_000,
+    },
+  );
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  assert.equal(result.stdout, "imported\n");
+  assert.equal(result.stderr, "");
 });
 
 test("checker rejects an external OpenAPI schema reference", () => {
