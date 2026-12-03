@@ -34,6 +34,7 @@
     "sync:check": "nx sync:check",
     "verify:dotnet-policy": "node tools/verify-dotnet-policy.mjs",
     "verify:service-layout": "node tools/verify-service-layout.mjs",
+    "verify:openspec": "openspec validate --all --strict --no-interactive && openspec validate --archived --no-interactive",
     "verify:alloy-redaction": "node tools/verify-alloy-redaction.mjs",
     "verify:wolverine-static": "node tools/verify-wolverine-static.mjs",
     "verify:dedicated-postgresql-contract": "node tools/verify-dedicated-postgresql-contract.mjs",
@@ -50,12 +51,13 @@
     "@commitlint/config-conventional": "21.2.4",
     "@commitlint/lint": "21.2.4",
     "@commitlint/load": "21.2.4",
+    "@fission-ai/openspec": "2.2.0",
     "@nx/dotnet": "24.1.0-beta.2",
     "@nx/js": "24.1.0-beta.2",
+    "@nx/vite": "24.1.0-beta.2",
     "nx": "24.1.0-beta.2",
     "typescript": "6.0.2",
-    "yaml": "2.9.0",
-    "@nx/vite": "24.1.0-beta.2"
+    "yaml": "2.9.0"
   },
   "trustedDependencies": [
     "nx"
