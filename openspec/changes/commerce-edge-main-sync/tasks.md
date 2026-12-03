@@ -2,12 +2,12 @@
 
 ## 1. Verify and land the independent upstream sync
 
-- [ ] 1.1 Re-read repository/inherited branch rules and classic protections; obtain authorized owner attestation where visibility is incomplete. Confirm squash, signing, required checks and their Apps, authorized actor and the enforceable writer window before mutation. For a required sync, independently review S1 using exact pins, actual Actions checkout, ordered parents, the complete three-path manifest and passing required checks before the guarded squash; otherwise verify the equivalent checkpoint.
-- [ ] 1.2 Coordination verifies the merged PR, live integration squash with exactly one parent (the checked base), and equality of tested, landed and pinned source trees and authorized path/mode/blob manifests. Record landed SHA and exact-run links; stop on mismatch without rewriting history or claiming source ancestry.
+- [ ] 1.1 Under existing protections, pin the exact upstream H/B/T, complete tested tree and three-path manifest. Bind applicable passing CI to the actual PR checkout, obtain independent review, and repeat preflight immediately before the single expected-head squash. Otherwise verify the equivalent checkpoint without writing.
+- [ ] 1.2 Read back the successful squash result SHA, merged PR, live integration tip and complete landed tree. Require tip equals the returned SHA, landed equals tested equals pinned source tree, and the same three paths; verify the single base parent when exposed. Stop advancement on mismatch; readback does not prevent a base race.
 
 ## 2. Renew proof on the existing contract candidate
 
-- [ ] 2.1 Under a separately verified exclusive base-and-head writer window, update PR #34 from its unchanged integration base and prove the original head and the synced base are ancestors of the result. Require S2 manifest equality and keep planning files out of the contract diff.
+- [ ] 2.1 On the existing contract PR, require a verified S1 result, exact preflight pins and the expected ten-path union preview. Call the native expected-head refresh once; require an unchanged base, matching head/preview tree and ten-path manifest, and record ancestry only if exposed. Renew candidate evidence; the preview is not CI proof.
 - [ ] 2.2 Anders runs the published-contract verifier, full tooling tests, and locked protobuf rebuild (A1-A3); Hakon checks the same head read-only. Verify untouched basket success, malformed upstream rejection, and frozen structural pins without treating static checks as runtime proof.
 - [ ] 2.3 Independently review the refreshed candidate; separately verify S3 by binding run, attempt and job to the current checkout and its ordered parents and passing applicable security checks. No scanner policy change is in scope.
 

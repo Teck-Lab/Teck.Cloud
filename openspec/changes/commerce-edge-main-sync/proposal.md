@@ -7,7 +7,7 @@ Make the Commerce addendum reviewable against the current base and OpenSpec guid
 ## What Changes
 
 - Record the published v1 compatibility, authenticated edge, private catalogue, and private v2 service behavior in one capability spec. No breaking public wire change.
-- Treat the guarded upstream squash and exact-head renewal as operational checkpoints, not product requirements. Verify that the landed integration tree equals the tested tree without claiming that the squash preserves main ancestry. The existing contract PR keeps its target and contract diff.
+- Treat the upstream squash checked before and after the write under existing GitHub protections and exact-head renewal as operational checkpoints, not product requirements. Verify that the landed integration tree equals the tested tree without claiming that the squash preserves main ancestry. The existing contract PR keeps its target and contract diff. Landed-tree readback detects observable mismatches; it does not prevent the base from changing.
 - Keep independent contract review, applicable CI, and repository-owner security triage distinct. No scanner configuration change, deployment, or data migration.
 - Require actual same-attempt sanitized Application E2E job logs for assembled acceptance, not independent archive downloads or samples.
 
