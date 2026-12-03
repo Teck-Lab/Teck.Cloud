@@ -1,13 +1,18 @@
 # Commerce Edge Main Sync Tasks
 
+## 0. Verify and land the separate repair
+
+- [ ] R.1 Have the repository owner privately reconcile all findings against the exact report before the repair author prepares a separate synthetic-test fixture-only correction targeting B0. Stop on unresolved findings, missing evidence or a scope change. Preserve scanner policy and #34’s exact diff.
+- [ ] R.2 Bind independent review and all applicable green CI, including the actual history scan and security aggregate, to the repair PR H/B/T and actual checkout. Use the shared guarded squash and landed readback; verify the repair-only delta from B0 and record BR before S1.
+
 ## 1. Verify and land the independent upstream sync
 
-- [ ] 1.1 Under existing protections, pin the exact upstream H/B/T, complete tested tree and three-path manifest (`AGENTS.md`, `docs/agent-instructions.md`, and upstream `openspec/config.yaml`; no review-change directory or other planning artifacts). Bind applicable passing CI to the actual PR checkout, obtain independent review, and repeat preflight immediately before the single expected-head squash. Otherwise verify the equivalent checkpoint without writing.
-- [ ] 1.2 Read back the successful squash result SHA, merged PR, live integration tip and complete landed tree. Require tip equals the returned SHA, landed equals tested equals pinned source tree, and the same three paths; verify the single base parent when exposed. Stop advancement on mismatch; readback does not prevent a base race.
+- [ ] 1.1 After verified R, pin M0 as source and BR as the live base. Compare the tested tree to `ExpectedSyncTree`, the exact B0-to-M0 three-path overlay (`AGENTS.md`, `docs/agent-instructions.md`, and upstream `openspec/config.yaml`) on BR with the repair unchanged. Bind actual applicable passing PR CI and independent review, then repeat preflight before one expected-head squash. Skip only with separately verified equivalent R and S1 landings.
+- [ ] 1.2 Immediately reread the merged PR, returned SHA and live integration tip B1. Require `Tree(B1)==Tree(Tsync)==ExpectedSyncTree`, exactly the three upstream changes relative to BR, and the repair unchanged. Verify single parent `[BR]` when exposed; stop on mismatch without implying ancestry or a frozen base.
 
 ## 2. Renew proof on the existing contract candidate
 
-- [ ] 2.1 On the existing contract PR, require a verified S1 result, exact preflight pins and the expected ten-path union preview. Call the native expected-head refresh once; require an unchanged base, matching head/preview tree and ten-path manifest, and record ancestry only if exposed. Renew candidate evidence; the preview is not CI proof. If remediation would change the approved ten-path diff, stop before mutation or delivery and re-plan; a separate commit is not an exception. Reuse existing open/Ready PR #34; H0 need not equal B0. Never create a replacement PR or convert draft state for this refresh.
+- [ ] 2.1 On the existing contract PR, require verified R followed by verified S1 with live base B1, exact preflight pins and the expected original B0-to-H0 ten-path overlay on B1 with the repair and upstream entries unchanged. Call the native expected-head refresh once; require an unchanged base, matching head/preview tree and ten-path manifest, and record ancestry only if exposed. Renew candidate evidence; the preview is not CI proof. If remediation would change the approved ten-path diff, stop before mutation or delivery and re-plan; a separate commit is not an exception. Reuse existing open/Ready PR #34; H0 need not equal B0. Never create a replacement PR or convert draft state for this refresh.
 - [ ] 2.2 Anders runs the published-contract verifier, full tooling tests, and locked protobuf rebuild (A1-A3); Hakon checks the same head read-only. Verify untouched basket success, malformed upstream rejection, and frozen structural pins without treating static checks as runtime proof.
 - [ ] 2.3 Independently review the refreshed candidate; separately verify S3 by binding run, attempt and job to the current checkout and its ordered parents and passing applicable security checks. No scanner policy change is in scope. Require the actual exact-candidate `Scan Git history for secrets` step and Security and quality gate to pass; do not carry earlier-head approval or checks forward.
 
