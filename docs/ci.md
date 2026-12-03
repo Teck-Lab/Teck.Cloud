@@ -24,8 +24,17 @@ They do not claim a production business application. Browser-bearing integration
 and static-handler lanes install the pinned Playwright Chromium before execution;
 the Nx targets build the shared identity image before those real-container tests.
 
+A separate OpenSpec job uses the pinned workspace CLI to run
+`bun run verify:openspec` on every PR and main push. It strictly validates active
+change artifacts and main specs, and rejects archived changes with unfinished
+tasks. This fast, read-only gate also runs on child PRs into an integration branch.
+It checks structure, not whether an implementation satisfies the spec or a
+planned verification can access its target. The planner checks proof feasibility
+before plan review; the independent reviewer checks the committed plan at its
+recorded revision. An incomplete draft is expected to fail until it is ready.
+
 The final **Affected checks** job preserves the required-check name and requires
-every lane, including both KIND matrix entries, to succeed. Failure, cancellation
+every lane, including OpenSpec and both KIND matrix entries, to succeed. Failure, cancellation
 or an unexpected skipped job cannot produce a green gate. All lanes use the same
 affected baseline; test jobs still succeed normally when Nx selects no targets.
 Evidence artifacts have distinct lane/mode names and upload even after failures.
