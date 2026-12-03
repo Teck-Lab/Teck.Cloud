@@ -2,7 +2,7 @@
 
 ## 0. Verify and land the separate repair
 
-- [ ] R.1 Have the repository owner privately reconcile all findings against the exact report before the repair author publishes the separately linked operational repair PR targeting B0, limited to synthetic-test fixture scan metadata. Stop on unresolved findings, missing evidence or a scope change. Preserve scanner policy and #34’s exact diff; the repair PR is the checkpoint candidate, not #34.
+- [ ] R.1 After exact revised-package Plan Review and Plan Approval and explicit repository-owner authorization for the six OpenAPI document-integrity checksum dispositions, the repair author publishes the separately linked operational repair PR targeting B0. In a one-file change to the existing root `.gitleaksignore`, it may add only missing matched entries, as exact per-finding entries, for the three previously authorized synthetic-fixture findings and the six OpenAPI document-integrity checksum findings verified as non-credentials, preserving existing bytes and entries; no rule, path or pattern-wide exception. Leave any new, unmatched, unknown, real or unresolved finding visible and stop without advancing the checkpoint. Preserve scanner policy and #34’s exact diff; the repair PR is the checkpoint candidate, not #34.
 - [ ] R.2 Require the repair PR's own independent review and Delivery, binding all applicable green CI, including the actual history scan and security aggregate, to its H/B/T and actual checkout. Use the shared guarded squash and landed readback; verify the repair-only delta from B0 and record BR before S1.
 
 ## 1. Verify and land the independent upstream sync
