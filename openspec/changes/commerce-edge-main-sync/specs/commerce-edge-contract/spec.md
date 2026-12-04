@@ -108,6 +108,20 @@ Private v2 routing SHALL remain limited to the required service workloads. Publi
 - **THEN** entitlement and current-license lookups require the request generation echo; `VerifyLicense` requires tenant and subscription echoes and can only corroborate optional order and signed-document revision against verified claims
 - **AND** inadmissible bindings fail using the existing `invalid_request` mapping
 
+#### Scenario: Positive Licensing results require current Orders authority
+
+- **WHEN** either Licensing RPC is called for a validated binding
+- **THEN** it returns a positive result only after Orders confirms through authoritative primary state that the tenant is active, the order belongs to that tenant, the subscription belongs to the validated tenant and order, and the desired entitlement generation is current and eligible
+- **AND** a valid signature or matching echo cannot substitute for that current positive Orders result
+
+#### Scenario: Private identity rejection is distinct from an authorized scoped miss
+
+- **WHEN** a caller has the wrong identity or lacks the operation permission
+- **THEN** the request is rejected before tenant, order, subscription or grant data is read, and no state changes
+- **WHEN** a caller is authenticated and authorized and a well-formed binding is not owned or visible within scope
+- **THEN** the authoritative scoped lookup may be needed to decide the miss, which remains `NOT_FOUND` with `not_found`
+- **AND** no cross-scope existence is revealed and no state changes
+
 #### Scenario: Durable events arrive late, reordered or duplicated
 
 - **WHEN** an already processed or superseded desired-state or licence-state event is replayed, including after restart
