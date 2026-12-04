@@ -1795,7 +1795,10 @@ test("verifier CLI validates without arguments and rejects every argument with u
     });
     assert.equal(result.status, 1, `${args.join(" ")} exits with a usage error`);
     assert.equal(result.stdout, "", `${args.join(" ")} validates nothing`);
-    assert.equal(result.stderr, "usage: node tools/verify-commerce-contract.mjs\n");
+    assert.equal(
+      result.stderr,
+      "Usage: node tools/verify-commerce-contract.mjs (no arguments accepted)\n",
+    );
   }
 });
 

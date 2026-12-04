@@ -3799,7 +3799,9 @@ export function verifyCommerceContract({
 
 function main() {
   if (process.argv.length > 2) {
-    process.stderr.write("usage: node tools/verify-commerce-contract.mjs\n");
+    process.stderr.write(
+      "Usage: node tools/verify-commerce-contract.mjs (no arguments accepted)\n",
+    );
     process.exitCode = 1;
     return;
   }
