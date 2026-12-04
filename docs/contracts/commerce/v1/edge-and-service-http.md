@@ -684,7 +684,9 @@ and gRPC pairs. No other 409 code is introduced.
   `401`, `403` or `404`.
 - A valid, authenticated identity provider refusal of the requested exchange
   audience or organization scope is `403 forbidden`, not `503`.
-- The gateway makes no business-role decision. It does not decide order state,
+- The gateway checks the named route role for admission only. Orders
+  independently checks that role before resolving tenant scope; the gateway does
+  not authorize the service operation. It does not decide order state,
   approval, readiness, entitlement or idempotency; `404`, `409` and `422`
   business outcomes originate in Orders and pass through the frozen Problem
   projection. The gateway's own decisions are limited to credential validity,

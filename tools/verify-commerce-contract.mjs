@@ -732,6 +732,20 @@ function resolveResponseObject(document, response, label) {
   return current;
 }
 
+// Validate a success body against the schema actually mounted at the frozen
+// success response, not just the component example's semantic mapping. A
+// missing response, a response without the frozen media type, or a non-object
+// schema fails under the supplied label before any body is materialized.
+export function assertCommerceSuccessBody(document, operation, status, mediaType, body, label) {
+  const response = resolveResponseObject(document, operation.responses?.[String(status)], label);
+  const schema = response.content?.[mediaType]?.schema;
+  assert.ok(
+    schema && typeof schema === "object" && !Array.isArray(schema),
+    `${label} is missing or invalid`,
+  );
+  assertMatches(document, schema, body, label);
+}
+
 function resolveExampleValue(document, example, label) {
   let current = example;
   const seen = new Set();
@@ -932,6 +946,10 @@ function assertMountedProblemResponses(document, operationLabel, operationId, op
     for (const [slot, example] of Object.entries(examples)) {
       const label = `${operationLabel} Problem response ${status} example ${slot}`;
       const value = resolveExampleValue(document, example, label);
+      assert.ok(
+        value !== null && typeof value === "object" && !Array.isArray(value),
+        `${label} value must be a Problem object`,
+      );
       assert.equal(
         value.status,
         Number(status),
@@ -1037,7 +1055,11 @@ function canonicalStructure(value, approved, pointer = "") {
   if (Array.isArray(value))
     return value.map((item, index) => canonicalStructure(item, approved, `${pointer}/${index}`));
   if (value && typeof value === "object") {
-    const projected = {};
+    // A null prototype keeps every parsed member an own data property. A plain
+    // object literal would route a member named `__proto__` through the
+    // inherited setter, silently dropping it from the projection instead of
+    // freezing it.
+    const projected = Object.create(null);
     for (const key of Object.keys(value).sort()) {
       const next = appendDescriptionPointer(pointer, key);
       if (key === "description" && approved.has(next)) continue;
@@ -1048,6 +1070,16 @@ function canonicalStructure(value, approved, pointer = "") {
   return value;
 }
 
+// The structural digest is shared with the tests so the published pins and the
+// fixture variants apply exactly the same approved-prose projection.
+export function commerceStructureDigest(document, file) {
+  const approved = APPROVED_DESCRIPTION_POINTERS.get(file);
+  assert.ok(approved, `${file} has no approved description prose allowlist`);
+  return createHash("sha256")
+    .update(JSON.stringify(canonicalStructure(document, approved)))
+    .digest("hex");
+}
+
 function assertFrozenOpenApiStructure(document, file, structureDigests) {
   assertApprovedDescriptionSurface(document, file);
   const expected = structureDigests.get(file);
@@ -1055,9 +1087,7 @@ function assertFrozenOpenApiStructure(document, file, structureDigests) {
   const approved = APPROVED_DESCRIPTION_POINTERS.get(file);
   assert.ok(approved, `${file} has no approved description prose allowlist`);
   const editable = JSON.stringify([...approved].map(displayDescriptionPointer));
-  const actual = createHash("sha256")
-    .update(JSON.stringify(canonicalStructure(document, approved)))
-    .digest("hex");
+  const actual = commerceStructureDigest(document, file);
   assert.equal(
     actual,
     expected,
@@ -1341,6 +1371,146 @@ function assertProjection(value, forbidden, label) {
   }
 }
 
+// Edge topology drives the public route inventory, so it is preflighted with a
+// strict single-pass JSON token walk before the native parser materializes
+// values. JSON.parse silently keeps the last duplicate member, which could let
+// a second route, document or token-profile entry shadow the one the verifier
+// inspects. The preflight reports only the file and the JSON Pointer of the
+// conflicting member, never the parsed payload, and runs before topology
+// validation so a duplicate or syntax error cannot be masked by a later check.
+function parseTopologyJson(text) {
+  const invalid = () => assert.fail("edge-topology.json: invalid JSON");
+  const pointerSegment = (segment) => String(segment).replaceAll("~", "~0").replaceAll("/", "~1");
+  let index = 0;
+
+  const skipWhitespace = () => {
+    while (index < text.length) {
+      const code = text.charCodeAt(index);
+      if (code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d) index++;
+      else break;
+    }
+  };
+
+  const parseStringToken = () => {
+    if (text[index] !== '"') invalid();
+    const start = index;
+    index++;
+    while (index < text.length) {
+      const code = text.charCodeAt(index);
+      if (code === 0x22) {
+        index++;
+        try {
+          return JSON.parse(text.slice(start, index));
+        } catch {
+          invalid();
+        }
+      }
+      if (code === 0x5c) {
+        const escaped = text[index + 1];
+        if (escaped === "u") {
+          if (!/^[0-9a-fA-F]{4}$/u.test(text.slice(index + 2, index + 6))) invalid();
+          index += 6;
+          continue;
+        }
+        if (escaped !== undefined && '"\\/bfnrt'.includes(escaped)) {
+          index += 2;
+          continue;
+        }
+        invalid();
+      }
+      if (code < 0x20) invalid();
+      index++;
+    }
+    invalid();
+  };
+
+  const parseLiteral = (literal) => {
+    if (text.slice(index, index + literal.length) !== literal) invalid();
+    index += literal.length;
+  };
+
+  const parseNumber = () => {
+    const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/u.exec(text.slice(index));
+    if (!match) invalid();
+    index += match[0].length;
+  };
+
+  const parseObject = (pointer) => {
+    index++;
+    const members = new Set();
+    skipWhitespace();
+    if (text[index] === "}") {
+      index++;
+      return;
+    }
+    for (;;) {
+      skipWhitespace();
+      const name = parseStringToken();
+      const memberPointer = `${pointer}/${pointerSegment(name)}`;
+      if (members.has(name))
+        assert.fail(`edge-topology.json: duplicate member at ${memberPointer}`);
+      members.add(name);
+      skipWhitespace();
+      if (text[index] !== ":") invalid();
+      index++;
+      parseValue(memberPointer);
+      skipWhitespace();
+      if (text[index] === ",") {
+        index++;
+        continue;
+      }
+      if (text[index] === "}") {
+        index++;
+        return;
+      }
+      invalid();
+    }
+  };
+
+  const parseArray = (pointer) => {
+    index++;
+    skipWhitespace();
+    if (text[index] === "]") {
+      index++;
+      return;
+    }
+    for (let item = 0; ; item += 1) {
+      parseValue(`${pointer}/${item}`);
+      skipWhitespace();
+      if (text[index] === ",") {
+        index++;
+        continue;
+      }
+      if (text[index] === "]") {
+        index++;
+        return;
+      }
+      invalid();
+    }
+  };
+
+  const parseValue = (pointer) => {
+    skipWhitespace();
+    const char = text[index];
+    if (char === "{") return parseObject(pointer);
+    if (char === "[") return parseArray(pointer);
+    if (char === '"') {
+      parseStringToken();
+      return;
+    }
+    if (char === "t") return parseLiteral("true");
+    if (char === "f") return parseLiteral("false");
+    if (char === "n") return parseLiteral("null");
+    if (char === "-" || (char >= "0" && char <= "9")) return parseNumber();
+    invalid();
+  };
+
+  parseValue("");
+  skipWhitespace();
+  if (index !== text.length) invalid();
+  return JSON.parse(text);
+}
+
 export function verifyCommerceContract({
   root,
   internalRoot = path.resolve(root, "../internal/v2"),
@@ -1361,7 +1531,9 @@ export function verifyCommerceContract({
 
   // Edge topology is read up front so the frozen operation inventory can be
   // checked independently of the documents under test.
-  const topology = readJson("edge-topology.json");
+  const topology = parseTopologyJson(
+    fs.readFileSync(path.join(root, "edge-topology.json"), "utf8"),
+  );
 
   // The allowlist inventory is fixed before any document is inspected, so a
   // missing, duplicated or extra operation entry reports itself first.
@@ -1555,7 +1727,15 @@ export function verifyCommerceContract({
         `#/components/examples/${component}`,
         `${operationId} ${status} application/json ${slot} must reference ${component}`,
       );
-    mountedResponses.push({ document, operationId, status, media, slots, schemaName });
+    mountedResponses.push({
+      document,
+      operation: match?.operation,
+      operationId,
+      status,
+      media,
+      slots,
+      schemaName,
+    });
   }
 
   // Mounted Problem responses are validated after the success example mounts so
@@ -2475,7 +2655,15 @@ export function verifyCommerceContract({
   }
 
   // Also apply the schema published at each mount, not just the component's semantic mapping.
-  for (const { document, operationId, status, media, slots, schemaName } of mountedResponses) {
+  for (const {
+    document,
+    operation,
+    operationId,
+    status,
+    media,
+    slots,
+    schemaName,
+  } of mountedResponses) {
     const label = `${operationId} ${status} application/json response schema`;
     const schema = media.schema;
     assert.ok(
@@ -2485,9 +2673,11 @@ export function verifyCommerceContract({
     const schemaRef = `#/components/schemas/${schemaName}`;
     assert.equal(schema.$ref, schemaRef, `${label} must reference ${schemaName}`);
     for (const [slot, component] of Object.entries(slots))
-      assertMatches(
+      assertCommerceSuccessBody(
         document,
-        schema,
+        operation,
+        status,
+        "application/json",
         document.components.examples[component].value,
         `${label} for ${slot} (${component})`,
       );

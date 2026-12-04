@@ -8,7 +8,11 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse, stringify } from "yaml";
 
-import { verifyCommerceContract } from "./verify-commerce-contract.mjs";
+import {
+  assertCommerceSuccessBody,
+  commerceStructureDigest,
+  verifyCommerceContract,
+} from "./verify-commerce-contract.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const commerceRoot = path.join(repoRoot, "docs/contracts/commerce");
@@ -47,28 +51,9 @@ function runVerifier(root, internalRoot = path.resolve(root, "../internal/v2"), 
   });
 }
 
-// Approved documentation prose paths. They are the only description leaves
-// excluded from the structural projection; every other description is
-// structural. Keep this identical to APPROVED_DESCRIPTION_POINTERS in the
-// verifier: the published pins are asserted directly in the tests below, so a
-// drift between the two projections fails immediately.
-const APPROVED_DESCRIPTION_PATHS = {
-  "customer.openapi.yaml": new Set([
-    "/info/description",
-    "/components/securitySchemes/bearerAuth/description",
-    "/paths//v1/commerce/orders/post/description",
-    "/paths//v1/commerce/orders/{orderId}/get/description",
-    "/x-commerce-error-wire/description",
-    "/x-commerce-error-wire/licensingNotFound/description",
-    "/x-commerce-error-wire/licensingConfirmation/description",
-  ]),
-  "admin.openapi.yaml": new Set([
-    "/info/description",
-    "/components/securitySchemes/bearerAuth/description",
-    "/paths//v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision/post/description",
-    "/paths//v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence/post/description",
-  ]),
-};
+// Published structure digests are the test-side copy of the verifier pins. The
+// tests compute the projection through the verifier's exported digest so both
+// copies stay byte-identical without reimplementing the projection here.
 const PUBLISHED_STRUCTURE_DIGESTS = {
   "customer.openapi.yaml": "33e0448427f38beb88af62933580e46284c46a2d1a6af0d2b05271fea271bc8d",
   "admin.openapi.yaml": "321df8d16aafc210e7314ad3d7ceea2f638a6d974d90d28561c7eced6cdf3d00",
@@ -81,36 +66,13 @@ const PUBLISHED_STRUCTURE_DIGESTS = {
 // approved-path-only digests to the imported validator in memory, so every
 // semantic assertion is still exercised while the CLI keeps the published pins
 // strict.
-function canonicalStructure(value, approved, pointer = "") {
-  if (Array.isArray(value))
-    return value.map((item, index) => canonicalStructure(item, approved, `${pointer}/${index}`));
-  if (value && typeof value === "object") {
-    const projected = {};
-    for (const key of Object.keys(value).sort()) {
-      const next = `${pointer}/${key}`;
-      if (key === "description" && approved.has(next)) continue;
-      projected[key] = canonicalStructure(value[key], approved, next);
-    }
-    return projected;
-  }
-  return value;
-}
-
 function structureDigestOf(root, file) {
-  const approved = APPROVED_DESCRIPTION_PATHS[file];
-  assert.ok(approved, `${file} has a test-side approved description projection`);
-  return createHash("sha256")
-    .update(
-      JSON.stringify(
-        canonicalStructure(parse(fs.readFileSync(path.join(root, file), "utf8")), approved),
-      ),
-    )
-    .digest("hex");
+  return commerceStructureDigest(parse(fs.readFileSync(path.join(root, file), "utf8")), file);
 }
 
 function structureDigestsForFixture(root) {
   return new Map(
-    Object.keys(APPROVED_DESCRIPTION_PATHS).map((document) => [
+    Object.keys(PUBLISHED_STRUCTURE_DIGESTS).map((document) => [
       document,
       structureDigestOf(root, document),
     ]),
@@ -1111,6 +1073,47 @@ test("checker rejects a public catalogue listener", () => {
   );
 });
 
+test("checker rejects a duplicate edge topology member with escaped spelling", () => {
+  expectRejected(
+    (directory) =>
+      mutateText(
+        directory,
+        "edge-topology.json",
+        '"schemaVersion": 1,',
+        '"schemaVersion": 1, "schema\\u0056ersion": 1,',
+      ),
+    "duplicate topology member",
+    /edge-topology\.json: duplicate member at \/schemaVersion/u,
+  );
+});
+
+test("checker rejects a nested duplicate edge topology member by array pointer", () => {
+  expectRejected(
+    (directory) =>
+      mutateText(
+        directory,
+        "edge-topology.json",
+        '"operationId": "getCommerceCatalog",',
+        '"operationId": "getCommerceCatalog", "operationId": "getCommerceCatalog",',
+      ),
+    "nested duplicate topology member",
+    /edge-topology\.json: duplicate member at \/routes\/0\/operationId/u,
+  );
+});
+
+test("checker rejects invalid edge topology syntax before validation", () => {
+  for (const [label, from, to] of [
+    ["leading-zero number", '"schemaVersion": 1,', '"schemaVersion": 01,'],
+    ["unterminated string", '"schemaVersion": 1,', '"schemaVersion": "1,'],
+    ["trailing token", '"schemaVersion": 1,', '"schemaVersion": 1, trailing'],
+  ])
+    expectRejected(
+      (directory) => mutateText(directory, "edge-topology.json", from, to),
+      `invalid topology syntax (${label})`,
+      /edge-topology\.json: invalid JSON/u,
+    );
+});
+
 test("checker rejects an extra private v2 RPC", () => {
   expectRejected(
     (directory) =>
@@ -1460,14 +1463,27 @@ function modelLooksLikeProblem(value) {
   );
 }
 
-function modelSuccessOutcome(operationId, httpStatus, mediaType, body) {
-  const frozen = MODEL_SUCCESS_RESPONSES.get(operationId);
+function modelSuccessOutcome(document, operation, httpStatus, mediaType, body) {
+  const frozen = MODEL_SUCCESS_RESPONSES.get(operation.operationId);
   if (!frozen) return MODEL_FAIL_CLOSED;
   // The malformed/Problem-body rule runs first: a Problem body is never a
   // success, even when the status and media type are declared.
   if (modelLooksLikeProblem(body)) return MODEL_FAIL_CLOSED;
   if (httpStatus !== frozen.status) return MODEL_FAIL_CLOSED;
   if (mediaType !== frozen.mediaType) return MODEL_FAIL_CLOSED;
+  try {
+    assertCommerceSuccessBody(
+      document,
+      operation,
+      httpStatus,
+      mediaType,
+      body,
+      `${operation.operationId} ${httpStatus} ${mediaType} success body`,
+    );
+  } catch (error) {
+    if (error instanceof assert.AssertionError) return MODEL_FAIL_CLOSED;
+    throw error;
+  }
   return { httpStatus, mediaType };
 }
 
@@ -1481,7 +1497,27 @@ function modelErrorOutcome(operationId, httpStatus, mediaType, problem) {
   return { httpStatus, mediaType, code: problem.code };
 }
 
+const HTTP_METHOD_NAMES = ["get", "put", "post", "delete", "patch", "head", "options", "trace"];
+
+function operationById(document, operationId) {
+  for (const pathItem of Object.values(document.paths ?? {})) {
+    for (const method of HTTP_METHOD_NAMES) {
+      const operation = pathItem?.[method];
+      if (operation?.operationId === operationId) return operation;
+    }
+  }
+  assert.fail(`OpenAPI operation ${operationId} exists`);
+}
+
 test("success and Problem forwarding applies the malformed and Problem-body rules first", () => {
+  const customer = parse(fs.readFileSync(path.join(contractRoot, "customer.openapi.yaml"), "utf8"));
+  const admin = parse(fs.readFileSync(path.join(contractRoot, "admin.openapi.yaml"), "utf8"));
+  const createOrder = operationById(customer, "createCommerceOrder");
+  const decideOrder = operationById(admin, "decideAdminCommerceOrder");
+  const checkout = customer.components.examples.CreatedSharedCheckout.value;
+  const { checkoutUrl, ...withoutCheckoutUrl } = checkout;
+  const wrongRevision = { ...checkout, order: { ...checkout.order, revision: "1" } };
+  const withoutOrder = { checkoutUrl };
   const notFound = {
     type: "https://api.teck.cloud/problems/not-found",
     title: "Resource not available",
@@ -1490,7 +1526,7 @@ test("success and Problem forwarding applies the malformed and Problem-body rule
     detail: "The resource does not exist or is not visible to this principal.",
   };
   assert.deepEqual(
-    modelSuccessOutcome("createCommerceOrder", 201, "application/json", {
+    modelSuccessOutcome(customer, createOrder, 201, "application/json", {
       ...notFound,
       status: 503,
       code: "dependency_unavailable",
@@ -1499,19 +1535,38 @@ test("success and Problem forwarding applies the malformed and Problem-body rule
     "a declared 201 application/json success whose body is a Problem fails closed",
   );
   assert.deepEqual(
-    modelSuccessOutcome("createCommerceOrder", 201, "application/problem+json", {
+    modelSuccessOutcome(customer, createOrder, 201, "application/problem+json", {
       orderId: "5e6f7081-92a3-4b5c-8d6e-7f8091a2b3c4",
     }),
     MODEL_FAIL_CLOSED,
     "a success with an undeclared media type fails closed",
   );
   assert.deepEqual(
-    modelSuccessOutcome("createCommerceOrder", 201, MODEL_SUCCESS_MEDIA_TYPE, {
-      orderId: "5e6f7081-92a3-4b5c-8d6e-7f8091a2b3c4",
-    }),
+    modelSuccessOutcome(customer, createOrder, 201, MODEL_SUCCESS_MEDIA_TYPE, checkout),
     { httpStatus: 201, mediaType: MODEL_SUCCESS_MEDIA_TYPE },
-    "a declared success status and media type with an ordinary body passes",
+    "the checked-in checkout example matches the mounted CreateOrderResponse schema",
   );
+  assert.deepEqual(
+    modelSuccessOutcome(
+      admin,
+      decideOrder,
+      200,
+      "application/json",
+      admin.components.examples.AdminOrderApproved.value,
+    ),
+    { httpStatus: 200, mediaType: "application/json" },
+    "the checked-in approved order example matches the mounted AdminOrder schema",
+  );
+  for (const [label, body] of [
+    ["missing checkoutUrl", withoutCheckoutUrl],
+    ["wrong nested order.revision type", wrongRevision],
+    ["missing required order", withoutOrder],
+  ])
+    assert.deepEqual(
+      modelSuccessOutcome(customer, createOrder, 201, "application/json", body),
+      MODEL_FAIL_CLOSED,
+      `${label} under a declared success status and media type is sanitized to 503`,
+    );
   assert.deepEqual(
     modelErrorOutcome("getCommerceOrder", 404, MODEL_PROBLEM_MEDIA_TYPE, {
       ...notFound,
@@ -1614,6 +1669,48 @@ test("checker rejects a mounted Problem example whose status differs from the re
   );
 });
 
+test("checker rejects a mounted Problem example value that is not a Problem object", () => {
+  const clean = copyContract();
+  try {
+    const result = runVerifier(clean.root, clean.internalRoot);
+    assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  } finally {
+    clean.cleanup();
+  }
+  for (const [label, value] of [
+    ["null", null],
+    ["array", []],
+    ["scalar", "unauthenticated"],
+  ]) {
+    const contract = copyContract();
+    try {
+      mutateOpenApi(contract.root, "customer.openapi.yaml", ({ components }) => {
+        components.examples.UnauthenticatedProblem.value = value;
+      });
+      const result = runVerifier(contract.root, contract.internalRoot);
+      assert.equal(result.error, undefined, `${label} verifier process starts`);
+      assert.equal(result.signal, null, `${label} verifier process is not signalled`);
+      assert.equal(result.status, 1, `${label} exits with a contract assertion failure`);
+      assert.match(
+        result.stderr,
+        /customer operation getCommerceCatalog \(GET \/v1\/commerce\/catalog\) Problem response 401 example unauthenticated value must be a Problem object/u,
+        `${label} reports the document, operation, status and slot`,
+      );
+      assert.doesNotMatch(result.stderr, /TypeError/u, `${label} value is not a TypeError`);
+    } finally {
+      contract.cleanup();
+    }
+  }
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "customer.openapi.yaml", ({ components }) => {
+        components.examples.UnauthenticatedProblem.value.status = 403;
+      }),
+    "mounted Problem object with a mismatched status",
+    /customer operation getCommerceCatalog[\s\S]*Problem response 401 example unauthenticated status must equal the mounted response status 401; found 403/u,
+  );
+});
+
 test("checker rejects document-level webhooks", () => {
   expectRejected(
     (directory) =>
@@ -1691,6 +1788,39 @@ test("approved-path structural pins cover every other description", () => {
   } finally {
     contract.cleanup();
   }
+});
+
+test("structure digest preserves own keys that shadow inherited names", () => {
+  const canonical =
+    '{"__proto__":{"polluted":true},"constructor":"shadow","toString":["text"],"zeta":1}';
+  const expected = createHash("sha256").update(canonical).digest("hex");
+  const parsed = JSON.parse(canonical);
+  assert.equal(
+    Object.hasOwn(parsed, "__proto__"),
+    true,
+    "the parsed fixture keeps __proto__ as an own data property",
+  );
+  assert.equal(
+    commerceStructureDigest(parsed, "admin.openapi.yaml"),
+    expected,
+    "a parsed own __proto__ member is frozen in the canonical JSON",
+  );
+  const plain = {};
+  Object.defineProperty(plain, "__proto__", {
+    value: { polluted: true },
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+  plain.constructor = "shadow";
+  plain.toString = ["text"];
+  plain.zeta = 1;
+  assert.equal(
+    commerceStructureDigest(plain, "admin.openapi.yaml"),
+    expected,
+    "plain own properties with inherited names hash like the parsed fixture",
+  );
+  assert.equal({}.polluted, undefined, "the projection never mutates Object.prototype");
 });
 
 test("checker accepts edits to approved documentation prose", () => {
@@ -1854,8 +1984,9 @@ test("imported verifier keeps the description surface check with fixture digests
 
 test("imported verifier keeps per-call structure digests across repeated calls", () => {
   const contract = copyContract();
+  let clean;
   try {
-    const clean = verifyCommerceContract({
+    clean = verifyCommerceContract({
       root: contract.root,
       internalRoot: contract.internalRoot,
     });
@@ -1877,13 +2008,25 @@ test("imported verifier keeps per-call structure digests across repeated calls",
         verifyCommerceContract({
           root: contract.root,
           internalRoot: contract.internalRoot,
-          structureDigests: new Map(Object.entries(PUBLISHED_STRUCTURE_DIGESTS)),
         }),
       /customer\.openapi\.yaml structural digest [0-9a-f]{64} must equal the published v1 contract structure/u,
-      "a later call with published pins is not affected by the earlier variant call",
+      "a later default-pin call is not affected by the earlier variant call",
     );
   } finally {
     contract.cleanup();
+  }
+  const independent = copyContract();
+  try {
+    assert.deepEqual(
+      verifyCommerceContract({
+        root: independent.root,
+        internalRoot: independent.internalRoot,
+      }),
+      clean,
+      "an independent clean fixture root reproduces the original summary",
+    );
+  } finally {
+    independent.cleanup();
   }
 });
 
@@ -2301,6 +2444,18 @@ function xmlText(value) {
 function writeDescriptorReader(parent, harnessAssembly, protobufAssembly) {
   const readerDirectory = path.join(parent, "descriptor-reader");
   fs.mkdirSync(readerDirectory, { recursive: true });
+  // The reader is independent of the producer harness: its own global.json
+  // selects the pinned SDK, and an empty Directory.Build.props stops the
+  // inherited-search above the scratch tree so repository analyzers and
+  // package references never enter this package-free build.
+  const globalJson = path.join(repoRoot, "global.json");
+  fs.copyFileSync(globalJson, path.join(readerDirectory, "global.json"));
+  assert.deepEqual(
+    fs.readFileSync(path.join(readerDirectory, "global.json")),
+    fs.readFileSync(globalJson),
+    "the descriptor reader copies the repository global.json byte-for-byte",
+  );
+  fs.writeFileSync(path.join(readerDirectory, "Directory.Build.props"), "<Project />\n");
   const harnessPath = path.resolve(harnessAssembly);
   const protobufPath = path.resolve(protobufAssembly);
   fs.writeFileSync(
@@ -2342,11 +2497,12 @@ function writeDescriptorReader(parent, harnessAssembly, protobufAssembly) {
   return readerDirectory;
 }
 
-function buildProtobufContract(
-  projectPath = path.join(contractRoot, "Commerce.Contract.Protos.csproj"),
-  { rebuild = true } = {},
-) {
-  const version = spawnSync("dotnet", ["--version"], { encoding: "utf8", timeout: 60_000 });
+function buildProtobufContract(projectPath, { rebuild = true } = {}) {
+  const version = spawnSync("dotnet", ["--version"], {
+    cwd: path.dirname(projectPath),
+    encoding: "utf8",
+    timeout: 60_000,
+  });
   assert.equal(
     version.error,
     undefined,
@@ -2912,51 +3068,61 @@ function assertCompiledV2Contract(report) {
 
 function writeTemporaryHarness() {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-descriptor-harness-"));
-  const contract = path.join(parent, "contract");
-  const internal = path.join(parent, "internal", "v2");
-  fs.mkdirSync(contract, { recursive: true });
-  fs.mkdirSync(internal, { recursive: true });
-  for (const file of ["orders.proto", "licensing.proto"]) {
-    fs.copyFileSync(path.join(contractRoot, file), path.join(contract, file));
-    fs.copyFileSync(path.join(commerceRoot, "internal", "v2", file), path.join(internal, file));
+  try {
+    const contract = path.join(parent, "contract");
+    const internal = path.join(parent, "internal", "v2");
+    fs.mkdirSync(contract, { recursive: true });
+    fs.mkdirSync(internal, { recursive: true });
+    for (const file of ["orders.proto", "licensing.proto"]) {
+      fs.copyFileSync(path.join(contractRoot, file), path.join(contract, file));
+      fs.copyFileSync(path.join(commerceRoot, "internal", "v2", file), path.join(internal, file));
+    }
+    for (const file of [
+      "Directory.Build.props",
+      "Directory.Packages.props",
+      "stylecop.json",
+      "nuget.config",
+      "global.json",
+    ])
+      fs.copyFileSync(path.join(repoRoot, file), path.join(parent, file));
+    fs.copyFileSync(
+      path.join(contractRoot, "packages.lock.json"),
+      path.join(contract, "packages.lock.json"),
+    );
+    fs.copyFileSync(
+      path.join(contractRoot, "Commerce.Contract.Protos.csproj"),
+      path.join(contract, "Commerce.Contract.Protos.csproj"),
+    );
+    return {
+      parent,
+      contract,
+      project: path.join(contract, "Commerce.Contract.Protos.csproj"),
+    };
+  } catch (error) {
+    fs.rmSync(parent, { recursive: true, force: true });
+    throw error;
   }
-  for (const file of [
-    "Directory.Build.props",
-    "Directory.Packages.props",
-    "stylecop.json",
-    "nuget.config",
-    "global.json",
-  ])
-    fs.copyFileSync(path.join(repoRoot, file), path.join(parent, file));
-  fs.copyFileSync(
-    path.join(contractRoot, "packages.lock.json"),
-    path.join(contract, "packages.lock.json"),
-  );
-  fs.copyFileSync(
-    path.join(contractRoot, "Commerce.Contract.Protos.csproj"),
-    path.join(contract, "Commerce.Contract.Protos.csproj"),
-  );
-  return {
-    parent,
-    contract,
-    project: path.join(contract, "Commerce.Contract.Protos.csproj"),
-  };
 }
 
 function writeIncompleteLicensingV2Harness() {
   const harness = writeTemporaryHarness();
-  const project = fs.readFileSync(harness.project, "utf8");
-  const withoutLicensing = project.replace(
-    '    <Protobuf Include="../internal/v2/licensing.proto" GrpcServices="None"\n              OutputDir="$(IntermediateOutputPath)internal-v2" />\n',
-    "",
-  );
-  assert.notEqual(
-    withoutLicensing,
-    project,
-    "the incomplete harness must omit the licensing v2 proto from the compiled project",
-  );
-  fs.writeFileSync(harness.project, withoutLicensing);
-  return harness;
+  try {
+    const project = fs.readFileSync(harness.project, "utf8");
+    const withoutLicensing = project.replace(
+      '    <Protobuf Include="../internal/v2/licensing.proto" GrpcServices="None"\n              OutputDir="$(IntermediateOutputPath)internal-v2" />\n',
+      "",
+    );
+    assert.notEqual(
+      withoutLicensing,
+      project,
+      "the incomplete harness must omit the licensing v2 proto from the compiled project",
+    );
+    fs.writeFileSync(harness.project, withoutLicensing);
+    return harness;
+  } catch (error) {
+    fs.rmSync(harness.parent, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 function compiledHarnessAssembly(projectPath) {
@@ -2975,22 +3141,22 @@ function sha256File(file) {
 
 test("protobuf contract compiles with locked restore and exposes the frozen v2 descriptors", () => {
   // Exactly one producer build: the locked, rebuilt harness. The descriptor
-  // reader only reads the assembly it produced.
-  buildProtobufContract();
-  const projectPath = path.join(contractRoot, "Commerce.Contract.Protos.csproj");
-  const harnessAssembly = compiledHarnessAssembly(projectPath);
-  assert.ok(
-    fs.existsSync(harnessAssembly),
-    `the single locked producer build must emit the harness assembly at ${harnessAssembly}`,
-  );
-  const digest = sha256File(harnessAssembly);
-  const { mtimeMs } = fs.statSync(harnessAssembly);
-  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-descriptor-"));
+  // reader lives in the same scratch parent and only reads the assembly it
+  // produced; nothing is written under the repository contract directory.
+  const harness = writeTemporaryHarness();
   try {
+    buildProtobufContract(harness.project);
+    const harnessAssembly = compiledHarnessAssembly(harness.project);
+    assert.ok(
+      fs.existsSync(harnessAssembly),
+      `the single locked producer build must emit the harness assembly at ${harnessAssembly}`,
+    );
+    const digest = sha256File(harnessAssembly);
+    const { mtimeMs } = fs.statSync(harnessAssembly);
     const readerDirectory = writeDescriptorReader(
-      temporary,
+      harness.parent,
       harnessAssembly,
-      googleProtobufAssembly(projectPath),
+      googleProtobufAssembly(harness.project),
     );
     const report = readCompiledDescriptors(readerDirectory, harnessAssembly);
     assert.equal(
@@ -3005,14 +3171,15 @@ test("protobuf contract compiles with locked restore and exposes the frozen v2 d
     );
     assertCompiledV2Contract(report);
   } finally {
-    fs.rmSync(temporary, { recursive: true, force: true });
+    fs.rmSync(harness.parent, { recursive: true, force: true });
   }
 });
 
 test("checker rejects a fresh build that omits the licensing v2 descriptor", () => {
   const incomplete = writeIncompleteLicensingV2Harness();
-  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-descriptor-negative-"));
+  let temporary;
   try {
+    temporary = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-descriptor-negative-"));
     buildProtobufContract(incomplete.project, { rebuild: false });
     const harnessAssembly = compiledHarnessAssembly(incomplete.project);
     const readerDirectory = writeDescriptorReader(
@@ -3047,28 +3214,29 @@ test("checker rejects a fresh build that omits the licensing v2 descriptor", () 
       "the descriptor failure is not a generated-file check",
     );
   } finally {
-    fs.rmSync(temporary, { recursive: true, force: true });
+    if (temporary) fs.rmSync(temporary, { recursive: true, force: true });
     fs.rmSync(incomplete.parent, { recursive: true, force: true });
   }
 });
 
 test("checker rejects a compiled v1 field that drifts from the pinned baseline", () => {
   const harness = writeTemporaryHarness();
-  const ordersProto = path.join(harness.contract, "orders.proto");
-  const source = fs.readFileSync(ordersProto, "utf8");
-  const anchor = "message CheckCurrentEntitlementRequest {\n  string tenant_id = 1;";
-  assert.ok(
-    source.includes(anchor),
-    "the retained v1 field-baseline mutation anchor exists in orders.proto",
-  );
-  fs.writeFileSync(
-    ordersProto,
-    source.replace(anchor, "message CheckCurrentEntitlementRequest {\n  bytes tenant_id = 1;"),
-  );
-  const temporary = fs.mkdtempSync(
-    path.join(os.tmpdir(), "teck-commerce-descriptor-baseline-negative-"),
-  );
+  let temporary;
   try {
+    const ordersProto = path.join(harness.contract, "orders.proto");
+    const source = fs.readFileSync(ordersProto, "utf8");
+    const anchor = "message CheckCurrentEntitlementRequest {\n  string tenant_id = 1;";
+    assert.ok(
+      source.includes(anchor),
+      "the retained v1 field-baseline mutation anchor exists in orders.proto",
+    );
+    fs.writeFileSync(
+      ordersProto,
+      source.replace(anchor, "message CheckCurrentEntitlementRequest {\n  bytes tenant_id = 1;"),
+    );
+    temporary = fs.mkdtempSync(
+      path.join(os.tmpdir(), "teck-commerce-descriptor-baseline-negative-"),
+    );
     // One locked producer build of the mutated temp harness. The descriptor
     // reader only reads the assembly it produced.
     buildProtobufContract(harness.project);
@@ -3119,7 +3287,7 @@ test("checker rejects a compiled v1 field that drifts from the pinned baseline",
       "the field-baseline failure is not a descriptor-omission or generated-file check",
     );
   } finally {
-    fs.rmSync(temporary, { recursive: true, force: true });
+    if (temporary) fs.rmSync(temporary, { recursive: true, force: true });
     fs.rmSync(harness.parent, { recursive: true, force: true });
   }
 });

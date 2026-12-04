@@ -20,15 +20,16 @@ info:
     `commerce-orders-http` and authorized party `commerce-admin-gateway`; there
     is no refresh grant, token cache or cross-realm exchange, and a failed or
     unpreserved exchange never falls back to forwarding the original bearer.
-    Each operation's `x-required-permission` role (`CommerceOrdersRead`,
-    `CommerceOrdersDecide` or `CommercePlacementRecord`) is enforced by both the
-    gateway and Orders. The tenant is the `tenantId` UUID from the URL, resolved
-    through `OperationScope.AdministrativeTenant("tenantId", policy)` only after
-    the route role check; it is the immutable customer-realm Keycloak
-    organization UUID, and no organization membership in that tenant is
-    required. The audit actor is the authenticated subject under the
-    commerce-admin issuer, never a body or header value. An absent, malformed,
-    expired, wrong-issuer or wrong-audience credential is `401
+    The admin edge requires the operation's named `x-required-permission` role
+    as an admission check (`CommerceOrdersRead`, `CommerceOrdersDecide`, or
+    `CommercePlacementRecord`). Orders independently requires the same route
+    role on the Orders-bound identity before resolving the URL `tenantId`
+    through `OperationScope.AdministrativeTenant("tenantId", policy)`. Gateway
+    admission is not service authorization. The tenant is the immutable
+    customer-realm Keycloak organization UUID, and no organization membership
+    in that tenant is required. The audit actor is the authenticated subject
+    under the commerce-admin issuer, never a body or header value. An absent,
+    malformed, expired, wrong-issuer or wrong-audience credential is `401
     unauthenticated`; an authenticated caller without the route role is `403
     forbidden`. Gateway route admission and token exchange are separate from
     Orders' business authorization.
