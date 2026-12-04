@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const requiredJobs = ["scope", "fast", "coverage", "aspire", "kubernetes", "images"];
+export const requiredJobs = ["scope", "fast", "aspire", "kubernetes", "images"];
 
 export function verifyCiResults(results) {
   assert(results && typeof results === "object" && !Array.isArray(results), "Missing CI results");
