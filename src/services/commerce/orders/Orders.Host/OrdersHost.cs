@@ -288,6 +288,7 @@ public static class OrdersHost
         _ = app.UseMiddleware<OperationScopeMiddleware>();
         app.MapFoundationHealth();
         app.MapCommerceHttpEndpoints();
+        app.MapCommerceAdminHttpEndpoints();
         _ = app.MapGrpcService<OrdersGrpcService>();
         app.MapOrdersWebhook();
     }
