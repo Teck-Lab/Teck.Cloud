@@ -25,7 +25,7 @@ The provider SHALL retain the published paths, schemas, examples, statuses, medi
 #### Scenario: Production verification cannot select alternate structural pins
 
 - **WHEN** a caller supplies a verifier argument
-- **THEN** the production verifier rejects it before fixture validation and does not replace the published pins
+- **THEN** the production verifier rejects it before fixture validation and does not replace the published pins; it exits 1 with empty stdout and exact stderr `Usage: node tools/verify-commerce-contract.mjs (no arguments accepted)` followed by LF
 - **AND** imported semantic tests may use in-memory fixture pins without changing the production language or wire contract
 
 ### Requirement: The Commerce edge authorizes and forwards the service-owned result
