@@ -12,7 +12,7 @@ SharedKernel.Core, Persistence and Infrastructure are implemented with unit and
 Testcontainers integration tests. The [local Aspire and KIND setup](docs/local-development.md)
 starts development dependencies and has foundation, Sentinel failover and Kubernetes
 smoke tests. No business services or frontend have been migrated yet. See
-[shared runtime](docs/shared-runtime.md) for composition and [coverage](docs/coverage.md) for the CI gate.
+[shared runtime](docs/shared-runtime.md) for composition.
 
 | Directory    | Responsibility                                               |
 | ------------ | ------------------------------------------------------------ |

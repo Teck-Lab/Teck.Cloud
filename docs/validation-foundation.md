@@ -62,16 +62,9 @@ not changed. This does not claim the machine's normal connection was repaired.
 One initial full-mode run was interrupted by a concurrent Aspire CLI diagnostic;
 the isolated rerun passed. Diagnostics subsequently used direct executables.
 
-Coverage uses the full unit/integration scope and the unchanged ratchet:
-
-| Assembly                    | Line % | Branch % |
-| --------------------------- | ------ | -------- |
-| SharedKernel.Core           | 60.759 | 65.384   |
-| SharedKernel.Infrastructure | 89.514 | 72.348   |
-| SharedKernel.Persistence    | 85.043 | 80       |
-
-Coverage excludes AppHost orchestration as documented in [coverage](coverage.md).
-The initial baseline is a non-regression floor, not a claim of comprehensive coverage.
+Numeric coverage collection and its baseline gate are retired. The full
+uninstrumented integration suites run in the fast CI job on source changes; they do
+not produce a coverage measurement.
 
 ## Repository and workflow checks
 
@@ -79,14 +72,14 @@ Biome, Nx reference synchronization, Actionlint and Zizmor passed. Scoped Markdo
 links were checked. Deployment environments are base, local, development, staging
 and production. All deployment guidance uses the production name.
 
-CI now resolves one affected baseline, then runs fast checks, complete coverage,
-Aspire E2E, full/sandbox KIND and image builds in parallel jobs. The stable
+CI now resolves one affected baseline, then runs five lanes in parallel: fast checks,
+Aspire E2E, full KIND, sandbox KIND and image builds. The stable
 Affected checks gate requires every lane to succeed. A legitimate empty affected
 selection is supported; a skipped or failed job does not satisfy the gate.
 
 Reports remain under .artifacts and are deliberately excluded from source control.
 Relevant local records include precommit-build.log, precommit-tooling.log,
-precommit-coverage.log, precommit-aspire-final.log, precommit-kind-full-final.log,
+precommit-aspire-final.log, precommit-kind-full-final.log,
 precommit-kind-sandbox.log, startup-negative-direct.log, dependency-policy.log and
 dependency-linux-restore.log. The expanded platform runs are recorded in
 platform-sandbox-verified.log and platform-full-verified.log; the analyzer-policy
