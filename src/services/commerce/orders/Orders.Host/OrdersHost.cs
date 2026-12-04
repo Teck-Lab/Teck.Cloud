@@ -20,6 +20,7 @@ using Teck.Cloud.Commerce.Orders.Application;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Settings;
 using Teck.Cloud.Commerce.Orders.Host.Composition;
 using Teck.Cloud.Commerce.Orders.Host.Grpc;
+using Teck.Cloud.Commerce.Orders.Host.Http;
 using Teck.Cloud.Commerce.Orders.Host.Workers;
 using Teck.Cloud.Commerce.Orders.Infrastructure;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Clients.Placement;
@@ -286,6 +287,7 @@ public static class OrdersHost
         _ = app.UseAuthorization();
         _ = app.UseMiddleware<OperationScopeMiddleware>();
         app.MapFoundationHealth();
+        app.MapCommerceCatalog();
         _ = app.MapGrpcService<OrdersGrpcService>();
         app.MapOrdersWebhook();
     }
