@@ -13,8 +13,8 @@
 ## 2. Renew proof on the existing contract candidate
 
 - [x] 2.1 Historical: verified separate R/S1 landings and the one native #34 refresh at H1 `ccbd979606fdeffc1374f99cd9d4403d49483d27`, B1 `01e03eaca7ae45c5404a31054ef584a355c84b5d`, and T1 `d3ed87adfdcc901826612418d458a22e86322ce6`. Complete H1/T1 trees matched with the original ten-path delta and repair/upstream entries intact. This is not current CI proof; do not replay.
-- [ ] 2.2 Verify the existing format-compliant C2/B1/T2 only: reconstruct the two exact diagnostic call replacements, verify the pinned blobs, complete ten-path roster and tree/parent evidence where exposed, and reconcile both recorded exact-candidate A1-A3 wire checklists without another commit or CI trigger.
-- [ ] 2.3 Independently review exact C2/B1/T2 afresh under the revised scope after verifying both complete same-candidate records, then require current applicable CI at the actual checkout with ordered parents if exposed, including `Scan Git history for secrets` and `Security and quality gate`. Use the existing protected squash and landed readback; no old-head approval, scanner change, or bypass.
+- [ ] 2.2 After the required approvals, publish one existing-PR C2-to-H follow-on only: clarify staff admission/service authorization, retain all parsed keys and reject duplicate topology members, validate success bodies using mounted schemas, and preserve malformed Problem context. Cover default pins after variants and isolate the descriptor producer/reader build. Verify the exact four-blob delta, unchanged ten-path PR manifest, H/B1/M tree and available parents, and obtain fresh A1–A3 with two independent wire attestations.
+- [ ] 2.3 Independently review exact H/B1/M afresh under the revised scope after verifying both fresh complete same-candidate records, then require current applicable CI at the actual checkout with ordered parents if exposed, including `Scan Git history for secrets` and `Security and quality gate`. Use the existing protected squash and landed readback; no old-head approval, scanner change, or bypass.
 
 ## 3. Retain the product delivery evidence
 

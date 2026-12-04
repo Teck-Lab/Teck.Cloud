@@ -21,6 +21,18 @@ The provider SHALL retain the published paths, schemas, examples, statuses, medi
 - **THEN** the production verifier accepts the edit
 - **WHEN** an unapproved description, example value, schema, operation, or route changes
 - **THEN** the production verifier rejects the change using its published structural digest pins
+- **AND** the structural projection retains every parsed own key except the existing approved prose leaves
+
+#### Scenario: Topology rejects duplicate members
+
+- **WHEN** a topology object at any depth contains a duplicate decoded member name
+- **THEN** the verifier rejects it before topology validation and identifies the member location
+- **AND** separate objects may reuse a member name
+
+#### Scenario: Malformed Problem example identifies its mount
+
+- **WHEN** a mounted Problem example resolves to a non-object body
+- **THEN** the verifier rejects it and names the operation, response status and example slot
 
 #### Scenario: Production verification cannot select alternate structural pins
 
@@ -40,12 +52,13 @@ The customer and staff edges SHALL accept only the corresponding realm and audie
 #### Scenario: Reject an unauthorized staff action
 
 - **WHEN** a customer token reaches the staff edge, or the staff caller lacks permission for a staff action
-- **THEN** the request is denied at the appropriate boundary and no order decision changes
+- **THEN** the request is denied at the appropriate boundary and no order decision changes; the gateway checks the named route role for admission, and Orders independently checks that role before resolving tenant scope
 
 #### Scenario: Upstream result is not safe to forward
 
 - **WHEN** an upstream success body is malformed, carries a Problem, or does not match the declared contract, or the upstream Problem status disagrees with the HTTP status
 - **THEN** the edge returns sanitized `503 dependency_unavailable` rather than forwarding the body
+- **AND** static contract fixtures check the matched operation's mounted success schema; real forwarding and privacy remain downstream integration proof
 
 ### Requirement: Non-production catalogue preserves version and active trust
 
