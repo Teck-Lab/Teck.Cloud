@@ -39,6 +39,11 @@ The provider SHALL retain the published paths, schemas, examples, statuses, medi
 - **WHEN** syntactically valid topology JSON has a non-object where a topology object is required
 - **THEN** the verifier reports a contextual file and location assertion, not a native TypeError
 
+#### Scenario: Non-string topology route fields identify the field and location
+
+- **WHEN** a syntactically valid topology route has the expected keys but its `method` or `path` is not a string
+- **THEN** the verifier rejects it with `edge-topology.json routes[<index>] method must be a string` or `edge-topology.json routes[<index>] path must be a string`, naming the offending field and route index instead of raising a native TypeError
+
 #### Scenario: Malformed Problem example identifies its mount
 
 - **WHEN** a mounted Problem example resolves to a non-object body
