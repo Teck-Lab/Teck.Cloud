@@ -1121,6 +1121,7 @@
           "SharedKernel.Persistence": "[1.0.0, )",
           "WolverineFx.FluentValidation": "[6.64.0, )",
           "WolverineFx.HealthChecks": "[6.64.0, )",
+          "WolverineFx.MemoryPack": "[6.64.0, )",
           "WolverineFx.Postgresql": "[6.64.0, )",
           "WolverineFx.RabbitMQ": "[6.64.0, )",
           "ZiggyCreatures.FusionCache.AspNetCore.OutputCaching": "[2.9.0, )",
@@ -1760,6 +1761,16 @@
         "resolved": "6.64.0",
         "contentHash": "hbP9nfjRbe123uADjZhS9ZC8GKUKe6xnJiWk/dhHQ5+cZtk2WmD6KMbK07KmCbcZUiyS0LIuWoYK2cJmh6eANw==",
         "dependencies": {
+          "WolverineFx": "6.64.0"
+        }
+      },
+      "WolverineFx.MemoryPack": {
+        "type": "CentralTransitive",
+        "requested": "[6.64.0, )",
+        "resolved": "6.64.0",
+        "contentHash": "RDfT5mR/rljajQB8x8zLDFS59ZgpFUImavn3hbuWA0cfc+EbWLXS8SBGScY5w6LbQdNTULNmzPDRR8v9/wrN2A==",
+        "dependencies": {
+          "MemoryPack": "1.21.3",
           "WolverineFx": "6.64.0"
         }
       },
