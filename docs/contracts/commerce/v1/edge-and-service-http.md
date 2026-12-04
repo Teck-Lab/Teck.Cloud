@@ -798,11 +798,27 @@ caller. Verify the signed document and expected binding before comparing
 optional claims echoes (no comparison against unverified claims; existing stable
 document rejections stay unchanged).
 
-Authoritative generation/eligibility is established from the owning services'
-facts, not a metadata echo; `desired_revision`, order revision, and
-signed-license revision are separate. Orders reads primary state for entitlement
-checks; Licensing's lookup returns only the exact validated grant or frozen
-`NOT_FOUND`. Example for review: internal generation `4` and verified document
+Orders answers `CheckCurrentEntitlement` using authoritative primary state. It
+verifies that the tenant exists and is active, the order belongs to that tenant,
+the subscription belongs to the validated tenant and order, and the desired
+entitlement generation is current and eligible under the paid, approved and
+currently verified readiness rules. Do not substitute a replica, cache, stale
+read model or caller assertion. Both Licensing RPCs, `GetCurrentLicense` and
+`VerifyLicense`, require a current positive Orders `CheckCurrentEntitlement`
+result for the validated binding before returning a license envelope or
+effective claims, respectively. `GetCurrentLicense` uses the required request
+generation and returns only the exact validated, active grant, or the existing
+`NOT_FOUND` outcome for a scoped miss. `VerifyLicense` validates the signed
+document and expected binding first and corroborates optional echoes only
+against verified claims. It uses the verified license's binding and the grant's
+existing entitlement-generation association for the Orders check, not a
+caller-selected generation or the signed document revision as a generation. The
+order revision, desired entitlement generation and verified document revision
+are distinct. A valid signature or matching echo is not evidence of current
+entitlement. Preserve all stable document rejections and the existing
+unavailable outcome when the authoritative check cannot be completed; do not
+turn unavailability into an ordinary miss or a positive result. Example for
+review: internal generation `4` and verified document
 revision `9` are distinct; `4` is the required echo for a lookup requesting
 generation `4`, VerifyLicense can omit its revision echo or corroborate `9`, and
 it cannot use `4` as generation authority. No RPC is emitted in this
@@ -812,12 +828,16 @@ documentation check.
 
 Two failure classes stay separate:
 
-- **Wrong identity.** Wrong issuer, audience, `azp`, realm, signature, workload
-  client or operation permission fails with `UNAUTHENTICATED` or
-  `PERMISSION_DENIED` and the matching `unauthenticated`/`forbidden` trailer. A
-  malformed or mismatched binding is `INVALID_ARGUMENT` with the
-  `invalid_request` trailer; a well-formed binding that is not owned or visible
-  is `NOT_FOUND` with `not_found`. No data is read and no state changes.
+- **Wrong identity or permission.** Wrong issuer, audience, `azp`, realm,
+  signature or workload client, or missing operation permission, fails with
+  `UNAUTHENTICATED` or `PERMISSION_DENIED` and the matching
+  `unauthenticated`/`forbidden` trailer before any tenant, order, subscription
+  or grant data read; no state changes. A malformed or mismatched binding
+  remains `INVALID_ARGUMENT` with `invalid_request` under the existing binding
+  rules. A well-formed authenticated and authorized binding that is not owned
+  or visible remains `NOT_FOUND` with `not_found`; the authoritative scoped
+  lookup may be needed to decide that miss. Do not reveal whether the resource
+  exists outside scope, and do not mutate state on a miss.
 - **Unverified or unavailable transport.** A protected connection is rejected
   before credential use when it is missing, plaintext where TLS is required, or
   fails certificate or hostname validation; a disallowed h2c destination is
