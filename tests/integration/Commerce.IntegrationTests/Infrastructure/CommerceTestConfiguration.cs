@@ -85,11 +85,12 @@ internal static class CommerceTestConfiguration
         return [.. args];
     }
 
-    internal static string[] CustomerGateway(CommerceKeycloakFixture keycloak, CommerceRedisFixture redis, Uri url, Uri orders, Uri licensing) =>
+    internal static string[] CustomerGateway(CommerceKeycloakFixture keycloak, CommerceRedisFixture redis, Uri url, Uri orders, Uri ordersHttp, Uri licensing) =>
     [
         Argument("urls", url.ToString()),
         Argument("Commerce:Transport", IsolatedDevelopment),
         Argument("Commerce:Orders:Address", orders.ToString()),
+        Argument("Commerce:Orders:HttpAddress", ordersHttp.ToString()),
         Argument("Commerce:Licensing:Address", licensing.ToString()),
         Argument("Commerce:Identity:ServerUrl", keycloak.ServerUrl.ToString()),
         Argument("Commerce:Identity:Realm", RealmName),

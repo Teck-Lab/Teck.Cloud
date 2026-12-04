@@ -227,7 +227,7 @@ internal sealed class CommerceStack : IAsyncDisposable
             await StartLicensingHostAsync(cancellationToken).ConfigureAwait(false);
             _customerGatewayHost = await CommerceHost.StartAsync(
                 CustomerGatewayHostApi.Build,
-                CommerceTestConfiguration.CustomerGateway(Keycloak, Redis, CustomerGatewayAddress, OrdersAddress, LicensingAddress),
+                CommerceTestConfiguration.CustomerGateway(Keycloak, Redis, CustomerGatewayAddress, OrdersAddress, OrdersWebhookAddress, LicensingAddress),
                 httpAddress: CustomerGatewayAddress,
                 grpcAddress: null,
                 cancellationToken).ConfigureAwait(false);
