@@ -1149,13 +1149,14 @@ function schemaErrors(schema, value, pointer = "$", seen = new Set(), document) 
     !Array.isArray(value)
   ) {
     for (const required of schema.required ?? [])
-      if (!(required in value)) errors.push(`${pointer}.${required} is required`);
+      if (!Object.hasOwn(value, required)) errors.push(`${pointer}.${required} is required`);
     for (const [key, child] of Object.entries(schema.properties ?? {}))
-      if (key in value)
+      if (Object.hasOwn(value, key))
         errors.push(...schemaErrors(child, value[key], `${pointer}.${key}`, seen, document));
     if (schema.additionalProperties === false)
       for (const key of Object.keys(value))
-        if (!(key in (schema.properties ?? {}))) errors.push(`${pointer}.${key} is not allowed`);
+        if (!Object.hasOwn(schema.properties ?? {}, key))
+          errors.push(`${pointer}.${key} is not allowed`);
   }
   if (schema.type === "array" && Array.isArray(value)) {
     if (schema.minItems !== undefined && value.length < schema.minItems)
@@ -1381,6 +1382,7 @@ function assertProjection(value, forbidden, label) {
 function parseTopologyJson(text) {
   const invalid = () => assert.fail("edge-topology.json: invalid JSON");
   const pointerSegment = (segment) => String(segment).replaceAll("~", "~0").replaceAll("/", "~1");
+  let firstDuplicatePointer;
   let index = 0;
 
   const skipWhitespace = () => {
@@ -1447,8 +1449,8 @@ function parseTopologyJson(text) {
       skipWhitespace();
       const name = parseStringToken();
       const memberPointer = `${pointer}/${pointerSegment(name)}`;
-      if (members.has(name))
-        assert.fail(`edge-topology.json: duplicate member at ${memberPointer}`);
+      if (members.has(name) && firstDuplicatePointer === undefined)
+        firstDuplicatePointer = memberPointer;
       members.add(name);
       skipWhitespace();
       if (text[index] !== ":") invalid();
@@ -1508,7 +1510,16 @@ function parseTopologyJson(text) {
   parseValue("");
   skipWhitespace();
   if (index !== text.length) invalid();
-  return JSON.parse(text);
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) invalid();
+    throw error;
+  }
+  if (firstDuplicatePointer !== undefined)
+    assert.fail(`edge-topology.json: duplicate member at ${firstDuplicatePointer}`);
+  return value;
 }
 
 export function verifyCommerceContract({
@@ -3172,24 +3183,24 @@ export function verifyCommerceContract({
     );
   }
 
-  assert.equal(topology.schemaVersion, 1, "edge-topology.json schemaVersion must be 1");
-  assert.deepEqual(
-    Object.keys(topology).sort(),
+  assertExactKeys(
+    topology,
     ["catalogue", "documents", "routes", "schemaVersion", "tokenProfiles", "transportProfiles"],
-    "edge-topology.json must declare exactly the v1 topology sections",
+    "edge-topology.json",
   );
+  assert.equal(topology.schemaVersion, 1, "edge-topology.json schemaVersion must be 1");
 
   const documentsByCluster = new Map();
   const topologyDocumentIds = new Set();
   const topologyDocumentPaths = new Set();
   assert.ok(Array.isArray(topology.documents), "edge-topology.json documents must be an array");
   for (const [index, document] of topology.documents.entries()) {
-    const label = `topology document ${index}`;
     assertExactKeys(
       document,
       ["clusterId", "service", "majorVersion", "documentId", "documentPath"],
-      label,
+      `edge-topology.json documents[${index}]`,
     );
+    const label = `topology document ${index}`;
     assert.ok(
       ["orders", "licensing"].includes(document.service),
       `${label} service ${document.service} must be orders or licensing`,
@@ -3266,8 +3277,22 @@ export function verifyCommerceContract({
   const routeTargets = new Set();
   const matchedOperations = new Map();
   for (const [index, route] of topology.routes.entries()) {
+    assertExactKeys(
+      route,
+      ["edge", "operationId", "method", "path", "clusterId"],
+      `edge-topology.json routes[${index}]`,
+    );
     const label = `edge route ${index}`;
-    assertExactKeys(route, ["edge", "operationId", "method", "path", "clusterId"], label);
+    assert.equal(
+      typeof route.method,
+      "string",
+      `edge-topology.json routes[${index}] method must be a string`,
+    );
+    assert.equal(
+      typeof route.path,
+      "string",
+      `edge-topology.json routes[${index}] path must be a string`,
+    );
     assert.ok(
       ["customer", "admin"].includes(route.edge),
       `${label} (${route.operationId}) edge must be customer or admin`,
@@ -3394,8 +3419,12 @@ export function verifyCommerceContract({
   const tokenBindings = new Set();
   const matchedTokenProfiles = new Set();
   for (const [index, profile] of topology.tokenProfiles.entries()) {
+    assertExactKeys(
+      profile,
+      ["realm", "requester", "audience", "authorizedParty"],
+      `edge-topology.json tokenProfiles[${index}]`,
+    );
     const label = `token profile ${index} (${profile.realm}/${profile.requester})`;
-    assertExactKeys(profile, ["realm", "requester", "audience", "authorizedParty"], label);
     const expectedRealm =
       profile.requester === "storefront" ? "commerce-customer" : "commerce-admin";
     assert.equal(
@@ -3466,9 +3495,13 @@ export function verifyCommerceContract({
   const transportPairs = new Set();
   const matchedTransportProfiles = new Set();
   for (const [index, profile] of topology.transportProfiles.entries()) {
+    assertExactKeys(
+      profile,
+      ["from", "to", "wire", "protectedScheme", "fixtureCleartext"],
+      `edge-topology.json transportProfiles[${index}]`,
+    );
     const pair = `${profile.from}->${profile.to}`;
     const label = `transport profile ${index} (${pair})`;
-    assertExactKeys(profile, ["from", "to", "wire", "protectedScheme", "fixtureCleartext"], label);
     assert.equal(transportPairs.has(pair), false, `duplicate transport profile ${pair}`);
     transportPairs.add(pair);
     const expected = EXPECTED_TRANSPORT_PROFILES.get(pair);
@@ -3493,7 +3526,11 @@ export function verifyCommerceContract({
     `edge-topology.json must declare exactly ${EXPECTED_TRANSPORT_PROFILES.size} transport profiles`,
   );
 
-  assertExactKeys(topology.catalogue, ["edge", "listener", "scheme", "auth"], "catalogue");
+  assertExactKeys(
+    topology.catalogue,
+    ["edge", "listener", "scheme", "auth"],
+    "edge-topology.json catalogue",
+  );
   assert.equal(topology.catalogue.edge, "admin", "catalogue.edge must be admin");
   assert.equal(topology.catalogue.listener, "loopback", "catalogue.listener must be loopback");
   assert.equal(topology.catalogue.scheme, "https", "catalogue.scheme must be https");

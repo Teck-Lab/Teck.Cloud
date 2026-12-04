@@ -605,6 +605,12 @@ success either. Both are malformed dependency responses and are sanitized to
 `503 dependency_unavailable`; they are never forwarded, rewritten or passed
 through as success.
 
+Static success schema checks verify shape, not the absence of private data.
+Orders owns the public projection: Admin omits license, provider references and
+secret identifiers; neither audience receives internal desired generation or
+dependency diagnostics. Runtime integration verifies these exclusions without
+closing additive public schemas.
+
 The edge does not follow upstream redirects and does not emit a redirect that
 could carry a token; an upstream 3xx is treated as a malformed dependency
 response and sanitized to `503 dependency_unavailable`.
@@ -772,34 +778,35 @@ The audiences are distinct and are not interchangeable. A token for
 The workload principal and the validated request binding are the only tenant
 authority. An end-user header is never accepted.
 
-Each private call carries:
+| Binding metadata                 | Orders `CheckCurrentEntitlement`                                                    | Licensing `GetCurrentLicense`                                                       | Licensing `VerifyLicense`                                                                                                                       |
+| -------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `teck-commerce-tenant-id`        | Required, equals `tenant_id`                                                        | Required, equals `tenant_id`                                                        | Required, equals `expected_tenant_id`                                                                                                           |
+| `teck-commerce-order-id`         | Required, equals `order_id`                                                         | Required, equals `order_id`                                                         | Optional, if present equals verified `LicenseClaims.order_id`                                                                                   |
+| `teck-commerce-subscription-id`  | Required, equals `subscription_id`                                                  | Required, equals `subscription_id`                                                  | Required, equals `expected_subscription_id`                                                                                                     |
+| `teck-commerce-desired-revision` | Required, equals request `desired_revision` (Orders desired entitlement generation) | Required, equals request `desired_revision` (Orders desired entitlement generation) | Optional historical header spelling; if present equals the verified signed `LicenseClaims.revision`, never a caller-selected desired generation |
 
-- `authorization: Bearer <workload access token>`;
-- `teck-commerce-tenant-id` with the immutable customer-realm organization
-  UUID;
-- `teck-commerce-order-id` with the target order UUID;
-- `teck-commerce-subscription-id` with the target subscription UUID;
-- `teck-commerce-desired-revision` with the canonical decimal `uint32` desired
-  generation for entitlement/license lookups;
-- an optional bounded `grpc-timeout` and standard trace context.
+Each call requires the scoped bearer workload token; bounded `grpc-timeout` and
+standard trace context remain optional. Each binding is a unique canonical UUID
+or canonical decimal `uint32` as appropriate. Reject missing required, duplicate,
+malformed/noncanonical or mismatched bindings with `INVALID_ARGUMENT` and the
+single `teck-commerce-error-code: invalid_request` trailer per existing rules;
+absence of either optional VerifyLicense echo is valid. Other
+`teck-commerce-*` request metadata, a signed-revision echo on the lookup RPCs,
+and any attempt to supply desired generation as authority on VerifyLicense are
+prohibited. No metadata arrives from a public edge, browser or arbitrary HTTP
+caller. Verify the signed document and expected binding before comparing
+optional claims echoes (no comparison against unverified claims; existing stable
+document rejections stay unchanged).
 
-For `VerifyLicense`, `teck-commerce-tenant-id` must equal
-`expected_tenant_id`, `teck-commerce-subscription-id` must equal
-`expected_subscription_id`, and the order/revision echoes are absent or must
-match the verified document claims; they are not an additional authority.
-
-Every metadata value must equal the corresponding request field exactly. An
-absent, duplicated, noncanonical or mismatched binding is `INVALID_ARGUMENT`
-with the `invalid_request` trailer. Unknown `teck-commerce-*` request metadata
-is rejected, not ignored. These metadata values are never accepted from an edge,
-browser or arbitrary HTTP caller; they are private workload metadata.
-
-The handler then validates the binding against its own authoritative facts:
-tenant existence and active state, order ownership, subscription ownership and
-the desired generation. Orders answers `CheckCurrentEntitlement` from its
-authoritative primary state, not a replica, cache, stale read model or trusted
-caller assertion. Licensing returns only the envelope for the exact validated
-binding or the frozen `NOT_FOUND` outcome.
+Authoritative generation/eligibility is established from the owning services'
+facts, not a metadata echo; `desired_revision`, order revision, and
+signed-license revision are separate. Orders reads primary state for entitlement
+checks; Licensing's lookup returns only the exact validated grant or frozen
+`NOT_FOUND`. Example for review: internal generation `4` and verified document
+revision `9` are distinct; `4` is the required echo for a lookup requesting
+generation `4`, VerifyLicense can omit its revision echo or corroborate `9`, and
+it cannot use `4` as generation authority. No RPC is emitted in this
+documentation check.
 
 ### 7.3 Fail-closed identity and transport
 

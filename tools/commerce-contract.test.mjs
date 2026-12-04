@@ -103,6 +103,11 @@ function expectRejected(mutate, label, expectedDiagnostic) {
       result.stderr,
       /ERR_MODULE_NOT_FOUND|matches OpenAPI example|fixture parity/u,
     );
+    assert.doesNotMatch(
+      result.stderr,
+      /\bTypeError\b/u,
+      `${label} reports an assertion, not a TypeError`,
+    );
   } finally {
     contract.cleanup();
   }
@@ -1087,6 +1092,20 @@ test("checker rejects a duplicate edge topology member with escaped spelling", (
   );
 });
 
+test("checker rejects a duplicate root edge topology member", () => {
+  expectRejected(
+    (directory) =>
+      mutateText(
+        directory,
+        "edge-topology.json",
+        '"schemaVersion": 1,',
+        '"schemaVersion": 1, "schemaVersion": 1,',
+      ),
+    "plain duplicate root topology member",
+    /edge-topology\.json: duplicate member at \/schemaVersion/u,
+  );
+});
+
 test("checker rejects a nested duplicate edge topology member by array pointer", () => {
   expectRejected(
     (directory) =>
@@ -1101,6 +1120,34 @@ test("checker rejects a nested duplicate edge topology member by array pointer",
   );
 });
 
+test("checker rejects a nested duplicate edge route method", () => {
+  expectRejected(
+    (directory) =>
+      mutateText(
+        directory,
+        "edge-topology.json",
+        '"method": "GET",',
+        '"method": "GET", "method": "GET",',
+      ),
+    "nested duplicate route method",
+    /edge-topology\.json: duplicate member at \/routes\/0\/method/u,
+  );
+});
+
+test("checker rejects invalid edge topology syntax before duplicate diagnostics", () => {
+  expectRejected(
+    (directory) =>
+      mutateText(
+        directory,
+        "edge-topology.json",
+        '"schemaVersion": 1,',
+        '"schemaVersion": 1, "schemaVersion": 1, "syntax": [},',
+      ),
+    "duplicate root member followed by invalid syntax",
+    /edge-topology\.json: invalid JSON/u,
+  );
+});
+
 test("checker rejects invalid edge topology syntax before validation", () => {
   for (const [label, from, to] of [
     ["leading-zero number", '"schemaVersion": 1,', '"schemaVersion": 01,'],
@@ -1111,6 +1158,73 @@ test("checker rejects invalid edge topology syntax before validation", () => {
       (directory) => mutateText(directory, "edge-topology.json", from, to),
       `invalid topology syntax (${label})`,
       /edge-topology\.json: invalid JSON/u,
+    );
+});
+
+test("checker rejects every non-object edge topology section with context", () => {
+  expectRejected(
+    (directory) =>
+      mutateText(
+        directory,
+        "edge-topology.json",
+        fs.readFileSync(path.join(directory, "edge-topology.json"), "utf8"),
+        "null",
+      ),
+    "null topology root",
+    /edge-topology\.json must be an object/u,
+  );
+  for (const [label, mutate, expectedDiagnostic] of [
+    [
+      "null topology document",
+      (topology) => {
+        topology.documents[0] = null;
+      },
+      /edge-topology\.json documents\[0\] must be an object/u,
+    ],
+    [
+      "null topology route",
+      (topology) => {
+        topology.routes[0] = null;
+      },
+      /edge-topology\.json routes\[0\] must be an object/u,
+    ],
+    [
+      "null topology token profile",
+      (topology) => {
+        topology.tokenProfiles[0] = null;
+      },
+      /edge-topology\.json tokenProfiles\[0\] must be an object/u,
+    ],
+    [
+      "null topology transport profile",
+      (topology) => {
+        topology.transportProfiles[0] = null;
+      },
+      /edge-topology\.json transportProfiles\[0\] must be an object/u,
+    ],
+    [
+      "null topology catalogue",
+      (topology) => {
+        topology.catalogue = null;
+      },
+      /edge-topology\.json catalogue must be an object/u,
+    ],
+  ])
+    expectRejected((directory) => mutateTopology(directory, mutate), label, expectedDiagnostic);
+});
+
+test("checker rejects non-string edge route method and path values", () => {
+  for (const [field, expectedDiagnostic] of [
+    ["method", /edge-topology\.json routes\[0\] method must be a string/u],
+    ["path", /edge-topology\.json routes\[0\] path must be a string/u],
+  ])
+    expectRejected(
+      (directory) =>
+        mutateTopology(directory, (topology) => {
+          topology.routes[0][field] = 7;
+        }),
+      `non-string edge route ${field}`,
+      expectedDiagnostic,
     );
 });
 
@@ -1509,12 +1623,13 @@ function operationById(document, operationId) {
   assert.fail(`OpenAPI operation ${operationId} exists`);
 }
 
-test("success and Problem forwarding applies the malformed and Problem-body rules first", () => {
+test("success and Problem forwarding applies the malformed and Problem-body rules first", async (t) => {
   const customer = parse(fs.readFileSync(path.join(contractRoot, "customer.openapi.yaml"), "utf8"));
   const admin = parse(fs.readFileSync(path.join(contractRoot, "admin.openapi.yaml"), "utf8"));
   const createOrder = operationById(customer, "createCommerceOrder");
   const decideOrder = operationById(admin, "decideAdminCommerceOrder");
   const checkout = customer.components.examples.CreatedSharedCheckout.value;
+  const approvedOrder = admin.components.examples.AdminOrderApproved.value;
   const { checkoutUrl, ...withoutCheckoutUrl } = checkout;
   const wrongRevision = { ...checkout, order: { ...checkout.order, revision: "1" } };
   const withoutOrder = { checkoutUrl };
@@ -1525,76 +1640,343 @@ test("success and Problem forwarding applies the malformed and Problem-body rule
     code: "not_found",
     detail: "The resource does not exist or is not visible to this principal.",
   };
-  assert.deepEqual(
-    modelSuccessOutcome(customer, createOrder, 201, "application/json", {
-      ...notFound,
-      status: 503,
-      code: "dependency_unavailable",
-    }),
-    MODEL_FAIL_CLOSED,
-    "a declared 201 application/json success whose body is a Problem fails closed",
+
+  await t.test("the checked-in checkout and approved staff examples match their mounts", () => {
+    assert.deepEqual(
+      modelSuccessOutcome(customer, createOrder, 201, MODEL_SUCCESS_MEDIA_TYPE, checkout),
+      { httpStatus: 201, mediaType: MODEL_SUCCESS_MEDIA_TYPE },
+      "the checked-in checkout example matches the mounted CreateOrderResponse schema",
+    );
+    assert.deepEqual(
+      modelSuccessOutcome(admin, decideOrder, 200, "application/json", approvedOrder),
+      { httpStatus: 200, mediaType: "application/json" },
+      "the checked-in approved order example matches the mounted AdminOrder schema",
+    );
+  });
+
+  await t.test(
+    "a Problem-shaped body in a declared success fails closed only on the Problem predicate",
+    () => {
+      const neutralCheckoutSchema = {
+        type: "object",
+        required: ["order", "checkoutUrl"],
+        properties: {
+          order: { type: "object" },
+          checkoutUrl: { type: ["string", "null"] },
+        },
+        additionalProperties: true,
+      };
+      const problemCheckoutOperation = {
+        ...createOrder,
+        responses: {
+          ...createOrder.responses,
+          201: {
+            description: "Neutral additive checkout success for the Problem-body case",
+            content: { "application/json": { schema: neutralCheckoutSchema } },
+          },
+        },
+      };
+      const problemCheckout = {
+        ...checkout,
+        type: "https://api.teck.cloud/problems/not-found",
+        title: "Resource not available",
+        status: 404,
+        code: "not_found",
+        detail: "Benign Problem-shaped members added in memory only.",
+      };
+      assert.doesNotThrow(
+        () =>
+          assertCommerceSuccessBody(
+            customer,
+            problemCheckoutOperation,
+            201,
+            "application/json",
+            problemCheckout,
+            "Problem-shaped checkout",
+          ),
+        "the additive success schema accepts the Problem-shaped checkout",
+      );
+      assert.equal(
+        modelLooksLikeProblem(problemCheckout),
+        true,
+        "the body carries every Problem member, so the Problem-body predicate applies",
+      );
+      assert.deepEqual(
+        modelSuccessOutcome(
+          customer,
+          problemCheckoutOperation,
+          201,
+          "application/json",
+          problemCheckout,
+        ),
+        MODEL_FAIL_CLOSED,
+        "only the Problem-body predicate rejects an otherwise valid declared success",
+      );
+      assert.deepEqual(
+        modelSuccessOutcome(customer, problemCheckoutOperation, 201, "application/json", checkout),
+        { httpStatus: 201, mediaType: "application/json" },
+        "the same schema without Problem members passes the model",
+      );
+    },
   );
-  assert.deepEqual(
-    modelSuccessOutcome(customer, createOrder, 201, "application/problem+json", {
-      orderId: "5e6f7081-92a3-4b5c-8d6e-7f8091a2b3c4",
-    }),
-    MODEL_FAIL_CLOSED,
-    "a success with an undeclared media type fails closed",
+
+  await t.test("an undeclared success status fails closed after direct validation succeeds", () => {
+    const dualStatusOperation = {
+      ...createOrder,
+      responses: { ...createOrder.responses, 200: createOrder.responses["201"] },
+    };
+    assert.doesNotThrow(
+      () =>
+        assertCommerceSuccessBody(
+          customer,
+          dualStatusOperation,
+          200,
+          "application/json",
+          checkout,
+          "checkout success mounted at 200",
+        ),
+      "the cloned operation mounts the checked-in checkout success at 200",
+    );
+    assert.equal(modelLooksLikeProblem(checkout), false, "the checkout body is not a Problem");
+    assert.equal(
+      MODEL_SUCCESS_RESPONSES.get(createOrder.operationId).status,
+      201,
+      "the frozen model declares only the 201 success status",
+    );
+    assert.deepEqual(
+      modelSuccessOutcome(customer, dualStatusOperation, 200, "application/json", checkout),
+      MODEL_FAIL_CLOSED,
+      "only the frozen success-status check rejects the 200 clone",
+    );
+  });
+
+  await t.test(
+    "an undeclared success media type fails closed after direct validation succeeds",
+    () => {
+      const dualMediaOperation = {
+        ...createOrder,
+        responses: {
+          ...createOrder.responses,
+          201: {
+            ...createOrder.responses["201"],
+            content: {
+              ...createOrder.responses["201"].content,
+              "text/plain": createOrder.responses["201"].content["application/json"],
+            },
+          },
+        },
+      };
+      assert.doesNotThrow(
+        () =>
+          assertCommerceSuccessBody(
+            customer,
+            dualMediaOperation,
+            201,
+            "text/plain",
+            checkout,
+            "checkout success mounted as text/plain",
+          ),
+        "the cloned operation mounts the checkout success schema as text/plain",
+      );
+      assert.equal(modelLooksLikeProblem(checkout), false, "the checkout body is not a Problem");
+      assert.equal(
+        MODEL_SUCCESS_RESPONSES.get(createOrder.operationId).status,
+        201,
+        "the success status matches the frozen 201",
+      );
+      assert.equal(
+        MODEL_SUCCESS_RESPONSES.get(createOrder.operationId).mediaType,
+        "application/json",
+        "the frozen model declares only the application/json success media type",
+      );
+      assert.deepEqual(
+        modelSuccessOutcome(customer, dualMediaOperation, 201, "text/plain", checkout),
+        MODEL_FAIL_CLOSED,
+        "only the frozen success-media check rejects the text/plain clone",
+      );
+    },
   );
-  assert.deepEqual(
-    modelSuccessOutcome(customer, createOrder, 201, MODEL_SUCCESS_MEDIA_TYPE, checkout),
-    { httpStatus: 201, mediaType: MODEL_SUCCESS_MEDIA_TYPE },
-    "the checked-in checkout example matches the mounted CreateOrderResponse schema",
+
+  await t.test("malformed checkout bodies fail the actual mount with context", () => {
+    assert.equal(
+      MODEL_SUCCESS_RESPONSES.get(createOrder.operationId).status,
+      201,
+      "the malformed bodies are checked under the frozen 201 status",
+    );
+    assert.equal(
+      MODEL_SUCCESS_RESPONSES.get(createOrder.operationId).mediaType,
+      "application/json",
+      "the malformed bodies are checked under the frozen application/json media type",
+    );
+    for (const [label, body] of [
+      ["missing checkoutUrl", withoutCheckoutUrl],
+      ["wrong nested order.revision type", wrongRevision],
+      ["missing required order", withoutOrder],
+    ]) {
+      const context = `mounted checkout ${label}`;
+      assert.throws(
+        () =>
+          assertCommerceSuccessBody(customer, createOrder, 201, "application/json", body, context),
+        (error) => error instanceof assert.AssertionError && error.message.includes(context),
+        `${label} fails the mounted checkout schema with its context`,
+      );
+      assert.equal(modelLooksLikeProblem(body), false, `${label} is not a Problem body`);
+      assert.deepEqual(
+        modelSuccessOutcome(customer, createOrder, 201, "application/json", body),
+        MODEL_FAIL_CLOSED,
+        `${label} under a declared 201 application/json success is sanitized to 503`,
+      );
+    }
+  });
+
+  await t.test(
+    "a Problem body status that differs from the actual status fails only on equality",
+    () => {
+      const mismatchedStatus = { ...notFound, status: 400 };
+      assert.deepEqual(
+        modelProblemErrors(mismatchedStatus),
+        [],
+        "the Problem shape remains valid with only its body status changed",
+      );
+      assert.equal(
+        MODEL_PROBLEM_STATUSES.get("not_found"),
+        404,
+        "not_found is the global status of the actual 404 response",
+      );
+      assert.ok(
+        MODEL_OPERATION_ERROR_CODES.get("getCommerceOrder")[404].includes("not_found"),
+        "getCommerceOrder allows not_found at 404",
+      );
+      assert.deepEqual(
+        modelErrorOutcome("getCommerceOrder", 404, MODEL_PROBLEM_MEDIA_TYPE, mismatchedStatus),
+        MODEL_FAIL_CLOSED,
+        "only the body-status equality check rejects the mismatched Problem",
+      );
+      assert.deepEqual(
+        modelErrorOutcome("getCommerceOrder", 404, MODEL_PROBLEM_MEDIA_TYPE, notFound),
+        { httpStatus: 404, mediaType: MODEL_PROBLEM_MEDIA_TYPE, code: "not_found" },
+        "the matching 404 example passes",
+      );
+    },
   );
-  assert.deepEqual(
-    modelSuccessOutcome(
-      admin,
-      decideOrder,
+
+  await t.test("error media, shape and code allowlist guards each reject independently", () => {
+    assert.deepEqual(
+      modelProblemErrors(notFound),
+      [],
+      "the 404 Problem body is structurally valid",
+    );
+    assert.deepEqual(
+      modelErrorOutcome("getCommerceOrder", 404, "application/json", notFound),
+      MODEL_FAIL_CLOSED,
+      "plain application/json is not the Problem media type",
+    );
+
+    const withoutTitle = { ...notFound };
+    delete withoutTitle.title;
+    assert.deepEqual(
+      modelProblemErrors(withoutTitle),
+      ["title"],
+      "removing title is the only Problem shape violation",
+    );
+    assert.equal(withoutTitle.status, 404);
+    assert.equal(withoutTitle.code, "not_found");
+    assert.deepEqual(
+      modelErrorOutcome("getCommerceOrder", 404, MODEL_PROBLEM_MEDIA_TYPE, withoutTitle),
+      MODEL_FAIL_CLOSED,
+      "the malformed Problem body fails closed before projection",
+    );
+
+    const staleRevision = {
+      type: "https://api.teck.cloud/problems/stale-revision",
+      title: "Revision conflict",
+      status: 409,
+      code: "stale_revision",
+      detail: "The basket revision changed before this request.",
+    };
+    assert.deepEqual(
+      modelErrorOutcome("putCommerceBasket", 409, MODEL_PROBLEM_MEDIA_TYPE, staleRevision),
+      { httpStatus: 409, mediaType: MODEL_PROBLEM_MEDIA_TYPE, code: "stale_revision" },
+      "the structurally valid stale_revision control passes",
+    );
+    const excludedTransition = { ...staleRevision, code: "invalid_transition" };
+    assert.deepEqual(
+      modelProblemErrors(excludedTransition),
+      [],
+      "the excluded code leaves the Problem body structurally valid",
+    );
+    assert.equal(excludedTransition.status, 409, "the Problem body status still equals 409");
+    assert.equal(
+      MODEL_PROBLEM_STATUSES.get("invalid_transition"),
+      409,
+      "invalid_transition is globally valid at 409",
+    );
+    assert.equal(
+      MODEL_OPERATION_ERROR_CODES.get("putCommerceBasket")[409].includes("invalid_transition"),
+      false,
+      "putCommerceBasket excludes invalid_transition from its 409 allowlist",
+    );
+    assert.deepEqual(
+      modelErrorOutcome("putCommerceBasket", 409, MODEL_PROBLEM_MEDIA_TYPE, excludedTransition),
+      MODEL_FAIL_CLOSED,
+      "only the per-operation code allowlist rejects the globally valid invalid_transition",
+    );
+  });
+});
+
+test("success body schema errors distinguish own members, prototypes and extras", () => {
+  const syntheticOperation = {
+    operationId: "syntheticClosedSuccess",
+    responses: {
+      200: {
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["name"],
+              properties: {
+                name: { type: "string" },
+                rank: { type: "integer" },
+              },
+              additionalProperties: false,
+            },
+          },
+        },
+      },
+    },
+  };
+  const validate = (body) =>
+    assertCommerceSuccessBody(
+      {},
+      syntheticOperation,
       200,
       "application/json",
-      admin.components.examples.AdminOrderApproved.value,
-    ),
-    { httpStatus: 200, mediaType: "application/json" },
-    "the checked-in approved order example matches the mounted AdminOrder schema",
-  );
-  for (const [label, body] of [
-    ["missing checkoutUrl", withoutCheckoutUrl],
-    ["wrong nested order.revision type", wrongRevision],
-    ["missing required order", withoutOrder],
-  ])
-    assert.deepEqual(
-      modelSuccessOutcome(customer, createOrder, 201, "application/json", body),
-      MODEL_FAIL_CLOSED,
-      `${label} under a declared success status and media type is sanitized to 503`,
+      body,
+      "synthetic closed success",
     );
-  assert.deepEqual(
-    modelErrorOutcome("getCommerceOrder", 404, MODEL_PROBLEM_MEDIA_TYPE, {
-      ...notFound,
-      type: "https://api.teck.cloud/problems/invalid-request",
-      status: 400,
-      code: "invalid_request",
-    }),
-    MODEL_FAIL_CLOSED,
-    "a Problem status that differs from the actual HTTP status fails closed",
+
+  assert.doesNotThrow(
+    () => validate({ name: "own" }),
+    "a required member declared on the value itself passes",
   );
-  assert.deepEqual(
-    modelErrorOutcome("getCommerceOrder", 404, MODEL_PROBLEM_MEDIA_TYPE, notFound),
-    { httpStatus: 404, mediaType: MODEL_PROBLEM_MEDIA_TYPE, code: "not_found" },
-    "a declared code/status pair passes",
+  assert.throws(
+    () => validate(Object.create({ name: "inherited" })),
+    /\$\.name is required/u,
+    "a prototype-only required member is not an own member",
   );
-  assert.deepEqual(
-    modelErrorOutcome("getCommerceOrder", 404, "application/json", notFound),
-    MODEL_FAIL_CLOSED,
-    "an error with the wrong media type fails closed",
+  assert.doesNotThrow(
+    () => validate(Object.assign(Object.create({ rank: "inherited" }), { name: "own" })),
+    "an inherited declared property is ignored during value traversal",
   );
-  assert.deepEqual(
-    modelErrorOutcome("getCommerceOrder", 404, MODEL_PROBLEM_MEDIA_TYPE, {
-      type: "https://api.teck.cloud/problems/not-found",
-      title: "Resource not available",
-      status: 404,
-    }),
-    MODEL_FAIL_CLOSED,
-    "a malformed Problem body fails closed",
+  assert.throws(
+    () => validate({ name: "own", rank: "wrong" }),
+    /\$\.rank must be integer/u,
+    "the same rank as an own member fails its type check",
+  );
+  assert.throws(
+    () => validate({ name: "own", toString: "benign" }),
+    /\$\.toString is not allowed/u,
+    "a benign own extra is rejected by the explicitly closed schema",
   );
 });
 

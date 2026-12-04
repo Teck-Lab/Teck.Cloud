@@ -130,21 +130,23 @@ is never returned.
 | Surface                             | Required permission                                  | Enforced                                                                                          |
 | ----------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | Customer catalog, basket and orders | `commerce.customer` on the customer gateway audience | Gateway validates the token and delegates; Orders independently enforces tenant and subject scope |
-| Admin order list and detail         | `CommerceOrdersRead`                                 | Gateway and Orders                                                                                |
-| Admin approve/reject decision       | `CommerceOrdersDecide`                               | Gateway and Orders                                                                                |
-| Admin placement evidence            | `CommercePlacementRecord`                            | Gateway and Orders                                                                                |
+| Admin order list and detail         | `CommerceOrdersRead`                                 | Gateway admits by named role; Orders independently enforces the route role and tenant scope       |
+| Admin approve/reject decision       | `CommerceOrdersDecide`                               | Gateway admits by named role; Orders independently enforces the route role and tenant scope       |
+| Admin placement evidence            | `CommercePlacementRecord`                            | Gateway admits by named role; Orders independently enforces the route role and tenant scope       |
 
 All six customer operations declare `403 forbidden`; operations with a path or
 body also declare `400 invalid_request`, including a malformed `orderId` UUID.
 An authenticated customer principal without `commerce.customer` receives
 `403 forbidden`.
 
-Each Admin policy binds to a same-named staff role on the admin audience. Staff
-select exactly one tenant per request; there is no unrestricted global query,
-and tenant scope is validated before delegation. Reading an order does not
-grant decision or evidence permission. No provisioning, deletion, manual
-mark-paid, force-ready or readiness-override operation exists in either
-contract.
+Each Admin policy binds the same-named staff role on the Admin audience. The
+Admin gateway authenticates the staff principal and checks the named route
+role for admission before delegation; it does not resolve or authorize the
+tenant. Orders independently checks the same route role before resolving and
+authorizing the URL tenant. Each request selects exactly one tenant; there is
+no unrestricted global query. Reading an order does not grant decision or
+evidence permission. No provisioning, deletion, manual mark-paid, force-ready
+or readiness-override operation exists in either contract.
 
 ## Wire conventions
 
