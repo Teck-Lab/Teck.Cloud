@@ -1,20 +1,22 @@
 # Commerce Edge Main Sync Tasks
 
-## 0. Verify and land the separate repair
+## 0. Historical repair checkpoint R (completed)
 
-- [ ] R.1 After exact revised-package Plan Review and Plan Approval and explicit repository-owner authorization for the six OpenAPI document-integrity checksum dispositions, the repair author publishes the separately linked operational repair PR targeting B0. In a one-file change to the existing root `.gitleaksignore`, it may add only missing matched entries, as exact per-finding entries, for the three previously authorized synthetic-fixture findings and the six OpenAPI document-integrity checksum findings verified as non-credentials, preserving existing bytes and entries; no rule, path or pattern-wide exception. Leave any new, unmatched, unknown, real or unresolved finding visible and stop without advancing the checkpoint. Preserve scanner policy and #34’s exact diff; the repair PR is the checkpoint candidate, not #34.
-- [ ] R.2 Require the repair PR's own independent review and Delivery, binding all applicable green CI, including the actual history scan and security aggregate, to its H/B/T and actual checkout. Use the shared guarded squash and landed readback; verify the repair-only delta from B0 and record BR before S1.
+- [x] R.1 [PR #36](https://github.com/Teck-Lab/Teck.Cloud/pull/36) merged into integration as the separate one-file repair. Only the existing root `.gitleaksignore` changed from B0 to BR; scanner policy and #34's contract diff were unchanged.
+- [x] R.2 Independent review and passing CI were recorded for head `f9d45141173ed1e8e42f6c5666e46677fe4dc826`, B0 `41d0da5d31635acd58d72a676297c18232facd81`, and tested merge `f3e773859175a0d586fb697a31d3e65ef2b1994a`. Delivery verified the full tested tree equaled landed BR `87dfda8e321381cfb4c5694afe9a8cccae423581` and the B0-to-BR delta was repair-only.
 
-## 1. Verify and land the independent upstream sync
+## 1. Historical upstream sync checkpoint S1 (completed)
 
-- [ ] 1.1 After the verified repair closure with the repair PR merged and BR equal to live integration, pin M0 as source and BR as the live base for the sync checkpoint's separately linked operational PR. Compare the tested tree to `ExpectedSyncTree`, the exact B0-to-M0 three-path overlay (`AGENTS.md`, `docs/agent-instructions.md`, and upstream `openspec/config.yaml`) on BR with the repair unchanged. Bind actual applicable passing PR CI and the sync PR's own independent review, then repeat preflight before Delivery performs one expected-head squash. If either checkpoint is claimed already landed, reconcile its full separately linked PR, review, Delivery and exact landed readback; incomplete or contradictory proof stops for reconciliation instead of skipping a write.
-- [ ] 1.2 Record the sync checkpoint's Delivery and landed readback: immediately reread the merged PR, returned SHA and live integration tip B1. Require `Tree(B1)==Tree(Tsync)==ExpectedSyncTree`, exactly the three upstream changes relative to BR, and the repair unchanged. Verify single parent `[BR]` when exposed; stop on mismatch without implying ancestry or a frozen base.
+- [x] 1.1 [PR #38](https://github.com/Teck-Lab/Teck.Cloud/pull/38) separately applied the approved B0-to-M0 overlay on BR `87dfda8e321381cfb4c5694afe9a8cccae423581`: only `AGENTS.md`, `docs/agent-instructions.md`, and `openspec/config.yaml` changed, with the repair retained.
+- [x] 1.2 Independent review and passing CI were recorded for M0 `83fed367d981fad2249fde72ea79119f9f77d5dc`, base BR, and tested merge `be41590c02240bc3c7b8e782fe59c925533b4551`. Delivery verified the full tested tree equaled landed B1 `01e03eaca7ae45c5404a31054ef584a355c84b5d` and matched the expected overlay. Parent metadata is checked where exposed; tree equality alone is not evidence of ancestry.
+
+Reconcile missing or contradictory checkpoint evidence read-only; stop advancement and do not replay R or S1.
 
 ## 2. Renew proof on the existing contract candidate
 
 - [x] 2.1 Historical: verified separate R/S1 landings and the one native #34 refresh at H1 `ccbd979606fdeffc1374f99cd9d4403d49483d27`, B1 `01e03eaca7ae45c5404a31054ef584a355c84b5d`, and T1 `d3ed87adfdcc901826612418d458a22e86322ce6`. Complete H1/T1 trees matched with the original ten-path delta and repair/upstream entries intact. This is not current CI proof; do not replay.
 - [ ] 2.2 After the required approvals, publish one existing-PR C2-to-H follow-on only: clarify staff admission/service authorization, retain all parsed keys and reject duplicate topology members, validate success bodies using mounted schemas, and preserve malformed Problem context. Cover default pins after variants and isolate the descriptor producer/reader build. Verify the exact four-blob delta, unchanged ten-path PR manifest, H/B1/M tree and available parents, and obtain fresh A1–A3 with two independent wire attestations.
-- [ ] 2.3 Independently review exact H/B1/M afresh under the revised scope after verifying both fresh complete same-candidate records, then require current applicable CI at the actual checkout with ordered parents if exposed, including `Scan Git history for secrets` and `Security and quality gate`. Use the existing protected squash and landed readback; no old-head approval, scanner change, or bypass.
+- [ ] 2.3 Independently review exact H/B1/M afresh under the revised scope after verifying both fresh complete same-candidate records, then require current applicable CI at the actual checkout with ordered parents if exposed, including `Scan Git history for secrets` and `Security and quality gate`. Use the existing protected squash and landed readback; no old-head approval, scanner change, or bypass. For #34, stop and reconcile any change to B1 or M before advancing; unchanged-H-only attestations do not satisfy the tuple-bound handoff, and no second source write is authorized.
 
 ## 3. Retain the product delivery evidence
 
