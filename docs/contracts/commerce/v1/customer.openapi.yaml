@@ -8,6 +8,25 @@ info:
     accept tenant, price, provider or actor input. Prices, selections and order
     facts are server-owned snapshots. The signed license document appears only
     for the caller's own active order.
+
+    The bearer credential is a commerce-customer-realm access token issued to the
+    storefront web client. The customer edge validates the configured issuer,
+    signature, expiry, exact audience `commerce-customer-gateway` and the fixed
+    web-client authorized party `storefront`, then performs one same-realm native
+    standard token exchange with its confidential `commerce-customer-gateway`
+    client for the Orders audience. Before forwarding, the edge revalidates the
+    Orders-bound token for the same issuer and subject, exact audience
+    `commerce-orders-http` and authorized party `commerce-customer-gateway`;
+    there is no refresh grant, token cache or cross-realm exchange, and a failed
+    or unpreserved exchange never falls back to forwarding the original bearer.
+    Orders owns every operation listed here upstream. The edge forwards only the
+    delegated `Authorization` header, `Accept`, `Content-Type`,
+    `Idempotency-Key` where the operation defines it, a correlation identifier,
+    and the original path, query and body. An absent,
+    malformed, expired, wrong-issuer or wrong-audience credential is `401
+    unauthenticated`; an authenticated caller without `commerce.customer` is
+    `403 forbidden`. Gateway route admission and token exchange are separate from
+    Orders' business authorization.
 servers:
   - url: https://api.teck.cloud
 security:
@@ -298,8 +317,10 @@ paths:
         The order can exist before checkout is available: `checkoutUrl` is null
         after a retryable provider failure while the intent stays bound to the
         order. Replays return the current `checkoutUrl` while the order is still
-        payable, otherwise null. For the returned order, the customer gateway
-        populates `license` only after confirming the current grant generation.
+        payable, otherwise null. For the returned order, the Orders HTTP host,
+        which owns the public response projection, populates `license` only
+        after confirming the current grant generation; the public edge performs
+        no license lookup and holds no Licensing credential.
         A Licensing `NOT_FOUND` in the initial phase (`phase: initial`) permits
         the single `GetCustomerOrder` reread within the original tenant and
         subject scope. As for list and detail, `licensingConfirmation` takes
@@ -358,9 +379,11 @@ paths:
         Tenant and subject scope come from authentication. An order outside that
         scope returns the same `404 not_found` shape as an absent order. Only a
         currently active order exposes `license`; every other status returns
-        `license: null`. The customer gateway reads the license from Licensing
-        only for an eligible order, using the Orders snapshot's desired generation
-        with validated delegated tenant context; order revision is not that
+        `license: null`. The Orders HTTP host reads the license from Licensing
+        only for an eligible order, using the Orders snapshot's desired
+        generation with validated delegated tenant context; the public customer
+        edge holds no Licensing credential and performs no license lookup; order
+        revision is not that
         generation. On an absent, revoked or mismatching grant (including
         Licensing `NOT_FOUND`), only the initial license lookup (`phase:
         initial`) permits one reread with the original authenticated tenant and
@@ -421,6 +444,15 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+      description: >-
+        A commerce-customer-realm access token. The edge validates the
+        configured issuer, signature, expiry, exact audience
+        `commerce-customer-gateway` and the fixed web-client authorized party
+        `storefront`, then exchanges it in the same realm with the confidential
+        `commerce-customer-gateway` client for the Orders audience. The
+        Orders-bound token is revalidated for audience `commerce-orders-http`
+        and authorized party `commerce-customer-gateway`; it is never the
+        original bearer, and there is no refresh, cache or cross-realm fallback.
   parameters:
     OrderId:
       name: orderId
@@ -1267,8 +1299,8 @@ x-commerce-error-wire:
       GetCurrentLicense call, including a well-formed PERMISSION_DENIED with
       the forbidden trailer, fails closed to whole-response
       `503 dependency_unavailable`, with no second reread, retry, cursor or
-      partial result. A clean OK is not an error, but the gateway must still
-      confirm the exact
+      partial result. A clean OK is not an error, but the Orders HTTP host must
+      still confirm the exact
       tenant, order, subscription and desired generation grant; a malformed OK
       remains fail-closed. Ordinary caller authorization denials and
       Orders-scoped `404 not_found` are unaffected.
