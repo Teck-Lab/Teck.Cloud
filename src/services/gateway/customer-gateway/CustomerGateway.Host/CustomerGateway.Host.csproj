@@ -6,6 +6,7 @@
   <ItemGroup>
     <PackageReference Include="FastEndpoints" />
     <PackageReference Include="FastEndpoints.Generator" PrivateAssets="all" />
+    <PackageReference Include="Yarp.ReverseProxy" />
     <ProjectReference Include="../../Commerce.Gateway/Commerce.Gateway.csproj" />
   </ItemGroup>
 </Project>

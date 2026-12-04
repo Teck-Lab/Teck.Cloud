@@ -10,6 +10,9 @@ public sealed class CommerceGatewayOptions
     /// <summary>Gets the Orders gRPC base address.</summary>
     public required Uri OrdersAddress { get; init; }
 
+    /// <summary>Gets the Orders HTTP base address used by the YARP edge.</summary>
+    public Uri? OrdersHttpAddress { get; init; }
+
     /// <summary>Gets the Orders service audience used for credential acquisition.</summary>
     public required string OrdersAudience { get; init; }
 
@@ -35,6 +38,9 @@ public sealed class CommerceGatewayOptions
         ArgumentNullException.ThrowIfNull(configuration);
         var transport = ParseTransport(configuration["Commerce:Transport"]);
         var orders = ParseAddress(configuration["Commerce:Orders:Address"], "Commerce:Orders:Address", transport);
+        var ordersHttp = configuration["Commerce:Orders:HttpAddress"] is { Length: > 0 } ordersHttpValue
+            ? ParseAddress(ordersHttpValue, "Commerce:Orders:HttpAddress", transport)
+            : null;
         var licensing = requireLicensing
             ? ParseAddress(configuration["Commerce:Licensing:Address"], "Commerce:Licensing:Address", transport)
             : null;
@@ -42,6 +48,7 @@ public sealed class CommerceGatewayOptions
         return new CommerceGatewayOptions
         {
             OrdersAddress = orders,
+            OrdersHttpAddress = ordersHttp,
             OrdersAudience = CommerceAuth.OrdersAudience,
             LicensingAddress = licensing,
             LicensingAudience = CommerceAuth.LicensingAudience,
