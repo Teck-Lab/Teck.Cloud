@@ -21,3 +21,16 @@ de69c1245a5de2e0058cc4611e36104ab20f6336:docs/contracts/commerce/v1/customer.ope
 de69c1245a5de2e0058cc4611e36104ab20f6336:docs/contracts/commerce/v1/example-order-dedicated-active.json:jwt:14
 de69c1245a5de2e0058cc4611e36104ab20f6336:docs/contracts/commerce/v1/example-order-shared-active.json:jwt:14
 de69c1245a5de2e0058cc4611e36104ab20f6336:docs/contracts/commerce/v1/example-orders-page.json:jwt:16
+31bd7ff26ea733748b29037aa116168f5660cd92:tests/integration/Commerce.IntegrationTests/Infrastructure/CommerceTestConfiguration.cs:generic-api-key:14
+e95e24d1c4f22186e9e0eaf62e78d3d26da6fd18:tests/integration/Commerce.IntegrationTests/Gateway/CommerceFixtures.cs:generic-api-key:20
+3b311333e5164dc86dfeab4a80fc289e8e65f7cd:src/apps/storefront/src/server/commerce/checkout-core.test.ts:generic-api-key:19
+aaaa4e62406abb1682f730d1f8faa1b78a1df7c7:tools/verify-commerce-contract.mjs:generic-api-key:270
+aaaa4e62406abb1682f730d1f8faa1b78a1df7c7:tools/verify-commerce-contract.mjs:generic-api-key:271
+976275d8e7a09415e121a708c77098b3a127c2d5:tools/verify-commerce-contract.mjs:generic-api-key:556
+976275d8e7a09415e121a708c77098b3a127c2d5:tools/verify-commerce-contract.mjs:generic-api-key:557
+976275d8e7a09415e121a708c77098b3a127c2d5:tools/commerce-contract.test.mjs:generic-api-key:71
+976275d8e7a09415e121a708c77098b3a127c2d5:tools/commerce-contract.test.mjs:generic-api-key:72
+db89b19549ff48f1c116c1a8dd8f8c5e6869ddab:tools/commerce-contract.test.mjs:generic-api-key:58
+db89b19549ff48f1c116c1a8dd8f8c5e6869ddab:tools/commerce-contract.test.mjs:generic-api-key:59
+db89b19549ff48f1c116c1a8dd8f8c5e6869ddab:tools/verify-commerce-contract.mjs:generic-api-key:538
+db89b19549ff48f1c116c1a8dd8f8c5e6869ddab:tools/verify-commerce-contract.mjs:generic-api-key:539
