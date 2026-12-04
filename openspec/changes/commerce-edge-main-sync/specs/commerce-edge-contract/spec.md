@@ -25,9 +25,19 @@ The provider SHALL retain the published paths, schemas, examples, statuses, medi
 
 #### Scenario: Topology rejects duplicate members
 
-- **WHEN** a topology object at any depth contains a duplicate decoded member name
+- **WHEN** a syntactically valid topology JSON object at any depth contains a duplicate decoded member name
 - **THEN** the verifier rejects it before topology validation and identifies the member location
 - **AND** separate objects may reuse a member name
+
+#### Scenario: Invalid topology syntax takes precedence
+
+- **WHEN** topology JSON has invalid syntax, even if a duplicate member was encountered
+- **THEN** the verifier reports `edge-topology.json: invalid JSON`, not a duplicate-member diagnostic
+
+#### Scenario: Invalid topology object shape identifies its location
+
+- **WHEN** syntactically valid topology JSON has a non-object where a topology object is required
+- **THEN** the verifier reports a contextual file and location assertion, not a native TypeError
 
 #### Scenario: Malformed Problem example identifies its mount
 
@@ -53,12 +63,14 @@ The customer and staff edges SHALL accept only the corresponding realm and audie
 
 - **WHEN** a customer token reaches the staff edge, or the staff caller lacks permission for a staff action
 - **THEN** the request is denied at the appropriate boundary and no order decision changes; the gateway checks the named route role for admission, and Orders independently checks that role before resolving tenant scope
+- **AND** the edge does not resolve or authorize the tenant; Orders does so only after independent role enforcement
 
 #### Scenario: Upstream result is not safe to forward
 
 - **WHEN** an upstream success body is malformed, carries a Problem, or does not match the declared contract, or the upstream Problem status disagrees with the HTTP status
 - **THEN** the edge returns sanitized `503 dependency_unavailable` rather than forwarding the body
 - **AND** static contract fixtures check the matched operation's mounted success schema; real forwarding and privacy remain downstream integration proof
+- **AND** static shape checks cannot prove privacy; Orders owns public projection and authenticated integration verifies existing private-field exclusions without closing additive public schemas
 
 ### Requirement: Non-production catalogue preserves version and active trust
 
@@ -84,6 +96,12 @@ Private v2 routing SHALL remain limited to the required service workloads. Publi
 
 - **WHEN** a caller is not an allowed private workload or the order lacks payment, approval, or current matching readiness evidence
 - **THEN** no entitlement is granted
+
+#### Scenario: Private echoes do not select a different revision
+
+- **WHEN** an authorized private call carries request binding echoes or optional `VerifyLicense` claims echoes
+- **THEN** entitlement and current-license lookups require the request generation echo; `VerifyLicense` requires tenant and subscription echoes and can only corroborate optional order and signed-document revision against verified claims
+- **AND** inadmissible bindings fail using the existing `invalid_request` mapping
 
 #### Scenario: Durable events arrive late, reordered or duplicated
 
