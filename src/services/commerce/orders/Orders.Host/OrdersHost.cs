@@ -287,7 +287,7 @@ public static class OrdersHost
         _ = app.UseAuthorization();
         _ = app.UseMiddleware<OperationScopeMiddleware>();
         app.MapFoundationHealth();
-        app.MapCommerceCatalog();
+        app.MapCommerceHttpEndpoints();
         _ = app.MapGrpcService<OrdersGrpcService>();
         app.MapOrdersWebhook();
     }

@@ -32,21 +32,34 @@ public static class CustomerGatewayHost
         _ = builder.Services.AddCommerceGatewayDirectory(directory, authentication);
         _ = builder.Services.AddCommerceCustomerGatewayAuth(authentication);
         _ = builder.Services.AddCustomerCommerceGateway(gateway);
+        AddCommerceYarp(builder.Services, gateway);
+        _ = builder.Services.AddFoundationApi(global::CustomerGateway.Host.DiscoveredTypes.All);
+        configure?.Invoke(builder);
+
+        var app = builder.Build();
+        _ = app.UseRouting();
+        _ = app.UseCommerceProblemStatusPages();
+        _ = app.UseAuthentication();
+        _ = app.UseAuthorization();
+        _ = app.MapReverseProxy();
+        app.UseFoundationApi(exposeDocumentation: builder.Configuration.GetValue("Commerce:ExposeDocumentation", defaultValue: false));
+        _ = app.MapCommerceEdgeHealth();
+        return app;
+    }
+
+    private static void AddCommerceYarp(IServiceCollection services, CommerceGatewayOptions gateway)
+    {
         if (gateway.OrdersHttpAddress is not { } ordersHttp)
         {
             throw new InvalidOperationException("Commerce:Orders:HttpAddress is required for the YARP customer edge.");
         }
 
-        _ = builder.Services.AddReverseProxy()
+        _ = services.AddReverseProxy()
             .LoadFromMemory(
                 [
-                    new RouteConfig
-                    {
-                        RouteId = "getCommerceCatalog",
-                        ClusterId = "orders-v1",
-                        Match = new RouteMatch { Path = "/v1/commerce/catalog" },
-                        AuthorizationPolicy = CommerceAuth.CustomerPolicy,
-                    },
+                    Route("getCommerceCatalog", "/v1/commerce/catalog", []),
+                    Route("getCommerceBasket", "/v1/commerce/basket", ["GET"]),
+                    Route("putCommerceBasket", "/v1/commerce/basket", ["PUT"]),
                 ],
                 [
                     new ClusterConfig
@@ -65,17 +78,13 @@ public static class CustomerGatewayHost
                     .ConfigureAwait(false);
                 transform.ProxyRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             }));
-        _ = builder.Services.AddFoundationApi(global::CustomerGateway.Host.DiscoveredTypes.All);
-        configure?.Invoke(builder);
-
-        var app = builder.Build();
-        _ = app.UseRouting();
-        _ = app.UseCommerceProblemStatusPages();
-        _ = app.UseAuthentication();
-        _ = app.UseAuthorization();
-        _ = app.MapReverseProxy();
-        app.UseFoundationApi(exposeDocumentation: builder.Configuration.GetValue("Commerce:ExposeDocumentation", defaultValue: false));
-        _ = app.MapCommerceEdgeHealth();
-        return app;
     }
+
+    private static RouteConfig Route(string id, string path, string[] methods) => new()
+    {
+        RouteId = id,
+        ClusterId = "orders-v1",
+        Match = new RouteMatch { Path = path, Methods = methods },
+        AuthorizationPolicy = CommerceAuth.CustomerPolicy,
+    };
 }
