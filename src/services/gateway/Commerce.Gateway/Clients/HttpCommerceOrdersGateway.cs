@@ -175,7 +175,11 @@ public sealed class HttpCommerceOrdersGateway : ICommerceOrdersGateway
         using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         if (response.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.Created or HttpStatusCode.NoContent))
         {
-            throw Failure(response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var code = string.IsNullOrWhiteSpace(body)
+                ? null
+                : JsonNode.Parse(body)?["title"]?.GetValue<string>();
+            throw Failure(response.StatusCode, code);
         }
 
         if (response.StatusCode == HttpStatusCode.NoContent)
@@ -189,16 +193,30 @@ public sealed class HttpCommerceOrdersGateway : ICommerceOrdersGateway
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE0072:Populate switch", Justification = "The default maps unknown statuses to dependency-unavailable.")]
-    private static RpcException Failure(HttpStatusCode status) => CommerceRpc.Error(status switch
-    {
-        HttpStatusCode.BadRequest => CommerceErrorCodes.InvalidRequest,
-        HttpStatusCode.Unauthorized => CommerceErrorCodes.Unauthenticated,
-        HttpStatusCode.Forbidden => CommerceErrorCodes.Forbidden,
-        HttpStatusCode.NotFound => CommerceErrorCodes.NotFound,
-        HttpStatusCode.Conflict => CommerceErrorCodes.StaleRevision,
-        HttpStatusCode.UnprocessableEntity => CommerceErrorCodes.UnsupportedOption,
-        _ => CommerceErrorCodes.DependencyUnavailable,
-    });
+    private static RpcException Failure(HttpStatusCode status, string? code) =>
+        code is not null && IsKnown(code)
+            ? CommerceRpc.Error(code)
+            : CommerceRpc.Error(status switch
+            {
+                HttpStatusCode.BadRequest => CommerceErrorCodes.InvalidRequest,
+                HttpStatusCode.Unauthorized => CommerceErrorCodes.Unauthenticated,
+                HttpStatusCode.Forbidden => CommerceErrorCodes.Forbidden,
+                HttpStatusCode.NotFound => CommerceErrorCodes.NotFound,
+                HttpStatusCode.Conflict => CommerceErrorCodes.StaleRevision,
+                HttpStatusCode.UnprocessableEntity => CommerceErrorCodes.UnsupportedOption,
+                _ => CommerceErrorCodes.DependencyUnavailable,
+            });
+
+    private static bool IsKnown(string code) =>
+        string.Equals(code, CommerceErrorCodes.InvalidRequest, StringComparison.Ordinal)
+        || string.Equals(code, CommerceErrorCodes.Unauthenticated, StringComparison.Ordinal)
+        || string.Equals(code, CommerceErrorCodes.Forbidden, StringComparison.Ordinal)
+        || string.Equals(code, CommerceErrorCodes.NotFound, StringComparison.Ordinal)
+        || string.Equals(code, CommerceErrorCodes.IdempotencyConflict, StringComparison.Ordinal)
+        || string.Equals(code, CommerceErrorCodes.StaleRevision, StringComparison.Ordinal)
+        || string.Equals(code, CommerceErrorCodes.InvalidTransition, StringComparison.Ordinal)
+        || string.Equals(code, CommerceErrorCodes.UnsupportedOption, StringComparison.Ordinal)
+        || string.Equals(code, CommerceErrorCodes.DependencyUnavailable, StringComparison.Ordinal);
 
     private static CustomerOrderSnapshot ToCustomerOrder(JsonNode order) => new(
         Guid.Parse(order["orderId"]!.GetValue<string>()),
