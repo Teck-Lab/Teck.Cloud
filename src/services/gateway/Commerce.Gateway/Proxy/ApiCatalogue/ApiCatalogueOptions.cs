@@ -1,0 +1,197 @@
+using System.Globalization;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
+using SharedKernel.Infrastructure.Auth;
+
+namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
+
+/// <summary>The validated <c lang="text">Commerce:ApiCatalog</c> settings for the Admin edge only.</summary>
+internal sealed class ApiCatalogueOptions
+{
+    private const string ListenUrlKey = ApiCatalogueContracts.SectionName + ":ListenUrl";
+    private const string PasswordKey = ApiCatalogueContracts.SectionName + ":Password";
+    private const string CertificatePathKey = ApiCatalogueContracts.SectionName + ":Certificate:Path";
+    private const string DocumentsKey = ApiCatalogueContracts.SectionName + ":Documents";
+
+    /// <summary>Gets a disabled catalogue with no listener and no documents.</summary>
+    internal static ApiCatalogueOptions Disabled { get; } = new();
+
+    /// <summary>Gets a value indicating whether the isolated catalogue listener is enabled.</summary>
+    internal bool Enabled { get; init; }
+
+    /// <summary>Gets the one-time Basic password; never logged or forwarded.</summary>
+    internal string? Password { get; init; }
+
+    /// <summary>Gets the loopback HTTPS listener address.</summary>
+    internal Uri? ListenUrl { get; init; }
+
+    /// <summary>Gets the optional PFX certificate path; the Kestrel default certificate is used when absent.</summary>
+    internal string? CertificatePath { get; init; }
+
+    /// <summary>Gets the optional PFX certificate password.</summary>
+    internal string? CertificatePassword { get; init; }
+
+    /// <summary>Gets the trusted document allowlist, in configuration order.</summary>
+    internal IReadOnlyList<ApiCatalogueDocumentBinding> Documents { get; init; } = [];
+
+    /// <summary>Loads and validates the catalogue settings; every defect fails startup.</summary>
+    /// <param name="configuration">Host configuration.</param>
+    /// <param name="environment">Host environment; the catalogue is refused outside Development and Testing.</param>
+    /// <returns>The validated settings, or the disabled settings when the feature is off.</returns>
+    /// <exception cref="InvalidOperationException">The feature is enabled with unsafe or incomplete settings.</exception>
+    internal static ApiCatalogueOptions Load(IConfiguration configuration, IHostEnvironment environment)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(environment);
+        var section = configuration.GetSection(ApiCatalogueContracts.SectionName);
+        if (!section.GetValue("Enabled", defaultValue: false))
+        {
+            return Disabled;
+        }
+
+        if (!IsDevelopmentOrTesting(environment.EnvironmentName))
+        {
+            throw new InvalidOperationException(
+                ApiCatalogueContracts.SectionName + ":Enabled is refused outside Development and Testing.");
+        }
+
+        var password = section["Password"];
+        if (string.IsNullOrWhiteSpace(password))
+        {
+            throw new InvalidOperationException(PasswordKey + " is required and must be non-empty when the catalogue is enabled.");
+        }
+
+        var certificatePath = section["Certificate:Path"];
+        var certificatePassword = section["Certificate:Password"];
+        if (string.IsNullOrEmpty(certificatePath) && !string.IsNullOrEmpty(certificatePassword))
+        {
+            throw new InvalidOperationException(CertificatePathKey + " is required when a certificate password is configured.");
+        }
+
+        var transport = ParseTransport(configuration["Commerce:Transport"]);
+        return new ApiCatalogueOptions
+        {
+            Enabled = true,
+            Password = password,
+            ListenUrl = ParseListenUrl(section["ListenUrl"]),
+            CertificatePath = string.IsNullOrEmpty(certificatePath) ? null : certificatePath,
+            CertificatePassword = string.IsNullOrEmpty(certificatePassword) ? null : certificatePassword,
+            Documents = LoadDocuments(section.GetSection("Documents"), transport),
+        };
+    }
+
+    /// <summary>Finds the configured binding for one exact document identity.</summary>
+    /// <param name="documentId">The request-derived document identity.</param>
+    /// <param name="binding">The validated binding when the identity is currently allowlisted.</param>
+    /// <returns>True only when the identity is allowlisted right now.</returns>
+    internal bool TryGetDocument(string documentId, out ApiCatalogueDocumentBinding binding)
+    {
+        var document = Documents.FirstOrDefault(candidate =>
+            string.Equals(candidate.Id, documentId, StringComparison.Ordinal));
+        binding = document!;
+        return document is not null;
+    }
+
+    private static bool IsDevelopmentOrTesting(string environmentName) =>
+        string.Equals(environmentName, Environments.Development, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(environmentName, "Testing", StringComparison.OrdinalIgnoreCase);
+
+    private static Uri ParseListenUrl(string? value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var address)
+        && string.Equals(address.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal)
+        && address.UserInfo.Length == 0
+        && address.Query.Length == 0
+        && address.Fragment.Length == 0
+        && IsRootPath(address.AbsolutePath)
+        && IsLoopbackHost(address.Host)
+            ? address
+            : throw new InvalidOperationException(
+                ListenUrlKey + " must be an absolute HTTPS loopback origin with no path, query, fragment or user information.");
+
+    private static bool IsRootPath(string path) =>
+        path.Length == 0 || string.Equals(path, "/", StringComparison.Ordinal);
+
+    private static bool IsLoopbackHost(string host) =>
+        string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(host, "127.0.0.1", StringComparison.Ordinal)
+        || string.Equals(host, "[::1]", StringComparison.Ordinal)
+        || string.Equals(host, "::1", StringComparison.Ordinal);
+
+    private static List<ApiCatalogueDocumentBinding> LoadDocuments(
+        IConfigurationSection section,
+        IdentityTransport transport)
+    {
+        var documents = new List<ApiCatalogueDocumentBinding>();
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var child in section.GetChildren())
+        {
+            var id = child["Id"];
+            if (id is null || !ApiCatalogueContracts.Documents.TryGetValue(id, out var contract))
+            {
+                throw new InvalidOperationException(
+                    DocumentsKey + " entries must use the frozen orders-v1 or licensing-v1 document identity.");
+            }
+
+            if (!ids.Add(id))
+            {
+                throw new InvalidOperationException(DocumentsKey + " contains the duplicate document identity '" + id + "'.");
+            }
+
+            if (!string.Equals(child["Service"], contract.Service, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    DocumentsKey + " entry '" + id + "' must declare service '" + contract.Service + "'.");
+            }
+
+            if (child.GetValue("MajorVersion", defaultValue: 0) != contract.MajorVersion)
+            {
+                throw new InvalidOperationException(
+                    DocumentsKey + " entry '" + id + "' must declare major version "
+                    + contract.MajorVersion.ToString(CultureInfo.InvariantCulture) + ".");
+            }
+
+            var clusterId = child["ClusterId"];
+            if (string.IsNullOrWhiteSpace(clusterId))
+            {
+                throw new InvalidOperationException(DocumentsKey + " entry '" + id + "' requires ClusterId.");
+            }
+
+            documents.Add(new ApiCatalogueDocumentBinding(
+                id,
+                contract.Service,
+                contract.MajorVersion,
+                clusterId,
+                ParseClusterOrigin(child["ClusterOrigin"], transport, id)));
+        }
+
+        return documents;
+    }
+
+    private static Uri ParseClusterOrigin(string? value, IdentityTransport transport, string documentId) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var origin)
+        && IsHttpScheme(origin.Scheme)
+        && origin.Host.Length != 0
+        && origin.UserInfo.Length == 0
+        && origin.Query.Length == 0
+        && origin.Fragment.Length == 0
+        && IsRootPath(origin.AbsolutePath)
+        && (transport != IdentityTransport.Https
+            || string.Equals(origin.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))
+            ? origin
+            : throw new InvalidOperationException(
+                DocumentsKey + " entry '" + documentId
+                + "' requires an absolute HTTP(S) cluster origin without path, query, fragment or user information;"
+                + " HTTPS is mandatory unless the protected transport is explicitly non-HTTPS.");
+
+    private static bool IsHttpScheme(string scheme) =>
+        string.Equals(scheme, Uri.UriSchemeHttps, StringComparison.Ordinal)
+        || string.Equals(scheme, Uri.UriSchemeHttp, StringComparison.Ordinal);
+
+    private static IdentityTransport ParseTransport(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? IdentityTransport.Https : RequiredTransport(value);
+
+    private static IdentityTransport RequiredTransport(string value) =>
+        Enum.TryParse<IdentityTransport>(value, ignoreCase: true, out var transport) && Enum.IsDefined(transport)
+            ? transport
+            : throw new InvalidOperationException("Commerce:Transport must be Https, AmbientMesh or IsolatedDevelopment.");
+}
