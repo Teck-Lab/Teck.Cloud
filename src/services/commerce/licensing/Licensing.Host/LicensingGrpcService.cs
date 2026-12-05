@@ -176,12 +176,7 @@ public sealed class LicensingGrpcService(IMessageBus bus, OperationContext opera
         }
 
         var canonical = requested.ToString("D");
-        var boundTenant = CommerceAuth.RequireBindingMetadata(context, CommerceAuth.TenantBindingMetadataKey);
-        if (!Guid.TryParseExact(boundTenant, "D", out var bound) || bound != requested)
-        {
-            throw CommerceRpc.Error(CommerceErrorCodes.Forbidden);
-        }
-
+        RequireBindingUuid(context, CommerceAuth.TenantBindingMetadataKey, requested);
         string scopeTenant;
         try
         {

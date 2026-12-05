@@ -30,7 +30,7 @@
     <PackageVersion Include="WolverineFx.FluentValidation" Version="6.64.0" />
     <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="6.64.0" />
     <PackageVersion Include="WolverineFx.MemoryPack" Version="6.64.0" />
-    <PackageVersion Include="MemoryPack" Version="1.21.3" />
+    <PackageVersion Include="MemoryPack" Version="1.21.4" />
     <PackageVersion Include="WolverineFx.EntityFrameworkCore" Version="6.64.0" />
     <PackageVersion Include="Ardalis.Specification" Version="9.3.1" />
     <PackageVersion Include="Ardalis.SmartEnum" Version="8.2.0" />

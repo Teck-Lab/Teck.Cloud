@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Scalar.AspNetCore" />
     <PackageReference Include="Yarp.ReverseProxy" />
     <ProjectReference Include="../../../shared/Commerce.Contracts/Commerce.Contracts.csproj" />
     <ProjectReference Include="../../../shared/SharedKernel.Infrastructure/SharedKernel.Infrastructure.csproj" />

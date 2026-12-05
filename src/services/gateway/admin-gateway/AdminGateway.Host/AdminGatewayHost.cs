@@ -3,6 +3,7 @@ using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Gateway.Composition;
 using Teck.Cloud.Commerce.Gateway.Http;
 using Teck.Cloud.Commerce.Gateway.Proxy;
+using Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 
 namespace Teck.Cloud.Commerce.AdminGateway.Host;
 
@@ -26,6 +27,7 @@ public static class AdminGatewayHost
         var gateway = CommerceGatewayOptions.Load(builder.Configuration);
         _ = builder.Services.AddCommerceAdminGatewayAuth(authentication);
         _ = builder.Services.AddAdminCommerceEdge(gateway);
+        _ = builder.Services.AddCommerceApiCatalogue(builder.Configuration, builder.Environment);
         configure?.Invoke(builder);
 
         var app = builder.Build();

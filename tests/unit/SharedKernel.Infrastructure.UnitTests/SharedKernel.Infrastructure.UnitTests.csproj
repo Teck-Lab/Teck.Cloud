@@ -17,5 +17,6 @@
     <PackageReference Include="Soenneker.Utils.AutoBogus.NSubstitute" />
     <PackageReference Include="NSubstitute.Analyzers.CSharp" PrivateAssets="all" />
     <ProjectReference Include="../../../src/shared/SharedKernel.Infrastructure/SharedKernel.Infrastructure.csproj" />
+    <ProjectReference Include="../../../src/shared/Commerce.Contracts/Commerce.Contracts.csproj" />
   </ItemGroup>
 </Project>

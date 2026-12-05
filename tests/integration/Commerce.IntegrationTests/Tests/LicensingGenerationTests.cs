@@ -344,7 +344,8 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
             },
             CommerceFlow.BindingHeaders(wrongTenantToken, keycloak.CustomerC.TenantId, checkout.OrderId, checkout.SubscriptionId, nextGeneration),
             cancellationToken: cancellationToken).ConfigureAwait(true)).ConfigureAwait(true);
-        denied.StatusCode.ShouldBeOneOf(StatusCode.PermissionDenied, StatusCode.NotFound);
+        denied.StatusCode.ShouldBe(StatusCode.InvalidArgument);
+        denied.Trailers.ShouldContain(entry => string.Equals(entry.Key, "teck-commerce-error-code", StringComparison.Ordinal) && string.Equals(entry.Value, "invalid_request", StringComparison.Ordinal));
     }
 
     private async Task<CurrentGrantSnapshot> CaptureCurrentGrantSnapshotAsync(
