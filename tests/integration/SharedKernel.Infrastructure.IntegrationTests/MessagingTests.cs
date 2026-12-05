@@ -1,6 +1,7 @@
 using ErrorOr;
 using JasperFx;
 using JasperFx.CodeGeneration;
+using MemoryPack;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -20,6 +21,7 @@ using Wolverine;
 using Wolverine.EntityFrameworkCore;
 using Wolverine.ErrorHandling;
 using Wolverine.RabbitMQ;
+using Wolverine.Util;
 using Xunit;
 using ZiggyCreatures.Caching.Fusion;
 
@@ -224,8 +226,18 @@ public sealed class MessagingTests
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
-        while (await InboxDuplicateProbe.CountPendingOutgoingAsync(database, deadline.Token).ConfigureAwait(false) < ids.Length)
+        while (true)
         {
+            var pending = await InboxDuplicateProbe.ReadPendingOutgoingAsync(database, deadline.Token).ConfigureAwait(false);
+            var published = pending.Where(envelope => string.Equals(envelope.MessageType, typeof(PublishedExternally).ToMessageTypeName(), StringComparison.Ordinal)).ToArray();
+            if (published.Length >= ids.Length)
+            {
+                // Ordinary outbox envelopes use the foundation default, while InboxDuplicateProbe keeps the JSON path.
+                published.ShouldAllBe(static envelope => string.Equals(envelope.ContentType, "binary/memorypack", StringComparison.Ordinal));
+                published.Select(static envelope => MemoryPackSerializer.Deserialize<PublishedExternally>(envelope.Data!)!.RecordId).ShouldBe(ids, ignoreOrder: true);
+                break;
+            }
+
             await Task.Delay(50, deadline.Token).ConfigureAwait(false);
         }
 

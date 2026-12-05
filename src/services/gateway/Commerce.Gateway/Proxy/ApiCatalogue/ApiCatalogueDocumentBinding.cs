@@ -1,7 +1,7 @@
 namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 
 /// <summary>One trusted catalogue document binding; every component is part of the cache identity.</summary>
-/// <param name="Id">The frozen document identity.</param>
+/// <param name="Id">The configured document identity.</param>
 /// <param name="Service">The owning service.</param>
 /// <param name="MajorVersion">The required API major version.</param>
 /// <param name="ClusterId">The expected cluster identity.</param>

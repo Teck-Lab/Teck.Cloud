@@ -1,8 +1,8 @@
-using System.Collections.Frozen;
+using System.Globalization;
 
 namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 
-/// <summary>The frozen v1 catalogue identities and the catalogue surface constants.</summary>
+/// <summary>The catalogue surface constants and the configured document identity grammar.</summary>
 internal static class ApiCatalogueContracts
 {
     /// <summary>The trusted configuration section that owns the isolated catalogue.</summary>
@@ -43,13 +43,47 @@ internal static class ApiCatalogueContracts
     /// <summary>The deadline applied to every upstream refresh.</summary>
     internal static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(2);
 
-    private static readonly FrozenDictionary<string, ApiCatalogueContract> Contracts =
-        new Dictionary<string, ApiCatalogueContract>(StringComparer.Ordinal)
-        {
-            ["orders-v1"] = new ApiCatalogueContract("orders", 1),
-            ["licensing-v1"] = new ApiCatalogueContract("licensing", 1),
-        }.ToFrozenDictionary(StringComparer.Ordinal);
+    private const string OrdersService = "orders";
 
-    /// <summary>Gets the only document identities the catalogue may ever expose.</summary>
-    internal static IReadOnlyDictionary<string, ApiCatalogueContract> Documents => Contracts;
+    private const string LicensingService = "licensing";
+
+    private const string OrdersPrefix = OrdersService + "-v";
+
+    private const string LicensingPrefix = LicensingService + "-v";
+
+    /// <summary>Parses a configured <c lang="text">&lt;service&gt;-v&lt;major&gt;</c> document identity.</summary>
+    /// <param name="value">The configured document identity.</param>
+    /// <param name="service">The owning service when the identity is valid.</param>
+    /// <param name="majorVersion">The canonical positive major version when the identity is valid.</param>
+    /// <returns>True only for a configured service and a canonical positive major version.</returns>
+    internal static bool TryParseDocumentIdentity(string? value, out string service, out int majorVersion)
+    {
+        if (value is not null)
+        {
+            if (value.StartsWith(OrdersPrefix, StringComparison.Ordinal))
+            {
+                service = OrdersService;
+                return TryParseMajorVersion(value.AsSpan(OrdersPrefix.Length), out majorVersion);
+            }
+
+            if (value.StartsWith(LicensingPrefix, StringComparison.Ordinal))
+            {
+                service = LicensingService;
+                return TryParseMajorVersion(value.AsSpan(LicensingPrefix.Length), out majorVersion);
+            }
+        }
+
+        service = string.Empty;
+        majorVersion = 0;
+        return false;
+    }
+
+    private static bool TryParseMajorVersion(ReadOnlySpan<char> suffix, out int majorVersion)
+    {
+        majorVersion = 0;
+        return !suffix.IsEmpty
+            && suffix[0] != '0'
+            && int.TryParse(suffix, NumberStyles.None, CultureInfo.InvariantCulture, out majorVersion)
+            && majorVersion > 0;
+    }
 }
