@@ -1,18 +1,21 @@
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using SharedKernel.Core.Events;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.Health;
 using SharedKernel.Persistence.Database;
 using Wolverine;
+using Wolverine.MemoryPack;
 using Wolverine.Postgresql;
 using Wolverine.RabbitMQ;
+using Wolverine.Runtime.Serialization;
 
 namespace SharedKernel.Infrastructure.Messaging;
 
 /// <summary>Explicit durable local and external routing; no catch-all broker publication.</summary>
 public static class MessagingExtensions
 {
-    /// <summary>Configures a durable PostgreSQL inbox/outbox and EF event collection.</summary>
+    /// <summary>Configures a durable PostgreSQL inbox/outbox, EF event collection and MemoryPack as the default message serializer.</summary>
     /// <typeparam name="TWrite">The concrete service write context.</typeparam>
     /// <param name="options">Wolverine options.</param>
     /// <param name="connectionString">Write-capable service database connection.</param>
@@ -23,6 +26,7 @@ public static class MessagingExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentException.ThrowIfNullOrWhiteSpace(schema);
 
+        options.UseMemoryPackSerialization();
         _ = options.UseFoundationValidation();
         _ = options.PersistMessagesWithPostgresql(connectionString, schema);
         options.UseFoundationEfTransactions<TWrite>();
@@ -78,5 +82,29 @@ public static class MessagingExtensions
         }
 
         _ = options.PublishMessage<TEvent>().ToRabbitExchange(exchange).UseDurableOutbox();
+    }
+
+    /// <summary>Routes a v1 integration contract to RabbitMQ while keeping its JSON wire contract.</summary>
+    /// <typeparam name="TEvent">The integration contract.</typeparam>
+    /// <param name="options">Wolverine options.</param>
+    /// <param name="exchange">The explicit exchange name.</param>
+    /// <param name="jsonOptions">Optional exact JSON options; defaults to the web profile.</param>
+    /// <exception cref="InvalidOperationException">A domain event is also marked as an integration event.</exception>
+    public static void RouteJsonIntegrationEvent<TEvent>(
+        this WolverineOptions options,
+        string exchange,
+        JsonSerializerOptions? jsonOptions = null)
+        where TEvent : IIntegrationEvent
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(exchange);
+        if (typeof(IDomainEvent).IsAssignableFrom(typeof(TEvent)))
+        {
+            throw new InvalidOperationException("Translate domain events into separate integration contracts.");
+        }
+
+        _ = options.PublishMessage<TEvent>()
+            .ToRabbitExchange(exchange)
+            .UseDurableOutbox()
+            .DefaultSerializer(new SystemTextJsonSerializer(jsonOptions ?? new JsonSerializerOptions(JsonSerializerDefaults.Web)));
     }
 }

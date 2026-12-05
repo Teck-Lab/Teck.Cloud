@@ -1,0 +1,352 @@
+using System.Buffers;
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using Microsoft.Extensions.Logging;
+
+namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
+
+/// <summary>Gateway-owned fetch and cache for the isolated catalogue; one binding-scoped slot per identity.</summary>
+internal sealed class ApiCatalogueStore : IDisposable
+{
+    private readonly ApiCatalogueOptionsProvider _options;
+    private readonly TimeProvider _time;
+    private readonly ILogger<ApiCatalogueStore> _logger;
+    private readonly ConcurrentDictionary<string, ApiCatalogueDocumentSlot> _slots = new(StringComparer.Ordinal);
+    private readonly Lock _clientGate = new();
+    private ApiCatalogueTransport? _transport;
+    private long _clientGeneration;
+    private bool _disposed;
+
+    /// <summary>Initializes a new instance of the <see cref="ApiCatalogueStore"/> class.</summary>
+    /// <param name="options">The live settings provider; every fetch records the active binding generation.</param>
+    /// <param name="timeProvider">The clock that owns the fresh and stale cache windows.</param>
+    /// <param name="logger">The store logger; it never receives credentials or trust material.</param>
+    public ApiCatalogueStore(
+        ApiCatalogueOptionsProvider options,
+        TimeProvider timeProvider,
+        ILogger<ApiCatalogueStore> logger)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(logger);
+        _options = options;
+        _time = timeProvider;
+        _logger = logger;
+        _clientGeneration = options.Generation;
+        _transport = new ApiCatalogueTransport(options.Current.Trust);
+    }
+
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        ApiCatalogueTransport? transport;
+        lock (_clientGate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            transport = _transport;
+            _transport = null;
+            _slots.Clear();
+        }
+
+        transport?.Dispose();
+    }
+
+    /// <summary>Evicts one identity; a removed key can never be revived from last-good bytes.</summary>
+    /// <param name="documentId">The document identity to evict.</param>
+    internal void Evict(string documentId)
+    {
+        if (_slots.TryRemove(documentId, out var slot))
+        {
+            slot.Entry = null;
+        }
+    }
+
+    /// <summary>Returns the validated bytes for a binding, refreshing under a single in-flight request.</summary>
+    /// <param name="binding">The trusted binding resolved from the active allowlist.</param>
+    /// <param name="cancellationToken">The request cancellation token.</param>
+    /// <returns>The sanitized result.</returns>
+    internal async Task<ApiCatalogueDocumentResult> GetAsync(
+        ApiCatalogueDocumentBinding binding,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(binding);
+        var generation = _options.Generation;
+        var client = AcquireClient(generation);
+        if (client is null)
+        {
+            return CurrentBindingResult(binding.Id);
+        }
+
+        var slot = _slots.GetOrAdd(binding.Id, static _ => new ApiCatalogueDocumentSlot());
+        await slot.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return IsCurrent(binding, generation)
+                ? await ReadSlotAsync(slot, binding, generation, client, cancellationToken).ConfigureAwait(false)
+                : CurrentBindingResult(binding.Id);
+        }
+        finally
+        {
+            _ = slot.Gate.Release();
+        }
+    }
+
+    private static async Task<byte[]?> ReadBoundedAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength is > ApiCatalogueContracts.MaximumDocumentBytes)
+        {
+            return null;
+        }
+
+        var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        await using (stream.ConfigureAwait(false))
+        {
+            var buffer = new MemoryStream();
+            await using (buffer.ConfigureAwait(false))
+            {
+                var chunk = ArrayPool<byte>.Shared.Rent(16 * 1024);
+                try
+                {
+                    while (true)
+                    {
+                        var read = await stream.ReadAsync(chunk.AsMemory(), cancellationToken).ConfigureAwait(false);
+                        if (read == 0)
+                        {
+                            break;
+                        }
+
+                        if (buffer.Length + read > ApiCatalogueContracts.MaximumDocumentBytes)
+                        {
+                            return null;
+                        }
+
+                        await buffer.WriteAsync(chunk.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                    }
+
+                    return buffer.ToArray();
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(chunk);
+                }
+            }
+        }
+    }
+
+    private static ApiCatalogueDocumentEntry? CurrentEntry(
+        ApiCatalogueDocumentSlot slot,
+        ApiCatalogueDocumentBinding binding)
+    {
+        var entry = slot.Entry;
+        if (entry?.Binding.Equals(binding) == false)
+        {
+            slot.Entry = null;
+            return null;
+        }
+
+        return entry;
+    }
+
+    private static ApiCatalogueDocumentResult StaleOrUnavailable(
+        ApiCatalogueDocumentEntry? entry,
+        DateTimeOffset now) =>
+        entry is not null && now - entry.ValidatedAt <= ApiCatalogueContracts.StaleTtl
+            ? ApiCatalogueDocumentResult.Found(entry.Bytes, isStale: true)
+            : ApiCatalogueDocumentResult.Unavailable();
+
+    private static ApiCatalogueDocumentResult Publish(
+        ApiCatalogueDocumentSlot slot,
+        ApiCatalogueDocumentBinding binding,
+        ApiCatalogueFetchOutcome fetch,
+        DateTimeOffset now)
+    {
+        var updated = new ApiCatalogueDocumentEntry(
+            binding,
+            fetch.Bytes!,
+            fetch.ETag,
+            now);
+        slot.Entry = updated;
+        return ApiCatalogueDocumentResult.Found(updated.Bytes, isStale: false);
+    }
+
+    private static async Task<ApiCatalogueFetchOutcome> FetchAsync(
+        HttpClient client,
+        ApiCatalogueDocumentBinding binding,
+        string? etag,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, binding.DocumentAddress);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        if (etag is not null)
+        {
+            _ = request.Headers.TryAddWithoutValidation("If-None-Match", etag);
+        }
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(ApiCatalogueContracts.FetchTimeout);
+        try
+        {
+            using var response = await client
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token)
+                .ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.NotModified)
+            {
+                return ApiCatalogueFetchOutcome.NotModified();
+            }
+
+            if (response.StatusCode != HttpStatusCode.OK)
+            {
+                return ApiCatalogueFetchOutcome.Failed();
+            }
+
+            var body = await ReadBoundedAsync(response.Content, deadline.Token).ConfigureAwait(false);
+            return body is not null && ApiCatalogueDocumentValidator.TryValidate(body, binding, out var stripped)
+                ? ApiCatalogueFetchOutcome.Success(stripped, response.Headers.ETag?.ToString())
+                : ApiCatalogueFetchOutcome.Failed();
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return ApiCatalogueFetchOutcome.Failed();
+        }
+        catch (HttpRequestException)
+        {
+            return ApiCatalogueFetchOutcome.Failed();
+        }
+        catch (IOException)
+        {
+            return ApiCatalogueFetchOutcome.Failed();
+        }
+        catch (ObjectDisposedException)
+        {
+            return ApiCatalogueFetchOutcome.Failed();
+        }
+    }
+
+    private async Task<ApiCatalogueDocumentResult> ReadSlotAsync(
+        ApiCatalogueDocumentSlot slot,
+        ApiCatalogueDocumentBinding binding,
+        long generation,
+        HttpClient client,
+        CancellationToken cancellationToken)
+    {
+        var now = _time.GetUtcNow();
+        var entry = CurrentEntry(slot, binding);
+        if (entry is not null && now - entry.ValidatedAt < ApiCatalogueContracts.FreshTtl)
+        {
+            return IsCurrent(binding, generation)
+                ? ApiCatalogueDocumentResult.Found(entry.Bytes, isStale: false)
+                : CurrentBindingResult(binding.Id);
+        }
+
+        var etag = entry?.ETag;
+        var fetch = await FetchAsync(client, binding, etag, cancellationToken).ConfigureAwait(false);
+        if (!IsCurrent(binding, generation))
+        {
+            return CurrentBindingResult(binding.Id);
+        }
+
+        if (fetch.Kind == ApiCatalogueFetchKind.Success)
+        {
+            return Publish(slot, binding, fetch, _time.GetUtcNow());
+        }
+
+        if (fetch.Kind == ApiCatalogueFetchKind.NotModified)
+        {
+            if (entry is null || etag is null)
+            {
+                return ApiCatalogueDocumentResult.Unavailable();
+            }
+
+            entry.ValidatedAt = _time.GetUtcNow();
+            return ApiCatalogueDocumentResult.Found(entry.Bytes, isStale: false);
+        }
+
+        return StaleOrUnavailable(entry, now);
+    }
+
+    private bool IsCurrent(ApiCatalogueDocumentBinding binding, long generation) =>
+        _options.Generation == generation
+        && _options.TryGetDocument(binding.Id, out var current)
+        && current.Equals(binding);
+
+    private ApiCatalogueDocumentResult CurrentBindingResult(string documentId) =>
+        _options.TryGetDocument(documentId, out _)
+            ? ApiCatalogueDocumentResult.Unavailable()
+            : ApiCatalogueDocumentResult.NotFound();
+
+    private HttpClient? AcquireClient(long generation)
+    {
+        ApiCatalogueTransport? retired = null;
+        HttpClient? client = null;
+        lock (_clientGate)
+        {
+            if (_disposed)
+            {
+                return null;
+            }
+
+            if (_clientGeneration == generation)
+            {
+                client = _transport?.Client;
+            }
+            else if (_options.Generation == generation)
+            {
+                retired = _transport;
+                _transport = CreateTransport();
+                RetireEntriesLocked();
+                if (_transport is not null)
+                {
+                    _clientGeneration = generation;
+                    client = _transport.Client;
+                }
+            }
+        }
+
+        retired?.Dispose();
+        return client;
+    }
+
+    private ApiCatalogueTransport? CreateTransport()
+    {
+        try
+        {
+            return new ApiCatalogueTransport(_options.Current.Trust);
+        }
+        catch (Exception error) when (error is InvalidOperationException
+            or CryptographicException
+            or IOException
+            or UnauthorizedAccessException
+            or ArgumentException
+            or NotSupportedException)
+        {
+            ApiCatalogueLog.TrustMaterialUnavailable(_logger, error.Message);
+            return null;
+        }
+    }
+
+    private void RetireEntriesLocked()
+    {
+        var options = _options.Current;
+        foreach (var pair in _slots)
+        {
+            if (!options.TryGetDocument(pair.Key, out var current))
+            {
+                _ = _slots.TryRemove(pair.Key, out _);
+                continue;
+            }
+
+            var entry = pair.Value.Entry;
+            if (entry?.Binding.Equals(current) == false)
+            {
+                pair.Value.Entry = null;
+            }
+        }
+    }
+}

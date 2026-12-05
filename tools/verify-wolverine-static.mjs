@@ -7,7 +7,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const output = path.join(root, ".artifacts", "wolverine-generated");
 const project = "tests/integration/SharedKernel.Infrastructure.IntegrationTests";
 const environment = { ...process.env, TECK_CODEGEN_OUTPUT: output };
-// The coverage job runs the full integration suite; this gate exercises only generated handler paths.
+// Full integration runs separately; this gate exercises only generated handler paths.
 const handlerTests = [
   "*MessagingTests",
   "*WolverineValidationTests",

@@ -19,7 +19,6 @@ see [test layers](testing.md#test-layers).
 | AutoBogus interface/abstract substitutes     | Soenneker.Utils.AutoBogus.NSubstitute 11.0.880                 | Same test projects                                                  |
 | Endpoint fixtures                            | FastEndpoints.Testing 9.0.0                                    | Infrastructure endpoint integration tests                           |
 | Architecture rules                           | TngTech.ArchUnitNET and TngTech.ArchUnitNET.xUnitV3 0.13.5     | SharedKernel.ArchitectureTests                                      |
-| Coverage                                     | coverlet.MTP 10.1.0                                            | All executable test projects                                        |
 | Real dependencies                            | Testcontainers PostgreSql, Redis, RabbitMq and Keycloak 4.16.0 | Integration projects as needed                                      |
 | Whole-stack lifecycle                        | Aspire.Hosting.Testing 13.6.5                                  | Application E2E                                                     |
 
@@ -30,10 +29,10 @@ The new setup explicitly references the tools above, with examples in existing t
 FastEndpoints.Testing requires xunit.v3.extensibility.core 4.0.3, so the xunit.v3 package is
 aligned to 4.0.3 throughout the solution. Keep Testcontainers modules on the same version.
 
-Do not copy the old VSTest adapter/SDK or coverlet.collector into MTP projects. coverlet.MTP
-provides the equivalent coverage integration for this runner. Microsoft.AspNetCore.TestHost
-is already available through Microsoft.AspNetCore.Mvc.Testing. Do not use EF's InMemory
-provider to claim relational query, migration, transaction, constraint or tenancy correctness.
+Do not copy the old VSTest adapter/SDK or coverlet.collector into MTP projects.
+Microsoft.AspNetCore.TestHost is already available through
+Microsoft.AspNetCore.Mvc.Testing. Do not use EF's InMemory provider to claim
+relational query, migration, transaction, constraint or tenancy correctness.
 
 AutoFixture and AutoFixture.AutoNSubstitute use the explicitly approved 5.0.0-rc.1 release.
 This adapter supports NSubstitute >= 5 and < 7, including our 6.2.0. The older stable adapter
@@ -106,21 +105,6 @@ The initial architecture suite checks Core cannot depend on Persistence/Infrastr
 Persistence cannot depend on Infrastructure. Add service-specific slice, read/write handler,
 contract and domain rules when those consumers exist; no empty-service architecture claims.
 
-## Coverage
-
-Coverage is installed and verified, but collecting it remains explicit. For example:
-
-```sh
-dotnet run --project tests/unit/SharedKernel.Core.UnitTests -c Release -- --coverlet --coverlet-output-format cobertura --coverlet-include "[SharedKernel.Core]*" --results-directory .artifacts/coverage/core
-```
-
-Use a separate results directory/prefix per suite to avoid overwrites. CI already uploads
-.artifacts and TestResults. Include the same assemblies, generated-code policy and test layers
-when comparing before/after coverage. Do not invent a non-regression claim from a single
-snapshot. The [coverage ratchet](coverage.md) now merges full unit/integration
-coverage and rejects missing assemblies, lower measurements and lowered baselines.
-Use its canonical commands and policy rather than an ad hoc single-suite comparison.
-
 ## References
 
 - [FastEndpoints testing](https://fast-endpoints.com/docs/integration-unit-testing)
@@ -129,4 +113,3 @@ Use its canonical commands and policy rather than an ad hoc single-suite compari
 - [Bogus](https://github.com/bchavez/Bogus)
 - [AutoBogus](https://github.com/soenneker/soenneker.utils.autobogus)
 - [AutoBogus NSubstitute binder](https://github.com/soenneker/soenneker.utils.autobogus.nsubstitute)
-- [Coverlet for MTP](https://github.com/coverlet-coverage/coverlet/blob/master/Documentation/Coverlet.MTP.Integration.md)
