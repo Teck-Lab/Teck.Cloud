@@ -165,7 +165,7 @@ public static class CommerceAdminHttpEndpoints
             placementId = order.Fulfillment.PlacementId,
             evidenceReference = order.Fulfillment.EvidenceReference,
             observedAt = order.Fulfillment.ObservedAt,
-            failureCode = order.Fulfillment.FailureCode?.ToString(),
+            failureCode = FailureCode(order.Fulfillment.FailureCode),
         },
         audit = order.Audit.Select(static entry => new
         {
@@ -202,6 +202,23 @@ public static class CommerceAdminHttpEndpoints
                 return "failed";
             default:
                 return "awaitingEvidence";
+        }
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE0066:Use switch expression", Justification = "Unknown numeric enum values must remain safe.")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Style", "IDE0010:Populate switch", Justification = "Unknown numeric enum values must remain safe.")]
+    private static string? FailureCode(FulfillmentFailureCode? code)
+    {
+        switch (code)
+        {
+            case FulfillmentFailureCode.ProbeUnavailable:
+                return "probe_unavailable";
+            case FulfillmentFailureCode.BindingMismatch:
+                return "binding_mismatch";
+            case FulfillmentFailureCode.CapabilityUnavailable:
+                return "capability_unavailable";
+            default:
+                return null;
         }
     }
 
