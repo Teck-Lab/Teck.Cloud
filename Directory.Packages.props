@@ -30,7 +30,11 @@
     <PackageVersion Include="WolverineFx.FluentValidation" Version="6.64.0" />
     <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="6.64.0" />
     <PackageVersion Include="WolverineFx.MemoryPack" Version="6.64.0" />
-    <PackageVersion Include="MemoryPack" Version="1.21.4" />
+    <!-- Approved foundation pin and transitive floor. WolverineFx.MemoryPack requires 1.21.3,
+         but FusionCache.Serialization.CysharpMemoryPack 2.9.0 requires MemoryPack >= 1.21.4, so
+         every consumer of the persistence stack resolves 1.21.4. No project references
+         MemoryPack directly; the messaging test receives the 1.21.4 generator transitively. -->
+    <PackageVersion Include="MemoryPack" Version="1.21.3" />
     <PackageVersion Include="WolverineFx.EntityFrameworkCore" Version="6.64.0" />
     <PackageVersion Include="Ardalis.Specification" Version="9.3.1" />
     <PackageVersion Include="Ardalis.SmartEnum" Version="8.2.0" />
