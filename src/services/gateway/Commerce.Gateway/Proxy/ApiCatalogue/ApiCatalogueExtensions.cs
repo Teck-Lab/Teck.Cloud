@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
 namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
@@ -26,6 +27,7 @@ public static class ApiCatalogueExtensions
             return services;
         }
 
+        services.TryAddSingleton(TimeProvider.System);
         _ = services.AddSingleton<ApiCatalogueOptionsProvider>();
         _ = services.AddSingleton<ApiCatalogueStore>();
         _ = services.AddSingleton<ApiCatalogueEndpointRuntime>();
