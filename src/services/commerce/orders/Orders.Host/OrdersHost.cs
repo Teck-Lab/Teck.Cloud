@@ -2,6 +2,7 @@ using System.Net;
 #if !COMMERCE_WOLVERINE_CODEGEN
 using System.Reflection;
 #endif
+using FastEndpoints;
 using JasperFx;
 using JasperFx.CodeGeneration;
 using Keycloak.AuthServices.Sdk.Kiota;
@@ -150,6 +151,13 @@ public static class OrdersHost
             ? builder.Services.AddFoundationStandaloneRedis(redis)
             : builder.Services.AddFoundationRedis(redis);
         _ = builder.Services.AddGrpc();
+
+        // Commerce HTTP endpoints live only in this assembly; never scan unrelated loaded assemblies.
+        _ = builder.Services.AddFastEndpoints(options =>
+        {
+            options.Assemblies = [typeof(OrdersHost).Assembly];
+            options.DisableAutoDiscovery = true;
+        });
     }
 
     private static void AddIdentityServices(
@@ -319,9 +327,8 @@ public static class OrdersHost
         _ = app.UseAuthentication();
         _ = app.UseAuthorization();
         _ = app.UseMiddleware<OperationScopeMiddleware>();
+        _ = app.UseFastEndpoints(config => config.Errors.UseProblemDetails());
         app.MapFoundationHealth();
-        app.MapCommerceHttpEndpoints();
-        app.MapCommerceAdminHttpEndpoints();
         _ = app.MapGrpcService<OrdersV2GrpcService>();
         app.MapOrdersWebhook();
     }
