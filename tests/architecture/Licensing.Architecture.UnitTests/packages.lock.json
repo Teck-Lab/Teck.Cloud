@@ -1543,7 +1543,7 @@
           "AspNetCore.HealthChecks.ApplicationStatus": "[9.0.0, )",
           "AspNetCore.HealthChecks.NpgSql": "[9.0.0, )",
           "AspNetCore.HealthChecks.OpenIdConnectServer": "[9.0.0, )",
-          "AspNetCore.HealthChecks.RabbitMQ": "[9.0.0, )",
+          "AspNetCore.HealthChecks.Rabbitmq": "[9.0.0, )",
           "AspNetCore.HealthChecks.Redis": "[9.0.0, )",
           "AspNetCore.HealthChecks.System": "[9.0.0, )",
           "Duende.AccessTokenManagement": "[4.3.0, )",
