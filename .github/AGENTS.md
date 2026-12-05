@@ -6,7 +6,7 @@ Read [CI](../docs/ci.md) before workflow changes. For artifact/release work read
 - Keep PR code on read-only permissions without publication credentials. Pin
   external actions to full SHAs, verify binary downloads and pass untrusted values
   as data rather than shell interpolation.
-- Preserve Nx transitive affected selection and the full coverage ratchet.
+- Preserve Nx transitive affected selection and the full integration suites.
   Publication selection uses last successful publication, not merely last CI.
 - Keep Security and quality gate strict: every required job must succeed; only
   the explicit non-PR dependency-review skip is allowed. CodeQL uploads are not

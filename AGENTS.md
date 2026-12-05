@@ -20,7 +20,7 @@ Before designing tests, read the relevant tests guidance below.
 | Unit/integration/architecture/E2E           | [tests](tests/AGENTS.md), then the test lane's AGENTS.md     |
 | Kubernetes manifests                        | [deployment](deployment/AGENTS.md)                           |
 | GitHub workflows and dependency automation  | [GitHub](.github/AGENTS.md)                                  |
-| Repository scripts and coverage tooling     | [tools](tools/AGENTS.md)                                     |
+| Repository scripts and tooling              | [tools](tools/AGENTS.md)                                     |
 | Documentation and instruction maintenance   | [docs](docs/AGENTS.md)                                       |
 
 ## Repository-wide rules
@@ -36,8 +36,8 @@ Before designing tests, read the relevant tests guidance below.
   do not weaken analyzers or remove generated compilation inputs. Run
   bun run verify:dotnet-policy after changing packages, analyzers or C# policy.
 - Implement behavior with focused RED/GREEN tests, then verify the assembled
-  feature at its real boundary. Preserve the [coverage ratchet](docs/coverage.md);
-  do not narrow tests or measurement to conceal regressions.
+  feature at its real boundary. Preserve real-boundary tests and the uninstrumented
+  integration suites; do not narrow tests or boundary evidence to conceal regressions.
 - Tenant-owned work requires validated scope; no default-tenant or global fallback.
   Never commit credentials, expose secrets in telemetry, or bypass ownership/auth.
 - Before asserting existing behavior, trace inherited contracts, callers,
