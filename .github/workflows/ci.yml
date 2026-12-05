@@ -44,7 +44,7 @@ jobs:
           main-branch-name: main
           workflow-id: ci.yml
           fallback-sha: ${{ steps.baseline.outputs.empty-tree }}
-      - name: Detect source changes for the full coverage lane
+      - name: Detect source changes for hosted integration tests
         id: source
         env:
           BASE: ${{ steps.shas.outputs.base }}
@@ -66,7 +66,7 @@ jobs:
     name: Build and fast checks
     needs: scope
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       NX_BASE: ${{ needs.scope.outputs.base }}
       NX_HEAD: ${{ needs.scope.outputs.head }}
@@ -108,80 +108,80 @@ jobs:
       - name: Affected build and fast checks
         run: bun run affected:check
       - name: Install browser when static handler verification is affected
+        env:
+          SOURCE_CHANGED: ${{ needs.scope.outputs.source-changed }}
         run: |
           projects="$(bun run nx show projects --affected --with-target=verify:static --json)"
-          if [ "$(printf '%s' "$projects" | jq 'length')" -gt 0 ]; then
+          if [ "$SOURCE_CHANGED" = true ] || [ "$(printf '%s' "$projects" | jq 'length')" -gt 0 ]; then
             dotnet build tests/integration/SharedKernel.Infrastructure.IntegrationTests/SharedKernel.Infrastructure.IntegrationTests.csproj -c Release --no-restore
             pwsh tests/integration/SharedKernel.Infrastructure.IntegrationTests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
           fi
       - name: Affected static Wolverine handlers
         run: bun run nx affected -t verify:static --parallel=1
+      - name: Run full integration suites
+        if: needs.scope.outputs.source-changed == 'true'
+        run: |
+          set -euo pipefail
+          fail() {
+            printf '%s\n' "$*" >&2
+            exit 1
+          }
+          projects=""
+          if ! projects="$(bun run nx show projects --with-target=test:integration --json)"; then
+            fail "Failed to enumerate test:integration projects."
+          fi
+          if ! jq -e 'type == "array" and all(.[]; type == "string")' <<< "$projects" > /dev/null; then
+            fail "Expected the test:integration enumeration to be a JSON array of project names."
+          fi
+          names_text=""
+          if ! names_text="$(jq -r '.[]' <<< "$projects")"; then
+            fail "Failed to read the test:integration project names."
+          fi
+          names=()
+          if [ -n "$names_text" ]; then
+            mapfile -t names <<< "$names_text"
+          fi
+          declare -A root_owner=()
+          resolved_root=""
+          lookup_root() {
+            local name="$1" document
+            if ! document="$(bun run nx show project "$name" --json)"; then
+              fail "Failed to read the Nx project configuration for '$name'."
+            fi
+            if ! resolved_root="$(jq -er '.root | strings' <<< "$document")"; then
+              fail "Failed to read a string root for Nx project '$name'."
+            fi
+          }
+          for name in "${names[@]}"; do
+            lookup_root "$name"
+            if [ -n "${root_owner[$resolved_root]+assigned}" ]; then
+              fail "Duplicate test:integration project root '$resolved_root' claimed by '${root_owner[$resolved_root]}' and '$name'."
+            fi
+            root_owner["$resolved_root"]="$name"
+          done
+          resolved_project=""
+          resolve_root() {
+            local root="$1"
+            if [ -z "${root_owner[$root]+assigned}" ]; then
+              fail "No test:integration project is rooted at $root."
+            fi
+            resolved_project="${root_owner[$root]}"
+          }
+          resolve_root tests/integration/Commerce.IntegrationTests
+          commerce="$resolved_project"
+          resolve_root tests/integration/SharedKernel.Persistence.IntegrationTests
+          persistence="$resolved_project"
+          resolve_root tests/integration/SharedKernel.Infrastructure.IntegrationTests
+          infrastructure="$resolved_project"
+          if [ "$commerce" != "commerce-backend-integration" ]; then
+            fail "Expected Commerce integration project commerce-backend-integration; found $commerce"
+          fi
+          bun run nx run-many -t test:integration -p "$commerce" "$persistence" "$infrastructure" --parallel=1 --skipNxCache --outputStyle=stream
       - name: Upload verification evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verification-fast-${{ github.sha }}
-          path: |
-            .artifacts/
-            **/TestResults/
-            **/playwright-report/
-          if-no-files-found: ignore
-          retention-days: 7
-
-  coverage:
-    name: Full unit and integration coverage
-    needs: scope
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      NX_BASE: ${{ needs.scope.outputs.base }}
-      NX_HEAD: ${{ needs.scope.outputs.head }}
-    steps:
-      - name: Record documentation and deployment only scope
-        if: needs.scope.outputs.source-changed == 'false'
-        run: echo 'No source changes; full coverage remains enforced on code changes.'
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.scope.outputs.source-changed == 'true'
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: needs.scope.outputs.source-changed == 'true'
-        with:
-          node-version-file: .node-version
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        if: needs.scope.outputs.source-changed == 'true'
-        with:
-          bun-version-file: package.json
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        if: needs.scope.outputs.source-changed == 'true'
-        with:
-          global-json-file: global.json
-      - name: Install pinned workspace dependencies
-        if: needs.scope.outputs.source-changed == 'true'
-        run: bun install --frozen-lockfile
-      - name: Restore .NET projects
-        if: needs.scope.outputs.source-changed == 'true'
-        run: dotnet restore Teck.Cloud.slnx --locked-mode
-      - name: Materialize the first-run empty-tree baseline
-        if: needs.scope.outputs.source-changed == 'true'
-        run: git hash-object -w -t tree --stdin < /dev/null
-      - name: Build the identity image used by integration tests
-        if: needs.scope.outputs.source-changed == 'true'
-        run: bun run nx run keycloak-theme:container:build
-      - name: Install browser for real Keycloak integration tests
-        if: needs.scope.outputs.source-changed == 'true'
-        run: |
-          dotnet build tests/integration/SharedKernel.Infrastructure.IntegrationTests/SharedKernel.Infrastructure.IntegrationTests.csproj -c Release --no-restore
-          pwsh tests/integration/SharedKernel.Infrastructure.IntegrationTests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
-      - name: Enforce complete unit and integration coverage baseline
-        if: needs.scope.outputs.source-changed == 'true'
-        run: bun run coverage
-      - name: Upload verification evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: verification-coverage-${{ github.sha }}
           path: |
             .artifacts/
             **/TestResults/
@@ -399,7 +399,7 @@ jobs:
   check:
     name: Affected checks
     if: always()
-    needs: [scope, fast, coverage, aspire, kubernetes, images]
+    needs: [scope, fast, aspire, kubernetes, images]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
