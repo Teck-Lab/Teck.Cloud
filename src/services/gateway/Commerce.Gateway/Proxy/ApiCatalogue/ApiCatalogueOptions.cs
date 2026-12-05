@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
@@ -12,6 +13,7 @@ internal sealed class ApiCatalogueOptions
     private const string PasswordKey = ApiCatalogueContracts.SectionName + ":Password";
     private const string CertificatePathKey = ApiCatalogueContracts.SectionName + ":Certificate:Path";
     private const string DocumentsKey = ApiCatalogueContracts.SectionName + ":Documents";
+    private const string OperationIdsKey = "OperationIds";
 
     /// <summary>Gets a disabled catalogue with no listener and no documents.</summary>
     internal static ApiCatalogueOptions Disabled { get; } = new();
@@ -30,6 +32,9 @@ internal sealed class ApiCatalogueOptions
 
     /// <summary>Gets the optional PFX certificate password.</summary>
     internal string? CertificatePassword { get; init; }
+
+    /// <summary>Gets the trusted upstream trust policy shared by every document binding.</summary>
+    internal ApiCatalogueTrustPolicy Trust { get; init; } = ApiCatalogueTrustPolicy.Disabled;
 
     /// <summary>Gets the trusted document allowlist, in configuration order.</summary>
     internal IReadOnlyList<ApiCatalogueDocumentBinding> Documents { get; init; } = [];
@@ -69,6 +74,7 @@ internal sealed class ApiCatalogueOptions
         }
 
         var transport = ParseTransport(configuration["Commerce:Transport"]);
+        var trust = ApiCatalogueTrustPolicy.Load(section.GetSection("Trust"));
         return new ApiCatalogueOptions
         {
             Enabled = true,
@@ -76,7 +82,8 @@ internal sealed class ApiCatalogueOptions
             ListenUrl = ParseListenUrl(section["ListenUrl"]),
             CertificatePath = string.IsNullOrEmpty(certificatePath) ? null : certificatePath,
             CertificatePassword = string.IsNullOrEmpty(certificatePassword) ? null : certificatePassword,
-            Documents = LoadDocuments(section.GetSection("Documents"), transport),
+            Trust = trust,
+            Documents = LoadDocuments(section.GetSection("Documents"), transport, trust),
         };
     }
 
@@ -119,10 +126,12 @@ internal sealed class ApiCatalogueOptions
 
     private static List<ApiCatalogueDocumentBinding> LoadDocuments(
         IConfigurationSection section,
-        IdentityTransport transport)
+        IdentityTransport transport,
+        ApiCatalogueTrustPolicy trust)
     {
         var documents = new List<ApiCatalogueDocumentBinding>();
         var ids = new HashSet<string>(StringComparer.Ordinal);
+        var clusterIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var child in section.GetChildren())
         {
             var id = child["Id"];
@@ -157,16 +166,59 @@ internal sealed class ApiCatalogueOptions
                 throw new InvalidOperationException(DocumentsKey + " entry '" + id + "' requires ClusterId.");
             }
 
+            if (!clusterIds.Add(clusterId))
+            {
+                throw new InvalidOperationException(
+                    DocumentsKey + " entries must use a distinct ClusterId per document identity; '" + clusterId + "' is repeated.");
+            }
+
             documents.Add(new ApiCatalogueDocumentBinding(
                 id,
                 service,
                 majorVersion,
                 clusterId,
-                ParseClusterOrigin(child["ClusterOrigin"], transport, id)));
+                ParseClusterOrigin(child["ClusterOrigin"], transport, id),
+                trust,
+                LoadOperationIds(child, id)));
         }
 
         return documents;
     }
+
+    private static FrozenSet<string> LoadOperationIds(IConfigurationSection documentSection, string documentId)
+    {
+        var operationIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var operationId in documentSection
+            .GetSection(OperationIdsKey)
+            .GetChildren()
+            .Select(static child => child.Value))
+        {
+            if (!IsCanonicalOperationId(operationId))
+            {
+                throw new InvalidOperationException(
+                    DocumentsKey + " entry '" + documentId + "' requires a non-empty canonical "
+                    + OperationIdsKey + " allowlist.");
+            }
+
+            if (!operationIds.Add(operationId!))
+            {
+                throw new InvalidOperationException(
+                    DocumentsKey + " entry '" + documentId + "' contains the duplicate operationId '"
+                    + operationId + "'.");
+            }
+        }
+
+        return operationIds.Count == 0
+            ? throw new InvalidOperationException(
+                DocumentsKey + " entry '" + documentId + "' requires a non-empty " + OperationIdsKey + " allowlist.")
+            : operationIds.ToFrozenSet(StringComparer.Ordinal);
+    }
+
+    private static bool IsCanonicalOperationId(string? value) =>
+        value is not null
+        && value.Length is > 0 and <= 256
+        && value.All(static character =>
+            char.IsAsciiLetterOrDigit(character) || character is '_' or '-' or '.');
 
     private static Uri ParseClusterOrigin(string? value, IdentityTransport transport, string documentId) =>
         Uri.TryCreate(value, UriKind.Absolute, out var origin)

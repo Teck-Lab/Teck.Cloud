@@ -49,7 +49,8 @@ internal static class ApiCatalogueDocumentValidator
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object
                 || !HasExpectedIdentity(root, binding)
-                || !TryValidateNode(root, root))
+                || !TryValidateNode(root, root)
+                || !TryValidateOperations(root, binding))
             {
                 return false;
             }
@@ -118,7 +119,7 @@ internal static class ApiCatalogueDocumentValidator
             if (reference is null
                 || reference.Length < 1
                 || reference[0] != '#'
-                || !TryResolveLocalReference(root, reference))
+                || !TryResolveLocalReference(root, reference, out _))
             {
                 return false;
             }
@@ -133,17 +134,19 @@ internal static class ApiCatalogueDocumentValidator
         string.Equals(name, "$ref", StringComparison.Ordinal)
         || string.Equals(name, "$dynamicRef", StringComparison.Ordinal);
 
-    private static bool TryResolveLocalReference(JsonElement root, string reference)
+    private static bool TryResolveLocalReference(JsonElement root, string reference, out JsonElement resolved)
     {
+        resolved = default;
         var fragment = reference[1..];
         if (fragment.Length == 0)
         {
+            resolved = root;
             return true;
         }
 
         if (fragment[0] != '/')
         {
-            return ContainsAnchor(root, Uri.UnescapeDataString(fragment));
+            return TryFindAnchor(root, Uri.UnescapeDataString(fragment), out resolved);
         }
 
         var current = root;
@@ -173,10 +176,11 @@ internal static class ApiCatalogueDocumentValidator
             return false;
         }
 
+        resolved = current;
         return true;
     }
 
-    private static bool ContainsAnchor(JsonElement element, string anchor)
+    private static bool TryFindAnchor(JsonElement element, string anchor, out JsonElement resolved)
     {
         if (element.ValueKind == JsonValueKind.Object)
         {
@@ -187,21 +191,110 @@ internal static class ApiCatalogueDocumentValidator
                     && property.Value.ValueKind == JsonValueKind.String
                     && string.Equals(property.Value.GetString(), anchor, StringComparison.Ordinal))
                 {
+                    resolved = element;
                     return true;
                 }
 
-                if (ContainsAnchor(property.Value, anchor))
+                if (TryFindAnchor(property.Value, anchor, out resolved))
                 {
                     return true;
                 }
             }
-
-            return false;
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+            {
+                if (TryFindAnchor(item, anchor, out resolved))
+                {
+                    return true;
+                }
+            }
         }
 
-        return element.ValueKind == JsonValueKind.Array
-            && element.EnumerateArray().Any(item => ContainsAnchor(item, anchor));
+        resolved = default;
+        return false;
     }
+
+    private static bool TryValidateOperations(JsonElement root, ApiCatalogueDocumentBinding binding)
+    {
+        var operationIds = new HashSet<string>(StringComparer.Ordinal);
+        return TryValidateOperationMap(root, "paths", binding, operationIds)
+            && TryValidateOperationMap(root, "webhooks", binding, operationIds);
+    }
+
+    private static bool TryValidateOperationMap(
+        JsonElement root,
+        string name,
+        ApiCatalogueDocumentBinding binding,
+        HashSet<string> operationIds)
+    {
+        return !root.TryGetProperty(name, out var map)
+            || (map.ValueKind == JsonValueKind.Object
+                && map.EnumerateObject().All(path =>
+                    IsSpecificationExtension(path.Name)
+                    || TryValidatePathItem(path.Value, root, binding, operationIds)));
+    }
+
+    private static bool IsSpecificationExtension(string name) =>
+        name.StartsWith("x-", StringComparison.OrdinalIgnoreCase);
+
+    private static bool TryValidatePathItem(
+        JsonElement pathItem,
+        JsonElement root,
+        ApiCatalogueDocumentBinding binding,
+        HashSet<string> operationIds)
+    {
+        var pending = new Stack<JsonElement>();
+        var references = new HashSet<string>(StringComparer.Ordinal);
+        pending.Push(pathItem);
+        while (pending.TryPop(out var current))
+        {
+            if (current.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            foreach (var member in current.EnumerateObject())
+            {
+                if (string.Equals(member.Name, "$ref", StringComparison.Ordinal))
+                {
+                    if (member.Value.ValueKind != JsonValueKind.String
+                        || member.Value.GetString() is not { } reference
+                        || !TryResolveLocalReference(root, reference, out var target))
+                    {
+                        return false;
+                    }
+
+                    if (references.Add(reference))
+                    {
+                        pending.Push(target);
+                    }
+
+                    continue;
+                }
+
+                if (OperationNames.Contains(member.Name)
+                    && !TryValidateOperation(member.Value, binding, operationIds))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryValidateOperation(
+        JsonElement operation,
+        ApiCatalogueDocumentBinding binding,
+        HashSet<string> operationIds) =>
+        operation.ValueKind == JsonValueKind.Object
+        && operation.TryGetProperty("operationId", out var operationId)
+        && operationId.ValueKind == JsonValueKind.String
+        && operationId.GetString() is { } id
+        && binding.OperationIds.Contains(id)
+        && operationIds.Add(id);
 
     private static byte[] StripServers(JsonElement root)
     {

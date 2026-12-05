@@ -7,9 +7,12 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Commerce.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -26,13 +29,39 @@ public sealed class ApiCatalogueTests
 {
     private const string CataloguePassword = "fixture-catalogue-password";
     private const string CertificatePassword = "fixture-certificate-password";
+    private const string TrustFingerprint = "fixture-upstream-trust";
+    private const string RotatedTrustFingerprint = "fixture-upstream-trust-rotated";
     private const string OrdersETag = "\"orders-v1-etag\"";
     private const string StaleWarning = "110 \"Response is stale\"";
     private const string UpstreamFailureMarker = "upstream-failure-body-marker";
     private const string ReaddedOrdersMarker = "readded-orders-bytes";
+    private const string OldTrustOrderMarker = "old-trust-bytes";
+    private const string HeldRefreshOrderMarker = "held-refresh-bytes";
+    private const string RotatedTrustOrderMarker = "rotated-trust-bytes";
+    private const string ExtraOperationId = "purgeCommerceCatalogue";
     private const string OrdersDocument =
         """
         {"openapi":"3.1.0","info":{"title":"Orders","version":"1.0.0"},"x-teck-document-id":"orders-v1","servers":[{"url":"http://orders.internal"}],"paths":{"/v1/commerce/catalog":{"get":{"operationId":"getCommerceCatalog","servers":[{"url":"http://orders.internal"}]}}}}
+        """;
+
+    private const string ExtraOperationDocument =
+        """
+        {"openapi":"3.1.0","info":{"title":"Orders","version":"1.0.0"},"x-teck-document-id":"orders-v1","paths":{"/v1/commerce/catalog":{"get":{"operationId":"getCommerceCatalog"}},"/v1/commerce/catalog/purge":{"post":{"operationId":"purgeCommerceCatalogue"}}}}
+        """;
+
+    private const string OldTrustOrdersDocument =
+        """
+        {"openapi":"3.1.0","info":{"title":"Orders","version":"1.0.0"},"x-teck-document-id":"orders-v1","x-fixture-marker":"old-trust-bytes","paths":{"/v1/commerce/catalog":{"get":{"operationId":"getCommerceCatalog"}}}}
+        """;
+
+    private const string HeldRefreshOrdersDocument =
+        """
+        {"openapi":"3.1.0","info":{"title":"Orders","version":"1.0.0"},"x-teck-document-id":"orders-v1","x-fixture-marker":"held-refresh-bytes","paths":{"/v1/commerce/catalog":{"get":{"operationId":"getCommerceCatalog"}}}}
+        """;
+
+    private const string RotatedTrustOrdersDocument =
+        """
+        {"openapi":"3.1.0","info":{"title":"Orders","version":"1.0.0"},"x-teck-document-id":"orders-v1","x-fixture-marker":"rotated-trust-bytes","paths":{"/v1/commerce/catalog":{"get":{"operationId":"getCommerceCatalog"}}}}
         """;
 
     private const string OrdersV2Document =
@@ -108,8 +137,8 @@ public sealed class ApiCatalogueTests
         var cataloguePort = FreePort.Next();
         var documents = new CatalogueDocument[]
         {
-            new("orders-v1", "orders", 1, "orders-v1", stub.Address),
-            new("orders-v2", "orders", 2, "orders-v2", stub.Address),
+            new("orders-v1", "orders", 1, "orders-v1", stub.Address, ["getCommerceCatalog"]),
+            new("orders-v2", "orders", 2, "orders-v2", stub.Address, ["getCommerceCatalogV2"]),
         };
         var application = BuildCatalogueHost(
             "Testing",
@@ -273,8 +302,8 @@ public sealed class ApiCatalogueTests
         var mutableConfiguration = new CatalogueConfigurationProvider();
         mutableConfiguration.ReplaceDocuments(
         [
-            new CatalogueDocument("orders-v1", "orders", 1, "orders-v1", stub.Address),
-            new CatalogueDocument("licensing-v1", "licensing", 1, "licensing-v1", stub.Address),
+            new CatalogueDocument("orders-v1", "orders", 1, "orders-v1", stub.Address, ["getCommerceCatalog"]),
+            new CatalogueDocument("licensing-v1", "licensing", 1, "licensing-v1", stub.Address, ["getLicense"]),
         ]);
         IConfigurationRoot configuration = null!;
         var adminPort = FreePort.Next();
@@ -420,7 +449,7 @@ public sealed class ApiCatalogueTests
         var certificate = CreateCertificate();
         try
         {
-            var document = new CatalogueDocument(id, service, majorVersion, id, new Uri("http://127.0.0.1:1"));
+            var document = new CatalogueDocument(id, service, majorVersion, id, new Uri("http://127.0.0.1:1"), ["getCommerceCatalog"]);
             var exception = Should.Throw<InvalidOperationException>(() =>
                 BuildCatalogueHost(
                     "Testing",
@@ -439,6 +468,34 @@ public sealed class ApiCatalogueTests
         }
     }
 
+    /// <summary>Distinct document versions may never share one cluster identity.</summary>
+    [Fact]
+    public void RejectsDuplicateConfiguredClusterIdentity()
+    {
+        var certificate = CreateCertificate();
+        try
+        {
+            var origin = new Uri("http://127.0.0.1:1");
+            var v1 = new CatalogueDocument("orders-v1", "orders", 1, "orders-shared", origin, ["getCommerceCatalog"]);
+            var v2 = new CatalogueDocument("orders-v2", "orders", 2, "orders-shared", origin, ["getCommerceCatalogV2"]);
+            var exception = Should.Throw<InvalidOperationException>(() =>
+                BuildCatalogueHost(
+                    "Testing",
+                    origin,
+                    FreePort.Next(),
+                    FreePort.Next(),
+                    certificate.Path,
+                    enabled: true,
+                    CataloguePassword,
+                    [v1, v2]));
+            exception.Message.ShouldContain("ClusterId");
+        }
+        finally
+        {
+            certificate.Dispose();
+        }
+    }
+
     /// <summary>Two configured entries may never claim the same document identity.</summary>
     [Fact]
     public void RejectsDuplicateConfiguredDocumentIdentity()
@@ -446,7 +503,7 @@ public sealed class ApiCatalogueTests
         var certificate = CreateCertificate();
         try
         {
-            var document = new CatalogueDocument("orders-v1", "orders", 1, "orders-v1", new Uri("http://127.0.0.1:1"));
+            var document = new CatalogueDocument("orders-v1", "orders", 1, "orders-v1", new Uri("http://127.0.0.1:1"), ["getCommerceCatalog"]);
             var exception = Should.Throw<InvalidOperationException>(() =>
                 BuildCatalogueHost(
                     "Testing",
@@ -464,6 +521,416 @@ public sealed class ApiCatalogueTests
             certificate.Dispose();
         }
     }
+
+    /// <summary>A document that documents one operation outside its allowlist is rejected; cold is 503 and warm keeps the last good bytes.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+    public async Task RejectsDocumentedOperationOutsideConfiguredAllowlist()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        var certificate = CreateCertificate();
+        await using var stub = await CatalogueStub.StartAsync(cancellationToken);
+        stub.Serve("orders-v1", ExtraOperationDocument);
+        var adminPort = FreePort.Next();
+        var cataloguePort = FreePort.Next();
+        var application = BuildCatalogueHost(
+            "Testing",
+            stub.Address,
+            adminPort,
+            cataloguePort,
+            certificate.Path,
+            enabled: true,
+            CataloguePassword,
+            timeProvider: clock);
+        await application.StartAsync(cancellationToken);
+        try
+        {
+            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            using var cold = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            cold.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+            var coldBody = await cold.Content.ReadAsStringAsync(cancellationToken);
+            coldBody.ShouldContain("dependency_unavailable");
+            coldBody.ShouldNotContain(ExtraOperationId);
+
+            stub.Serve("orders-v1", OrdersDocument);
+            var goodBytes = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
+            var goodBody = Encoding.UTF8.GetString(goodBytes);
+            goodBody.ShouldContain("\"operationId\":\"getCommerceCatalog\"");
+            goodBody.ShouldNotContain(ExtraOperationId);
+
+            clock.Advance(FreshWindow + TimeSpan.FromSeconds(1));
+            stub.Serve("orders-v1", ExtraOperationDocument);
+            using var warm = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            warm.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var warmBytes = await warm.Content.ReadAsByteArrayAsync(cancellationToken);
+            warmBytes.AsSpan().SequenceEqual(goodBytes).ShouldBeTrue();
+            warm.Headers.GetValues("Warning").ShouldHaveSingleItem().ShouldBe(StaleWarning);
+            var warmBody = Encoding.UTF8.GetString(warmBytes);
+            warmBody.ShouldNotContain("\"operationId\":\"" + ExtraOperationId + "\"");
+            warmBody.ShouldNotContain("/v1/commerce/catalog/purge");
+        }
+        finally
+        {
+            await application.StopAsync(CancellationToken.None);
+            await application.DisposeAsync();
+            certificate.Dispose();
+        }
+    }
+
+    /// <summary>A trust rotation retires the old client and fences a refresh that started under the retired generation.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+#pragma warning disable MA0051 // The ordered trust-rotation scenario reads better as one sequence.
+    public async Task CatalogueSameOriginTrustRotationFencesRetiredRefresh()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        var certificate = CreateCertificate();
+        await using var stub = await CatalogueStub.StartAsync(cancellationToken);
+        stub.Serve("orders-v1", OldTrustOrdersDocument);
+        var mutableConfiguration = new CatalogueConfigurationProvider();
+        mutableConfiguration.SetTrustFingerprint(TrustFingerprint);
+        mutableConfiguration.ReplaceDocuments(
+        [
+            new CatalogueDocument("orders-v1", "orders", 1, "orders-v1", stub.Address, ["getCommerceCatalog"]),
+        ]);
+        IConfigurationRoot configuration = null!;
+        var adminPort = FreePort.Next();
+        var cataloguePort = FreePort.Next();
+        var application = BuildCatalogueHost(
+            "Testing",
+            stub.Address,
+            adminPort,
+            cataloguePort,
+            certificate.Path,
+            enabled: true,
+            CataloguePassword,
+            documents: [],
+            timeProvider: clock,
+            configure: builder =>
+            {
+                _ = ((IConfigurationBuilder)builder.Configuration).Add(new CatalogueConfigurationSource(mutableConfiguration));
+                configuration = builder.Configuration;
+            });
+        await application.StartAsync(cancellationToken);
+        try
+        {
+            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            var oldBytes = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
+            Encoding.UTF8.GetString(oldBytes).ShouldContain(OldTrustOrderMarker);
+            stub.BodyWrites.ShouldBe(1);
+
+            clock.Advance(FreshWindow + TimeSpan.FromSeconds(1));
+            var holdStarted = stub.HoldAsync("orders-v1");
+            stub.Serve("orders-v1", HeldRefreshOrdersDocument);
+            var retiredRefresh = SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+#pragma warning disable VSTHRD003 // The stub-owned hold is a test signal awaited under a bounded deadline.
+            _ = await holdStarted.WaitAsync(TimeSpan.FromSeconds(10), TimeProvider.System, cancellationToken);
+#pragma warning restore VSTHRD003
+
+            mutableConfiguration.SetTrustFingerprint(RotatedTrustFingerprint);
+            configuration.Reload();
+            stub.ReleaseHold();
+
+            using var retired = await retiredRefresh;
+            retired.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+            var retiredBody = await retired.Content.ReadAsStringAsync(cancellationToken);
+            retiredBody.ShouldContain("dependency_unavailable");
+            retiredBody.ShouldNotContain(HeldRefreshOrderMarker);
+
+            stub.Serve("orders-v1", RotatedTrustOrdersDocument);
+            var rotatedBytes = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
+            var rotatedBody = Encoding.UTF8.GetString(rotatedBytes);
+            rotatedBody.ShouldContain(RotatedTrustOrderMarker);
+            rotatedBody.ShouldNotContain(OldTrustOrderMarker);
+            rotatedBody.ShouldNotContain(HeldRefreshOrderMarker);
+
+            var observations = stub.Observations;
+            observations.Count.ShouldBe(3);
+            string.Equals(observations[2].ConnectionId, observations[1].ConnectionId, StringComparison.Ordinal)
+                .ShouldBeFalse();
+            stub.BodyWrites.ShouldBe(3);
+
+            var repeatedBytes = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
+            repeatedBytes.AsSpan().SequenceEqual(rotatedBytes).ShouldBeTrue();
+            stub.Observations.Count.ShouldBe(3);
+        }
+        finally
+        {
+            await application.StopAsync(CancellationToken.None);
+            await application.DisposeAsync();
+            certificate.Dispose();
+        }
+    }
+#pragma warning restore MA0051
+
+    /// <summary>An enabled catalogue entry without an operation allowlist fails startup.</summary>
+    [Fact]
+    public void RefusesCatalogueDocumentWithoutOperationAllowlist()
+    {
+        var certificate = CreateCertificate();
+        try
+        {
+            var document = new CatalogueDocument(
+                "orders-v1",
+                "orders",
+                1,
+                "orders-v1",
+                new Uri("http://127.0.0.1:1"),
+                []);
+            var exception = Should.Throw<InvalidOperationException>(() =>
+                BuildCatalogueHost(
+                    "Testing",
+                    new Uri("http://127.0.0.1:1"),
+                    FreePort.Next(),
+                    FreePort.Next(),
+                    certificate.Path,
+                    enabled: true,
+                    CataloguePassword,
+                    [document]));
+            exception.Message.ShouldContain("OperationIds");
+        }
+        finally
+        {
+            certificate.Dispose();
+        }
+    }
+
+    /// <summary>A duplicate operation allowlist entry fails startup.</summary>
+    [Fact]
+    public void RejectsDuplicateCatalogueOperationAllowlist()
+    {
+        var certificate = CreateCertificate();
+        try
+        {
+            var document = new CatalogueDocument(
+                "orders-v1",
+                "orders",
+                1,
+                "orders-v1",
+                new Uri("http://127.0.0.1:1"),
+                ["getCommerceCatalog", "getCommerceCatalog"]);
+            var exception = Should.Throw<InvalidOperationException>(() =>
+                BuildCatalogueHost(
+                    "Testing",
+                    new Uri("http://127.0.0.1:1"),
+                    FreePort.Next(),
+                    FreePort.Next(),
+                    certificate.Path,
+                    enabled: true,
+                    CataloguePassword,
+                    [document]));
+            exception.Message.ShouldContain("duplicate");
+        }
+        finally
+        {
+            certificate.Dispose();
+        }
+    }
+
+    /// <summary>A configured trust material file that cannot be read fails startup instead of widening trust.</summary>
+    [Fact]
+    public void RefusesUnreadableTrustMaterial()
+    {
+        var certificate = CreateCertificate();
+        try
+        {
+            var exception = Should.Throw<InvalidOperationException>(() =>
+            {
+                var options = BaseArguments("Testing", new Uri("http://127.0.0.1:1"), FreePort.Next());
+                options.Add("--Commerce:ApiCatalog:Enabled=true");
+                options.Add("--Commerce:ApiCatalog:Password=" + CataloguePassword);
+                options.Add(
+                    "--Commerce:ApiCatalog:ListenUrl=https://127.0.0.1:"
+                    + FreePort.Next().ToString(CultureInfo.InvariantCulture));
+                options.Add("--Commerce:ApiCatalog:Certificate:Path=" + certificate.Path);
+                options.Add("--Commerce:ApiCatalog:Certificate:Password=" + CertificatePassword);
+                options.Add(
+                    "--Commerce:ApiCatalog:Trust:CaCertificatePath="
+                    + Path.Combine(Path.GetTempPath(), "missing-trust-" + Guid.NewGuid().ToString("N") + ".pem"));
+                AddDocument(
+                    options,
+                    0,
+                    new CatalogueDocument(
+                        "orders-v1",
+                        "orders",
+                        1,
+                        "orders-v1",
+                        new Uri("http://127.0.0.1:1"),
+                        ["getCommerceCatalog"]));
+                _ = AdminGatewayHostApi.Build([.. options]);
+            });
+            exception.Message.ShouldContain("readable");
+        }
+        finally
+        {
+            certificate.Dispose();
+        }
+    }
+
+    /// <summary>An upstream TLS chain is accepted only when it chains to the configured custom root.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+#pragma warning disable MA0051 // The trusted and untrusted TLS verdicts read better as one ordered scenario.
+    public async Task CatalogueValidatesUpstreamAgainstConfiguredCustomRoot()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var certificate = CreateCertificate();
+        try
+        {
+            using var tls = new UpstreamTlsMaterial();
+            await using var trustedStub = await CatalogueStub.StartTlsAsync(
+                tls.Server,
+                requireClientCertificate: false,
+                cancellationToken);
+            trustedStub.Serve("orders-v1", OrdersDocument);
+            var trustedPort = FreePort.Next();
+            var trustedApplication = BuildCatalogueHost(
+                "Testing",
+                trustedStub.Address,
+                FreePort.Next(),
+                trustedPort,
+                certificate.Path,
+                enabled: true,
+                CataloguePassword,
+                OrdersDocuments(trustedStub.Address),
+                caCertificatePath: tls.AuthorityPath);
+            await trustedApplication.StartAsync(cancellationToken);
+            try
+            {
+                using var client = CreateClient(trustedPort, certificate.Thumbprint);
+                var body = await GetDocumentTextAsync(client, "/openapi/orders-v1.json", cancellationToken);
+                body.ShouldContain("\"x-teck-document-id\":\"orders-v1\"");
+                trustedStub.Observations.Count.ShouldBe(1);
+            }
+            finally
+            {
+                await trustedApplication.StopAsync(CancellationToken.None);
+                await trustedApplication.DisposeAsync();
+            }
+
+            await using var untrustedStub = await CatalogueStub.StartTlsAsync(
+                tls.Server,
+                requireClientCertificate: false,
+                cancellationToken);
+            untrustedStub.Serve("orders-v1", OrdersDocument);
+            var untrustedPort = FreePort.Next();
+            var untrustedApplication = BuildCatalogueHost(
+                "Testing",
+                untrustedStub.Address,
+                FreePort.Next(),
+                untrustedPort,
+                certificate.Path,
+                enabled: true,
+                CataloguePassword,
+                OrdersDocuments(untrustedStub.Address),
+                caCertificatePath: tls.WrongAuthorityPath);
+            await untrustedApplication.StartAsync(cancellationToken);
+            try
+            {
+                using var client = CreateClient(untrustedPort, certificate.Thumbprint);
+                using var response = await SendAuthorizedAsync(
+                    client,
+                    HttpMethod.Get,
+                    "/openapi/orders-v1.json",
+                    cancellationToken);
+                response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+                var body = await response.Content.ReadAsStringAsync(cancellationToken);
+                body.ShouldContain("dependency_unavailable");
+                untrustedStub.Observations.ShouldBeEmpty();
+            }
+            finally
+            {
+                await untrustedApplication.StopAsync(CancellationToken.None);
+                await untrustedApplication.DisposeAsync();
+            }
+        }
+        finally
+        {
+            certificate.Dispose();
+        }
+    }
+#pragma warning restore MA0051
+
+    /// <summary>A configured client certificate is presented when the upstream demands mutual TLS.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+#pragma warning disable MA0051 // The mutual-TLS proof reads better as one ordered scenario.
+    public async Task CataloguePresentsConfiguredClientCertificate()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var certificate = CreateCertificate();
+        try
+        {
+            using var tls = new UpstreamTlsMaterial();
+            await using var stub = await CatalogueStub.StartTlsAsync(
+                tls.Server,
+                requireClientCertificate: true,
+                cancellationToken);
+            stub.Serve("orders-v1", OrdersDocument);
+            var withClientPort = FreePort.Next();
+            var withClientCertificate = BuildCatalogueHost(
+                "Testing",
+                stub.Address,
+                FreePort.Next(),
+                withClientPort,
+                certificate.Path,
+                enabled: true,
+                CataloguePassword,
+                OrdersDocuments(stub.Address),
+                caCertificatePath: tls.AuthorityPath,
+                clientCertificatePath: tls.ClientPath,
+                clientCertificatePassword: UpstreamTlsMaterial.ClientCertificatePassword);
+            await withClientCertificate.StartAsync(cancellationToken);
+            try
+            {
+                using var client = CreateClient(withClientPort, certificate.Thumbprint);
+                var body = await GetDocumentTextAsync(client, "/openapi/orders-v1.json", cancellationToken);
+                body.ShouldContain("\"x-teck-document-id\":\"orders-v1\"");
+            }
+            finally
+            {
+                await withClientCertificate.StopAsync(CancellationToken.None);
+                await withClientCertificate.DisposeAsync();
+            }
+
+            var withoutClientPort = FreePort.Next();
+            var withoutClientCertificate = BuildCatalogueHost(
+                "Testing",
+                stub.Address,
+                FreePort.Next(),
+                withoutClientPort,
+                certificate.Path,
+                enabled: true,
+                CataloguePassword,
+                OrdersDocuments(stub.Address),
+                caCertificatePath: tls.AuthorityPath);
+            await withoutClientCertificate.StartAsync(cancellationToken);
+            try
+            {
+                using var client = CreateClient(withoutClientPort, certificate.Thumbprint);
+                using var response = await SendAuthorizedAsync(
+                    client,
+                    HttpMethod.Get,
+                    "/openapi/orders-v1.json",
+                    cancellationToken);
+                response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+                var body = await response.Content.ReadAsStringAsync(cancellationToken);
+                body.ShouldContain("dependency_unavailable");
+            }
+            finally
+            {
+                await withoutClientCertificate.StopAsync(CancellationToken.None);
+                await withoutClientCertificate.DisposeAsync();
+            }
+        }
+        finally
+        {
+            certificate.Dispose();
+        }
+    }
+#pragma warning restore MA0051
 
     private static async Task AssertRejectedCredentialsAsync(HttpClient client, CancellationToken cancellationToken)
     {
@@ -544,7 +1011,7 @@ public sealed class ApiCatalogueTests
     {
         mutableConfiguration.ReplaceDocuments(
         [
-            new CatalogueDocument("licensing-v1", "licensing", 1, "licensing-v1", stub.Address),
+            new CatalogueDocument("licensing-v1", "licensing", 1, "licensing-v1", stub.Address, ["getLicense"]),
         ]);
         configuration.Reload();
 
@@ -570,8 +1037,8 @@ public sealed class ApiCatalogueTests
         stub.Serve("orders-v1", ReaddedOrdersDocument);
         mutableConfiguration.ReplaceDocuments(
         [
-            new CatalogueDocument("orders-v1", "orders", 1, "orders-v1", stub.Address),
-            new CatalogueDocument("licensing-v1", "licensing", 1, "licensing-v1", stub.Address),
+            new CatalogueDocument("orders-v1", "orders", 1, "orders-v1", stub.Address, ["getCommerceCatalogReadded"]),
+            new CatalogueDocument("licensing-v1", "licensing", 1, "licensing-v1", stub.Address, ["getLicense"]),
         ]);
         configuration.Reload();
 
@@ -647,7 +1114,10 @@ public sealed class ApiCatalogueTests
         string? password,
         IReadOnlyList<CatalogueDocument>? documents = null,
         TimeProvider? timeProvider = null,
-        Action<WebApplicationBuilder>? configure = null)
+        Action<WebApplicationBuilder>? configure = null,
+        string? caCertificatePath = null,
+        string? clientCertificatePath = null,
+        string? clientCertificatePassword = null)
     {
         var arguments = BaseArguments(environment, stubAddress, adminPort);
         arguments.Add("--Commerce:ApiCatalog:Enabled=" + (enabled ? "true" : "false"));
@@ -661,6 +1131,21 @@ public sealed class ApiCatalogueTests
             arguments.Add("--Commerce:ApiCatalog:ListenUrl=https://127.0.0.1:" + cataloguePort.ToString(CultureInfo.InvariantCulture));
             arguments.Add("--Commerce:ApiCatalog:Certificate:Path=" + certificatePath);
             arguments.Add("--Commerce:ApiCatalog:Certificate:Password=" + CertificatePassword);
+            if (caCertificatePath is not null)
+            {
+                arguments.Add("--Commerce:ApiCatalog:Trust:CaCertificatePath=" + caCertificatePath);
+            }
+
+            if (clientCertificatePath is not null)
+            {
+                arguments.Add("--Commerce:ApiCatalog:Trust:ClientCertificatePath=" + clientCertificatePath);
+            }
+
+            if (clientCertificatePassword is not null)
+            {
+                arguments.Add("--Commerce:ApiCatalog:Trust:ClientCertificatePassword=" + clientCertificatePassword);
+            }
+
             var configuredDocuments = documents ?? DefaultDocuments(stubAddress);
             for (var index = 0; index < configuredDocuments.Count; index++)
             {
@@ -680,10 +1165,15 @@ public sealed class ApiCatalogueTests
         });
     }
 
+    private static IReadOnlyList<CatalogueDocument> OrdersDocuments(Uri origin) =>
+    [
+        new CatalogueDocument("orders-v1", "orders", 1, "orders-v1", origin, ["getCommerceCatalog"]),
+    ];
+
     private static IReadOnlyList<CatalogueDocument> DefaultDocuments(Uri origin) =>
     [
-        new CatalogueDocument("orders-v1", "orders", 1, "orders-v1", origin),
-        new CatalogueDocument("licensing-v1", "licensing", 1, "licensing-v1", origin),
+        new CatalogueDocument("orders-v1", "orders", 1, "orders-v1", origin, ["getCommerceCatalog"]),
+        new CatalogueDocument("licensing-v1", "licensing", 1, "licensing-v1", origin, ["getLicense"]),
     ];
 
     private static List<string> BaseArguments(string environment, Uri stubAddress, int adminPort) =>
@@ -692,6 +1182,7 @@ public sealed class ApiCatalogueTests
         "--urls=http://127.0.0.1:" + adminPort.ToString(CultureInfo.InvariantCulture),
         "--Commerce:Transport=IsolatedDevelopment",
         "--Commerce:Orders:HttpAddress=" + stubAddress,
+        "--Commerce:ApiCatalog:Trust:Fingerprint=" + TrustFingerprint,
         "--Commerce:Identity:ServerUrl=http://127.0.0.1:1",
         "--Commerce:Identity:Realm=teck-local",
         "--Commerce:Identity:PublicIssuer=http://127.0.0.1:1/realms/teck-local",
@@ -709,6 +1200,12 @@ public sealed class ApiCatalogueTests
         arguments.Add(prefix + ":MajorVersion=" + document.MajorVersion.ToString(CultureInfo.InvariantCulture));
         arguments.Add(prefix + ":ClusterOrigin=" + document.Origin);
         arguments.Add(prefix + ":ClusterId=" + document.ClusterId);
+        for (var operationIndex = 0; operationIndex < document.OperationIds.Count; operationIndex++)
+        {
+            arguments.Add(
+                prefix + ":OperationIds:" + operationIndex.ToString(CultureInfo.InvariantCulture)
+                + "=" + document.OperationIds[operationIndex]);
+        }
     }
 
     private static TestCertificate CreateCertificate()
@@ -731,9 +1228,15 @@ public sealed class ApiCatalogueTests
         return new TestCertificate(path, certificate.Thumbprint);
     }
 
-    private sealed record CatalogueDocument(string Id, string Service, int MajorVersion, string ClusterId, Uri Origin);
+    private sealed record CatalogueDocument(
+        string Id,
+        string Service,
+        int MajorVersion,
+        string ClusterId,
+        Uri Origin,
+        IReadOnlyList<string> OperationIds);
 
-    private sealed record StubObservation(string Path, string? Authorization, string IfNoneMatch);
+    private sealed record StubObservation(string Path, string ConnectionId, string? Authorization, string IfNoneMatch);
 
     private sealed record StubResponse(string? Document, string? ETag, HttpStatusCode? Status);
 
@@ -742,6 +1245,10 @@ public sealed class ApiCatalogueTests
         private readonly WebApplication _application;
         private readonly ConcurrentDictionary<string, StubResponse> _responses = new(StringComparer.Ordinal);
         private readonly ConcurrentQueue<StubObservation> _observations = new();
+        private readonly Lock _holdGate = new();
+        private string? _heldDocumentId;
+        private TaskCompletionSource<bool>? _holdStarted;
+        private TaskCompletionSource<bool>? _holdRelease;
         private int _bodyWrites;
 
         private CatalogueStub(WebApplication application)
@@ -775,18 +1282,97 @@ public sealed class ApiCatalogueTests
             return stub;
         }
 
+        internal static async Task<CatalogueStub> StartTlsAsync(
+            X509Certificate2 serverCertificate,
+            bool requireClientCertificate,
+            CancellationToken cancellationToken)
+        {
+            var builder = WebApplication.CreateBuilder();
+            _ = builder.WebHost.ConfigureKestrel(kestrel =>
+            {
+                kestrel.Listen(IPAddress.Loopback, 0, listen =>
+                {
+                    listen.Protocols = HttpProtocols.Http1;
+                    _ = listen.UseHttps(https =>
+                    {
+                        https.ServerCertificate = serverCertificate;
+                        if (requireClientCertificate)
+                        {
+                            https.ClientCertificateMode = ClientCertificateMode.RequireCertificate;
+                            https.ClientCertificateValidation = static (_, _, _) => true;
+                        }
+                    });
+                });
+            });
+            var application = builder.Build();
+            var stub = new CatalogueStub(application);
+            _ = application.MapGet("/openapi/{documentId}.json", stub.HandleAsync);
+            await application.StartAsync(cancellationToken);
+            var address = application.Services.GetRequiredService<IServer>()
+                .Features.Get<IServerAddressesFeature>()!
+                .Addresses.First();
+            stub.Address = new Uri(address);
+            return stub;
+        }
+
         internal void Serve(string documentId, string document, string? etag = null) =>
             _responses[documentId] = new StubResponse(document, etag, Status: null);
 
         internal void Fail(string documentId) =>
             _responses[documentId] = new StubResponse(Document: null, ETag: null, HttpStatusCode.InternalServerError);
 
+        internal Task<bool> HoldAsync(string documentId)
+        {
+            lock (_holdGate)
+            {
+                _heldDocumentId = documentId;
+                _holdStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _holdRelease = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+#pragma warning disable VSTHRD003 // The hold task is a test-owned signal awaited under a bounded deadline.
+                return _holdStarted.Task;
+#pragma warning restore VSTHRD003
+            }
+        }
+
+        internal void ReleaseHold()
+        {
+            TaskCompletionSource<bool>? release;
+            lock (_holdGate)
+            {
+                release = _holdRelease;
+                _heldDocumentId = null;
+                _holdStarted = null;
+                _holdRelease = null;
+            }
+
+            _ = release?.TrySetResult(true);
+        }
+
         private async Task HandleAsync(HttpContext context, string documentId)
         {
             _observations.Enqueue(new StubObservation(
                 context.Request.Path,
+                context.Connection.Id,
                 context.Request.Headers.Authorization,
                 context.Request.Headers.IfNoneMatch.ToString()));
+
+            TaskCompletionSource<bool>? started = null;
+            TaskCompletionSource<bool>? release = null;
+            lock (_holdGate)
+            {
+                if (string.Equals(_heldDocumentId, documentId, StringComparison.Ordinal))
+                {
+                    started = _holdStarted;
+                    release = _holdRelease;
+                }
+            }
+
+            if (started is not null && release is not null)
+            {
+                _ = started.TrySetResult(true);
+                _ = await release.Task.WaitAsync(context.RequestAborted);
+            }
+
             if (!_responses.TryGetValue(documentId, out var response))
             {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
@@ -827,9 +1413,20 @@ public sealed class ApiCatalogueTests
     private sealed class CatalogueConfigurationProvider : ConfigurationProvider
     {
         private readonly Dictionary<string, string?> _values = new(StringComparer.OrdinalIgnoreCase);
+        private string? _trustFingerprint;
 
-        public override void Load() =>
-            Data = new Dictionary<string, string?>(_values, StringComparer.OrdinalIgnoreCase);
+        public override void Load()
+        {
+            var values = new Dictionary<string, string?>(_values, StringComparer.OrdinalIgnoreCase);
+            if (_trustFingerprint is not null)
+            {
+                values["Commerce:ApiCatalog:Trust:Fingerprint"] = _trustFingerprint;
+            }
+
+            Data = values;
+        }
+
+        internal void SetTrustFingerprint(string trustFingerprint) => _trustFingerprint = trustFingerprint;
 
         internal void ReplaceDocuments(IEnumerable<CatalogueDocument> documents)
         {
@@ -843,6 +1440,12 @@ public sealed class ApiCatalogueTests
                 _values[prefix + "MajorVersion"] = document.MajorVersion.ToString(CultureInfo.InvariantCulture);
                 _values[prefix + "ClusterId"] = document.ClusterId;
                 _values[prefix + "ClusterOrigin"] = document.Origin.AbsoluteUri;
+                for (var operationIndex = 0; operationIndex < document.OperationIds.Count; operationIndex++)
+                {
+                    _values[prefix + "OperationIds:" + operationIndex.ToString(CultureInfo.InvariantCulture)] =
+                        document.OperationIds[operationIndex];
+                }
+
                 index++;
             }
         }
@@ -851,6 +1454,147 @@ public sealed class ApiCatalogueTests
     private sealed class CatalogueConfigurationSource(CatalogueConfigurationProvider provider) : IConfigurationSource
     {
         public IConfigurationProvider Build(IConfigurationBuilder builder) => provider;
+    }
+
+    private sealed class UpstreamTlsMaterial : IDisposable
+    {
+        internal const string ClientCertificatePassword = "fixture-upstream-client-password";
+
+        private const string ServerAuthenticationOid = "1.3.6.1.5.5.7.3.1";
+        private const string ClientAuthenticationOid = "1.3.6.1.5.5.7.3.2";
+        private readonly List<string> _paths = [];
+
+        internal UpstreamTlsMaterial()
+        {
+            Authority = CreateAuthority();
+            AuthorityPath = WriteCertificatePem(Authority, "fixture-upstream-ca-");
+            using (var wrongAuthority = CreateAuthority())
+            {
+                WrongAuthorityPath = WriteCertificatePem(wrongAuthority, "fixture-wrong-ca-");
+            }
+
+            Server = CreateServerCertificate(Authority);
+            Client = CreateClientCertificate(Authority);
+            ClientPath = WriteClientCertificate(Client, "fixture-client-");
+        }
+
+        internal X509Certificate2 Authority { get; }
+
+        internal X509Certificate2 Server { get; }
+
+        internal X509Certificate2 Client { get; }
+
+        internal string AuthorityPath { get; }
+
+        internal string WrongAuthorityPath { get; }
+
+        internal string ClientPath { get; }
+
+        public void Dispose()
+        {
+            Server.Dispose();
+            Client.Dispose();
+            Authority.Dispose();
+            foreach (var path in _paths)
+            {
+                File.Delete(path);
+            }
+        }
+
+        private static X509Certificate2 CreateAuthority()
+        {
+            using var key = RSA.Create(2048);
+            var request = new CertificateRequest(
+                "CN=Fixture Upstream CA " + Guid.NewGuid().ToString("N"),
+                key,
+                HashAlgorithmName.SHA256,
+                RSASignaturePadding.Pkcs1);
+            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(
+                certificateAuthority: true,
+                hasPathLengthConstraint: true,
+                pathLengthConstraint: 0,
+                critical: true));
+            request.CertificateExtensions.Add(new X509KeyUsageExtension(
+                X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign,
+                critical: true));
+            request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, critical: false));
+            return request.CreateSelfSigned(
+                DateTimeOffset.UtcNow.AddDays(-1),
+                DateTimeOffset.UtcNow.AddDays(1));
+        }
+
+        private static X509Certificate2 CreateServerCertificate(X509Certificate2 authority)
+        {
+            using var key = RSA.Create(2048);
+            var request = new CertificateRequest(
+                "CN=127.0.0.1",
+                key,
+                HashAlgorithmName.SHA256,
+                RSASignaturePadding.Pkcs1);
+            var names = new SubjectAlternativeNameBuilder();
+            names.AddIpAddress(IPAddress.Loopback);
+            request.CertificateExtensions.Add(names.Build());
+            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(
+                certificateAuthority: false,
+                hasPathLengthConstraint: false,
+                pathLengthConstraint: 0,
+                critical: false));
+            request.CertificateExtensions.Add(new X509KeyUsageExtension(
+                X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment,
+                critical: false));
+            request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+                [new Oid(ServerAuthenticationOid)],
+                critical: false));
+            using var publicCertificate = request.Create(
+                authority,
+                DateTimeOffset.UtcNow.AddDays(-1),
+                DateTimeOffset.UtcNow.AddDays(1),
+                [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+            return publicCertificate.CopyWithPrivateKey(key);
+        }
+
+        private static X509Certificate2 CreateClientCertificate(X509Certificate2 authority)
+        {
+            using var key = RSA.Create(2048);
+            var request = new CertificateRequest(
+                "CN=fixture-upstream-client",
+                key,
+                HashAlgorithmName.SHA256,
+                RSASignaturePadding.Pkcs1);
+            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(
+                certificateAuthority: false,
+                hasPathLengthConstraint: false,
+                pathLengthConstraint: 0,
+                critical: false));
+            request.CertificateExtensions.Add(new X509KeyUsageExtension(
+                X509KeyUsageFlags.DigitalSignature,
+                critical: false));
+            request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+                [new Oid(ClientAuthenticationOid)],
+                critical: false));
+            using var publicCertificate = request.Create(
+                authority,
+                DateTimeOffset.UtcNow.AddDays(-1),
+                DateTimeOffset.UtcNow.AddDays(1),
+                [11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+            return publicCertificate.CopyWithPrivateKey(key);
+        }
+
+        private string WriteCertificatePem(X509Certificate2 certificate, string prefix)
+        {
+            var path = Path.Combine(Path.GetTempPath(), prefix + Guid.NewGuid().ToString("N") + ".pem");
+            File.WriteAllText(path, certificate.ExportCertificatePem());
+            _paths.Add(path);
+            return path;
+        }
+
+        private string WriteClientCertificate(X509Certificate2 certificate, string prefix)
+        {
+            var path = Path.Combine(Path.GetTempPath(), prefix + Guid.NewGuid().ToString("N") + ".pfx");
+            File.WriteAllBytes(path, certificate.Export(X509ContentType.Pfx, ClientCertificatePassword));
+            _paths.Add(path);
+            return path;
+        }
     }
 
     private sealed class TestCertificate : IDisposable
