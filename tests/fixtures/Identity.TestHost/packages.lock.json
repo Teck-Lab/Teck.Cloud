@@ -1054,7 +1054,6 @@
         "type": "Project",
         "dependencies": {
           "Ardalis.Specification": "[9.3.1, )",
-          "MemoryPack": "[1.21.4, )",
           "Microsoft.Extensions.Configuration.Abstractions": "[11.0.0, )",
           "NewId": "[4.0.1, )",
           "Riok.Mapperly": "[4.3.1, )"
@@ -1347,7 +1346,7 @@
       },
       "MemoryPack": {
         "type": "CentralTransitive",
-        "requested": "[1.21.4, )",
+        "requested": "[1.21.3, )",
         "resolved": "1.21.4",
         "contentHash": "wy3JTBNBsO8LfQcBvvYsWr3lm2Oakolrfu0UQ3oSJSEiD+7ye0GUhYTaXuYYBowqsXBXWD9gf2218ae0JRiYVQ==",
         "dependencies": {
