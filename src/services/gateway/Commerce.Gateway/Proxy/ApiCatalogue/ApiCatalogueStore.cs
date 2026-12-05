@@ -9,16 +9,20 @@ namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 internal sealed class ApiCatalogueStore : IDisposable
 {
     private readonly ApiCatalogueOptionsProvider _options;
+    private readonly TimeProvider _time;
     private readonly ConcurrentDictionary<string, ApiCatalogueDocumentSlot> _slots = new(StringComparer.Ordinal);
     private readonly SocketsHttpHandler _handler;
     private readonly HttpClient _client;
 
     /// <summary>Initializes a new instance of the <see cref="ApiCatalogueStore"/> class.</summary>
     /// <param name="options">The live settings provider; every fetch records the active binding generation.</param>
-    public ApiCatalogueStore(ApiCatalogueOptionsProvider options)
+    /// <param name="timeProvider">The clock that owns the fresh and stale cache windows.</param>
+    public ApiCatalogueStore(ApiCatalogueOptionsProvider options, TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(timeProvider);
         _options = options;
+        _time = timeProvider;
         _handler = CreateHandler();
         _client = new HttpClient(_handler, disposeHandler: false)
         {
@@ -125,7 +129,14 @@ internal sealed class ApiCatalogueStore : IDisposable
         return slot.Entry;
     }
 
-    private static ApiCatalogueDocumentResult Publish(
+    private static ApiCatalogueDocumentResult StaleOrUnavailable(
+        ApiCatalogueDocumentEntry? entry,
+        DateTimeOffset now) =>
+        entry is not null && now - entry.ValidatedAt <= ApiCatalogueContracts.StaleTtl
+            ? ApiCatalogueDocumentResult.Found(entry.Bytes, isStale: true)
+            : ApiCatalogueDocumentResult.Unavailable();
+
+    private ApiCatalogueDocumentResult Publish(
         ApiCatalogueDocumentSlot slot,
         ApiCatalogueDocumentBinding binding,
         ApiCatalogueFetchOutcome fetch)
@@ -134,17 +145,10 @@ internal sealed class ApiCatalogueStore : IDisposable
             binding,
             fetch.Bytes!,
             fetch.ETag,
-            TimeProvider.System.GetUtcNow());
+            _time.GetUtcNow());
         slot.Entry = updated;
         return ApiCatalogueDocumentResult.Found(updated.Bytes, isStale: false);
     }
-
-    private static ApiCatalogueDocumentResult StaleOrUnavailable(
-        ApiCatalogueDocumentEntry? entry,
-        DateTimeOffset now) =>
-        entry is not null && now - entry.ValidatedAt <= ApiCatalogueContracts.StaleTtl
-            ? ApiCatalogueDocumentResult.Found(entry.Bytes, isStale: true)
-            : ApiCatalogueDocumentResult.Unavailable();
 
     private async Task<ApiCatalogueDocumentResult> ReadSlotAsync(
         ApiCatalogueDocumentSlot slot,
@@ -157,7 +161,7 @@ internal sealed class ApiCatalogueStore : IDisposable
             return CurrentBindingResult(binding.Id);
         }
 
-        var now = TimeProvider.System.GetUtcNow();
+        var now = _time.GetUtcNow();
         var entry = CurrentEntry(slot, binding);
         if (entry is not null && now - entry.ValidatedAt < ApiCatalogueContracts.FreshTtl)
         {
@@ -187,7 +191,7 @@ internal sealed class ApiCatalogueStore : IDisposable
                 return CurrentBindingResult(binding.Id);
             }
 
-            entry.ValidatedAt = TimeProvider.System.GetUtcNow();
+            entry.ValidatedAt = _time.GetUtcNow();
             return ApiCatalogueDocumentResult.Found(entry.Bytes, isStale: false);
         }
 

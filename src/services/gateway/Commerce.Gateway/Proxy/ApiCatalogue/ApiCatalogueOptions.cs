@@ -126,10 +126,11 @@ internal sealed class ApiCatalogueOptions
         foreach (var child in section.GetChildren())
         {
             var id = child["Id"];
-            if (id is null || !ApiCatalogueContracts.Documents.TryGetValue(id, out var contract))
+            if (id is null || !ApiCatalogueContracts.TryParseDocumentIdentity(id, out var service, out var majorVersion))
             {
                 throw new InvalidOperationException(
-                    DocumentsKey + " entries must use the frozen orders-v1 or licensing-v1 document identity.");
+                    DocumentsKey + " entries must use a configured <service>-v<major> document identity"
+                    + " with service orders or licensing and a canonical positive major version.");
             }
 
             if (!ids.Add(id))
@@ -137,17 +138,17 @@ internal sealed class ApiCatalogueOptions
                 throw new InvalidOperationException(DocumentsKey + " contains the duplicate document identity '" + id + "'.");
             }
 
-            if (!string.Equals(child["Service"], contract.Service, StringComparison.Ordinal))
+            if (!string.Equals(child["Service"], service, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(
-                    DocumentsKey + " entry '" + id + "' must declare service '" + contract.Service + "'.");
+                    DocumentsKey + " entry '" + id + "' must declare service '" + service + "'.");
             }
 
-            if (child.GetValue("MajorVersion", defaultValue: 0) != contract.MajorVersion)
+            if (child.GetValue("MajorVersion", defaultValue: 0) != majorVersion)
             {
                 throw new InvalidOperationException(
                     DocumentsKey + " entry '" + id + "' must declare major version "
-                    + contract.MajorVersion.ToString(CultureInfo.InvariantCulture) + ".");
+                    + majorVersion.ToString(CultureInfo.InvariantCulture) + ".");
             }
 
             var clusterId = child["ClusterId"];
@@ -158,8 +159,8 @@ internal sealed class ApiCatalogueOptions
 
             documents.Add(new ApiCatalogueDocumentBinding(
                 id,
-                contract.Service,
-                contract.MajorVersion,
+                service,
+                majorVersion,
                 clusterId,
                 ParseClusterOrigin(child["ClusterOrigin"], transport, id)));
         }
