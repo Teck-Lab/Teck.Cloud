@@ -23,7 +23,7 @@
         "resolved": "9.0.0",
         "contentHash": "hf56lCDdEGLWKqu9EkSY2clQejjqC0nOgvWpA08RUucTPX5r3L/PjT+sLQj2YFXS4+Lezgoo6sNJh8ekgIOKMg=="
       },
-      "AspNetCore.HealthChecks.Rabbitmq": {
+      "AspNetCore.HealthChecks.RabbitMQ": {
         "type": "Direct",
         "requested": "[9.0.0, )",
         "resolved": "9.0.0",
