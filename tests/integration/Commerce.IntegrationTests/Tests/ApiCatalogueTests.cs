@@ -17,6 +17,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Shouldly;
+using Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 using Xunit;
 using AdminGatewayHostApi = Teck.Cloud.Commerce.AdminGateway.Host.AdminGatewayHost;
 
@@ -849,6 +850,51 @@ public sealed class ApiCatalogueTests
         finally
         {
             certificate.Dispose();
+        }
+    }
+
+    /// <summary>A loaded trust policy keeps the certificate bytes it hashed even if the source path changes.</summary>
+    [Fact]
+    public void TrustPolicySnapshotsMaterialAtLoad()
+    {
+        using var tls = new UpstreamTlsMaterial();
+        var path = Path.Combine(Path.GetTempPath(), "commerce-trust-snapshot-" + Guid.NewGuid().ToString("N") + ".pem");
+        File.Copy(tls.AuthorityPath, path);
+        try
+        {
+            using var configuration = new ConfigurationManager();
+            configuration["Commerce:ApiCatalog:Trust:Fingerprint"] = "snapshot-rotation";
+            configuration["Commerce:ApiCatalog:Trust:CaCertificatePath"] = path;
+            var policy = ApiCatalogueTrustPolicy.Load(configuration.GetSection("Commerce:ApiCatalog:Trust"));
+            var roots = policy.LoadRootCertificates();
+            _ = roots.ShouldNotBeNull();
+            try
+            {
+                roots[0].Thumbprint.ShouldBe(tls.Authority.Thumbprint);
+
+                File.Copy(tls.WrongAuthorityPath, path, overwrite: true);
+                var afterReplacement = policy.LoadRootCertificates();
+                _ = afterReplacement.ShouldNotBeNull();
+                try
+                {
+                    afterReplacement[0].Thumbprint.ShouldBe(tls.Authority.Thumbprint);
+                }
+                finally
+                {
+                    ApiCatalogueTrustPolicy.DisposeCertificates(afterReplacement);
+                }
+
+                var reloaded = ApiCatalogueTrustPolicy.Load(configuration.GetSection("Commerce:ApiCatalog:Trust"));
+                reloaded.TrustFingerprint.ShouldNotBe(policy.TrustFingerprint, StringComparer.Ordinal);
+            }
+            finally
+            {
+                ApiCatalogueTrustPolicy.DisposeCertificates(roots);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
         }
     }
 #pragma warning restore MA0051

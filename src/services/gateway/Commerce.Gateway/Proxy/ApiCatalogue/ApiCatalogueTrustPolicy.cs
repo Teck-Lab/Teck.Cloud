@@ -11,11 +11,15 @@ namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 /// <param name="CaCertificatePath">The absolute path of the configured custom root bundle, when present.</param>
 /// <param name="ClientCertificatePath">The absolute path of the configured client certificate, when present.</param>
 /// <param name="ClientCertificatePassword">The optional client certificate password; never logged or printed.</param>
+/// <param name="CaCertificateBytes">The immutable custom root bundle snapshot for this generation.</param>
+/// <param name="ClientCertificateBytes">The immutable client certificate snapshot for this generation.</param>
 internal sealed record ApiCatalogueTrustPolicy(
     string TrustFingerprint,
     string? CaCertificatePath,
     string? ClientCertificatePath,
-    string? ClientCertificatePassword)
+    string? ClientCertificatePassword,
+    byte[]? CaCertificateBytes,
+    byte[]? ClientCertificateBytes)
 {
     private const string TrustKey = ApiCatalogueContracts.SectionName + ":Trust";
     private const string FingerprintKey = TrustKey + ":Fingerprint";
@@ -28,7 +32,9 @@ internal sealed record ApiCatalogueTrustPolicy(
         TrustFingerprint: "disabled",
         CaCertificatePath: null,
         ClientCertificatePath: null,
-        ClientCertificatePassword: null);
+        ClientCertificatePassword: null,
+        CaCertificateBytes: null,
+        ClientCertificateBytes: null);
 
     /// <inheritdoc/>
     public override string ToString() =>
@@ -61,19 +67,21 @@ internal sealed record ApiCatalogueTrustPolicy(
                 ClientCertificatePasswordKey + " requires " + ClientCertificatePathKey + ".");
         }
 
-        var caCertificateHash = HashConfiguredFile(caCertificatePath, CaCertificatePathKey);
-        var clientCertificateHash = HashConfiguredFile(clientCertificatePath, ClientCertificatePathKey);
+        var caCertificateBytes = ReadConfiguredFile(caCertificatePath, CaCertificatePathKey);
+        var clientCertificateBytes = ReadConfiguredFile(clientCertificatePath, ClientCertificatePathKey);
         var canonical = string.Join(
             '\n',
             "commerce-api-catalogue-trust-v1",
             fingerprint,
-            caCertificateHash,
-            clientCertificateHash);
+            HashBytes(caCertificateBytes),
+            HashBytes(clientCertificateBytes));
         var policy = new ApiCatalogueTrustPolicy(
             Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))),
             caCertificatePath,
             clientCertificatePath,
-            string.IsNullOrEmpty(clientCertificatePassword) ? null : clientCertificatePassword);
+            string.IsNullOrEmpty(clientCertificatePassword) ? null : clientCertificatePassword,
+            caCertificateBytes,
+            clientCertificateBytes);
         policy.ValidateMaterial();
         return policy;
     }
@@ -83,7 +91,7 @@ internal sealed record ApiCatalogueTrustPolicy(
     /// <exception cref="InvalidOperationException">The configured root bundle is unreadable or contains no certificate.</exception>
     internal X509Certificate2Collection? LoadRootCertificates()
     {
-        if (CaCertificatePath is null)
+        if (CaCertificateBytes is null)
         {
             return null;
         }
@@ -91,7 +99,7 @@ internal sealed record ApiCatalogueTrustPolicy(
         var roots = new X509Certificate2Collection();
         try
         {
-            var bytes = File.ReadAllBytes(CaCertificatePath);
+            var bytes = CaCertificateBytes;
             var text = Encoding.UTF8.GetString(bytes);
             if (text.Contains("-----BEGIN ", StringComparison.Ordinal))
             {
@@ -130,7 +138,7 @@ internal sealed record ApiCatalogueTrustPolicy(
     /// <exception cref="InvalidOperationException">The configured client certificate is unreadable or has no private key.</exception>
     internal X509Certificate2? LoadClientCertificate()
     {
-        if (ClientCertificatePath is null)
+        if (ClientCertificateBytes is null)
         {
             return null;
         }
@@ -138,7 +146,7 @@ internal sealed record ApiCatalogueTrustPolicy(
         X509Certificate2? certificate = null;
         try
         {
-            var bytes = File.ReadAllBytes(ClientCertificatePath);
+            var bytes = ClientCertificateBytes;
             var text = Encoding.UTF8.GetString(bytes);
             certificate = text.Contains("-----BEGIN ", StringComparison.Ordinal)
                 ? X509Certificate2.CreateFromPem(text)
@@ -211,16 +219,16 @@ internal sealed record ApiCatalogueTrustPolicy(
         }
     }
 
-    private static string HashConfiguredFile(string? path, string key)
+    private static byte[]? ReadConfiguredFile(string? path, string key)
     {
         if (path is null)
         {
-            return "none";
+            return null;
         }
 
         try
         {
-            return Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)));
+            return File.ReadAllBytes(path);
         }
         catch (Exception error) when (error is IOException
             or UnauthorizedAccessException
@@ -233,6 +241,9 @@ internal sealed record ApiCatalogueTrustPolicy(
                 error);
         }
     }
+
+    private static string HashBytes(byte[]? bytes) =>
+        bytes is null ? "none" : Convert.ToHexStringLower(SHA256.HashData(bytes));
 
     private static bool IsCanonicalToken(string? value) =>
         value is not null

@@ -10,4 +10,7 @@
     <ProjectReference Include="../../../shared/Commerce.Contracts/Commerce.Contracts.csproj" />
     <ProjectReference Include="../../../shared/SharedKernel.Infrastructure/SharedKernel.Infrastructure.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Commerce.IntegrationTests" />
+  </ItemGroup>
 </Project>
