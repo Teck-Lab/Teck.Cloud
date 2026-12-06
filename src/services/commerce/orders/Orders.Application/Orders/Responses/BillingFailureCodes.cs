@@ -30,7 +30,13 @@ public static class BillingFailureCodes
     /// <summary>The provider authoritatively reports that the checkout session expired.</summary>
     public const string CheckoutExpired = "checkout_expired";
 
-    /// <summary>Lookup-only recovery found no provider session or subscription to adopt.</summary>
+    /// <summary>Lookup-only recovery has not yet conclusively scanned the fixed attempt window.</summary>
+    public const string CheckoutRecoveryIncomplete = "checkout_recovery_incomplete";
+
+    /// <summary>Lookup-only recovery found conflicting provider evidence and must not adopt a session.</summary>
+    public const string CheckoutConflict = "checkout_conflict";
+
+    /// <summary>Lookup-only recovery conclusively scanned the fixed attempt window without a matching provider session.</summary>
     public const string CheckoutNotFound = "checkout_not_found";
 
     /// <summary>The provider reports an idempotency key conflict; never issue a fresh key.</summary>

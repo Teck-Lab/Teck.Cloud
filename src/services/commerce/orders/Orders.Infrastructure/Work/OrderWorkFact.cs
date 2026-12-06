@@ -23,6 +23,11 @@ namespace Teck.Cloud.Commerce.Orders.Infrastructure.Work;
 /// <param name="ProviderInvoiceId">The stored provider invoice that currently funds the paid window.</param>
 /// <param name="PaymentObservedAt">The last committed payment observation watermark.</param>
 /// <param name="PaymentFenceVersion">The committed database payment fence version.</param>
+/// <param name="CheckoutRecoveryWindowStart">The fixed recovery window start, or null before the first attempt.</param>
+/// <param name="CheckoutRecoveryWindowEnd">The fixed recovery window end, or null before the first attempt.</param>
+/// <param name="CheckoutRecoveryCursor">The provider session page cursor to resume after, or null.</param>
+/// <param name="CheckoutRecoverySessionId">The binding-verified recovery candidate session, or null.</param>
+/// <param name="CheckoutRecoverySubscriptionId">The provider subscription id observed for the candidate, or null.</param>
 public sealed record OrderWorkFact(
     Guid OrderId,
     string TenantId,
@@ -45,4 +50,9 @@ public sealed record OrderWorkFact(
     DateTimeOffset? CheckoutExpiresAt,
     string? ProviderInvoiceId,
     DateTimeOffset? PaymentObservedAt,
-    long PaymentFenceVersion);
+    long PaymentFenceVersion,
+    DateTimeOffset? CheckoutRecoveryWindowStart,
+    DateTimeOffset? CheckoutRecoveryWindowEnd,
+    string? CheckoutRecoveryCursor,
+    string? CheckoutRecoverySessionId,
+    string? CheckoutRecoverySubscriptionId);

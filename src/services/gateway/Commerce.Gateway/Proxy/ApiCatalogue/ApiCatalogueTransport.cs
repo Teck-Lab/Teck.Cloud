@@ -8,10 +8,14 @@ namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 /// <summary>Owns the generation-scoped HTTP handler and the TLS trust material bound to that generation.</summary>
 internal sealed class ApiCatalogueTransport : IDisposable
 {
+    private readonly Lock _gate = new();
     private X509Certificate2Collection? _roots;
     private X509Certificate2? _clientCertificate;
     private HttpClient? _client;
     private SocketsHttpHandler? _handler;
+    private int _leases;
+    private bool _retired;
+    private bool _disposed;
 
     /// <summary>Initializes a new instance of the <see cref="ApiCatalogueTransport"/> class.</summary>
     /// <param name="trust">The active trust policy; its material is loaded into this generation only.</param>
@@ -57,12 +61,80 @@ internal sealed class ApiCatalogueTransport : IDisposable
         }
     }
 
-    /// <summary>Gets the live client; never used after this transport is retired.</summary>
-    /// <exception cref="ObjectDisposedException">The transport has already been retired.</exception>
+    /// <summary>Gets the live client; never used after every lease has returned from a retired transport.</summary>
+    /// <exception cref="ObjectDisposedException">The transport has already been retired and drained.</exception>
     internal HttpClient Client => _client ?? throw new ObjectDisposedException(nameof(ApiCatalogueTransport));
 
     /// <inheritdoc/>
-    public void Dispose()
+    public void Dispose() => Retire();
+
+    /// <summary>Rents this transport for one in-flight refresh; a retired transport is never handed out.</summary>
+    /// <returns>True only while this transport still belongs to the active generation.</returns>
+    internal bool TryRent()
+    {
+        lock (_gate)
+        {
+            if (_retired || _disposed)
+            {
+                return false;
+            }
+
+            _leases++;
+            return true;
+        }
+    }
+
+    /// <summary>Returns one refresh lease; the last lease on a retired transport disposes its connections.</summary>
+    internal void Return()
+    {
+        var dispose = false;
+        lock (_gate)
+        {
+            if (_leases == 0)
+            {
+                return;
+            }
+
+            _leases--;
+            if (_leases == 0 && _retired && !_disposed)
+            {
+                _disposed = true;
+                dispose = true;
+            }
+        }
+
+        if (dispose)
+        {
+            DisposeCore();
+        }
+    }
+
+    /// <summary>Stops handing out this transport and disposes it once every rented refresh has returned.</summary>
+    internal void Retire()
+    {
+        var dispose = false;
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _retired = true;
+            if (_leases == 0)
+            {
+                _disposed = true;
+                dispose = true;
+            }
+        }
+
+        if (dispose)
+        {
+            DisposeCore();
+        }
+    }
+
+    private void DisposeCore()
     {
         _client?.Dispose();
         _handler?.Dispose();

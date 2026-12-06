@@ -52,7 +52,9 @@ internal sealed class ApiCatalogueEndpointGuard
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(next);
-        if (!_options.Current.Enabled || !_runtime.IsAllowedHost(context.Request.Headers[HeaderNames.Host]))
+        if (!_options.Current.Enabled
+            || !_runtime.IsAllowedConnection(context.Connection)
+            || !_runtime.IsAllowedHost(context.Request.Headers[HeaderNames.Host]))
         {
             await NotFoundAsync(context).ConfigureAwait(false);
             return;

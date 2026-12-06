@@ -247,8 +247,8 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     {
         await AuthenticateAdminAsync(cancellationToken).ConfigureAwait(false);
         await CreateRealmRolesAsync(cancellationToken).ConfigureAwait(false);
-        var (customerGatewayId, adminGatewayId) = await CreateClientsAsync(cancellationToken).ConfigureAwait(false);
-        await ProvisionTenancyAsync(customerGatewayId, adminGatewayId, cancellationToken).ConfigureAwait(false);
+        var clients = await CreateClientsAsync(cancellationToken).ConfigureAwait(false);
+        await ProvisionTenancyAsync(clients, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task AuthenticateAdminAsync(CancellationToken cancellationToken)
@@ -278,7 +278,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         }
     }
 
-    private async Task<(string CustomerGatewayId, string AdminGatewayId)> CreateClientsAsync(CancellationToken cancellationToken)
+    private async Task<CommerceClientIds> CreateClientsAsync(CancellationToken cancellationToken)
     {
         // Audience-bearing clients exist so the OIDC audience mappers can name them.
         foreach (var audience in new[] { CommerceAuth.OrdersHttpAudience, CommerceAuth.OrdersGrpcAudience, CommerceAuth.LicensingGrpcAudience })
@@ -288,7 +288,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
 
         await CreateClientAsync(CustomerLoginClient, publicClient: true, directGrants: true, audience: CommerceAuth.CommerceCustomerGatewayAudience, cancellationToken).ConfigureAwait(false);
         await CreateClientAsync(AdminLoginClient, publicClient: true, directGrants: true, audience: CommerceAuth.CommerceAdminGatewayAudience, cancellationToken).ConfigureAwait(false);
-        await CreateClientAsync(CustomerEdgeClientId, publicClient: false, directGrants: false, audience: null, cancellationToken, serviceAccounts: true, secret: CustomerEdgeClientSecret).ConfigureAwait(false);
+        await CreateClientAsync(CustomerEdgeClientId, publicClient: false, directGrants: false, audience: null, cancellationToken, serviceAccounts: true, secret: CustomerEdgeClientSecret, organizationScope: true).ConfigureAwait(false);
         await CreateClientAsync(AdminEdgeClientId, publicClient: false, directGrants: false, audience: null, cancellationToken, serviceAccounts: true, secret: AdminEdgeClientSecret).ConfigureAwait(false);
         await CreateClientAsync(OrdersWorkloadClientId, publicClient: false, directGrants: false, audience: null, cancellationToken, serviceAccounts: true, secret: OrdersWorkloadClientSecret).ConfigureAwait(false);
         await CreateClientAsync(LicensingWorkloadClientId, publicClient: false, directGrants: false, audience: null, cancellationToken, serviceAccounts: true, secret: InternalClientSecret).ConfigureAwait(false);
@@ -296,6 +296,9 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
 
         var customerGatewayId = await ClientIdAsync(CustomerEdgeClientId, cancellationToken).ConfigureAwait(false);
         var adminGatewayId = await ClientIdAsync(AdminEdgeClientId, cancellationToken).ConfigureAwait(false);
+        var ordersHttpId = await ClientIdAsync(CommerceAuth.OrdersHttpAudience, cancellationToken).ConfigureAwait(false);
+        var ordersGrpcId = await ClientIdAsync(CommerceAuth.OrdersGrpcAudience, cancellationToken).ConfigureAwait(false);
+        var licensingGrpcId = await ClientIdAsync(CommerceAuth.LicensingGrpcAudience, cancellationToken).ConfigureAwait(false);
         var ordersWorkloadId = await ClientIdAsync(OrdersWorkloadClientId, cancellationToken).ConfigureAwait(false);
         var licensingWorkloadId = await ClientIdAsync(LicensingWorkloadClientId, cancellationToken).ConfigureAwait(false);
         var wrongId = await ClientIdAsync(WrongClient, cancellationToken).ConfigureAwait(false);
@@ -324,20 +327,48 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         await AssignServiceAccountRealmRoleAsync(wrongId, CommerceAuth.LicenseReadPermission, cancellationToken).ConfigureAwait(false);
         await AssignServiceAccountRealmRoleAsync(wrongId, CommerceAuth.LicenseVerifyPermission, cancellationToken).ConfigureAwait(false);
         await AssignServiceAccountRealmRoleAsync(wrongId, CommerceAuth.OrdersReadPermission, cancellationToken).ConfigureAwait(false);
-        return (customerGatewayId, adminGatewayId);
+        return new CommerceClientIds(
+            customerGatewayId,
+            adminGatewayId,
+            ordersHttpId,
+            ordersGrpcId,
+            licensingGrpcId,
+            ordersWorkloadId,
+            licensingWorkloadId,
+            wrongId);
     }
 
-    private async Task ProvisionTenancyAsync(string customerGatewayId, string adminGatewayId, CancellationToken cancellationToken)
+    private async Task CreateResourceRolesAsync(CommerceClientIds clients, CancellationToken cancellationToken)
     {
-        // Client roles mirror the contracts' named staff policies for hosts that bind authorization services.
+        // Client roles are resource-specific: the gateway checks its own client, Orders and Licensing
+        // check the exact audience client that issued the delegated or workload token.
         foreach (var role in CommerceRoles)
         {
-            await CreateClientRoleAsync(customerGatewayId, role, cancellationToken).ConfigureAwait(false);
-            await CreateClientRoleAsync(adminGatewayId, role, cancellationToken).ConfigureAwait(false);
+            await CreateClientRoleAsync(clients.CustomerGateway, role, cancellationToken).ConfigureAwait(false);
+            await CreateClientRoleAsync(clients.AdminGateway, role, cancellationToken).ConfigureAwait(false);
+            await CreateClientRoleAsync(clients.OrdersHttp, role, cancellationToken).ConfigureAwait(false);
         }
 
-        await CreateClientRoleAsync(customerGatewayId, "commerce.customer", cancellationToken).ConfigureAwait(false);
+        await CreateClientRoleAsync(clients.CustomerGateway, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
+        await CreateClientRoleAsync(clients.OrdersHttp, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
+        await CreateClientRoleAsync(clients.OrdersGrpc, CommerceAuth.EntitlementCheckPermission, cancellationToken).ConfigureAwait(false);
+        await CreateClientRoleAsync(clients.LicensingGrpc, CommerceAuth.LicenseReadPermission, cancellationToken).ConfigureAwait(false);
+        await CreateClientRoleAsync(clients.LicensingGrpc, CommerceAuth.LicenseVerifyPermission, cancellationToken).ConfigureAwait(false);
 
+        await AssignServiceAccountClientRoleAsync(clients.OrdersWorkload, clients.LicensingGrpc, CommerceAuth.LicenseReadPermission, cancellationToken).ConfigureAwait(false);
+        await AssignServiceAccountClientRoleAsync(clients.OrdersWorkload, clients.LicensingGrpc, CommerceAuth.LicenseVerifyPermission, cancellationToken).ConfigureAwait(false);
+        await AssignServiceAccountClientRoleAsync(clients.LicensingWorkload, clients.OrdersGrpc, CommerceAuth.EntitlementCheckPermission, cancellationToken).ConfigureAwait(false);
+
+        // The unlisted workload also carries the exact resource roles; only its client identity is refused.
+        await AssignServiceAccountClientRoleAsync(clients.Wrong, clients.OrdersGrpc, CommerceAuth.EntitlementCheckPermission, cancellationToken).ConfigureAwait(false);
+        await AssignServiceAccountClientRoleAsync(clients.Wrong, clients.LicensingGrpc, CommerceAuth.LicenseReadPermission, cancellationToken).ConfigureAwait(false);
+        await AssignServiceAccountClientRoleAsync(clients.Wrong, clients.LicensingGrpc, CommerceAuth.LicenseVerifyPermission, cancellationToken).ConfigureAwait(false);
+        await AssignServiceAccountClientRoleAsync(clients.Wrong, clients.OrdersHttp, CommerceAuth.OrdersReadPermission, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task ProvisionTenancyAsync(CommerceClientIds clients, CancellationToken cancellationToken)
+    {
+        await CreateResourceRolesAsync(clients, cancellationToken).ConfigureAwait(false);
         var tenantOne = await CreateOrganizationAsync(TenantOneAlias, "Commerce tenant one", cancellationToken).ConfigureAwait(false);
         var tenantTwo = await CreateOrganizationAsync(TenantTwoAlias, "Commerce tenant two", cancellationToken).ConfigureAwait(false);
         TenantOneId = tenantOne;
@@ -355,15 +386,20 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         await AddMemberAsync(tenantOne, customerD, cancellationToken).ConfigureAwait(false);
         await AddMemberAsync(tenantTwo, customerC, cancellationToken).ConfigureAwait(false);
 
-        await AssignClientRoleAsync(customerGatewayId, customerA, "commerce.customer", cancellationToken).ConfigureAwait(false);
-        await AssignClientRoleAsync(customerGatewayId, customerB, "commerce.customer", cancellationToken).ConfigureAwait(false);
-        await AssignClientRoleAsync(customerGatewayId, customerC, "commerce.customer", cancellationToken).ConfigureAwait(false);
+        await AssignClientRoleAsync(clients.CustomerGateway, customerA, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
+        await AssignClientRoleAsync(clients.CustomerGateway, customerB, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
+        await AssignClientRoleAsync(clients.CustomerGateway, customerC, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
+        await AssignClientRoleAsync(clients.OrdersHttp, customerA, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
+        await AssignClientRoleAsync(clients.OrdersHttp, customerB, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
+        await AssignClientRoleAsync(clients.OrdersHttp, customerC, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
         foreach (var role in CommerceRoles)
         {
-            await AssignClientRoleAsync(adminGatewayId, staffFull, role, cancellationToken).ConfigureAwait(false);
+            await AssignClientRoleAsync(clients.AdminGateway, staffFull, role, cancellationToken).ConfigureAwait(false);
+            await AssignClientRoleAsync(clients.OrdersHttp, staffFull, role, cancellationToken).ConfigureAwait(false);
         }
 
-        await AssignClientRoleAsync(adminGatewayId, staffReadOnly, "CommerceOrdersRead", cancellationToken).ConfigureAwait(false);
+        await AssignClientRoleAsync(clients.AdminGateway, staffReadOnly, CommerceAuth.OrdersReadPermission, cancellationToken).ConfigureAwait(false);
+        await AssignClientRoleAsync(clients.OrdersHttp, staffReadOnly, CommerceAuth.OrdersReadPermission, cancellationToken).ConfigureAwait(false);
 
         CustomerA = new CustomerAccount(TenantOneId, customerA);
         CustomerB = new CustomerAccount(TenantOneId, customerB);
@@ -408,7 +444,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     private async Task CreateClientRoleAsync(string clientId, string name, CancellationToken cancellationToken) =>
         await PostAsync("clients/" + clientId + "/roles", new JsonObject { ["name"] = name }, cancellationToken).ConfigureAwait(false);
 
-    private async Task CreateClientAsync(string clientId, bool publicClient, bool directGrants, string? audience, CancellationToken cancellationToken, bool serviceAccounts = false, string? secret = null)
+    private async Task CreateClientAsync(string clientId, bool publicClient, bool directGrants, string? audience, CancellationToken cancellationToken, bool serviceAccounts = false, string? secret = null, bool organizationScope = false)
     {
         var definition = new JsonObject
         {
@@ -420,9 +456,13 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
             ["serviceAccountsEnabled"] = serviceAccounts,
             ["defaultClientScopes"] = new JsonArray("basic", "profile", "email", "roles"),
         };
-        if (publicClient || serviceAccounts)
+        if (publicClient || serviceAccounts || organizationScope)
         {
             definition["optionalClientScopes"] = new JsonArray("organization");
+            if (organizationScope)
+            {
+                definition["defaultClientScopes"] = new JsonArray("basic", "profile", "email", "roles", "organization");
+            }
         }
 
         if (secret is not null)
@@ -470,6 +510,22 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         };
         using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
         _ = response.EnsureSuccessStatusCode();
+    }
+
+    private async Task AssignServiceAccountClientRoleAsync(
+        string clientId,
+        string resourceClientId,
+        string role,
+        CancellationToken cancellationToken)
+    {
+        using var serviceAccount = await GetAsync("clients/" + clientId + "/service-account-user", cancellationToken).ConfigureAwait(false);
+        var userId = serviceAccount.RootElement.GetProperty("id").GetString();
+        using var definition = await GetAsync("clients/" + resourceClientId + "/roles/" + Uri.EscapeDataString(role), cancellationToken).ConfigureAwait(false);
+        using var assigned = await PostAsync(
+            "users/" + userId + "/role-mappings/clients/" + resourceClientId,
+            new JsonArray(JsonNode.Parse(definition.RootElement.GetRawText())),
+            cancellationToken).ConfigureAwait(false);
+        _ = assigned;
     }
 
     private async Task AddRealmRoleScopeAsync(string clientId, string role, CancellationToken cancellationToken)
@@ -594,4 +650,14 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     }
 
     private Uri AdminUri(string path) => new(new Uri(_container.GetBaseAddress()), "admin/realms/" + Realm + "/" + path);
+
+    private sealed record CommerceClientIds(
+        string CustomerGateway,
+        string AdminGateway,
+        string OrdersHttp,
+        string OrdersGrpc,
+        string LicensingGrpc,
+        string OrdersWorkload,
+        string LicensingWorkload,
+        string Wrong);
 }

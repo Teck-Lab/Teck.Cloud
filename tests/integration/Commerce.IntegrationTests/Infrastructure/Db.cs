@@ -21,6 +21,18 @@ internal static class Db
         return result as string;
     }
 
+    internal static async Task<int> ExecuteAsync(string connectionString, string sql, CancellationToken cancellationToken, params object?[] parameters)
+    {
+        var command = DataSource(connectionString).CreateCommand(sql);
+        await using var commandLifetime = command.ConfigureAwait(false);
+        for (var index = 0; index < parameters.Length; index++)
+        {
+            _ = command.Parameters.AddWithValue(parameters[index] ?? DBNull.Value);
+        }
+
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     internal static async Task<DateTimeOffset?> TimestampAsync(string connectionString, string sql, CancellationToken cancellationToken, params object?[] parameters)
     {
         var result = await ExecuteScalarAsync(connectionString, sql, parameters, cancellationToken).ConfigureAwait(false);

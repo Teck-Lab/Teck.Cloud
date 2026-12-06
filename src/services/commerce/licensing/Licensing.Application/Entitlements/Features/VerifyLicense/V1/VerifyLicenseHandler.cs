@@ -137,10 +137,10 @@ public static class VerifyLicenseHandler
         }
 
         var eligible = eligibility == EntitlementCheckStatus.Eligible;
-        return eligible ? BuildView(claims) : Rejected(LicenseRejection.Revoked);
+        return eligible ? BuildView(claims, generation.DesiredRevision) : Rejected(LicenseRejection.Revoked);
     }
 
-    private static LicenseVerificationView BuildView(LicenseDocumentClaims claims) => new(
+    private static LicenseVerificationView BuildView(LicenseDocumentClaims claims, uint desiredRevision) => new(
         Valid: true,
         Claims: new LicenseClaimView(
             claims.TenantId,
@@ -151,7 +151,8 @@ public static class VerifyLicenseHandler
             claims.LicenseRevision,
             claims.KeyId,
             claims.ExpiresAt),
-        Rejection: LicenseRejection.None);
+        Rejection: LicenseRejection.None,
+        DesiredRevision: desiredRevision);
 
     private static LicenseVerificationView Rejected(LicenseRejection rejection) =>
         new(Valid: false, Claims: null, Rejection: rejection);

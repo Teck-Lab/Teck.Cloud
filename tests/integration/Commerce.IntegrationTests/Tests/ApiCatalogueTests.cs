@@ -85,6 +85,27 @@ public sealed class ApiCatalogueTests
         {"openapi":"3.1.0","info":{"title":"Orders","version":"1.0.0"},"x-teck-document-id":"wrong-document-id-marker","paths":{}}
         """;
 
+    private const string LocalReferenceMarker = "local-reference-marker";
+
+    private const string LocalLicenseReferenceMarker = "local-license-reference-marker";
+
+    private const string ExternalReferenceMarker = "external-reference-marker";
+
+    private const string ReferenceConfinedOrdersDocument =
+        """
+        {"openapi":"3.1.0","info":{"title":"Orders","version":"1.0.0"},"x-teck-document-id":"orders-v1","paths":{"/v1/commerce/catalog":{"get":{"operationId":"getCommerceCatalog","responses":{"200":{"description":"ok","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Catalog"}}}}}}}},"components":{"schemas":{"Catalog":{"type":"object","x-fixture-marker":"local-reference-marker"}}}}
+        """;
+
+    private const string ExternalReferenceLicensingDocumentTemplate =
+        """
+        {"openapi":"3.1.0","info":{"title":"Licensing","version":"1.0.0"},"x-teck-document-id":"licensing-v1","paths":{"/v1/licensing":{"get":{"operationId":"getLicense","responses":{"200":{"description":"ok","content":{"application/json":{"schema":{"$ref":"__OBSERVER__external.json"}}}}}}}},"components":{"schemas":{"Escaped":{"type":"object","x-fixture-marker":"external-reference-marker"}}}}
+        """;
+
+    private const string ReferenceConfinedLicensingDocument =
+        """
+        {"openapi":"3.1.0","info":{"title":"Licensing","version":"1.0.0"},"x-teck-document-id":"licensing-v1","paths":{"/v1/licensing":{"get":{"operationId":"getLicense","responses":{"200":{"description":"ok","content":{"application/json":{"schema":{"$ref":"#/components/schemas/License"}}}}}}}},"components":{"schemas":{"License":{"type":"object","x-fixture-marker":"local-license-reference-marker"}}}}
+        """;
+
     private static readonly TimeSpan FreshWindow = TimeSpan.FromSeconds(60);
 
     private static readonly TimeSpan StaleWindow = TimeSpan.FromMinutes(10);
@@ -433,6 +454,24 @@ public sealed class ApiCatalogueTests
         }
     }
 
+    /// <summary>Only actual loopback-to-loopback connections on the bound port are admitted.</summary>
+    [Fact]
+    public void RuntimeAdmitsOnlyLoopbackConnectionsOnTheBoundPort()
+    {
+        var runtime = new ApiCatalogueEndpointRuntime();
+        runtime.Bind(new Uri("https://127.0.0.1:8443"));
+
+        runtime.IsAllowedConnection(IPAddress.Loopback, IPAddress.Loopback, 8443).ShouldBeTrue();
+        runtime.IsAllowedConnection(IPAddress.IPv6Loopback, IPAddress.IPv6Loopback, 8443).ShouldBeTrue();
+        runtime.IsAllowedConnection(IPAddress.Loopback, IPAddress.Parse("10.0.0.1"), 8443).ShouldBeFalse();
+        runtime.IsAllowedConnection(IPAddress.Any, IPAddress.Loopback, 8443).ShouldBeFalse();
+        runtime.IsAllowedConnection(IPAddress.Loopback, IPAddress.Loopback, 8444).ShouldBeFalse();
+        runtime.IsAllowedConnection(localAddress: null, remoteAddress: IPAddress.Loopback, localPort: 8443).ShouldBeFalse();
+        runtime.IsAllowedConnection(localAddress: IPAddress.Loopback, remoteAddress: null, localPort: 8443).ShouldBeFalse();
+        runtime.IsAllowedHost("127.0.0.1:8443").ShouldBeTrue();
+        runtime.IsAllowedHost("example.invalid:8443").ShouldBeFalse();
+    }
+
     /// <summary>Configured identities must be a configured service, canonical major version and matching declaration.</summary>
     /// <param name="id">The configured document identity.</param>
     /// <param name="service">The declared service.</param>
@@ -490,6 +529,44 @@ public sealed class ApiCatalogueTests
                     CataloguePassword,
                     [v1, v2]));
             exception.Message.ShouldContain("ClusterId");
+        }
+        finally
+        {
+            certificate.Dispose();
+        }
+    }
+
+    /// <summary>A document origin outside the trusted versioned cluster registration is never accepted.</summary>
+    [Fact]
+    public void RejectsDocumentWithoutTrustedClusterRegistration()
+    {
+        var certificate = CreateCertificate();
+        try
+        {
+            var exception = Should.Throw<InvalidOperationException>(() =>
+            {
+                var options = BaseArguments("Testing", new Uri("http://127.0.0.1:1"), FreePort.Next());
+                options.Add("--Commerce:ApiCatalog:Enabled=true");
+                options.Add("--Commerce:ApiCatalog:Password=" + CataloguePassword);
+                options.Add(
+                    "--Commerce:ApiCatalog:ListenUrl=https://127.0.0.1:"
+                    + FreePort.Next().ToString(CultureInfo.InvariantCulture));
+                options.Add("--Commerce:ApiCatalog:Certificate:Path=" + certificate.Path);
+                options.Add("--Commerce:ApiCatalog:Certificate:Password=" + CertificatePassword);
+                AddDocument(
+                    options,
+                    0,
+                    new CatalogueDocument(
+                        "orders-v1",
+                        "orders",
+                        1,
+                        "orders-v1",
+                        new Uri("http://127.0.0.1:1"),
+                        ["getCommerceCatalog"]));
+                options.Add("--Commerce:ApiCatalog:Documents:0:ClusterOrigin=http://127.0.0.1:1");
+                _ = AdminGatewayHostApi.Build([.. options]);
+            });
+            exception.Message.ShouldContain("Clusters");
         }
         finally
         {
@@ -579,7 +656,10 @@ public sealed class ApiCatalogueTests
         }
     }
 
-    /// <summary>A trust rotation retires the old client and fences a refresh that started under the retired generation.</summary>
+    /// <summary>
+    /// A trust rotation retires the old transport, the active generation establishes a new cache entry before the
+    /// retired refresh is released, and that retired completion can neither populate nor replace the active bytes.
+    /// </summary>
     /// <returns>The verification task.</returns>
     [Fact]
 #pragma warning disable MA0051 // The ordered trust-rotation scenario reads better as one sequence.
@@ -623,7 +703,7 @@ public sealed class ApiCatalogueTests
             stub.BodyWrites.ShouldBe(1);
 
             clock.Advance(FreshWindow + TimeSpan.FromSeconds(1));
-            var holdStarted = stub.HoldAsync("orders-v1");
+            var holdStarted = stub.HoldNextAsync("orders-v1");
             stub.Serve("orders-v1", HeldRefreshOrdersDocument);
             var retiredRefresh = SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
 #pragma warning disable VSTHRD003 // The stub-owned hold is a test signal awaited under a bounded deadline.
@@ -632,30 +712,203 @@ public sealed class ApiCatalogueTests
 
             mutableConfiguration.SetTrustFingerprint(RotatedTrustFingerprint);
             configuration.Reload();
-            stub.ReleaseHold();
 
+            stub.Serve("orders-v1", RotatedTrustOrdersDocument);
+            var activeBytes = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
+            var activeBody = Encoding.UTF8.GetString(activeBytes);
+            activeBody.ShouldContain(RotatedTrustOrderMarker);
+            activeBody.ShouldNotContain(OldTrustOrderMarker);
+            activeBody.ShouldNotContain(HeldRefreshOrderMarker);
+            stub.BodyWrites.ShouldBe(2);
+
+            var established = stub.Observations;
+            established.Count.ShouldBe(3);
+            string.Equals(established[0].ConnectionId, established[1].ConnectionId, StringComparison.Ordinal)
+                .ShouldBeTrue("the held refresh must reuse the old-generation connection");
+            string.Equals(established[2].ConnectionId, established[1].ConnectionId, StringComparison.Ordinal)
+                .ShouldBeFalse("the active generation must fetch on a new trusted connection");
+
+            stub.ReleaseHold();
             using var retired = await retiredRefresh;
             retired.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
             var retiredBody = await retired.Content.ReadAsStringAsync(cancellationToken);
             retiredBody.ShouldContain("dependency_unavailable");
             retiredBody.ShouldNotContain(HeldRefreshOrderMarker);
-
-            stub.Serve("orders-v1", RotatedTrustOrdersDocument);
-            var rotatedBytes = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
-            var rotatedBody = Encoding.UTF8.GetString(rotatedBytes);
-            rotatedBody.ShouldContain(RotatedTrustOrderMarker);
-            rotatedBody.ShouldNotContain(OldTrustOrderMarker);
-            rotatedBody.ShouldNotContain(HeldRefreshOrderMarker);
-
-            var observations = stub.Observations;
-            observations.Count.ShouldBe(3);
-            string.Equals(observations[2].ConnectionId, observations[1].ConnectionId, StringComparison.Ordinal)
-                .ShouldBeFalse();
             stub.BodyWrites.ShouldBe(3);
 
-            var repeatedBytes = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
-            repeatedBytes.AsSpan().SequenceEqual(rotatedBytes).ShouldBeTrue();
+            var afterRelease = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
+            afterRelease.AsSpan().SequenceEqual(activeBytes)
+                .ShouldBeTrue("the retired completion must not replace the active cache bytes");
             stub.Observations.Count.ShouldBe(3);
+            stub.BodyWrites.ShouldBe(3);
+        }
+        finally
+        {
+            await application.StopAsync(CancellationToken.None);
+            await application.DisposeAsync();
+            certificate.Dispose();
+        }
+    }
+#pragma warning restore MA0051
+
+    /// <summary>
+    /// Through the authenticated staff catalogue surface, a permitted local reference is served while an external
+    /// reference is rejected before it can be rendered or cached, with no resolver or egress observation.
+    /// </summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+#pragma warning disable MA0051 // The confined-reference proof reads better as one ordered scenario.
+    public async Task CatalogueStaffRenderConfinesReferences()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var certificate = CreateCertificate();
+        await using var stub = await CatalogueStub.StartAsync(cancellationToken);
+        await using var egress = await EgressObserver.StartAsync(cancellationToken);
+        stub.Serve("orders-v1", ReferenceConfinedOrdersDocument);
+        stub.Serve("licensing-v1", ExternalReferenceLicensingDocument(egress.Address));
+        var adminPort = FreePort.Next();
+        var cataloguePort = FreePort.Next();
+        var documents = new CatalogueDocument[]
+        {
+            new("orders-v1", "orders", 1, "orders-v1", stub.Address, ["getCommerceCatalog"]),
+            new("licensing-v1", "licensing", 1, "licensing-v1", stub.Address, ["getLicense"]),
+        };
+        var application = BuildCatalogueHost(
+            "Testing",
+            stub.Address,
+            adminPort,
+            cataloguePort,
+            certificate.Path,
+            enabled: true,
+            CataloguePassword,
+            documents);
+        await application.StartAsync(cancellationToken);
+        try
+        {
+            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+
+            using var scalar = await SendAuthorizedAsync(client, HttpMethod.Get, "/scalar", cancellationToken);
+            scalar.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var scalarHtml = await scalar.Content.ReadAsStringAsync(cancellationToken);
+            scalarHtml.ShouldContain("orders-v1");
+            scalarHtml.ShouldContain("licensing-v1");
+            scalarHtml.ShouldNotContain(ExternalReferenceMarker);
+
+            var ordersBody = await GetDocumentTextAsync(client, "/openapi/orders-v1.json", cancellationToken);
+            ordersBody.ShouldContain("#/components/schemas/Catalog");
+            ordersBody.ShouldContain(LocalReferenceMarker);
+            ordersBody.ShouldNotContain(egress.Address.AbsoluteUri);
+
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                using var rejected = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/licensing-v1.json", cancellationToken);
+                rejected.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+                var rejectedBody = await rejected.Content.ReadAsStringAsync(cancellationToken);
+                rejectedBody.ShouldContain("dependency_unavailable");
+                rejectedBody.ShouldNotContain(ExternalReferenceMarker);
+                rejectedBody.ShouldNotContain(egress.Address.AbsoluteUri);
+            }
+
+            using var renderedAgain = await SendAuthorizedAsync(client, HttpMethod.Get, "/scalar", cancellationToken);
+            renderedAgain.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var renderedAgainHtml = await renderedAgain.Content.ReadAsStringAsync(cancellationToken);
+            renderedAgainHtml.ShouldNotContain(ExternalReferenceMarker);
+            renderedAgainHtml.ShouldNotContain(egress.Address.AbsoluteUri);
+            egress.Requests.ShouldBe(0);
+
+            stub.Serve("licensing-v1", ReferenceConfinedLicensingDocument);
+            var licensingBody = await GetDocumentTextAsync(client, "/openapi/licensing-v1.json", cancellationToken);
+            licensingBody.ShouldContain("#/components/schemas/License");
+            licensingBody.ShouldContain(LocalLicenseReferenceMarker);
+            licensingBody.ShouldNotContain(ExternalReferenceMarker);
+            licensingBody.ShouldNotContain(egress.Address.AbsoluteUri);
+            egress.Requests.ShouldBe(0);
+
+            stub.Observations.Count.ShouldBe(4);
+            stub.Observations.ShouldAllBe(observation => observation.Authorization == null);
+        }
+        finally
+        {
+            await application.StopAsync(CancellationToken.None);
+            await application.DisposeAsync();
+            certificate.Dispose();
+        }
+    }
+#pragma warning restore MA0051
+
+    /// <summary>A removed binding is retired on reload and a held refresh cannot revive it when re-added.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+#pragma warning disable MA0051 // The removed-binding ordering proof reads better as one sequence.
+    public async Task CatalogueRemovedBindingRetiresHeldRefresh()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        var certificate = CreateCertificate();
+        await using var stub = await CatalogueStub.StartAsync(cancellationToken);
+        stub.Serve("orders-v1", OrdersDocument, OrdersETag);
+        var mutableConfiguration = new CatalogueConfigurationProvider();
+        mutableConfiguration.ReplaceDocuments(
+        [
+            new CatalogueDocument("orders-v1", "orders", 1, "orders-v1", stub.Address, ["getCommerceCatalog"]),
+        ]);
+        IConfigurationRoot configuration = null!;
+        var adminPort = FreePort.Next();
+        var cataloguePort = FreePort.Next();
+        var application = BuildCatalogueHost(
+            "Testing",
+            stub.Address,
+            adminPort,
+            cataloguePort,
+            certificate.Path,
+            enabled: true,
+            CataloguePassword,
+            documents: [],
+            timeProvider: clock,
+            configure: builder =>
+            {
+                _ = ((IConfigurationBuilder)builder.Configuration).Add(new CatalogueConfigurationSource(mutableConfiguration));
+                configuration = builder.Configuration;
+            });
+        await application.StartAsync(cancellationToken);
+        try
+        {
+            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            var firstBytes = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
+            stub.BodyWrites.ShouldBe(1);
+
+            clock.Advance(FreshWindow + TimeSpan.FromSeconds(1));
+            var holdStarted = stub.HoldNextAsync("orders-v1");
+            stub.Serve("orders-v1", HeldRefreshOrdersDocument);
+            var heldRefresh = SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+#pragma warning disable VSTHRD003 // The stub-owned hold is a test signal awaited under a bounded deadline.
+            _ = await holdStarted.WaitAsync(TimeSpan.FromSeconds(10), TimeProvider.System, cancellationToken);
+#pragma warning restore VSTHRD003
+
+            mutableConfiguration.ReplaceDocuments([]);
+            configuration.Reload();
+            stub.ReleaseHold();
+
+            using var removed = await heldRefresh;
+            removed.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+            var removedBody = await removed.Content.ReadAsStringAsync(cancellationToken);
+            removedBody.ShouldNotContain(HeldRefreshOrderMarker);
+            stub.BodyWrites.ShouldBe(2);
+
+            stub.Serve("orders-v1", ReaddedOrdersDocument);
+            mutableConfiguration.ReplaceDocuments(
+            [
+                new CatalogueDocument("orders-v1", "orders", 1, "orders-v1", stub.Address, ["getCommerceCatalogReadded"]),
+            ]);
+            configuration.Reload();
+
+            var readdedBytes = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
+            var readdedBody = Encoding.UTF8.GetString(readdedBytes);
+            readdedBody.ShouldContain(ReaddedOrdersMarker);
+            readdedBody.ShouldNotContain(HeldRefreshOrderMarker);
+            readdedBytes.AsSpan().SequenceEqual(firstBytes).ShouldBeFalse();
+            stub.Observations.Count.ShouldBe(3);
+            stub.BodyWrites.ShouldBe(3);
         }
         finally
         {
@@ -760,6 +1013,7 @@ public sealed class ApiCatalogueTests
                         "orders-v1",
                         new Uri("http://127.0.0.1:1"),
                         ["getCommerceCatalog"]));
+                options.Add("--Commerce:ApiCatalog:Clusters:orders-v1:Origin=http://127.0.0.1:1");
                 _ = AdminGatewayHostApi.Build([.. options]);
             });
             exception.Message.ShouldContain("readable");
@@ -1197,6 +1451,8 @@ public sealed class ApiCatalogueTests
             {
                 AddDocument(arguments, index, configuredDocuments[index]);
             }
+
+            AddClusters(arguments, configuredDocuments);
         }
 
         return AdminGatewayHostApi.Build([.. arguments], builder =>
@@ -1222,6 +1478,12 @@ public sealed class ApiCatalogueTests
         new CatalogueDocument("licensing-v1", "licensing", 1, "licensing-v1", origin, ["getLicense"]),
     ];
 
+    private static string ExternalReferenceLicensingDocument(Uri observerAddress) =>
+        ExternalReferenceLicensingDocumentTemplate.Replace(
+            "__OBSERVER__",
+            observerAddress.AbsoluteUri,
+            StringComparison.Ordinal);
+
     private static List<string> BaseArguments(string environment, Uri stubAddress, int adminPort) =>
     [
         "--environment=" + environment,
@@ -1244,13 +1506,21 @@ public sealed class ApiCatalogueTests
         arguments.Add(prefix + ":Id=" + document.Id);
         arguments.Add(prefix + ":Service=" + document.Service);
         arguments.Add(prefix + ":MajorVersion=" + document.MajorVersion.ToString(CultureInfo.InvariantCulture));
-        arguments.Add(prefix + ":ClusterOrigin=" + document.Origin);
         arguments.Add(prefix + ":ClusterId=" + document.ClusterId);
         for (var operationIndex = 0; operationIndex < document.OperationIds.Count; operationIndex++)
         {
             arguments.Add(
                 prefix + ":OperationIds:" + operationIndex.ToString(CultureInfo.InvariantCulture)
                 + "=" + document.OperationIds[operationIndex]);
+        }
+    }
+
+    private static void AddClusters(List<string> arguments, IReadOnlyList<CatalogueDocument> documents)
+    {
+        foreach (var cluster in documents.DistinctBy(document => document.ClusterId, StringComparer.Ordinal))
+        {
+            arguments.Add(
+                "--Commerce:ApiCatalog:Clusters:" + cluster.ClusterId + ":Origin=" + cluster.Origin);
         }
     }
 
@@ -1295,6 +1565,7 @@ public sealed class ApiCatalogueTests
         private string? _heldDocumentId;
         private TaskCompletionSource<bool>? _holdStarted;
         private TaskCompletionSource<bool>? _holdRelease;
+        private int _holdRemaining;
         private int _bodyWrites;
 
         private CatalogueStub(WebApplication application)
@@ -1367,13 +1638,14 @@ public sealed class ApiCatalogueTests
         internal void Fail(string documentId) =>
             _responses[documentId] = new StubResponse(Document: null, ETag: null, HttpStatusCode.InternalServerError);
 
-        internal Task<bool> HoldAsync(string documentId)
+        internal Task<bool> HoldNextAsync(string documentId)
         {
             lock (_holdGate)
             {
                 _heldDocumentId = documentId;
                 _holdStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 _holdRelease = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _holdRemaining = 1;
 #pragma warning disable VSTHRD003 // The hold task is a test-owned signal awaited under a bounded deadline.
                 return _holdStarted.Task;
 #pragma warning restore VSTHRD003
@@ -1389,6 +1661,7 @@ public sealed class ApiCatalogueTests
                 _heldDocumentId = null;
                 _holdStarted = null;
                 _holdRelease = null;
+                _holdRemaining = 0;
             }
 
             _ = release?.TrySetResult(true);
@@ -1401,13 +1674,15 @@ public sealed class ApiCatalogueTests
                 context.Connection.Id,
                 context.Request.Headers.Authorization,
                 context.Request.Headers.IfNoneMatch.ToString()));
+            _ = _responses.TryGetValue(documentId, out var response);
 
             TaskCompletionSource<bool>? started = null;
             TaskCompletionSource<bool>? release = null;
             lock (_holdGate)
             {
-                if (string.Equals(_heldDocumentId, documentId, StringComparison.Ordinal))
+                if (_holdRemaining > 0 && string.Equals(_heldDocumentId, documentId, StringComparison.Ordinal))
                 {
+                    _holdRemaining--;
                     started = _holdStarted;
                     release = _holdRelease;
                 }
@@ -1419,7 +1694,7 @@ public sealed class ApiCatalogueTests
                 _ = await release.Task.WaitAsync(context.RequestAborted);
             }
 
-            if (!_responses.TryGetValue(documentId, out var response))
+            if (response is null)
             {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;
@@ -1444,6 +1719,46 @@ public sealed class ApiCatalogueTests
             context.Response.ContentType = "application/json";
             context.Response.Headers.ETag = response.ETag;
             await context.Response.WriteAsync(response.Document!, context.RequestAborted);
+        }
+    }
+
+    private sealed class EgressObserver : IAsyncDisposable
+    {
+        private readonly WebApplication _application;
+        private int _requests;
+
+        private EgressObserver(WebApplication application)
+        {
+            _application = application;
+        }
+
+        internal Uri Address { get; private set; } = null!;
+
+        internal int Requests => Volatile.Read(ref _requests);
+
+        async ValueTask IAsyncDisposable.DisposeAsync()
+        {
+            await _application.StopAsync(CancellationToken.None);
+            await _application.DisposeAsync();
+        }
+
+        internal static async Task<EgressObserver> StartAsync(CancellationToken cancellationToken)
+        {
+            var builder = WebApplication.CreateBuilder(["--urls=http://127.0.0.1:0"]);
+            var application = builder.Build();
+            var observer = new EgressObserver(application);
+            application.Run(context =>
+            {
+                _ = Interlocked.Increment(ref observer._requests);
+                context.Response.StatusCode = StatusCodes.Status418ImATeapot;
+                return Task.CompletedTask;
+            });
+            await application.StartAsync(cancellationToken);
+            var address = application.Services.GetRequiredService<IServer>()
+                .Features.Get<IServerAddressesFeature>()!
+                .Addresses.First();
+            observer.Address = new Uri(address);
+            return observer;
         }
     }
 
@@ -1485,7 +1800,7 @@ public sealed class ApiCatalogueTests
                 _values[prefix + "Service"] = document.Service;
                 _values[prefix + "MajorVersion"] = document.MajorVersion.ToString(CultureInfo.InvariantCulture);
                 _values[prefix + "ClusterId"] = document.ClusterId;
-                _values[prefix + "ClusterOrigin"] = document.Origin.AbsoluteUri;
+                _values["Commerce:ApiCatalog:Clusters:" + document.ClusterId + ":Origin"] = document.Origin.AbsoluteUri;
                 for (var operationIndex = 0; operationIndex < document.OperationIds.Count; operationIndex++)
                 {
                     _values[prefix + "OperationIds:" + operationIndex.ToString(CultureInfo.InvariantCulture)] =
@@ -1591,10 +1906,12 @@ public sealed class ApiCatalogueTests
             request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
                 [new Oid(ServerAuthenticationOid)],
                 critical: false));
+            var notBefore = new DateTimeOffset(authority.NotBefore.ToUniversalTime(), TimeSpan.Zero).AddMinutes(1);
+            var notAfter = new DateTimeOffset(authority.NotAfter.ToUniversalTime(), TimeSpan.Zero).AddMinutes(-1);
             using var publicCertificate = request.Create(
                 authority,
-                DateTimeOffset.UtcNow.AddDays(-1),
-                DateTimeOffset.UtcNow.AddDays(1),
+                notBefore,
+                notAfter,
                 [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
             return publicCertificate.CopyWithPrivateKey(key);
         }
@@ -1618,10 +1935,12 @@ public sealed class ApiCatalogueTests
             request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
                 [new Oid(ClientAuthenticationOid)],
                 critical: false));
+            var notBefore = new DateTimeOffset(authority.NotBefore.ToUniversalTime(), TimeSpan.Zero).AddMinutes(1);
+            var notAfter = new DateTimeOffset(authority.NotAfter.ToUniversalTime(), TimeSpan.Zero).AddMinutes(-1);
             using var publicCertificate = request.Create(
                 authority,
-                DateTimeOffset.UtcNow.AddDays(-1),
-                DateTimeOffset.UtcNow.AddDays(1),
+                notBefore,
+                notAfter,
                 [11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
             return publicCertificate.CopyWithPrivateKey(key);
         }

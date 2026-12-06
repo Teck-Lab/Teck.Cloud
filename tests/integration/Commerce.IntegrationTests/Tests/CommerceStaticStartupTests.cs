@@ -15,8 +15,8 @@ namespace Commerce.IntegrationTests.Tests;
 /// <summary>Real hosts start only from the committed static Wolverine handler registries.</summary>
 /// <param name="keycloak">The shared disposable identity provider.</param>
 /// <remarks>
-/// The filtered run asserts the explicitly requested <c language="csharp">DOTNET_ENVIRONMENT</c>/<c language="csharp">ASPNETCORE_ENVIRONMENT</c>
-/// profile (the framework Production default when neither is set). A disposable-copy negative control is
+/// The filtered run asserts the <c language="csharp">Testing</c> profile the disposable stack passes to both hosts.
+/// A disposable-copy negative control is
 /// selected with <c language="csharp">COMMERCE_STATIC_NEGATIVE_CASE</c> = <c language="csharp">registry</c> (the unique
 /// <c language="csharp">GeneratedHandlerRegistry.cs</c> removed) or <c language="csharp">adapter</c> (the generated handler adapter removed and
 /// its single <c language="csharp">DynamicDependency</c> line removed), <c language="csharp">COMMERCE_STATIC_NEGATIVE_HOST</c> = <c language="csharp">Orders</c> or

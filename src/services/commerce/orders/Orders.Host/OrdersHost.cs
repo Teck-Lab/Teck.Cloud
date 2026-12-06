@@ -3,6 +3,7 @@ using System.Net;
 using System.Reflection;
 #endif
 using FastEndpoints;
+using FastEndpoints.Swagger;
 using JasperFx;
 using JasperFx.CodeGeneration;
 using Keycloak.AuthServices.Sdk.Kiota;
@@ -61,9 +62,9 @@ public static class OrdersHost
         var builder = WebApplication.CreateBuilder(args);
         var configuration = builder.Configuration;
         var section = configuration.GetSection("CommerceOrders");
-        var identity = ReadIdentity(section);
-        var licensing = CommerceLicensingSettings.Load(section);
-        ConfigureListeners(builder, section);
+        var identity = ReadIdentity(section, builder.Environment);
+        var licensing = CommerceLicensingSettings.Load(section, builder.Environment);
+        ConfigureListeners(builder, section, identity.Transport);
         AddHostServices(builder, configuration, section, identity, licensing);
         configureServices?.Invoke(builder.Services);
         var app = builder.Build();
@@ -83,34 +84,53 @@ public static class OrdersHost
         }
     }
 
-    private static (OrdersIdentityOptions Identity, Uri ServerUrl, IdentityTransport Transport) ReadIdentity(IConfigurationSection section)
+    private static (OrdersIdentityOptions Identity, Uri ServerUrl, IdentityTransport Transport) ReadIdentity(
+        IConfigurationSection section,
+        IHostEnvironment environment)
     {
         var identity = section.GetSection("Identity").Get<OrdersIdentityOptions>()
             ?? throw new InvalidOperationException("CommerceOrders:Identity is required.");
-        var transport = Enum.TryParse<IdentityTransport>(identity.Transport, ignoreCase: true, out var parsed)
+        var transport = Enum.TryParse<IdentityTransport>(identity.Transport, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed)
             ? parsed
             : throw new InvalidOperationException("CommerceOrders:Identity:Transport must be Https, AmbientMesh or IsolatedDevelopment.");
-        return Uri.TryCreate(identity.ServerUrl, UriKind.Absolute, out var serverUrl)
-            && !string.IsNullOrWhiteSpace(identity.Realm)
-            && !string.IsNullOrWhiteSpace(identity.TenantReaderClientSecret)
+        var serverUrl = ParseDestination(identity.ServerUrl, "CommerceOrders:Identity:ServerUrl", transport, environment, allowAmbientCleartext: true);
+        _ = ParseOptionalDestination(identity.PublicIssuer, "CommerceOrders:Identity:PublicIssuer", transport, environment, allowAmbientCleartext: true);
+        _ = ParseOptionalDestination(identity.CustomerIssuer, "CommerceOrders:Identity:CustomerIssuer", transport, environment, allowAmbientCleartext: true);
+        _ = ParseOptionalDestination(identity.AdminServerUrl, "CommerceOrders:Identity:AdminServerUrl", transport, environment, allowAmbientCleartext: true);
+        _ = ParseOptionalDestination(identity.AdminIssuer, "CommerceOrders:Identity:AdminIssuer", transport, environment, allowAmbientCleartext: true);
+        return !string.IsNullOrWhiteSpace(identity.Realm) && !string.IsNullOrWhiteSpace(identity.TenantReaderClientSecret)
             ? (identity, serverUrl, transport)
             : throw new InvalidOperationException("CommerceOrders:Identity requires ServerUrl, Realm and TenantReaderClientSecret.");
     }
 
-    private static void ConfigureListeners(WebApplicationBuilder builder, IConfigurationSection section)
+    private static void ConfigureListeners(WebApplicationBuilder builder, IConfigurationSection section, IdentityTransport transport)
     {
         var listen = section.GetSection("Listen").Get<OrdersListenOptions>() ?? new OrdersListenOptions();
-        var grpc = ParseListen(listen.GrpcUrl, "CommerceOrders:Listen:GrpcUrl");
-        var http = ParseListen(listen.HttpUrl, "CommerceOrders:Listen:HttpUrl");
+        var grpc = ParseListen(listen.GrpcUrl, "CommerceOrders:Listen:GrpcUrl", transport, builder.Environment);
+        var http = ParseListen(listen.HttpUrl, "CommerceOrders:Listen:HttpUrl", transport, builder.Environment);
         if (grpc.Port == http.Port)
         {
-            throw new InvalidOperationException("gRPC and HTTP endpoints require distinct ports for cleartext HTTP/2.");
+            throw new InvalidOperationException("gRPC and HTTP endpoints require distinct ports.");
         }
 
         _ = builder.WebHost.ConfigureKestrel(options =>
         {
-            options.Listen(Address(grpc), grpc.Port, endpoint => endpoint.Protocols = HttpProtocols.Http2);
-            options.Listen(Address(http), http.Port, endpoint => endpoint.Protocols = HttpProtocols.Http1);
+            options.Listen(grpc.Address, grpc.Port, endpoint =>
+            {
+                endpoint.Protocols = HttpProtocols.Http2;
+                if (!grpc.Cleartext)
+                {
+                    _ = endpoint.UseHttps();
+                }
+            });
+            options.Listen(http.Address, http.Port, endpoint =>
+            {
+                endpoint.Protocols = HttpProtocols.Http1;
+                if (!http.Cleartext)
+                {
+                    _ = endpoint.UseHttps();
+                }
+            });
         });
     }
 
@@ -145,9 +165,19 @@ public static class OrdersHost
         _ = builder.Services.Configure<OrderCursorOptions>(section.GetSection("Cursor"));
         _ = builder.Services.AddCommerceStripe(configuration);
         _ = builder.Services.AddCommercePlacement(configuration);
-        var redis = configuration.GetConnectionString("redis")
-            ?? throw new InvalidOperationException("ConnectionStrings:redis is required.");
-        _ = section.GetValue("Redis:Standalone", defaultValue: false)
+        var redis = configuration.GetConnectionString("redis");
+        if (string.IsNullOrWhiteSpace(redis))
+        {
+            throw new InvalidOperationException("ConnectionStrings:redis is required.");
+        }
+
+        var standaloneRedis = section.GetValue("Redis:Standalone", defaultValue: false);
+        if (standaloneRedis && !builder.Environment.IsEnvironment("Testing"))
+        {
+            throw new InvalidOperationException("CommerceOrders:Redis:Standalone is permitted only in the Testing environment.");
+        }
+
+        _ = standaloneRedis
             ? builder.Services.AddFoundationStandaloneRedis(redis)
             : builder.Services.AddFoundationRedis(redis);
         _ = builder.Services.AddGrpc();
@@ -157,6 +187,23 @@ public static class OrdersHost
         {
             options.Assemblies = [typeof(OrdersHost).Assembly];
             options.DisableAutoDiscovery = true;
+        });
+
+        // The owning host publishes its own versioned document for the Admin catalogue.
+        _ = builder.Services.SwaggerDocument(options =>
+        {
+            options.ExcludeNonFastEndpoints = true;
+            options.DocumentSettings = settings =>
+            {
+                settings.DocumentName = "orders-v1";
+                settings.Title = "Commerce Orders API";
+                settings.Version = "1.0.0";
+                settings.PostProcess = document =>
+                {
+                    document.ExtensionData ??= new Dictionary<string, object?>(StringComparer.Ordinal);
+                    document.ExtensionData["x-teck-document-id"] = "orders-v1";
+                };
+            };
         });
     }
 
@@ -179,8 +226,12 @@ public static class OrdersHost
         {
             ServerUrl = identity.ServerUrl,
             Realm = options.Realm,
-            PublicIssuer = string.IsNullOrWhiteSpace(options.PublicIssuer) ? null : new Uri(options.PublicIssuer, UriKind.Absolute),
+            PublicIssuer = ParseOptionalUri(options.PublicIssuer),
             Transport = identity.Transport,
+            CustomerIssuer = ParseOptionalUri(options.CustomerIssuer),
+            AdminServerUrl = ParseOptionalUri(options.AdminServerUrl),
+            AdminRealm = NullIfBlank(options.AdminRealm),
+            AdminIssuer = ParseOptionalUri(options.AdminIssuer),
             InternalClientIds = options.InternalClientIds is { Length: > 0 } ids && ids.All(static id => !string.IsNullOrWhiteSpace(id))
                 ? [.. ids.Distinct(StringComparer.Ordinal)]
                 : [.. CommerceAuthOptions.DefaultInternalClientIds],
@@ -328,6 +379,7 @@ public static class OrdersHost
         _ = app.UseAuthorization();
         _ = app.UseMiddleware<OperationScopeMiddleware>();
         _ = app.UseFastEndpoints(config => config.Errors.UseProblemDetails());
+        _ = app.UseOpenApi(options => options.Path = "/openapi/{documentName}.json");
         app.MapFoundationHealth();
         _ = app.MapGrpcService<OrdersV2GrpcService>();
         app.MapOrdersWebhook();
@@ -347,11 +399,106 @@ public static class OrdersHost
         }
     }
 
-    private static Uri ParseListen(string value, string key) =>
-        Uri.TryCreate(value, UriKind.Absolute, out var uri) && string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.Ordinal)
-            ? uri
-            : throw new InvalidOperationException(key + " must be an absolute cleartext HTTP URL; terminate TLS at ingress.");
+    private static ListenEndpoint ParseListen(
+        string value,
+        string key,
+        IdentityTransport transport,
+        IHostEnvironment environment)
+    {
+        var uri = ParseProtectedUri(value, key);
+        var cleartext = string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.Ordinal);
+        if (!cleartext && !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(key + " must be an absolute HTTP or HTTPS URL.");
+        }
 
-    private static IPAddress Address(Uri uri) =>
-        IPAddress.TryParse(uri.Host, out var address) ? address : IPAddress.Any;
+        if (cleartext)
+        {
+            RequireIsolatedLoopback(uri, key, transport, environment);
+        }
+
+        var address = IPAddress.TryParse(uri.Host, out var parsed)
+            ? parsed
+            : throw new InvalidOperationException(key + " must bind a literal IP address, never a DNS name or wildcard.");
+        return new ListenEndpoint(uri, address, uri.Port, cleartext);
+    }
+
+    private static Uri ParseDestination(
+        string value,
+        string key,
+        IdentityTransport transport,
+        IHostEnvironment environment,
+        bool allowAmbientCleartext)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(value);
+        var uri = ParseProtectedUri(value, key);
+        if (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))
+        {
+            return uri;
+        }
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(key + " must be an absolute HTTP or HTTPS URL.");
+        }
+
+        if (allowAmbientCleartext && transport == IdentityTransport.AmbientMesh)
+        {
+            return uri;
+        }
+
+        RequireIsolatedLoopback(uri, key, transport, environment);
+        return uri;
+    }
+
+    private static Uri? ParseOptionalDestination(
+        string? value,
+        string key,
+        IdentityTransport transport,
+        IHostEnvironment environment,
+        bool allowAmbientCleartext) =>
+        string.IsNullOrWhiteSpace(value)
+            ? null
+            : ParseDestination(value, key, transport, environment, allowAmbientCleartext);
+
+    private static void RequireIsolatedLoopback(
+        Uri uri,
+        string key,
+        IdentityTransport transport,
+        IHostEnvironment environment)
+    {
+        if (!transport.Equals(IdentityTransport.IsolatedDevelopment)
+            || !IsTestingOrDevelopment(environment.EnvironmentName)
+            || uri.IsDefaultPort
+            || !IPAddress.TryParse(uri.Host, out var address)
+            || !IPAddress.IsLoopback(address))
+        {
+            throw new InvalidOperationException(
+                key + " may use cleartext HTTP only as a literal loopback address on an explicit port under IsolatedDevelopment in Testing or Development.");
+        }
+    }
+
+    private static Uri ParseProtectedUri(string value, string key) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri)
+        && uri.UserInfo.Length == 0
+        && uri.Query.Length == 0
+        && uri.Fragment.Length == 0
+            ? uri
+            : throw new InvalidOperationException(key + " must be an absolute URI without user info, query or fragment.");
+
+    private static bool IsTestingOrDevelopment(string environmentName) =>
+        string.Equals(environmentName, "Testing", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(environmentName, Environments.Development, StringComparison.OrdinalIgnoreCase);
+
+    private static Uri? ParseOptionalUri(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : RequiredUri(value);
+
+    private static Uri RequiredUri(string value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri)
+            ? uri
+            : throw new InvalidOperationException("CommerceOrders:Identity contains a malformed absolute URI.");
+
+    private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
+    private sealed record ListenEndpoint(Uri Url, IPAddress Address, int Port, bool Cleartext);
 }

@@ -125,20 +125,7 @@ public sealed class MessagingTests
         await recovered.StartAsync(cancellation).ConfigureAwait(true);
         try
         {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-            deadline.CancelAfter(TimeSpan.FromSeconds(45));
-            foreach (var id in ids)
-            {
-                while (!await WasDeliveredAsync(recovered, id, deadline.Token).ConfigureAwait(true))
-                {
-                    await Task.Delay(50, deadline.Token).ConfigureAwait(true);
-                }
-            }
-
-            while (await InboxDuplicateProbe.CountPendingOutgoingAsync(database.GetConnectionString(), deadline.Token).ConfigureAwait(true) != 0)
-            {
-                await Task.Delay(50, deadline.Token).ConfigureAwait(true);
-            }
+            await VerifyRecoveredDeliveriesAsync(recovered, database, ids, cancellation).ConfigureAwait(true);
         }
         finally
         {
@@ -177,12 +164,16 @@ public sealed class MessagingTests
             options.UseFoundationMessaging<MessageDbContext>(database, "messages");
             options.UseRequiredRabbitMq(new Uri(rabbit));
             _ = options.UseRabbitMq(new Uri(rabbit)).AutoProvision()
-                .DeclareExchange("test-exchange", exchange => exchange.BindQueue("test-deliveries"));
+                .DeclareExchange("test-exchange", exchange => exchange.BindQueue("test-deliveries"))
+                .DeclareExchange(JsonExchangeProbe.DesiredExchange, exchange => exchange.BindQueue(JsonExchangeProbe.DesiredExchange + "-wire"))
+                .DeclareExchange(JsonExchangeProbe.StateExchange, exchange => exchange.BindQueue(JsonExchangeProbe.StateExchange + "-wire"));
             _ = options.ListenToRabbitQueue("test-deliveries").Sequential();
             options.RouteDomainEvent<CreatedLocally>("domain-events");
             options.RouteIntegrationEvent<PublishedExternally>("test-exchange");
             options.RouteDomainEvent<TenantRecordCreated>("tenant-events");
             options.RouteIntegrationEvent<TenantRecordPublished>("test-exchange");
+            options.RouteJsonIntegrationEvent<JsonDesiredProbe>(JsonExchangeProbe.DesiredExchange);
+            options.RouteJsonIntegrationEvent<JsonStateProbe>(JsonExchangeProbe.StateExchange);
             _ = options.Services.Configure<JasperFxOptions>(configuration =>
             {
                 configuration.Production.ResourceAutoCreate = AutoCreate.All;
@@ -199,12 +190,46 @@ public sealed class MessagingTests
         return builder.Build();
     }
 
+    private static async Task VerifyRecoveredDeliveriesAsync(
+        IHost recovered,
+        PostgreSqlContainer database,
+        Guid[] ids,
+        CancellationToken cancellation)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(TimeSpan.FromSeconds(45));
+        foreach (var id in ids)
+        {
+            while (!await WasDeliveredAsync(recovered, id, deadline.Token).ConfigureAwait(true))
+            {
+                await Task.Delay(50, deadline.Token).ConfigureAwait(true);
+            }
+        }
+
+        while (await InboxDuplicateProbe.CountPendingOutgoingAsync(database.GetConnectionString(), deadline.Token).ConfigureAwait(true) != 0)
+        {
+            await Task.Delay(50, deadline.Token).ConfigureAwait(true);
+        }
+
+        var verify = recovered.Services.CreateAsyncScope();
+        await using var disposeVerify = verify.ConfigureAwait(true);
+        verify.ServiceProvider.GetRequiredService<OperationContext>().Initialize(DataScope.Global);
+        var deliveries = await verify.ServiceProvider.GetRequiredService<MessageDbContext>()
+            .Set<Delivery>()
+            .Where(row => ids.Contains(row.Id))
+            .ToListAsync(deadline.Token).ConfigureAwait(true);
+        deliveries.Count.ShouldBe(ids.Length);
+        deliveries.Select(row => row.Id).ShouldBe(ids, ignoreOrder: true);
+    }
+
     private static async Task VerifyBrokerAsync(IHost host, RabbitMqContainer rabbit, string database, CancellationToken cancellation)
     {
         var queues = await rabbit.ExecAsync(["rabbitmqctl", "list_queues", "name"], cancellation).ConfigureAwait(false);
         queues.ExitCode.ShouldBe(0);
         queues.Stdout.ShouldContain("wolverine.control.", Case.Sensitive);
         await InboxDuplicateProbe.VerifyAsync(host, rabbit.GetConnectionString(), database, cancellation).ConfigureAwait(false);
+        await BinaryInboxProbe.VerifyAsync(host, rabbit.GetConnectionString(), database, cancellation).ConfigureAwait(false);
+        await JsonExchangeProbe.VerifyAsync(host, rabbit.GetConnectionString(), cancellation).ConfigureAwait(false);
         await TelemetryEvidence.VerifyAsync(host, cancellation).ConfigureAwait(false);
     }
 

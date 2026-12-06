@@ -34,5 +34,11 @@ public sealed record ProviderState(
     /// <summary>Gets a value indicating whether the current charge is disputed.</summary>
     public bool Disputed { get; init; }
 
+    /// <summary>Gets the provider dispute status reported for a disputed charge.</summary>
+    public string? DisputeStatus { get; init; }
+
+    /// <summary>Gets the provider checkout-session creation instant.</summary>
+    public DateTimeOffset CreatedAt { get; init; }
+
     internal Guid CommerceSubscriptionId { get; init; }
 }

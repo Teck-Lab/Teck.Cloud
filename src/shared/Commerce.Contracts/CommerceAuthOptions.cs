@@ -38,6 +38,24 @@ public sealed class CommerceAuthOptions
     /// <summary>Gets the explicit transport trust boundary.</summary>
     public IdentityTransport Transport { get; init; }
 
+    /// <summary>Gets the customer realm's backchannel server URL; defaults to <see cref="ServerUrl"/>.</summary>
+    public Uri? CustomerServerUrl { get; init; }
+
+    /// <summary>Gets the customer realm name; defaults to <see cref="Realm"/>.</summary>
+    public string? CustomerRealm { get; init; }
+
+    /// <summary>Gets the customer realm's canonical issuer; defaults to the single configured issuer.</summary>
+    public Uri? CustomerIssuer { get; init; }
+
+    /// <summary>Gets the admin realm's backchannel server URL; defaults to <see cref="ServerUrl"/>.</summary>
+    public Uri? AdminServerUrl { get; init; }
+
+    /// <summary>Gets the admin realm name; defaults to <see cref="Realm"/>.</summary>
+    public string? AdminRealm { get; init; }
+
+    /// <summary>Gets the admin realm's canonical issuer; defaults to the single configured issuer.</summary>
+    public Uri? AdminIssuer { get; init; }
+
     /// <summary>Gets this host's OAuth token endpoint, required only when it delegates or exchanges.</summary>
     public Uri? TokenEndpoint { get; init; }
 
@@ -55,6 +73,22 @@ public sealed class CommerceAuthOptions
     /// </remarks>
     public IReadOnlyList<string> InternalClientIds { get; init; } = DefaultInternalClientIds;
 
+    /// <summary>Gets the customer realm's issuer-bound authentication and metadata boundary.</summary>
+    public CommerceIdentityBoundary CustomerBoundary => Boundary(CustomerServerUrl, CustomerRealm, CustomerIssuer);
+
+    /// <summary>Gets the admin realm's issuer-bound authentication and metadata boundary.</summary>
+    public CommerceIdentityBoundary AdminBoundary => Boundary(AdminServerUrl, AdminRealm, AdminIssuer);
+
     /// <inheritdoc/>
     public override string ToString() => "CommerceAuthOptions { credentials redacted }";
+
+    private CommerceIdentityBoundary Boundary(Uri? serverUrl, string? realm, Uri? issuer)
+    {
+        var resolvedServer = serverUrl ?? ServerUrl;
+        var resolvedRealm = string.IsNullOrWhiteSpace(realm) ? Realm : realm;
+        return new CommerceIdentityBoundary(
+            resolvedServer,
+            resolvedRealm,
+            issuer ?? PublicIssuer ?? CommerceIdentityBoundary.DeriveIssuer(resolvedServer, resolvedRealm));
+    }
 }

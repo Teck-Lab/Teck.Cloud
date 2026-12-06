@@ -27,6 +27,13 @@ public static class LicensingHost
 {
     private const string MessagingSchema = "licensing_messages";
 
+    private const string VersionedDocumentPath = "/openapi/licensing-v1.json";
+
+    private const string VersionedDocument =
+        """
+        {"openapi":"3.0.0","info":{"title":"Commerce Licensing API","version":"1.0.0"},"paths":{},"x-teck-document-id":"licensing-v1"}
+        """;
+
     /// <summary>Builds the licensing web application from trusted configuration.</summary>
     /// <param name="args">Host configuration arguments.</param>
     /// <returns>The composed application; nothing is migrated or started.</returns>
@@ -43,6 +50,11 @@ public static class LicensingHost
         builder.AddFoundationHost();
         var connections = ReadConnections(builder.Configuration);
         var runtime = ReadRuntimeOptions(builder.Configuration);
+        if (runtime.StandaloneRedis && !builder.Environment.IsEnvironment("Testing"))
+        {
+            throw new InvalidOperationException("CommerceLicensing:Redis:Standalone is permitted only in the Testing environment.");
+        }
+
         ConfigureTransport(builder, runtime.CleartextHttp2);
         AddHostServices(builder, connections, runtime);
         AddMessaging(builder, connections, runtime);
@@ -231,6 +243,9 @@ public static class LicensingHost
         _ = app.UseRouting();
         _ = app.UseAuthentication();
         _ = app.UseAuthorization();
+        _ = app.MapGet(
+            VersionedDocumentPath,
+            static () => Results.Text(VersionedDocument, "application/json"));
         _ = app.MapGrpcService<LicensingGrpcService>();
         app.MapFoundationHealth();
     }

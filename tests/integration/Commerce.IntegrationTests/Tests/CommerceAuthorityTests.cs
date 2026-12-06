@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json.Nodes;
 using Commerce.IntegrationTests.Infrastructure;
 using Grpc.Core;
@@ -34,8 +35,7 @@ public sealed class CommerceAuthorityTests(CommerceKeycloakFixture keycloak)
             wrongOrdersToken,
             keycloak.WrongClientId,
             CommerceAuth.OrdersGrpcAudience,
-            CommerceAuth.EntitlementCheckPermission,
-            CommerceAuth.OrdersReadPermission);
+            CommerceAuth.EntitlementCheckPermission);
         var deniedEntitlement = await Should.ThrowAsync<RpcException>(async () =>
         {
             _ = await CommerceFlow.CheckEntitlementAsync(
@@ -72,6 +72,47 @@ public sealed class CommerceAuthorityTests(CommerceKeycloakFixture keycloak)
 
         await AssertLicensingWorkloadCannotReadLicenseAsync(stack, tenant, cancellationToken).ConfigureAwait(true);
         await AssertDesignatedCallersAcceptedAsync(stack, tenant, cancellationToken).ConfigureAwait(true);
+    }
+
+    /// <summary>All four admin operations deny customer ingress and customer-delegated principals before tenant handling.</summary>
+    /// <returns>The four-operation authorization assertion task.</returns>
+    [Fact]
+    public async Task AdminOperationsDenyCustomerIngressAndDelegatedIdentity()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var customerToken = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffFull, cancellationToken).ConfigureAwait(true);
+        var customerDelegated = await CommerceFlow.CustomerOrdersTokenAsync(
+            keycloak,
+            customerToken,
+            keycloak.TenantOneAlias,
+            cancellationToken).ConfigureAwait(true);
+        var adminDelegated = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(true);
+        AssertTokenClaims(adminDelegated, keycloak.AdminEdgeClientId, CommerceAuth.OrdersHttpAudience, CommerceAuth.OrdersReadPermission);
+        using var orders = new CommerceHttp(stack.OrdersHttpAddress);
+
+        var tenant = keycloak.TenantOneId;
+        var orderId = Guid.NewGuid();
+        foreach (var (method, path) in AdminOperations(tenant, orderId))
+        {
+            var ingressDenied = await orders.SendAsync(method, path, customerToken, new JsonObject(), cancellationToken).ConfigureAwait(true);
+            ingressDenied.Status.ShouldBeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden);
+            var delegatedDenied = await orders.SendAsync(method, path, customerDelegated, new JsonObject(), cancellationToken).ConfigureAwait(true);
+            delegatedDenied.Status.ShouldBeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden);
+        }
+
+        var customerRoute = await orders.GetAsync("/v1/commerce/orders", adminDelegated, cancellationToken).ConfigureAwait(true);
+        customerRoute.Status.ShouldBeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden);
+
+        // Auth precedes tenant parsing: unauthenticated principals never learn that the path is malformed,
+        // while the authenticated staff principal reaches the tenant validator and gets invalid_request.
+        const string MalformedPath = "/v1/admin/commerce/tenants/not-a-uuid/orders";
+        var deniedMalformed = await orders.GetAsync(MalformedPath, customerDelegated, cancellationToken).ConfigureAwait(true);
+        deniedMalformed.Status.ShouldBeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden);
+        var staffMalformed = await orders.GetAsync(MalformedPath, adminDelegated, cancellationToken).ConfigureAwait(true);
+        staffMalformed.Status.ShouldBe(HttpStatusCode.BadRequest);
+        staffMalformed.Code().ShouldBe("invalid_request");
     }
 
     /// <summary>The Licensing workload's Orders-only token cannot authenticate to the private Licensing endpoint.</summary>
@@ -219,6 +260,108 @@ public sealed class CommerceAuthorityTests(CommerceKeycloakFixture keycloak)
         }
     }
 
+    /// <summary>The optional VerifyLicense echo is compared with the desired generation, never the signed revision.</summary>
+    /// <returns>The desired-generation echo assertion task.</returns>
+    [Fact]
+    public async Task VerifyLicenseEchoComparesDesiredGenerationNotSignedRevision()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        using var admin = new CommerceHttp(stack.AdminGatewayAddress);
+        var customerToken = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffFull, cancellationToken).ConfigureAwait(true);
+        var checkout = await CommerceFlow.ActivateAsync(
+            stack,
+            customer,
+            admin,
+            keycloak.CustomerA,
+            customerToken,
+            staffToken,
+            "shared",
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var active = await CommerceFlow.CustomerOrderAsync(customer, customerToken, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        var document = active["license"]!["document"]!.GetValue<string>();
+        var signedRevision = active["license"]!["revision"]!.GetValue<uint>();
+        signedRevision.ShouldBeGreaterThan(0u);
+
+        // Force a desired generation distinct from the signed license revision while keeping the
+        // signed document and the durable grant mutually consistent.
+        var desiredRevision = signedRevision + 1000;
+        await ForceDesiredGenerationAsync(stack, checkout.OrderId, desiredRevision, cancellationToken).ConfigureAwait(true);
+        await AssertDesiredEchoAsync(stack, checkout, document, signedRevision, desiredRevision, cancellationToken).ConfigureAwait(true);
+    }
+
+    private static async Task ForceDesiredGenerationAsync(
+        CommerceStack stack,
+        Guid orderId,
+        uint desiredRevision,
+        CancellationToken cancellationToken)
+    {
+        (await Db.ExecuteAsync(
+            stack.Postgres.Orders.ConnectionString,
+            "UPDATE orders.\"Orders\" SET \"DesiredRevision\" = $2, \"AppliedDesiredRevision\" = $2 WHERE \"Id\" = $1",
+            cancellationToken,
+            orderId,
+            (long)desiredRevision).ConfigureAwait(true)).ShouldBe(1);
+        (await Db.ExecuteAsync(
+            stack.Postgres.Licensing.ConnectionString,
+            "UPDATE licensing.license_generations SET desired_revision = $2 WHERE order_id = $1 AND is_deleted = false",
+            cancellationToken,
+            orderId,
+            (long)desiredRevision).ConfigureAwait(true)).ShouldBe(1);
+        (await Db.ExecuteAsync(
+            stack.Postgres.Licensing.ConnectionString,
+            "UPDATE licensing.license_grants SET desired_revision = $2 WHERE order_id = $1 AND is_deleted = false AND state = 'active'",
+            cancellationToken,
+            orderId,
+            (long)desiredRevision).ConfigureAwait(true)).ShouldBeGreaterThanOrEqualTo(1);
+    }
+
+    private async Task AssertDesiredEchoAsync(
+        CommerceStack stack,
+        Checkout checkout,
+        string document,
+        uint signedRevision,
+        uint desiredRevision,
+        CancellationToken cancellationToken)
+    {
+        var current = await CommerceFlow.GetCurrentLicenseAsync(
+            stack,
+            keycloak.TenantOneId,
+            checkout.OrderId,
+            checkout.SubscriptionId,
+            desiredRevision,
+            cancellationToken).ConfigureAwait(true);
+        current.License.Document.ShouldBe(document);
+        current.License.Revision.ShouldBe(signedRevision);
+
+        var token = await CommerceFlow.WorkloadTokenAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        using var channel = CommerceFlow.LicensingChannel(stack);
+        var client = new LicenseV2.Licensing.LicensingClient(channel);
+        var verify = new LicenseV2.VerifyLicenseRequest
+        {
+            Document = document,
+            ExpectedTenantId = keycloak.TenantOneId.ToString("D"),
+            ExpectedSubscriptionId = checkout.SubscriptionId.ToString("D"),
+        };
+        var valid = await client.VerifyLicenseAsync(
+            verify,
+            CommerceFlow.BindingHeaders(token, keycloak.TenantOneId, checkout.OrderId, checkout.SubscriptionId, desiredRevision),
+            cancellationToken: cancellationToken).ConfigureAwait(true);
+        valid.Valid.ShouldBeTrue();
+        valid.Claims.Revision.ShouldBe(signedRevision);
+
+        var staleEcho = await Should.ThrowAsync<RpcException>(async () => await client.VerifyLicenseAsync(
+            verify,
+            CommerceFlow.BindingHeaders(token, keycloak.TenantOneId, checkout.OrderId, checkout.SubscriptionId, signedRevision),
+            cancellationToken: cancellationToken).ConfigureAwait(true)).ConfigureAwait(true);
+        staleEcho.StatusCode.ShouldBe(StatusCode.InvalidArgument);
+        staleEcho.Trailers.ShouldContain(entry => string.Equals(entry.Key, "teck-commerce-error-code", StringComparison.Ordinal)
+            && string.Equals(entry.Value, "invalid_request", StringComparison.Ordinal));
+    }
+
     private async Task AssertStaleProjectionFailsClosedAsync(
         CommerceStack stack,
         Guid orderId,
@@ -310,7 +453,7 @@ public sealed class CommerceAuthorityTests(CommerceKeycloakFixture keycloak)
         var payload = TokenPayload(token);
         payload["azp"]!.GetValue<string>().ShouldBe(clientId);
         Audiences(payload).ShouldContain(audience, StringComparer.Ordinal);
-        string[] granted = payload["realm_access"]?["roles"] is JsonArray array
+        string[] granted = payload["resource_access"]?[audience]?["roles"] is JsonArray array
             ? [.. array.Select(role => role!.GetValue<string>())]
             : [];
         foreach (var role in roles)
@@ -378,6 +521,15 @@ public sealed class CommerceAuthorityTests(CommerceKeycloakFixture keycloak)
         Db.Reset();
 
         return new NpgsqlConnectionStringBuilder(postgres.Orders.ConnectionString) { Database = database }.ConnectionString;
+    }
+
+    private static IEnumerable<(HttpMethod Method, string Path)> AdminOperations(Guid tenant, Guid orderId)
+    {
+        var prefix = "/v1/admin/commerce/tenants/" + tenant.ToString("D") + "/orders";
+        yield return (HttpMethod.Get, prefix);
+        yield return (HttpMethod.Get, prefix + "/" + orderId.ToString("D"));
+        yield return (HttpMethod.Post, prefix + "/" + orderId.ToString("D") + "/decision");
+        yield return (HttpMethod.Post, prefix + "/" + orderId.ToString("D") + "/placement-evidence");
     }
 #pragma warning restore SA1202, SA1204
 }

@@ -33,6 +33,48 @@ public sealed class AuthAuditRotationTests(CommerceKeycloakFixture keycloak)
         await AssertApprovalIsAuditedAsync(stack, customer, admin, tokenA, staff, cancellationToken).ConfigureAwait(true);
     }
 
+    /// <summary>All four admin operations deny customer ingress and preserve policy-before-tenant ordering.</summary>
+    /// <returns>The four-operation ingress assertion task.</returns>
+    [Fact]
+    public async Task AdminOperationsDenyCustomerIngressAndPolicyPrecedesTenantValidation()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var customerToken = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        var readOnly = await keycloak.StaffTokenAsync(keycloak.StaffReadOnly, cancellationToken).ConfigureAwait(true);
+        var staff = await keycloak.StaffTokenAsync(keycloak.StaffFull, cancellationToken).ConfigureAwait(true);
+        using var admin = new CommerceHttp(stack.AdminGatewayAddress);
+
+        var tenant = keycloak.TenantOneId;
+        var orderId = Guid.NewGuid();
+        foreach (var (method, path) in AdminOperations(tenant, orderId))
+        {
+            var denied = await admin.SendAsync(method, path, customerToken, new JsonObject(), cancellationToken).ConfigureAwait(true);
+            denied.Status.ShouldBeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden);
+        }
+
+        // The role policy runs before tenant resolution: a valid but unauthorized staff principal is
+        // denied even for a malformed tenant path, while the full staff principal reaches validation.
+        const string MalformedPath = "/v1/admin/commerce/tenants/not-a-uuid/orders";
+        var readOnlyMalformed = await admin.GetAsync(MalformedPath, readOnly, cancellationToken).ConfigureAwait(true);
+        readOnlyMalformed.Status.ShouldBe(HttpStatusCode.BadRequest);
+        readOnlyMalformed.Code().ShouldBe("invalid_request");
+
+        // The decision policy must run before tenant validation: a read-only
+        // principal is authorized for reads but not for this mutation.
+        const string MalformedDecisionPath = "/v1/admin/commerce/tenants/not-a-uuid/orders/not-a-uuid/decision";
+        var unauthorizedMalformed = await admin.PostAsync(
+            MalformedDecisionPath,
+            readOnly,
+            new JsonObject(),
+            cancellationToken).ConfigureAwait(true);
+        unauthorizedMalformed.Status.ShouldBe(HttpStatusCode.Forbidden);
+
+        var staffMalformed = await admin.GetAsync(MalformedPath, staff, cancellationToken).ConfigureAwait(true);
+        staffMalformed.Status.ShouldBe(HttpStatusCode.BadRequest);
+        staffMalformed.Code().ShouldBe("invalid_request");
+    }
+
     /// <summary>A signed-but-expired, tampered, wrong-binding or superseded license is rejected.</summary>
     /// <returns>The verifier assertion task.</returns>
     [Fact]
@@ -169,6 +211,15 @@ public sealed class AuthAuditRotationTests(CommerceKeycloakFixture keycloak)
                 text.Contains(forbidden, StringComparison.OrdinalIgnoreCase).ShouldBeFalse(name + " exposes " + forbidden);
             }
         }
+    }
+
+    private static IEnumerable<(HttpMethod Method, string Path)> AdminOperations(Guid tenant, Guid orderId)
+    {
+        var prefix = "/v1/admin/commerce/tenants/" + tenant.ToString("D") + "/orders";
+        yield return (HttpMethod.Get, prefix);
+        yield return (HttpMethod.Get, prefix + "/" + orderId.ToString("D"));
+        yield return (HttpMethod.Post, prefix + "/" + orderId.ToString("D") + "/decision");
+        yield return (HttpMethod.Post, prefix + "/" + orderId.ToString("D") + "/placement-evidence");
     }
 
     private static async Task<(string ActorId, string Reason, string Action, DateTimeOffset OccurredAt)> AuditAsync(

@@ -13,7 +13,9 @@ public sealed class OrderWorkStore(NpgsqlDataSource dataSource)
         "\"CatalogPriceSnapshot\", \"VerifiedPriceSnapshot\", \"CheckoutProviderSessionId\", \"ProviderSubscriptionId\", " +
         "\"CheckoutRequestedAt\", \"CheckoutCreateAttempts\", \"PaymentStatus\", \"PaidThrough\", " +
         "\"ApprovalStatus\", \"DesiredEnabled\", \"DesiredNotAfter\", \"DesiredRevision\", " +
-        "\"CheckoutExpiresAt\", \"ProviderInvoiceId\", \"PaymentObservedAt\", \"PaymentFenceVersion\"";
+        "\"CheckoutExpiresAt\", \"ProviderInvoiceId\", \"PaymentObservedAt\", \"PaymentFenceVersion\", " +
+        "\"CheckoutRecoveryWindowStart\", \"CheckoutRecoveryWindowEnd\", \"CheckoutRecoveryCursor\", " +
+        "\"CheckoutRecoverySessionId\", \"CheckoutRecoverySubscriptionId\"";
 
     private const string LoadSql =
         $"SELECT {Columns} FROM orders.\"Orders\" " +
@@ -91,7 +93,12 @@ public sealed class OrderWorkStore(NpgsqlDataSource dataSource)
         reader.IsDBNull(18) ? null : reader.GetFieldValue<DateTimeOffset>(18),
         reader.IsDBNull(19) ? null : reader.GetString(19),
         reader.IsDBNull(20) ? null : reader.GetFieldValue<DateTimeOffset>(20),
-        reader.GetInt64(21));
+        reader.GetInt64(21),
+        reader.IsDBNull(22) ? null : reader.GetFieldValue<DateTimeOffset>(22),
+        reader.IsDBNull(23) ? null : reader.GetFieldValue<DateTimeOffset>(23),
+        reader.IsDBNull(24) ? null : reader.GetString(24),
+        reader.IsDBNull(25) ? null : reader.GetString(25),
+        reader.IsDBNull(26) ? null : reader.GetString(26));
 
     private async Task<OrderWorkFact?> FindByProviderCoreAsync(BillingNotice notice, CancellationToken cancellationToken)
     {

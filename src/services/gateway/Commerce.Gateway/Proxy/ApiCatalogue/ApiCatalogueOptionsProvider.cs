@@ -35,6 +35,9 @@ internal sealed class ApiCatalogueOptionsProvider : IDisposable
         _subscription = ChangeToken.OnChange(configuration.GetReloadToken, Reload);
     }
 
+    /// <summary>Raised after every reload; the store retires every binding not current in the new generation.</summary>
+    internal event EventHandler? Reloaded;
+
     /// <summary>Gets the active settings; a failed reload leaves the catalogue fail-closed and disabled.</summary>
     internal ApiCatalogueOptions Current => Volatile.Read(ref _current);
 
@@ -70,5 +73,7 @@ internal sealed class ApiCatalogueOptionsProvider : IDisposable
                 _ = Interlocked.Increment(ref _generation);
             }
         }
+
+        Reloaded?.Invoke(this, EventArgs.Empty);
     }
 }

@@ -23,4 +23,8 @@ public sealed record BillingOrder(
     string? ProviderSubscriptionId,
     DateTimeOffset RequestedAt,
     string? ProviderInvoiceId,
-    DateTimeOffset? PaidThrough);
+    DateTimeOffset? PaidThrough)
+{
+    /// <summary>Gets the persisted fixed-window recovery scan state, or null before the first recovery attempt.</summary>
+    public CheckoutRecoveryState? CheckoutRecovery { get; init; }
+}

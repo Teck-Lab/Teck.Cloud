@@ -202,7 +202,15 @@ internal sealed class CommerceHandlerGeneration
                 throw new InvalidOperationException("The " + host.Name + " fixture produced a setting without a key/value separator; values are never reported.");
             }
 
-            environment[body[..separator].Replace(":", "__", StringComparison.Ordinal)] = body[(separator + 1)..];
+            var key = body[..separator];
+            if (string.Equals(key, "environment", StringComparison.Ordinal))
+            {
+                environment["ASPNETCORE_ENVIRONMENT"] = body[(separator + 1)..];
+                environment["DOTNET_ENVIRONMENT"] = body[(separator + 1)..];
+                continue;
+            }
+
+            environment[key.Replace(":", "__", StringComparison.Ordinal)] = body[(separator + 1)..];
         }
 
         return environment;

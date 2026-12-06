@@ -116,7 +116,7 @@ public sealed class LicensingGrpcService(IMessageBus bus, OperationContext opera
     private static VerifyLicenseResponse VerifiedResponse(
         LicenseVerificationView value,
         Guid? echoedOrderId,
-        uint? echoedRevision)
+        uint? echoedDesiredRevision)
     {
         var response = LicensingProtoMapper.ToResponse(value);
         if (!response.Valid || response.Claims is not { } claims)
@@ -126,7 +126,7 @@ public sealed class LicensingGrpcService(IMessageBus bus, OperationContext opera
 
         var mismatchedOrder = echoedOrderId is { } orderId
             && (!Guid.TryParseExact(claims.OrderId, "D", out var claimsOrderId) || claimsOrderId != orderId);
-        return mismatchedOrder || (echoedRevision is { } revision && claims.Revision != revision)
+        return mismatchedOrder || (echoedDesiredRevision is { } desiredRevision && value.DesiredRevision != desiredRevision)
             ? throw CommerceRpc.Error(CommerceErrorCodes.InvalidRequest)
             : response;
     }

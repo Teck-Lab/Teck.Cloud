@@ -11,6 +11,7 @@ internal static class CommerceTestConfiguration
     internal const string RealmName = "teck-local";
     internal const string TenantReaderClientId = "tenant-reader";
     internal const string IsolatedDevelopment = "IsolatedDevelopment";
+    internal const string HostEnvironment = "Testing";
 
     /// <summary>HmacOrderCursorCodec refuses to construct without at least 32 characters.</summary>
     internal const string CursorSigningKey = "commerce-fixture-cursor-signing-key-0001";
@@ -36,7 +37,7 @@ internal static class CommerceTestConfiguration
         Uri licensingGrpc,
         string? ordersReadConnection = null)
     {
-        var args = new List<string>();
+        var args = new List<string> { Argument("environment", HostEnvironment) };
         AddOrdersDependencies(args, postgres, rabbit, redis, ordersReadConnection);
         AddOrdersListeners(args, grpc, http);
         AddOrdersIdentity(args, keycloak);
@@ -59,6 +60,7 @@ internal static class CommerceTestConfiguration
     {
         var args = new List<string>
         {
+            Argument("environment", HostEnvironment),
             Argument("ConnectionStrings:LicensingWrite", postgres.Licensing.ConnectionString),
             Argument("ConnectionStrings:LicensingRead", postgres.Licensing.ConnectionString),
             Argument("ConnectionStrings:rabbitmq", rabbit.Uri.ToString()),

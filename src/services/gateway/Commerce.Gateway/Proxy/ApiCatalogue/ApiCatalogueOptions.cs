@@ -12,8 +12,10 @@ internal sealed class ApiCatalogueOptions
     private const string ListenUrlKey = ApiCatalogueContracts.SectionName + ":ListenUrl";
     private const string PasswordKey = ApiCatalogueContracts.SectionName + ":Password";
     private const string CertificatePathKey = ApiCatalogueContracts.SectionName + ":Certificate:Path";
+    private const string ClustersKey = ApiCatalogueContracts.SectionName + ":Clusters";
     private const string DocumentsKey = ApiCatalogueContracts.SectionName + ":Documents";
     private const string OperationIdsKey = "OperationIds";
+    private const string OriginKey = "Origin";
 
     /// <summary>Gets a disabled catalogue with no listener and no documents.</summary>
     internal static ApiCatalogueOptions Disabled { get; } = new();
@@ -83,7 +85,11 @@ internal sealed class ApiCatalogueOptions
             CertificatePath = string.IsNullOrEmpty(certificatePath) ? null : certificatePath,
             CertificatePassword = string.IsNullOrEmpty(certificatePassword) ? null : certificatePassword,
             Trust = trust,
-            Documents = LoadDocuments(section.GetSection("Documents"), transport, trust),
+            Documents = LoadDocuments(
+                section.GetSection("Documents"),
+                section.GetSection("Clusters"),
+                transport,
+                trust),
         };
     }
 
@@ -124,14 +130,78 @@ internal sealed class ApiCatalogueOptions
         || string.Equals(host, "[::1]", StringComparison.Ordinal)
         || string.Equals(host, "::1", StringComparison.Ordinal);
 
+    private static FrozenDictionary<string, Uri> LoadClusters(IConfigurationSection section, IdentityTransport transport)
+    {
+        var clusters = new Dictionary<string, Uri>(StringComparer.Ordinal);
+        foreach (var child in section.GetChildren())
+        {
+            var clusterId = child.Key;
+            if (!ApiCatalogueContracts.TryParseDocumentIdentity(clusterId, out _, out _))
+            {
+                throw new InvalidOperationException(
+                    ClustersKey + " keys must be canonical <service>-v<major> ClusterId values"
+                    + " with service orders or licensing and a canonical positive major version.");
+            }
+
+            if (!clusters.TryAdd(clusterId, ParseClusterOrigin(child[OriginKey], transport, clusterId)))
+            {
+                throw new InvalidOperationException(ClustersKey + " contains the duplicate ClusterId '" + clusterId + "'.");
+            }
+        }
+
+        return clusters.ToFrozenDictionary(StringComparer.Ordinal);
+    }
+
     private static List<ApiCatalogueDocumentBinding> LoadDocuments(
         IConfigurationSection section,
+        IConfigurationSection clustersSection,
         IdentityTransport transport,
         ApiCatalogueTrustPolicy trust)
     {
-        var documents = new List<ApiCatalogueDocumentBinding>();
+        var configured = ReadConfiguredDocuments(section);
+        var clusters = LoadClusters(clustersSection, transport);
+        var documents = new List<ApiCatalogueDocumentBinding>(configured.Count);
+        foreach (var (id, service, majorVersion, child) in configured)
+        {
+            var clusterId = child["ClusterId"];
+            if (string.IsNullOrWhiteSpace(clusterId))
+            {
+                throw new InvalidOperationException(
+                    DocumentsKey + " entry '" + id + "' requires the trusted versioned ClusterId.");
+            }
+
+            if (!string.Equals(clusterId, id, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    DocumentsKey + " entry '" + id + "' must use its own versioned ClusterId '"
+                    + id + "'; '" + clusterId + "' is not the trusted cluster for this document.");
+            }
+
+            if (!clusters.TryGetValue(clusterId, out var clusterOrigin))
+            {
+                throw new InvalidOperationException(
+                    DocumentsKey + " entry '" + id + "' requires the trusted cluster '" + clusterId
+                    + "' under " + ClustersKey + "; the catalogue never accepts a document-selected origin.");
+            }
+
+            documents.Add(new ApiCatalogueDocumentBinding(
+                id,
+                service,
+                majorVersion,
+                clusterId,
+                clusterOrigin,
+                trust,
+                LoadOperationIds(child, id)));
+        }
+
+        return documents;
+    }
+
+    private static List<(string Id, string Service, int MajorVersion, IConfigurationSection Child)> ReadConfiguredDocuments(
+        IConfigurationSection section)
+    {
+        var configured = new List<(string Id, string Service, int MajorVersion, IConfigurationSection Child)>();
         var ids = new HashSet<string>(StringComparer.Ordinal);
-        var clusterIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var child in section.GetChildren())
         {
             var id = child["Id"];
@@ -160,29 +230,10 @@ internal sealed class ApiCatalogueOptions
                     + majorVersion.ToString(CultureInfo.InvariantCulture) + ".");
             }
 
-            var clusterId = child["ClusterId"];
-            if (string.IsNullOrWhiteSpace(clusterId))
-            {
-                throw new InvalidOperationException(DocumentsKey + " entry '" + id + "' requires ClusterId.");
-            }
-
-            if (!clusterIds.Add(clusterId))
-            {
-                throw new InvalidOperationException(
-                    DocumentsKey + " entries must use a distinct ClusterId per document identity; '" + clusterId + "' is repeated.");
-            }
-
-            documents.Add(new ApiCatalogueDocumentBinding(
-                id,
-                service,
-                majorVersion,
-                clusterId,
-                ParseClusterOrigin(child["ClusterOrigin"], transport, id),
-                trust,
-                LoadOperationIds(child, id)));
+            configured.Add((id, service, majorVersion, child));
         }
 
-        return documents;
+        return configured;
     }
 
     private static FrozenSet<string> LoadOperationIds(IConfigurationSection documentSection, string documentId)
@@ -220,7 +271,7 @@ internal sealed class ApiCatalogueOptions
         && value.All(static character =>
             char.IsAsciiLetterOrDigit(character) || character is '_' or '-' or '.');
 
-    private static Uri ParseClusterOrigin(string? value, IdentityTransport transport, string documentId) =>
+    private static Uri ParseClusterOrigin(string? value, IdentityTransport transport, string clusterId) =>
         Uri.TryCreate(value, UriKind.Absolute, out var origin)
         && IsHttpScheme(origin.Scheme)
         && origin.Host.Length != 0
@@ -232,8 +283,8 @@ internal sealed class ApiCatalogueOptions
             || string.Equals(origin.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))
             ? origin
             : throw new InvalidOperationException(
-                DocumentsKey + " entry '" + documentId
-                + "' requires an absolute HTTP(S) cluster origin without path, query, fragment or user information;"
+                ClustersKey + " entry '" + clusterId
+                + "' requires an absolute HTTP(S) origin without path, query, fragment or user information;"
                 + " HTTPS is mandatory unless the protected transport is explicitly non-HTTPS.");
 
     private static bool IsHttpScheme(string scheme) =>

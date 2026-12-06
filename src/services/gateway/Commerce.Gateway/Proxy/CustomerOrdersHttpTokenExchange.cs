@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using SharedKernel.Infrastructure.Auth;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Gateway.Errors;
@@ -8,7 +9,9 @@ namespace Teck.Cloud.Commerce.Gateway.Proxy;
 
 /// <summary>Exchanges the customer bearer while preserving the single validated organization alias.</summary>
 /// <param name="tokens">The confidential customer edge OAuth client.</param>
-internal sealed class CustomerOrdersHttpTokenExchange(OAuthTokenClient tokens) : IOrdersHttpTokenExchange
+/// <param name="options">The trusted customer realm boundary and edge client identity.</param>
+/// <param name="logger">The exchange failure logger; never receives token material.</param>
+internal sealed class CustomerOrdersHttpTokenExchange(OAuthTokenClient tokens, CommerceAuthOptions options, ILogger<CustomerOrdersHttpTokenExchange> logger) : IOrdersHttpTokenExchange
 {
     /// <inheritdoc/>
     public async ValueTask<OrdersHttpExchangeResult> ExchangeAsync(HttpContext context, CancellationToken cancellationToken)
@@ -35,10 +38,25 @@ internal sealed class CustomerOrdersHttpTokenExchange(OAuthTokenClient tokens) :
             var exchanged = await tokens
                 .ExchangeForOrganizationAsync(CommerceAuth.OrdersHttpAudience, subjectToken, organizationAlias, cancellationToken)
                 .ConfigureAwait(false);
+            CommerceAuth.ValidateDelegatedIdentity(
+                exchanged.AccessToken,
+                context.User,
+                options.CustomerBoundary.Issuer.AbsoluteUri,
+                CommerceAuth.OrdersHttpAudience,
+                options.ClientId ?? CommerceAuth.CustomerGatewayClientId,
+                requireOrganizationMembership: true,
+                requiredResourceRole: CommerceAuth.CustomerPermission);
             return OrdersHttpExchangeResult.Success(exchanged.AccessToken);
         }
         catch (ArgumentException)
         {
+            return OrdersHttpExchangeResult.Failure(CommerceProblemFactory.FromCode(CommerceErrorCodes.Forbidden));
+        }
+        catch (InvalidOperationException error)
+        {
+#pragma warning disable CA1848 // One diagnostic log per rejected exchange; no high-volume path.
+            logger.LogWarning(error, "Delegated identity continuity validation failed.");
+#pragma warning restore CA1848
             return OrdersHttpExchangeResult.Failure(CommerceProblemFactory.FromCode(CommerceErrorCodes.Forbidden));
         }
         catch (HttpRequestException error) when (error.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Forbidden)

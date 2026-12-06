@@ -40,7 +40,15 @@ public sealed class OperationScopeMiddleware(RequestDelegate next)
                 return;
             }
 
-            tenantId = Guid.TryParseExact(tenantId, "D", out var id) ? id.ToString("D") : tenantId;
+            if (!Guid.TryParseExact(tenantId, "D", out var id))
+            {
+                http.Response.StatusCode = StatusCodes.Status400BadRequest;
+                http.Response.ContentType = "application/problem+json";
+                await http.Response.WriteAsync("{\"type\":\"https://api.teck.cloud/problems/invalid-request\",\"title\":\"Invalid request\",\"status\":400,\"code\":\"invalid_request\"}", http.RequestAborted).ConfigureAwait(false);
+                return;
+            }
+
+            tenantId = id.ToString("D");
             var directory = http.RequestServices.GetService<ITenantDirectory>()
                 ?? throw new InvalidOperationException("Tenant endpoints require a registered ITenantDirectory.");
             if (!await directory.IsActiveAsync(tenantId, http.RequestAborted).ConfigureAwait(false))
@@ -72,9 +80,35 @@ public sealed class OperationScopeMiddleware(RequestDelegate next)
                 : null;
         }
 
+        return SingleOrganizationId(http.User);
+    }
+
+    private static string? SingleOrganizationId(ClaimsPrincipal principal)
+    {
+        var value = principal.FindFirst("organization")?.Value;
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(value);
+                var ids = OrganizationIds(document.RootElement);
+                if (ids.Length == 1)
+                {
+                    return ids[0];
+                }
+            }
+            catch (JsonException)
+            {
+                if (Guid.TryParseExact(value, "D", out var id))
+                {
+                    return id.ToString("D");
+                }
+            }
+        }
+
         try
         {
-            var organizations = http.User.GetOrganizations();
+            var organizations = principal.GetOrganizations();
             return organizations.Count == 1 ? organizations[0].Id : null;
         }
         catch (JsonException)
@@ -82,4 +116,35 @@ public sealed class OperationScopeMiddleware(RequestDelegate next)
             return null;
         }
     }
+
+#pragma warning disable IDE0072, IDE0046, RCS1238, S3358 // JsonValueKind is intentionally open; nested conditionals are clearer.
+    private static string[] OrganizationIds(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Array => [.. element.EnumerateArray().Select(OrganizationId).OfType<string>()],
+        JsonValueKind.Object => [.. element.EnumerateObject().Select(property => property.Name).Where(IsOrganizationId)],
+        JsonValueKind.String when OrganizationId(element) is { } id => [id],
+        _ => [],
+    };
+
+    private static string? OrganizationId(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.String)
+        {
+            return NormalizeOrganizationId(element.GetString());
+        }
+
+        if (element.ValueKind == JsonValueKind.Object
+            && element.TryGetProperty("id", out var id))
+        {
+            return NormalizeOrganizationId(id.GetString());
+        }
+
+        return null;
+    }
+#pragma warning restore IDE0072, IDE0046, RCS1238, S3358
+
+    private static string? NormalizeOrganizationId(string? value) =>
+        Guid.TryParseExact(value, "D", out var id) ? id.ToString("D") : null;
+
+    private static bool IsOrganizationId(string value) => NormalizeOrganizationId(value) is not null;
 }

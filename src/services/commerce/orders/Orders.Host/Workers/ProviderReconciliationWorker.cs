@@ -122,7 +122,18 @@ public sealed partial class ProviderReconciliationWorker(
         facts.ProviderSubscriptionId,
         facts.CheckoutRequestedAt,
         facts.ProviderInvoiceId,
-        facts.PaidThrough);
+        facts.PaidThrough)
+    {
+        CheckoutRecovery = facts.CheckoutRecoveryWindowStart is { } windowStart &&
+                           facts.CheckoutRecoveryWindowEnd is { } windowEnd
+            ? new CheckoutRecoveryState(
+                windowStart,
+                windowEnd,
+                facts.CheckoutRecoveryCursor,
+                facts.CheckoutRecoverySessionId,
+                facts.CheckoutRecoverySubscriptionId)
+            : null,
+    };
 
     private static string TierName(int tier) => tier == (int)Tier.Dedicated ? "dedicated" : "shared";
 
@@ -154,6 +165,7 @@ public sealed partial class ProviderReconciliationWorker(
     private static bool IsTerminalCheckoutFailure(string? failureCode) =>
         string.Equals(failureCode, BillingFailureCodes.InvalidConfiguration, StringComparison.Ordinal)
         || string.Equals(failureCode, BillingFailureCodes.BindingMismatch, StringComparison.Ordinal)
+        || string.Equals(failureCode, BillingFailureCodes.CheckoutConflict, StringComparison.Ordinal)
         || string.Equals(failureCode, BillingFailureCodes.CheckoutNotFound, StringComparison.Ordinal);
 
     private static bool IsApplicableCheckout(BillingCheckout checkout) =>
@@ -256,7 +268,7 @@ public sealed partial class ProviderReconciliationWorker(
         switch (claim.Kind)
         {
             case ReconciliationKind.CheckoutSession:
-                await ProcessCheckoutAsync(claim, facts, bus, billing, receipts, now, cancellationToken).ConfigureAwait(false);
+                await ProcessCheckoutAsync(claim, facts, bus, billing, orders, receipts, now, cancellationToken).ConfigureAwait(false);
                 break;
             case ReconciliationKind.PaymentVerification:
             case ReconciliationKind.PaymentRenewalCheck:
@@ -273,6 +285,7 @@ public sealed partial class ProviderReconciliationWorker(
         OrderWorkFact facts,
         IMessageBus bus,
         ICommerceBilling billing,
+        OrderWorkStore orders,
         ProviderReceiptStore receipts,
         DateTimeOffset now,
         CancellationToken cancellationToken)
@@ -293,7 +306,7 @@ public sealed partial class ProviderReconciliationWorker(
         if (facts.CheckoutCreateAttempts > 0
             && now > facts.CheckoutRequestedAt.AddHours(Math.Max(1, options.Value.AmbiguityHours)))
         {
-            await RecoverCheckoutAsync(claim, facts, bus, billing, receipts, now, cancellationToken).ConfigureAwait(false);
+            await RecoverCheckoutAsync(claim, facts, bus, billing, orders, receipts, now, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -313,6 +326,7 @@ public sealed partial class ProviderReconciliationWorker(
         OrderWorkFact facts,
         IMessageBus bus,
         ICommerceBilling billing,
+        OrderWorkStore orders,
         ProviderReceiptStore receipts,
         DateTimeOffset now,
         CancellationToken cancellationToken)
@@ -331,10 +345,19 @@ public sealed partial class ProviderReconciliationWorker(
             return;
         }
 
+        // Re-read after beginning the attempt so the scan starts from the fixed
+        // window and persisted cursor/candidate instead of the pre-lease snapshot.
+        var current = await orders.LoadAsync(claim.TenantId, claim.OrderId, cancellationToken).ConfigureAwait(false);
+        if (current is null)
+        {
+            await FailAsync(bus, claim, "order_not_found", now.AddHours(1), abandon: true, receipts, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
         BillingCheckout checkout;
         try
         {
-            checkout = await billing.RecoverAsync(BuildOrder(facts, lines), cancellationToken).ConfigureAwait(false);
+            checkout = await billing.RecoverAsync(BuildOrder(current, lines), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -353,9 +376,10 @@ public sealed partial class ProviderReconciliationWorker(
             return;
         }
 
-        // Lookup-only recovery has no create ambiguity left to time out: retry
-        // unavailable and provider failures on the normal interval and abandon
-        // only a proven invalid configuration or a terminal binding conflict.
+        // Lookup-only recovery has no create ambiguity left to time out. An
+        // inconclusive scan carries its cursor and candidate forward and retries;
+        // only a conclusive absence, invalid configuration or a binding conflict
+        // may stop automatic recovery.
         await FailAsync(
             bus,
             claim,
@@ -363,7 +387,8 @@ public sealed partial class ProviderReconciliationWorker(
             now.AddSeconds(RetrySeconds),
             abandon: IsTerminalCheckoutFailure(checkout.FailureCode),
             receipts,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            recovery: checkout.Recovery).ConfigureAwait(false);
     }
 
     private async Task<bool> BeginRecoveryAsync(
@@ -734,7 +759,8 @@ public sealed partial class ProviderReconciliationWorker(
         bool abandon,
         ProviderReceiptStore receipts,
         CancellationToken cancellationToken,
-        IReadOnlyList<Guid>? receiptIds = null)
+        IReadOnlyList<Guid>? receiptIds = null,
+        CheckoutRecoveryState? recovery = null)
     {
         var recorded = await bus.InvokeForTenantAsync<ErrorOr<bool>>(
             claim.TenantId,
@@ -745,7 +771,10 @@ public sealed partial class ProviderReconciliationWorker(
                 claim.LeaseToken,
                 category,
                 nextDue,
-                abandon),
+                abandon)
+            {
+                Recovery = recovery,
+            },
             cancellationToken).ConfigureAwait(false);
         if (recorded.IsError || !recorded.Value)
         {

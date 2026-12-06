@@ -1,7 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Grpc.Core;
-using Keycloak.AuthServices.Authorization;
 using Keycloak.AuthServices.Common.Claims;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
@@ -58,6 +58,15 @@ public static class CommerceAuth
 
     /// <summary>The named Orders bearer scheme for the private Licensing workload token.</summary>
     public const string OrdersGrpcAuthenticationScheme = "CommerceOrdersGrpc";
+
+    /// <summary>The named Orders scheme bound to the customer realm and delegated HTTP audience.</summary>
+    public const string CommerceCustomerHttpAuthenticationScheme = "CommerceCustomerHttp";
+
+    /// <summary>The named Orders scheme bound to the admin realm and delegated HTTP audience.</summary>
+    public const string CommerceAdminHttpAuthenticationScheme = "CommerceAdminHttp";
+
+    /// <summary>The named Licensing scheme bound to the admin realm and private Licensing audience.</summary>
+    public const string CommerceLicensingGrpcAuthenticationScheme = "CommerceLicensingGrpc";
 
     /// <summary>The customer gateway workload client id.</summary>
     public const string CustomerGatewayClientId = "customer-gateway";
@@ -150,15 +159,38 @@ public static class CommerceAuth
         ArgumentNullException.ThrowIfNull(configuration);
         var section = configuration.GetSection(CommerceAuthOptions.ConfigurationSection);
         var realm = section[nameof(CommerceAuthOptions.Realm)];
+        if (string.IsNullOrWhiteSpace(realm))
+        {
+            throw new InvalidOperationException("Commerce:Identity:Realm is required.");
+        }
+
+        var serverUrl = OptionalUri(section, nameof(CommerceAuthOptions.ServerUrl))
+            ?? throw new InvalidOperationException("Commerce:Identity:ServerUrl is required.");
+        var publicIssuer = OptionalUri(section, nameof(CommerceAuthOptions.PublicIssuer));
+        var customerServerUrl = OptionalUri(section, nameof(CommerceAuthOptions.CustomerServerUrl)) ?? serverUrl;
+        var adminServerUrl = OptionalUri(section, nameof(CommerceAuthOptions.AdminServerUrl)) ?? serverUrl;
+        var customerRealm = NullIfBlank(section[nameof(CommerceAuthOptions.CustomerRealm)]) ?? realm;
+        var adminRealm = NullIfBlank(section[nameof(CommerceAuthOptions.AdminRealm)]) ?? realm;
         return new CommerceAuthOptions
         {
-            ServerUrl = OptionalUri(section, nameof(CommerceAuthOptions.ServerUrl))
-                ?? throw new InvalidOperationException("Commerce:Identity:ServerUrl is required."),
-            Realm = string.IsNullOrWhiteSpace(realm)
-                ? throw new InvalidOperationException("Commerce:Identity:Realm is required.")
-                : realm,
-            PublicIssuer = OptionalUri(section, nameof(CommerceAuthOptions.PublicIssuer)),
+            ServerUrl = serverUrl,
+            Realm = realm,
+            PublicIssuer = publicIssuer,
             Transport = OptionalTransport(section),
+            CustomerServerUrl = customerServerUrl,
+            CustomerRealm = customerRealm,
+            CustomerIssuer = OptionalUri(section, nameof(CommerceAuthOptions.CustomerIssuer))
+                ?? (ReferenceEquals(customerServerUrl, serverUrl) && string.Equals(customerRealm, realm, StringComparison.Ordinal)
+                    ? publicIssuer
+                    : null)
+                ?? CommerceIdentityBoundary.DeriveIssuer(customerServerUrl, customerRealm),
+            AdminServerUrl = adminServerUrl,
+            AdminRealm = adminRealm,
+            AdminIssuer = OptionalUri(section, nameof(CommerceAuthOptions.AdminIssuer))
+                ?? (ReferenceEquals(adminServerUrl, serverUrl) && string.Equals(adminRealm, realm, StringComparison.Ordinal)
+                    ? publicIssuer
+                    : null)
+                ?? CommerceIdentityBoundary.DeriveIssuer(adminServerUrl, adminRealm),
             TokenEndpoint = OptionalUri(section, nameof(CommerceAuthOptions.TokenEndpoint)),
             ClientId = NullIfBlank(section[nameof(CommerceAuthOptions.ClientId)]),
             ClientSecret = NullIfBlank(section[nameof(CommerceAuthOptions.ClientSecret)]),
@@ -175,11 +207,12 @@ public static class CommerceAuth
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(options);
         services.TryAddScoped<OperationContext>();
-        _ = services.AddFoundationKeycloakAuthentication(Keycloak(options, CommerceCustomerGatewayAudience));
+        _ = services.AddSingleton(options);
+        _ = services.AddFoundationKeycloakAuthentication(Keycloak(options, CommerceCustomerGatewayAudience, options.CustomerBoundary));
         _ = services.AddAuthorizationBuilder().AddPolicy(CustomerPolicy, policy => policy
             .RequireAuthenticatedUser()
-            .RequireOrganizationMembership()
-            .RequireRealmRoles(CustomerPermission));
+            .RequireAssertion(context => HasSingleOrganization(context.User))
+            .RequireClientRoles(CommerceCustomerGatewayAudience, CustomerPermission));
         AddOutboundCredentials(services, options);
         _ = services.AddScoped<IAccessTokenProvider, CustomerGatewayTokenProvider>();
         return services;
@@ -194,8 +227,9 @@ public static class CommerceAuth
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(options);
         services.TryAddScoped<OperationContext>();
-        _ = services.AddFoundationKeycloakAuthentication(Keycloak(options, CommerceAdminGatewayAudience));
-        AddStaffPolicies(services.AddAuthorizationBuilder());
+        _ = services.AddSingleton(options);
+        _ = services.AddFoundationKeycloakAuthentication(Keycloak(options, CommerceAdminGatewayAudience, options.AdminBoundary));
+        AddStaffPolicies(services.AddAuthorizationBuilder(), CommerceAdminGatewayAudience);
         AddOutboundCredentials(services, options);
         _ = services.AddScoped<IAccessTokenProvider, AdminGatewayTokenProvider>();
         return services;
@@ -217,21 +251,23 @@ public static class CommerceAuth
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(options);
         services.TryAddScoped<OperationContext>();
-        _ = services.AddFoundationKeycloakAuthentication(Keycloak(options, OrdersHttpAudience));
-        AddOrdersGrpcJwtScheme(services, options);
+        _ = services.AddAuthentication(CommerceCustomerHttpAuthenticationScheme);
+        AddIssuerBoundJwtScheme(services, CommerceCustomerHttpAuthenticationScheme, options.CustomerBoundary, OrdersHttpAudience, options.Transport);
+        AddIssuerBoundJwtScheme(services, CommerceAdminHttpAuthenticationScheme, options.AdminBoundary, OrdersHttpAudience, options.Transport);
+        AddIssuerBoundJwtScheme(services, OrdersGrpcAuthenticationScheme, options.AdminBoundary, OrdersGrpcAudience, options.Transport);
         _ = RequireInternalClients(options);
         var authorization = services.AddAuthorizationBuilder();
         _ = authorization.AddPolicy(CustomerPolicy, policy => policy
-            .AddAuthenticationSchemes(OrdersHttpAuthenticationScheme)
+            .AddAuthenticationSchemes(CommerceCustomerHttpAuthenticationScheme)
             .RequireAuthenticatedUser()
-            .RequireOrganizationMembership()
-            .RequireRealmRoles(CustomerPermission)
+            .RequireAssertion(context => HasSingleOrganization(context.User))
+            .RequireClientRoles(OrdersHttpAudience, CustomerPermission)
             .RequireKeycloakAuthorizedParty(CustomerEdgeClientId));
         AddOrdersStaffPolicies(authorization);
         _ = authorization.AddPolicy(EntitlementCheckPolicy, policy => policy
             .AddAuthenticationSchemes(OrdersGrpcAuthenticationScheme)
             .RequireAuthenticatedUser()
-            .RequireRealmRoles(EntitlementCheckPermission)
+            .RequireClientRoles(OrdersGrpcAudience, EntitlementCheckPermission)
             .RequireKeycloakAuthorizedParty(LicensingWorkloadClientId));
         _ = services.AddSingleton(options);
         _ = services.AddSingleton<CommerceScopeInterceptor>();
@@ -261,16 +297,18 @@ public static class CommerceAuth
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(options);
         services.TryAddScoped<OperationContext>();
-        _ = services.AddFoundationKeycloakAuthentication(Keycloak(options, LicensingGrpcAudience));
+        AddIssuerBoundJwtScheme(services, CommerceLicensingGrpcAuthenticationScheme, options.AdminBoundary, LicensingGrpcAudience, options.Transport);
         _ = RequireInternalClients(options);
         var authorization = services.AddAuthorizationBuilder();
         _ = authorization.AddPolicy(LicenseReadPolicy, policy => policy
+            .AddAuthenticationSchemes(CommerceLicensingGrpcAuthenticationScheme)
             .RequireAuthenticatedUser()
-            .RequireRealmRoles(LicenseReadPermission)
+            .RequireClientRoles(LicensingGrpcAudience, LicenseReadPermission)
             .RequireKeycloakAuthorizedParty(OrdersWorkloadClientId));
         _ = authorization.AddPolicy(LicenseVerifyPolicy, policy => policy
+            .AddAuthenticationSchemes(CommerceLicensingGrpcAuthenticationScheme)
             .RequireAuthenticatedUser()
-            .RequireRealmRoles(LicenseVerifyPermission)
+            .RequireClientRoles(LicensingGrpcAudience, LicenseVerifyPermission)
             .RequireKeycloakAuthorizedParty(OrdersWorkloadClientId));
         _ = services.AddSingleton(options);
         _ = services.AddSingleton<CommerceScopeInterceptor>();
@@ -423,10 +461,129 @@ public static class CommerceAuth
         };
     }
 
+    /// <summary>Requires each named client role under exactly one resource-access claim for the audience client.</summary>
+    /// <param name="policy">A policy composed with native JWT validation and an exact audience check.</param>
+    /// <param name="resource">The client resource whose roles authorize this boundary, never a realm role.</param>
+    /// <param name="roles">The exact client roles the authenticated principal must carry.</param>
+    /// <returns>The existing policy builder.</returns>
+    /// <exception cref="ArgumentException">The resource or role list is empty or contains a blank value.</exception>
+    public static AuthorizationPolicyBuilder RequireClientRoles(
+        this AuthorizationPolicyBuilder policy,
+        string resource,
+        params string[] roles)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        ArgumentException.ThrowIfNullOrWhiteSpace(resource);
+        ArgumentNullException.ThrowIfNull(roles);
+        return roles.Length > 0 && roles.All(static role => !string.IsNullOrWhiteSpace(role))
+            ? policy.RequireAssertion(context => HasClientRoles(context, resource, roles))
+            : throw new ArgumentException("At least one nonblank client role is required.", nameof(roles));
+    }
+
+    /// <summary>Verifies an exchanged token preserved the ingress issuer, subject, audience, party and organization.</summary>
+    /// <param name="accessToken">The token returned by the configured realm's token exchange.</param>
+    /// <param name="ingress">The already validated ingress principal.</param>
+    /// <param name="expectedIssuer">The exact issuer of the realm that performed the exchange.</param>
+    /// <param name="expectedAudience">The single protected delegated audience.</param>
+    /// <param name="expectedAuthorizedParty">The exact edge client that performed the exchange.</param>
+    /// <param name="requireOrganizationMembership">Whether the customer organization UUID must be identical.</param>
+    /// <param name="requiredResourceRole">An optional exact client role required on the delegated audience.</param>
+    /// <exception cref="InvalidOperationException">A continuity, lifetime, audience or party component was not preserved.</exception>
+    public static void ValidateDelegatedIdentity(
+        string accessToken,
+        ClaimsPrincipal ingress,
+        string expectedIssuer,
+        string expectedAudience,
+        string expectedAuthorizedParty,
+        bool requireOrganizationMembership,
+        string? requiredResourceRole = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(accessToken);
+        ArgumentNullException.ThrowIfNull(ingress);
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectedIssuer);
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectedAudience);
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectedAuthorizedParty);
+
+        var issuer = expectedIssuer.TrimEnd('/');
+        var ingressSubject = SingleClaim(ingress, "sub")
+            ?? throw new InvalidOperationException("Delegated identity continuity requires one ingress subject.");
+        var ingressIssuer = SingleClaim(ingress, "iss")
+            ?? throw new InvalidOperationException("Delegated identity continuity requires one ingress issuer.");
+        if (!string.Equals(ingressIssuer.TrimEnd('/'), issuer, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("The ingress issuer does not match the exchange realm.");
+        }
+
+        var payload = ReadJwtPayload(accessToken);
+        try
+        {
+            RequireExactString(payload, "iss", issuer);
+            RequireExactString(payload, "sub", ingressSubject);
+            RequireExactString(payload, "azp", expectedAuthorizedParty);
+            RequireTokenType(payload);
+            RequireLifetime(payload);
+            RequireDelegatedAudience(payload, expectedAudience);
+            if (requiredResourceRole is not null)
+            {
+                RequireResourceRole(payload, expectedAudience, requiredResourceRole);
+            }
+
+            if (requireOrganizationMembership)
+            {
+                RequirePreservedOrganization(payload, ingress);
+            }
+        }
+        finally
+        {
+            payload.Dispose();
+        }
+    }
+
+    /// <summary>Requires exactly one validated organization identifier, including Keycloak's object-map claim.</summary>
+    /// <param name="principal">The authenticated principal.</param>
+    /// <returns>True only for exactly one canonical organization UUID.</returns>
+    public static bool HasSingleOrganization(ClaimsPrincipal principal)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        if (OrganizationIdsFromPrincipal(principal).Length == 1)
+        {
+            return true;
+        }
+
+        try
+        {
+            return principal.GetOrganizations().Count == 1;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static string[] OrganizationIdsFromPrincipal(ClaimsPrincipal principal)
+    {
+        var value = principal.FindFirst("organization")?.Value;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return [];
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(value);
+            return OrganizationIds(document.RootElement);
+        }
+        catch (JsonException)
+        {
+            return Guid.TryParseExact(value, "D", out var id) ? [id.ToString("D")] : [];
+        }
+    }
+
     /// <summary>Requires at least one unique, nonblank internal client id.</summary>
     /// <param name="options">The host identity settings.</param>
     /// <returns>The validated internal client ids.</returns>
     /// <exception cref="InvalidOperationException">The allowlist is empty, blank or duplicated.</exception>
+#pragma warning disable SA1202 // Internal composition API intentionally follows private helpers.
     internal static string[] RequireInternalClients(CommerceAuthOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -439,6 +596,8 @@ public static class CommerceAuth
                 "Commerce:Identity:InternalClientIds requires at least one unique nonblank internal client id.");
     }
 
+#pragma warning restore SA1202
+
     internal static HttpContext RequireValidatedContext(IHttpContextAccessor accessor)
     {
         ArgumentNullException.ThrowIfNull(accessor);
@@ -448,62 +607,85 @@ public static class CommerceAuth
             : throw new UnauthorizedAccessException("The request has no validated principal.");
     }
 
-    private static KeycloakServiceOptions Keycloak(CommerceAuthOptions options, string audience) => new()
-    {
-        ServerUrl = options.ServerUrl,
-        Realm = options.Realm,
-        Audience = audience,
-        PublicIssuer = options.PublicIssuer,
-        Transport = options.Transport,
-    };
+    private static bool IsProtectedAudience(string value) =>
+        string.Equals(value, CustomerGatewayAudience, StringComparison.Ordinal)
+        || string.Equals(value, AdminGatewayAudience, StringComparison.Ordinal)
+        || string.Equals(value, CommerceCustomerGatewayAudience, StringComparison.Ordinal)
+        || string.Equals(value, CommerceAdminGatewayAudience, StringComparison.Ordinal)
+        || string.Equals(value, OrdersHttpAudience, StringComparison.Ordinal)
+        || string.Equals(value, OrdersGrpcAudience, StringComparison.Ordinal)
+        || string.Equals(value, LicensingGrpcAudience, StringComparison.Ordinal);
 
-    private static void AddStaffPolicies(AuthorizationBuilder authorization)
+    private static KeycloakServiceOptions Keycloak(
+        CommerceAuthOptions options,
+        string audience,
+        CommerceIdentityBoundary boundary) => new()
+        {
+            ServerUrl = boundary.ServerUrl,
+            Realm = boundary.Realm,
+            Audience = audience,
+            PublicIssuer = boundary.Issuer,
+            Transport = options.Transport,
+        };
+
+    private static void AddStaffPolicies(AuthorizationBuilder authorization, string resource)
     {
-        _ = authorization.AddPolicy(OrdersReadPolicy, policy => policy.RequireAuthenticatedUser().RequireRealmRoles(OrdersReadPermission));
-        _ = authorization.AddPolicy(OrdersDecidePolicy, policy => policy.RequireAuthenticatedUser().RequireRealmRoles(OrdersDecidePermission));
-        _ = authorization.AddPolicy(PlacementRecordPolicy, policy => policy.RequireAuthenticatedUser().RequireRealmRoles(PlacementRecordPermission));
+        _ = authorization.AddPolicy(OrdersReadPolicy, policy => policy
+            .RequireAuthenticatedUser()
+            .RequireClientRoles(resource, OrdersReadPermission));
+        _ = authorization.AddPolicy(OrdersDecidePolicy, policy => policy
+            .RequireAuthenticatedUser()
+            .RequireClientRoles(resource, OrdersDecidePermission));
+        _ = authorization.AddPolicy(PlacementRecordPolicy, policy => policy
+            .RequireAuthenticatedUser()
+            .RequireClientRoles(resource, PlacementRecordPermission));
     }
 
     private static void AddOrdersStaffPolicies(AuthorizationBuilder authorization)
     {
         _ = authorization.AddPolicy(OrdersReadPolicy, policy => policy
-            .AddAuthenticationSchemes(OrdersHttpAuthenticationScheme)
+            .AddAuthenticationSchemes(CommerceAdminHttpAuthenticationScheme)
             .RequireAuthenticatedUser()
-            .RequireRealmRoles(OrdersReadPermission)
+            .RequireClientRoles(OrdersHttpAudience, OrdersReadPermission)
             .RequireKeycloakAuthorizedParty(AdminEdgeClientId));
         _ = authorization.AddPolicy(OrdersDecidePolicy, policy => policy
-            .AddAuthenticationSchemes(OrdersHttpAuthenticationScheme)
+            .AddAuthenticationSchemes(CommerceAdminHttpAuthenticationScheme)
             .RequireAuthenticatedUser()
-            .RequireRealmRoles(OrdersDecidePermission)
+            .RequireClientRoles(OrdersHttpAudience, OrdersDecidePermission)
             .RequireKeycloakAuthorizedParty(AdminEdgeClientId));
         _ = authorization.AddPolicy(PlacementRecordPolicy, policy => policy
-            .AddAuthenticationSchemes(OrdersHttpAuthenticationScheme)
+            .AddAuthenticationSchemes(CommerceAdminHttpAuthenticationScheme)
             .RequireAuthenticatedUser()
-            .RequireRealmRoles(PlacementRecordPermission)
+            .RequireClientRoles(OrdersHttpAudience, PlacementRecordPermission)
             .RequireKeycloakAuthorizedParty(AdminEdgeClientId));
     }
 
-    private static void AddOrdersGrpcJwtScheme(IServiceCollection services, CommerceAuthOptions options)
+    private static void AddIssuerBoundJwtScheme(
+        IServiceCollection services,
+        string scheme,
+        CommerceIdentityBoundary boundary,
+        string audience,
+        IdentityTransport transport)
     {
-        var issuer = Issuer(options);
-        var realmUrl = options.ServerUrl.AbsoluteUri.TrimEnd('/')
-            + "/realms/" + Uri.EscapeDataString(options.Realm);
-        _ = services.AddAuthentication().AddJwtBearer(OrdersGrpcAuthenticationScheme, jwt =>
+        var issuer = boundary.Issuer.AbsoluteUri.TrimEnd('/');
+        var realmUrl = boundary.ServerUrl.AbsoluteUri.TrimEnd('/')
+            + "/realms/" + Uri.EscapeDataString(boundary.Realm);
+        _ = services.AddAuthentication().AddJwtBearer(scheme, jwt =>
         {
             jwt.Authority = issuer;
             jwt.MetadataAddress = realmUrl + "/.well-known/openid-configuration";
-            jwt.RequireHttpsMetadata = options.Transport == IdentityTransport.Https;
+            jwt.RequireHttpsMetadata = transport == IdentityTransport.Https;
             jwt.MapInboundClaims = false;
             jwt.SaveToken = true;
             jwt.IncludeErrorDetails = false;
             jwt.BackchannelTimeout = TimeSpan.FromSeconds(10);
             jwt.BackchannelHttpHandler = new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false };
             jwt.TokenValidationParameters.ValidIssuer = issuer;
-            jwt.TokenValidationParameters.ValidAudience = OrdersGrpcAudience;
+            jwt.TokenValidationParameters.ValidAudience = audience;
             jwt.TokenValidationParameters.IssuerValidator = (candidate, _, _) =>
                 string.Equals(candidate, issuer, StringComparison.Ordinal)
                     ? candidate
-                    : throw new SecurityTokenInvalidIssuerException("The token issuer does not match the configured public issuer.");
+                    : throw new SecurityTokenInvalidIssuerException("The token issuer does not match the configured issuer boundary.");
             jwt.TokenValidationParameters.ValidateIssuer = true;
             jwt.TokenValidationParameters.ValidateAudience = true;
             jwt.TokenValidationParameters.ValidateLifetime = true;
@@ -512,11 +694,6 @@ public static class CommerceAuth
             jwt.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(30);
         });
     }
-
-    private static string Issuer(CommerceAuthOptions options) =>
-        (options.PublicIssuer ?? new Uri(
-            options.ServerUrl.AbsoluteUri.TrimEnd('/') + "/realms/" + Uri.EscapeDataString(options.Realm)))
-        .AbsoluteUri.TrimEnd('/');
 
     private static void AddOutboundCredentials(IServiceCollection services, CommerceAuthOptions options)
     {
@@ -579,10 +756,198 @@ public static class CommerceAuth
             : throw new InvalidOperationException("Commerce:Identity:InternalClientIds entries must be nonblank.");
     }
 
+    private static bool HasClientRoles(AuthorizationHandlerContext context, string resource, string[] roles)
+    {
+        var identities = context.User.Identities.Where(identity => identity.IsAuthenticated).Take(2).ToArray();
+        var claims = context.User.FindAll("resource_access").Take(2).ToArray();
+        try
+        {
+            if (identities.Length != 1 || claims.Length != 1
+                || JsonNode.Parse(claims[0].Value) is not JsonObject root
+                || root[resource] is not JsonObject client
+                || client["roles"] is not JsonArray granted)
+            {
+                context.Fail();
+                return false;
+            }
+
+            var grantedRoles = granted
+                .Select(static role => role?.GetValue<string>())
+                .OfType<string>()
+                .ToHashSet(StringComparer.Ordinal);
+            if (roles.All(grantedRoles.Contains))
+            {
+                return true;
+            }
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            // Malformed resource-access claims cannot authorize any role.
+        }
+
+        context.Fail();
+        return false;
+    }
+
     private static string? SingleClaim(ClaimsPrincipal principal, string type)
     {
         var claims = principal.FindAll(type).Take(2).ToArray();
         return claims.Length == 1 && !string.IsNullOrWhiteSpace(claims[0].Value) ? claims[0].Value : null;
+    }
+
+    private static JsonDocument ReadJwtPayload(string accessToken)
+    {
+        var parts = accessToken.Split('.');
+        if (parts.Length != 3)
+        {
+            throw new InvalidOperationException("The exchanged token is not a JWT.");
+        }
+
+        var encoded = parts[1].Replace('-', '+').Replace('_', '/');
+        encoded = encoded.PadRight(encoded.Length + ((4 - (encoded.Length % 4)) % 4), '=');
+        try
+        {
+            return JsonDocument.Parse(Convert.FromBase64String(encoded));
+        }
+        catch (Exception exception) when (exception is FormatException or JsonException)
+        {
+            throw new InvalidOperationException("The exchanged token payload is malformed.", exception);
+        }
+    }
+
+    private static void RequireExactString(JsonDocument payload, string claim, string expected) =>
+        _ = payload.RootElement.TryGetProperty(claim, out var value)
+            && value.ValueKind == JsonValueKind.String
+            && string.Equals(value.GetString(), expected, StringComparison.Ordinal)
+            ? true
+            : throw new InvalidOperationException("The exchanged token did not preserve the " + claim + " continuity component.");
+
+    private static void RequireTokenType(JsonDocument payload)
+    {
+        if (payload.RootElement.TryGetProperty("typ", out var type)
+            && (type.ValueKind != JsonValueKind.String
+                || !string.Equals(type.GetString(), "Bearer", StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new InvalidOperationException("The exchanged token is not an access token.");
+        }
+    }
+
+    private static void RequireLifetime(JsonDocument payload)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (!payload.RootElement.TryGetProperty("exp", out var expiry)
+            || expiry.ValueKind != JsonValueKind.Number
+            || !expiry.TryGetInt64(out var expiresAt)
+            || DateTimeOffset.FromUnixTimeSeconds(expiresAt) <= now.AddSeconds(-30))
+        {
+            throw new InvalidOperationException("The exchanged token has no valid lifetime.");
+        }
+
+        if (payload.RootElement.TryGetProperty("nbf", out var notBefore)
+            && (notBefore.ValueKind != JsonValueKind.Number
+                || !notBefore.TryGetInt64(out var startsAt)
+                || DateTimeOffset.FromUnixTimeSeconds(startsAt) > now.AddSeconds(30)))
+        {
+            throw new InvalidOperationException("The exchanged token is not yet valid.");
+        }
+    }
+
+    private static void RequireDelegatedAudience(JsonDocument payload, string expectedAudience)
+    {
+        if (!payload.RootElement.TryGetProperty("aud", out var audience))
+        {
+            throw new InvalidOperationException("The exchanged token has no audience.");
+        }
+
+#pragma warning disable IDE0072 // Only string and array values are audiences; every other JSON kind is rejected below.
+        string[] audiences = audience.ValueKind switch
+        {
+            JsonValueKind.String => [audience.GetString() ?? string.Empty],
+            JsonValueKind.Array => [.. audience.EnumerateArray().Select(static value => value.GetString()).OfType<string>()],
+            _ => [],
+        };
+#pragma warning restore IDE0072
+
+        if (!audiences.Contains(expectedAudience, StringComparer.Ordinal)
+            || audiences.Any(value => IsProtectedAudience(value)
+                && !string.Equals(value, expectedAudience, StringComparison.Ordinal)))
+        {
+            throw new InvalidOperationException("The exchanged token audience is not the single delegated Commerce audience.");
+        }
+    }
+
+    private static void RequireResourceRole(JsonDocument payload, string resource, string role)
+    {
+        if (!payload.RootElement.TryGetProperty("resource_access", out var access)
+            || access.ValueKind != JsonValueKind.Object
+            || !access.TryGetProperty(resource, out var client)
+            || client.ValueKind != JsonValueKind.Object
+            || !client.TryGetProperty("roles", out var roles)
+            || roles.ValueKind != JsonValueKind.Array
+            || !roles.EnumerateArray().Any(value =>
+                value.ValueKind == JsonValueKind.String
+                && string.Equals(value.GetString(), role, StringComparison.Ordinal)))
+        {
+            throw new InvalidOperationException("The exchanged token is missing the required delegated client role.");
+        }
+    }
+
+    private static void RequirePreservedOrganization(JsonDocument payload, ClaimsPrincipal ingress)
+    {
+        var ingressOrganization = SingleOrganizationId(ingress);
+        var exchangedOrganizations = OrganizationIds(payload.RootElement);
+        if (exchangedOrganizations.Length != 1
+            || !string.Equals(exchangedOrganizations[0], ingressOrganization, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("The exchanged token did not preserve the validated organization.");
+        }
+    }
+
+    private static string[] OrganizationIds(JsonElement payload)
+    {
+        if (!payload.TryGetProperty("organization", out var organization))
+        {
+            return [];
+        }
+
+#pragma warning disable IDE0072, SA1413 // Only the documented Keycloak claim shapes are accepted.
+        return organization.ValueKind switch
+        {
+            JsonValueKind.Object => [.. organization.EnumerateObject()
+                .Select(static property => OrganizationId(property.Value))
+                .OfType<string>()
+                .Distinct(StringComparer.Ordinal)],
+            JsonValueKind.Array => [.. organization.EnumerateArray()
+                .Select(static value => OrganizationId(value))
+                .OfType<string>()
+                .Distinct(StringComparer.Ordinal)],
+            JsonValueKind.String when Guid.TryParseExact(organization.GetString(), "D", out var id) => [id.ToString("D")],
+            _ => [],
+        };
+#pragma warning restore IDE0072, SA1413
+    }
+
+    private static string? OrganizationId(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Object
+        && value.TryGetProperty("id", out var id)
+        && id.ValueKind == JsonValueKind.String
+        && Guid.TryParseExact(id.GetString(), "D", out var parsed)
+            ? parsed.ToString("D")
+            : null;
+
+    private static string SingleOrganizationId(ClaimsPrincipal principal)
+    {
+        try
+        {
+            var organizations = principal.GetOrganizations();
+            return organizations.Count == 1 && Guid.TryParseExact(organizations[0].Id, "D", out var parsed)
+                ? parsed.ToString("D")
+                : throw new InvalidOperationException("Exactly one validated organization UUID is required.");
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidOperationException("The organization membership claim is malformed.", exception);
+        }
     }
 
     private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;

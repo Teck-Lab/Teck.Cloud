@@ -5,7 +5,7 @@ namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 /// <param name="Service">The owning service.</param>
 /// <param name="MajorVersion">The required API major version.</param>
 /// <param name="ClusterId">The expected cluster identity.</param>
-/// <param name="ClusterOrigin">The trusted cluster origin.</param>
+/// <param name="ClusterOrigin">The fixed origin derived from the trusted versioned cluster registration.</param>
 /// <param name="Trust">The trusted upstream policy that scopes every fetch and cached byte.</param>
 /// <param name="OperationIds">The trusted, non-empty operation-id allowlist for this binding.</param>
 internal sealed record ApiCatalogueDocumentBinding(

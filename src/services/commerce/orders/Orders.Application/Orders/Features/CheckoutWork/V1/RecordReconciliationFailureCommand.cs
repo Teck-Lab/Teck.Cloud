@@ -1,6 +1,7 @@
 using ErrorOr;
 using SharedKernel.Core.CQRS;
 using SharedKernel.Core.MultiTenancy;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 
 namespace Teck.Cloud.Commerce.Orders.Application.Orders.Features.CheckoutWork.V1;
 
@@ -19,4 +20,8 @@ public sealed record RecordReconciliationFailureCommand(
     Guid LeaseToken,
     string Category,
     DateTimeOffset NextDueAt,
-    bool Abandon) : ICommand<ErrorOr<bool>>, ITenantMessage;
+    bool Abandon) : ICommand<ErrorOr<bool>>, ITenantMessage
+{
+    /// <summary>Gets the resumable lookup-only recovery progress to persist before releasing the lease.</summary>
+    public CheckoutRecoveryState? Recovery { get; init; }
+}

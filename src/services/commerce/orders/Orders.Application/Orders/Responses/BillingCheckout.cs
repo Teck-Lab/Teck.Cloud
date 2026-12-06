@@ -15,4 +15,8 @@ public sealed record BillingCheckout(
     BillingProviderMode Mode,
     string? AccountId,
     DateTimeOffset? ExpiresAt,
-    string? FailureCode);
+    string? FailureCode)
+{
+    /// <summary>Gets the fixed-window recovery progress that must be persisted before the next attempt.</summary>
+    public CheckoutRecoveryState? Recovery { get; init; }
+}

@@ -522,6 +522,39 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             or HttpStatusCode.GatewayTimeout
             or HttpStatusCode.TooManyRequests;
 
+    private static DisputeEvidence ClassifyDisputes(List<Dispute> data)
+    {
+        var active = false;
+        var lost = false;
+        foreach (var dispute in data)
+        {
+            var status = NormalizeOptional(dispute.Status) ?? string.Empty;
+            if (ActiveDisputeStatuses.Contains(status))
+            {
+                active = true;
+            }
+            else if (string.Equals(status, "lost", StringComparison.Ordinal) ||
+                     string.Equals(status, "charge_refunded", StringComparison.Ordinal))
+            {
+                lost = true;
+            }
+            else if (!string.Equals(status, "won", StringComparison.Ordinal) &&
+                     !string.Equals(status, "warning_closed", StringComparison.Ordinal) &&
+                     !string.Equals(status, "prevented", StringComparison.Ordinal))
+            {
+                return DisputeEvidence.Unknown;
+            }
+        }
+
+        return (lost, active, data.Count == 0) switch
+        {
+            (true, _, _) => DisputeEvidence.Lost,
+            (_, true, _) => DisputeEvidence.Active,
+            (_, _, true) => DisputeEvidence.Unknown,
+            _ => DisputeEvidence.Resolved,
+        };
+    }
+
     private static string MapProviderFailure(StripeException exception)
     {
         if (string.Equals(exception.StripeError?.Code, "idempotency_key_in_use", StringComparison.Ordinal))
@@ -988,57 +1021,361 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             : await SearchAndAdoptAsync(order, mode, cancellationToken).ConfigureAwait(false);
     }
 
+#pragma warning disable MA0051 // The search branches stay explicit about verified, rejected and partial evidence.
     private async Task<BillingCheckout> SearchAndAdoptAsync(
         BillingOrder order,
         BillingProviderMode mode,
         CancellationToken cancellationToken)
     {
+        var recovery = ResolveRecoveryState(order);
         var search = await SearchSubscriptionsAsync(order, cancellationToken).ConfigureAwait(false);
         if (search.Results is null)
         {
             return CheckoutFailure(
                 search.Retryable ? BillingCheckoutStatus.Pending : BillingCheckoutStatus.Unavailable,
                 mode,
-                search.FailureCode);
-        }
-
-        if (search.Results.HasMore)
-        {
-            return CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutUnavailable);
+                search.FailureCode,
+                recovery: recovery);
         }
 
         var expectedCurrency = NormalizeCurrency(order.Lines[0].Currency);
-        List<Subscription> matches =
-        [
-            .. search.Results.Where(candidate =>
-                expectedCurrency is not null &&
-                VerifySubscriptionBinding(candidate, order, mode, expectedCurrency) is null),
-        ];
-
-        if (matches.Count == 0)
+        List<Subscription> verified = [];
+        string? rejectedFailure = null;
+        foreach (var candidate in search.Results.Data ?? [])
         {
-            return await RecoverFromSessionLookupAsync(order, mode, cancellationToken).ConfigureAwait(false);
+            var failure = expectedCurrency is null
+                ? BillingFailureCodes.CurrencyMismatch
+                : VerifySubscriptionBinding(candidate, order, mode, expectedCurrency);
+            if (failure is null)
+            {
+                verified.Add(candidate);
+            }
+            else
+            {
+                rejectedFailure ??= failure;
+            }
         }
 
-        if (matches.Count > 1)
-        {
-            return CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutUnavailable);
-        }
-
-        var sessions = await ListSessionsAsync(matches[0].Id, cancellationToken).ConfigureAwait(false);
-        if (sessions.Sessions is null)
+        if (verified.Count > 1)
         {
             return CheckoutFailure(
-                sessions.Retryable ? BillingCheckoutStatus.Pending : BillingCheckoutStatus.Unavailable,
+                BillingCheckoutStatus.Unavailable,
                 mode,
-                sessions.FailureCode);
+                BillingFailureCodes.CheckoutConflict,
+                recovery: recovery);
         }
 
-        var session = sessions.Sessions.Data?.FirstOrDefault();
-        return session is null
-            ? await RecoverFromSessionLookupAsync(order, mode, cancellationToken).ConfigureAwait(false)
-            : ClassifySession(session, order, mode);
+        if (verified.Count == 1)
+        {
+            var sessions = await ListSessionsAsync(verified[0].Id, cancellationToken).ConfigureAwait(false);
+            if (sessions.Sessions is null)
+            {
+                return CheckoutFailure(
+                    sessions.Retryable ? BillingCheckoutStatus.Pending : BillingCheckoutStatus.Unavailable,
+                    mode,
+                    sessions.FailureCode,
+                    recovery: recovery);
+            }
+
+            var bound = sessions.Sessions.Data;
+            if (bound is null)
+            {
+                return Incomplete(
+                    recovery with { CandidateSubscriptionId = verified[0].Id },
+                    mode,
+                    BillingFailureCodes.CheckoutRecoveryIncomplete);
+            }
+
+            if (bound.Count > 1)
+            {
+                return CheckoutFailure(
+                    BillingCheckoutStatus.Unavailable,
+                    mode,
+                    BillingFailureCodes.CheckoutConflict,
+                    recovery: recovery);
+            }
+
+            // A partial subscription search may hide another candidate, so a
+            // single visible session is only adopted after the fixed-window
+            // scan proves the same unique binding.
+            if (bound.Count == 1 && !search.Results.HasMore)
+            {
+                return ClassifySession(bound[0], order, mode);
+            }
+
+            // Subscription search is eventually consistent. Keep the known
+            // subscription and prove the session through the fixed-window scan.
+            recovery = recovery with { CandidateSubscriptionId = verified[0].Id };
+        }
+
+        return await ScanAttemptWindowAsync(
+            order,
+            mode,
+            recovery,
+            searchIncomplete: search.Results.HasMore,
+            rejectedFailure,
+            cancellationToken).ConfigureAwait(false);
     }
+#pragma warning restore MA0051
+
+    private CheckoutRecoveryState ResolveRecoveryState(BillingOrder order)
+    {
+        if (order.CheckoutRecovery is { } persisted && persisted.WindowStart < persisted.WindowEnd)
+        {
+            return persisted;
+        }
+
+        var now = _timeProvider.GetUtcNow();
+        var start = order.RequestedAt == default ? now.AddHours(-1) : order.RequestedAt.AddHours(-1);
+        if (start >= now)
+        {
+            start = now.AddHours(-1);
+        }
+
+        return new CheckoutRecoveryState(start, now, Cursor: null, CandidateSessionId: null, CandidateSubscriptionId: null);
+    }
+
+#pragma warning disable MA0051 // One provider scan chunk stays explicit about cursor and candidate handling.
+    private async Task<BillingCheckout> ScanAttemptWindowAsync(
+        BillingOrder order,
+        BillingProviderMode mode,
+        CheckoutRecoveryState recovery,
+        bool searchIncomplete,
+        string? rejectedFailure,
+        CancellationToken cancellationToken)
+    {
+        const int maxPagesPerAttempt = 10;
+        var cursor = recovery.Cursor;
+        var candidateSessionId = recovery.CandidateSessionId;
+        var candidateSubscriptionId = recovery.CandidateSubscriptionId;
+        Session? candidate = null;
+        var options = new SessionListOptions
+        {
+            Limit = 100,
+            StartingAfter = cursor,
+            Created = new DateRangeOptions
+            {
+                GreaterThanOrEqual = recovery.WindowStart.UtcDateTime,
+                LessThanOrEqual = recovery.WindowEnd.UtcDateTime,
+            },
+        };
+
+        for (var page = 0; page < maxPagesPerAttempt; page++)
+        {
+            StripeList<Session> sessions;
+            try
+            {
+                sessions = await _sessions!.ListAsync(options, requestOptions: null, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (StripeException ex)
+            {
+                var failureCode = ex.HttpStatusCode == HttpStatusCode.NotFound
+                    ? BillingFailureCodes.CheckoutRecoveryIncomplete
+                    : MapProviderFailure(ex);
+                return Incomplete(
+                    recovery with
+                    {
+                        Cursor = cursor,
+                        CandidateSessionId = candidateSessionId,
+                        CandidateSubscriptionId = candidateSubscriptionId,
+                    },
+                    mode,
+                    failureCode);
+            }
+            catch (HttpRequestException)
+            {
+                return Incomplete(
+                    recovery with
+                    {
+                        Cursor = cursor,
+                        CandidateSessionId = candidateSessionId,
+                        CandidateSubscriptionId = candidateSubscriptionId,
+                    },
+                    mode,
+                    BillingFailureCodes.ProviderUnavailable);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                return Incomplete(
+                    recovery with
+                    {
+                        Cursor = cursor,
+                        CandidateSessionId = candidateSessionId,
+                        CandidateSubscriptionId = candidateSubscriptionId,
+                    },
+                    mode,
+                    BillingFailureCodes.ProviderUnavailable);
+            }
+
+            var pageSessions = sessions.Data;
+            if (pageSessions is null)
+            {
+                return Incomplete(
+                    recovery with
+                    {
+                        Cursor = cursor,
+                        CandidateSessionId = candidateSessionId,
+                        CandidateSubscriptionId = candidateSubscriptionId,
+                    },
+                    mode,
+                    BillingFailureCodes.CheckoutRecoveryIncomplete);
+            }
+
+            foreach (var session in pageSessions)
+            {
+                if (VerifySessionBinding(session, order, mode) is not null)
+                {
+                    continue;
+                }
+
+                var sessionSubscriptionId = NormalizeOptional(session.SubscriptionId);
+                if (candidateSessionId is null)
+                {
+                    candidateSessionId = session.Id;
+                    candidateSubscriptionId ??= sessionSubscriptionId;
+                    candidate = session;
+                    continue;
+                }
+
+                if (!string.Equals(candidateSessionId, session.Id, StringComparison.Ordinal))
+                {
+                    // Two distinct binding-verified sessions cannot be narrowed
+                    // automatically; adopt neither and surface the conflict.
+                    return CheckoutFailure(
+                        BillingCheckoutStatus.Unavailable,
+                        mode,
+                        BillingFailureCodes.CheckoutConflict,
+                        recovery: recovery with { Cursor = cursor });
+                }
+
+                candidate = session;
+                if (candidateSubscriptionId is null)
+                {
+                    candidateSubscriptionId = sessionSubscriptionId;
+                }
+                else if (sessionSubscriptionId is not null &&
+                         !string.Equals(candidateSubscriptionId, sessionSubscriptionId, StringComparison.Ordinal))
+                {
+                    return CheckoutFailure(
+                        BillingCheckoutStatus.Unavailable,
+                        mode,
+                        BillingFailureCodes.CheckoutConflict,
+                        recovery: recovery with { Cursor = cursor });
+                }
+            }
+
+            if (!sessions.HasMore)
+            {
+                return await CompleteAttemptWindowScanAsync(
+                    order,
+                    mode,
+                    recovery,
+                    candidateSessionId,
+                    candidateSubscriptionId,
+                    candidate,
+                    searchIncomplete,
+                    rejectedFailure,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            var last = pageSessions.LastOrDefault()?.Id;
+            if (string.IsNullOrWhiteSpace(last))
+            {
+                return Incomplete(
+                    recovery with
+                    {
+                        Cursor = cursor,
+                        CandidateSessionId = candidateSessionId,
+                        CandidateSubscriptionId = candidateSubscriptionId,
+                    },
+                    mode,
+                    BillingFailureCodes.CheckoutRecoveryIncomplete);
+            }
+
+            cursor = last;
+            options.StartingAfter = cursor;
+        }
+
+        // The bounded chunk is exhausted while the provider still has pages.
+        // Persist the cursor and candidate so a restart resumes instead of
+        // rescanning the same ten pages forever.
+        return Incomplete(
+            recovery with
+            {
+                Cursor = cursor,
+                CandidateSessionId = candidateSessionId,
+                CandidateSubscriptionId = candidateSubscriptionId,
+            },
+            mode,
+            BillingFailureCodes.CheckoutRecoveryIncomplete);
+    }
+#pragma warning restore MA0051
+
+    private async Task<BillingCheckout> CompleteAttemptWindowScanAsync(
+        BillingOrder order,
+        BillingProviderMode mode,
+        CheckoutRecoveryState recovery,
+        string? candidateSessionId,
+        string? candidateSubscriptionId,
+        Session? candidate,
+        bool searchIncomplete,
+        string? rejectedFailure,
+        CancellationToken cancellationToken)
+    {
+        if (candidateSessionId is null)
+        {
+            // A partially visible subscription search or a known provider
+            // subscription is not authoritative absence. Reset the scan and
+            // retry without creating a session.
+            return (searchIncomplete, candidateSubscriptionId, rejectedFailure) switch
+            {
+                (true, _, _) => Incomplete(
+                    recovery with { Cursor = null, CandidateSessionId = null, CandidateSubscriptionId = null },
+                    mode,
+                    BillingFailureCodes.CheckoutRecoveryIncomplete),
+                (false, { } knownSubscription, _) => Incomplete(
+                    recovery with { Cursor = null, CandidateSessionId = null, CandidateSubscriptionId = knownSubscription },
+                    mode,
+                    BillingFailureCodes.CheckoutRecoveryIncomplete),
+                (false, _, { } failure) => CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, failure, recovery: recovery),
+                _ => CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutNotFound),
+            };
+        }
+
+        if (candidate is null || !string.Equals(candidate.Id, candidateSessionId, StringComparison.Ordinal))
+        {
+            candidate = await GetSessionOrNullAsync(candidateSessionId, cancellationToken).ConfigureAwait(false);
+            if (candidate is null)
+            {
+                // The verified candidate vanished mid-scan; restart the fixed
+                // window instead of trusting a stale cursor.
+                return Incomplete(
+                    recovery with { Cursor = null, CandidateSessionId = null, CandidateSubscriptionId = null },
+                    mode,
+                    BillingFailureCodes.CheckoutRecoveryIncomplete);
+            }
+        }
+
+        var bindingFailure = VerifySessionBinding(candidate, order, mode);
+        if (bindingFailure is not null)
+        {
+            return CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, bindingFailure, candidate.Id);
+        }
+
+        var serverSubscriptionId = NormalizeOptional(candidate.SubscriptionId);
+        return candidateSubscriptionId is not null &&
+               serverSubscriptionId is not null &&
+               !string.Equals(candidateSubscriptionId, serverSubscriptionId, StringComparison.Ordinal)
+            ? CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutConflict, candidate.Id)
+            : ClassifySession(candidate, order, mode);
+    }
+
+    private BillingCheckout Incomplete(
+        CheckoutRecoveryState recovery,
+        BillingProviderMode mode,
+        string failureCode) =>
+        CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, failureCode, recovery: recovery);
 
     private async Task<SearchAttempt> SearchSubscriptionsAsync(
         BillingOrder order,
@@ -1069,122 +1406,6 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         {
             return SearchAttempt.Failure(BillingFailureCodes.ProviderUnavailable, retryable: true);
         }
-    }
-
-    private async Task<BillingCheckout> RecoverFromSessionLookupAsync(
-        BillingOrder order,
-        BillingProviderMode mode,
-        CancellationToken cancellationToken)
-    {
-        // Subscription search can lag a Checkout Session that already exists.
-        // Verify the attempt window's session bindings before treating the
-        // lookup-only recovery as terminal; never create a second session.
-        var lookup = await FindBoundSessionInAttemptWindowAsync(order, mode, cancellationToken)
-            .ConfigureAwait(false);
-        var failureStatus = lookup.Retryable ? BillingCheckoutStatus.Pending : BillingCheckoutStatus.Unavailable;
-        return lookup.Sessions is { } sessions
-            ? sessions.Count switch
-            {
-                0 => CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutNotFound),
-                1 => ClassifySession(sessions[0], order, mode),
-                _ => CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutUnavailable),
-            }
-            : CheckoutFailure(failureStatus, mode, lookup.FailureCode);
-    }
-
-    private async Task<SessionLookupAttempt> FindBoundSessionInAttemptWindowAsync(
-        BillingOrder order,
-        BillingProviderMode mode,
-        CancellationToken cancellationToken)
-    {
-        var now = _timeProvider.GetUtcNow();
-        var start = order.RequestedAt == default ? now.AddHours(-1) : order.RequestedAt.AddHours(-1);
-        if (start > now)
-        {
-            start = now.AddHours(-1);
-        }
-
-        try
-        {
-            return await CollectBoundSessionsAsync(order, mode, start, now, cancellationToken).ConfigureAwait(false);
-        }
-        catch (StripeException ex)
-        {
-            return SessionLookupAttempt.Failure(
-                ex.HttpStatusCode == HttpStatusCode.NotFound
-                    ? BillingFailureCodes.CheckoutUnavailable
-                    : MapProviderFailure(ex),
-                retryable: IsAmbiguous(ex));
-        }
-        catch (HttpRequestException)
-        {
-            return SessionLookupAttempt.Failure(BillingFailureCodes.ProviderUnavailable, retryable: true);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            return SessionLookupAttempt.Failure(BillingFailureCodes.ProviderUnavailable, retryable: true);
-        }
-    }
-
-    private async Task<SessionLookupAttempt> CollectBoundSessionsAsync(
-        BillingOrder order,
-        BillingProviderMode mode,
-        DateTimeOffset start,
-        DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        const int maxSessions = 1000;
-        List<Session> matches = [];
-        var inspected = 0;
-        var options = new SessionListOptions
-        {
-            Limit = 100,
-            Created = new DateRangeOptions
-            {
-                GreaterThanOrEqual = start.UtcDateTime,
-                LessThanOrEqual = now.UtcDateTime,
-            },
-        };
-
-        for (var page = 0; page < 10; page++)
-        {
-            var sessions = await _sessions!.ListAsync(options, requestOptions: null, cancellationToken)
-                .ConfigureAwait(false);
-            var pageSessions = sessions.Data;
-            if (pageSessions is null)
-            {
-                return SessionLookupAttempt.Failure(BillingFailureCodes.ProviderUnavailable, retryable: true);
-            }
-
-            foreach (var session in pageSessions)
-            {
-                inspected++;
-                if (inspected > maxSessions)
-                {
-                    return SessionLookupAttempt.Failure(BillingFailureCodes.CheckoutUnavailable, retryable: true);
-                }
-
-                if (VerifySessionBinding(session, order, mode) is null)
-                {
-                    matches.Add(session);
-                }
-            }
-
-            if (!sessions.HasMore)
-            {
-                return SessionLookupAttempt.Success(matches);
-            }
-
-            var last = pageSessions.LastOrDefault()?.Id;
-            if (string.IsNullOrWhiteSpace(last))
-            {
-                return SessionLookupAttempt.Failure(BillingFailureCodes.CheckoutUnavailable, retryable: true);
-            }
-
-            options.StartingAfter = last;
-        }
-
-        return SessionLookupAttempt.Failure(BillingFailureCodes.CheckoutUnavailable, retryable: true);
     }
 
     private BillingCheckout ClassifySession(Session session, BillingOrder order, BillingProviderMode mode)
@@ -1374,28 +1595,32 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         }
     }
 
-    private async Task<bool?> HasActiveDisputeAsync(string chargeId, CancellationToken cancellationToken)
+    private async Task<DisputeEvidence> LoadDisputeEvidenceAsync(string chargeId, CancellationToken cancellationToken)
     {
         try
         {
+            // A lost dispute reverses the funding just like a refund. Won or
+            // otherwise resolved warnings keep the charge valid, but incomplete
+            // dispute pages or unknown statuses must never be read as valid funding.
             var disputes = await _disputes!.ListAsync(
-                    new DisputeListOptions { Charge = chargeId, Limit = 10 },
+                    new DisputeListOptions { Charge = chargeId, Limit = 100 },
                     requestOptions: null,
                     cancellationToken)
                 .ConfigureAwait(false);
-            return disputes.Data?.Exists(static dispute => ActiveDisputeStatuses.Contains(dispute.Status)) == true;
+            var data = disputes.Data;
+            return data is null || disputes.HasMore ? DisputeEvidence.Unknown : ClassifyDisputes(data);
         }
         catch (StripeException)
         {
-            return null;
+            return DisputeEvidence.Unknown;
         }
         catch (HttpRequestException)
         {
-            return null;
+            return DisputeEvidence.Unknown;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return null;
+            return DisputeEvidence.Unknown;
         }
     }
 
@@ -1425,14 +1650,16 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
     private BillingCheckout CheckoutFailure(
         BillingCheckoutStatus status,
         string? failureCode,
-        string? sessionId = null)
-        => CheckoutFailure(status, _mode ?? BillingProviderMode.Test, failureCode, sessionId);
+        string? sessionId = null,
+        CheckoutRecoveryState? recovery = null)
+        => CheckoutFailure(status, _mode ?? BillingProviderMode.Test, failureCode, sessionId, recovery);
 
     private BillingCheckout CheckoutFailure(
         BillingCheckoutStatus status,
         BillingProviderMode mode,
         string? failureCode,
-        string? sessionId = null)
+        string? sessionId = null,
+        CheckoutRecoveryState? recovery = null)
         => new(
             Status: status,
             ProviderSessionId: sessionId,
@@ -1440,7 +1667,10 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             Mode: mode,
             AccountId: _accountId,
             ExpiresAt: null,
-            FailureCode: failureCode);
+            FailureCode: failureCode)
+        {
+            Recovery = recovery,
+        };
 
     private BillingPriceVerification PriceFailure(string failureCode)
         => new(
@@ -1775,15 +2005,40 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         CancellationToken cancellationToken)
     {
         var dispute = state.Charge!.Disputed
-            ? await HasActiveDisputeAsync(state.ChargeId!, cancellationToken).ConfigureAwait(false)
-            : false;
-        var unavailable = dispute is null
-            ? Reconciliation(state, BillingEvidenceStatus.Unavailable, BillingFailureCodes.ProviderUnavailable)
-            : null;
-        var status = state.PeriodEnd > state.Now ? BillingEvidenceStatus.Paid : BillingEvidenceStatus.Pending;
-        return unavailable ?? (dispute == true
-            ? Reconciliation(state, BillingEvidenceStatus.Disputed, failureCode: null, chargeId: state.ChargeId, paymentIntentId: state.PaymentIntentId)
-            : Reconciliation(state, status, failureCode: null, chargeId: state.ChargeId, paymentIntentId: state.PaymentIntentId));
+            ? await LoadDisputeEvidenceAsync(state.ChargeId!, cancellationToken).ConfigureAwait(false)
+            : DisputeEvidence.Resolved;
+        if (dispute.IsUnknown)
+        {
+            return Reconciliation(state, BillingEvidenceStatus.Unavailable, BillingFailureCodes.ProviderUnavailable);
+        }
+
+        if (dispute.IsLost)
+        {
+            // A lost dispute reversed the funding. Withdraw paid proof instead of
+            // reporting the charge as current just because the period end is future.
+            return Reconciliation(
+                state,
+                BillingEvidenceStatus.Refunded,
+                failureCode: null,
+                chargeId: state.ChargeId,
+                paymentIntentId: state.PaymentIntentId);
+        }
+
+        if (dispute.IsActive)
+        {
+            return Reconciliation(
+                state,
+                BillingEvidenceStatus.Disputed,
+                failureCode: null,
+                chargeId: state.ChargeId,
+                paymentIntentId: state.PaymentIntentId);
+        }
+
+        // Paid proof must cover the decision instant itself: a settled invoice
+        // whose paid period starts in the future does not fund the current window.
+        var covered = state.PeriodStart <= state.Now && state.Now < state.PeriodEnd;
+        var status = covered ? BillingEvidenceStatus.Paid : BillingEvidenceStatus.Pending;
+        return Reconciliation(state, status, failureCode: null, chargeId: state.ChargeId, paymentIntentId: state.PaymentIntentId);
     }
 
     private BillingReconciliation Reconciliation(
@@ -1951,6 +2206,17 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
     private readonly record struct FundingReference(string? ChargeId, string? PaymentIntentId);
 
+    private readonly record struct DisputeEvidence(bool IsActive, bool IsLost, bool IsUnknown)
+    {
+        public static DisputeEvidence Resolved => new(IsActive: false, IsLost: false, IsUnknown: false);
+
+        public static DisputeEvidence Active => new(IsActive: true, IsLost: false, IsUnknown: false);
+
+        public static DisputeEvidence Lost => new(IsActive: false, IsLost: true, IsUnknown: false);
+
+        public static DisputeEvidence Unknown => new(IsActive: false, IsLost: false, IsUnknown: true);
+    }
+
     private sealed record FundingLookup(string? FailureCode, FundingReference Funding, bool Unavailable)
     {
         public static FundingLookup Found(FundingReference funding)
@@ -1972,15 +2238,6 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
         public static ListAttempt Failure(string failureCode, bool retryable)
             => new(Sessions: null, FailureCode: failureCode, Retryable: retryable);
-    }
-
-    private sealed record SessionLookupAttempt(List<Session>? Sessions, string? FailureCode, bool Retryable)
-    {
-        public static SessionLookupAttempt Success(List<Session> sessions) =>
-            new(Sessions: sessions, FailureCode: null, Retryable: false);
-
-        public static SessionLookupAttempt Failure(string failureCode, bool retryable) =>
-            new(Sessions: null, FailureCode: failureCode, Retryable: retryable);
     }
 
     private sealed record SearchAttempt(StripeSearchResult<Subscription>? Results, string? FailureCode, bool Retryable)

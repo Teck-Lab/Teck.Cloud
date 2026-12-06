@@ -1,8 +1,10 @@
 using System.Globalization;
+using System.Net;
+using Microsoft.AspNetCore.Http;
 
 namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 
-/// <summary>Holds the actual bound loopback endpoint and rejects every other Host header.</summary>
+/// <summary>Holds the actual bound loopback endpoint and rejects every other Host header or connection.</summary>
 internal sealed class ApiCatalogueEndpointRuntime
 {
     private static readonly string[] LoopbackHosts = ["localhost", "127.0.0.1", "[::1]"];
@@ -51,4 +53,33 @@ internal sealed class ApiCatalogueEndpointRuntime
             return false;
         }
     }
+
+    /// <summary>Checks the actual TCP connection: both peers must be loopback on the bound port.</summary>
+    /// <param name="connection">The request connection metadata supplied by the server.</param>
+    /// <returns>True only for a loopback-to-loopback connection on the bound catalogue port.</returns>
+    internal bool IsAllowedConnection(ConnectionInfo connection)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        return IsAllowedConnection(connection.LocalIpAddress, connection.RemoteIpAddress, connection.LocalPort);
+    }
+
+    /// <summary>Checks raw connection metadata; exposed to tests without an abstract ASP.NET connection instance.</summary>
+    /// <param name="localAddress">The local endpoint address.</param>
+    /// <param name="remoteAddress">The remote endpoint address.</param>
+    /// <param name="localPort">The local endpoint port.</param>
+    /// <returns>True only for a loopback-to-loopback connection on the bound catalogue port.</returns>
+    internal bool IsAllowedConnection(IPAddress? localAddress, IPAddress? remoteAddress, int localPort)
+    {
+        lock (_gate)
+        {
+            return _port != 0
+                && localPort == _port
+                && IsLoopback(localAddress)
+                && IsLoopback(remoteAddress);
+        }
+    }
+
+    private static bool IsLoopback(IPAddress? address) =>
+        address is not null
+        && IPAddress.IsLoopback(address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address);
 }

@@ -90,6 +90,21 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     /// <summary>Gets the provider account mode bound to the checkout session.</summary>
     public string? CheckoutProviderMode { get; private set; }
 
+    /// <summary>Gets the fixed lookup-only recovery window start, fixed on the first attempt.</summary>
+    public DateTimeOffset? CheckoutRecoveryWindowStart { get; private set; }
+
+    /// <summary>Gets the fixed lookup-only recovery window end, fixed on the first attempt.</summary>
+    public DateTimeOffset? CheckoutRecoveryWindowEnd { get; private set; }
+
+    /// <summary>Gets the provider session page cursor that the next recovery attempt resumes after.</summary>
+    public string? CheckoutRecoveryCursor { get; private set; }
+
+    /// <summary>Gets the single binding-verified recovery candidate session, if one was already found.</summary>
+    public string? CheckoutRecoverySessionId { get; private set; }
+
+    /// <summary>Gets the provider subscription id observed for the recovery candidate or search hit.</summary>
+    public string? CheckoutRecoverySubscriptionId { get; private set; }
+
     /// <summary>Gets the provider account id bound to the checkout verification.</summary>
     public string? ProviderAccountId { get; private set; }
 
@@ -559,6 +574,69 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         return true;
     }
 
+    /// <summary>Fixes the provider lookup window once for all lookup-only recovery attempts.</summary>
+    /// <param name="now">The current UTC instant used as the first scan's upper bound.</param>
+    /// <returns>True when the order can be recovered and carries a fixed window; false when already bound or malformed.</returns>
+    public bool TryBeginCheckoutRecovery(DateTimeOffset now)
+    {
+        if (CheckoutProviderSessionId is not null)
+        {
+            return false;
+        }
+
+        if (CheckoutRecoveryWindowStart is { } existingStart &&
+            CheckoutRecoveryWindowEnd is { } existingEnd)
+        {
+            return existingStart < existingEnd;
+        }
+
+        var start = CheckoutRequestedAt == default ? now.AddHours(-1) : CheckoutRequestedAt.AddHours(-1);
+        if (start >= now)
+        {
+            start = now.AddHours(-1);
+        }
+
+        CheckoutRecoveryWindowStart = start;
+        CheckoutRecoveryWindowEnd = now;
+        return true;
+    }
+
+    /// <summary>Persists one recovery scan chunk's cursor and verified candidate under the live checkout lease.</summary>
+    /// <param name="token">The checkout work lease token.</param>
+    /// <param name="windowStart">The fixed window lower bound; only the first write takes effect.</param>
+    /// <param name="windowEnd">The fixed window upper bound; only the first write takes effect.</param>
+    /// <param name="recoveryCursor">The provider page cursor to resume after.</param>
+    /// <param name="candidateSessionId">The single binding-verified candidate session, or null.</param>
+    /// <param name="candidateSubscriptionId">The observed provider subscription id, or null.</param>
+    /// <param name="now">The current UTC instant.</param>
+    /// <returns>True when the progress was recorded under the live lease.</returns>
+    public bool RecordCheckoutRecovery(
+        Guid token,
+        DateTimeOffset windowStart,
+        DateTimeOffset windowEnd,
+        string? recoveryCursor,
+        string? candidateSessionId,
+        string? candidateSubscriptionId,
+        DateTimeOffset now)
+    {
+        if (!HasLiveCheckoutLease(token, now) ||
+            CheckoutProviderSessionId is not null ||
+            windowStart >= windowEnd)
+        {
+            return false;
+        }
+
+        // The window is immutable after the first recovery attempt so a restart
+        // resumes the exact provider query rather than a moving time range.
+        CheckoutRecoveryWindowStart ??= windowStart;
+        CheckoutRecoveryWindowEnd ??= windowEnd;
+        CheckoutRecoveryCursor = NormalizeOptional(recoveryCursor);
+        CheckoutRecoverySessionId = NormalizeOptional(candidateSessionId);
+        CheckoutRecoverySubscriptionId = NormalizeOptional(candidateSubscriptionId);
+        SetUpdatedProperties(now, updatedBy: null);
+        return true;
+    }
+
     /// <summary>Binds the unique immutable provider checkout session under a live lease.</summary>
     /// <param name="token">The lease token.</param>
     /// <param name="sessionId">The provider session id.</param>
@@ -592,6 +670,7 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         {
             if (string.Equals(bound, sessionId, StringComparison.Ordinal))
             {
+                ClearCheckoutRecovery();
                 CheckoutLeaseToken = null;
                 CheckoutLeaseUntil = null;
                 return Result.Success;
@@ -609,6 +688,7 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         CheckoutLeaseToken = null;
         CheckoutLeaseUntil = null;
         CheckoutLastErrorCategory = null;
+        ClearCheckoutRecovery();
         Revision = checked(Revision + 1);
         SetUpdatedProperties(now, updatedBy: null);
         return Result.Success;
@@ -652,6 +732,7 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
             && string.Equals(CheckoutProviderMode, refreshedMode, StringComparison.Ordinal)
             && string.Equals(ProviderAccountId, refreshedAccount, StringComparison.Ordinal))
         {
+            ClearCheckoutRecovery();
             return Result.Success;
         }
 
@@ -661,6 +742,7 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         CheckoutExpiresAt = expiresAt;
         CheckoutProviderMode = refreshedMode;
         ProviderAccountId = refreshedAccount;
+        ClearCheckoutRecovery();
         Revision = checked(Revision + 1);
         SetUpdatedProperties(now, updatedBy: null);
         return Result.Success;
@@ -810,6 +892,18 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     /// <returns>The positive desired generation, otherwise null.</returns>
     public uint? DesiredRevisionWhenActiveAt(DateTimeOffset now) =>
         StatusAt(now) == OrderStatus.Active && DesiredRevision > 0 ? DesiredRevision : null;
+
+    private static string? NormalizeOptional(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private void ClearCheckoutRecovery()
+    {
+        CheckoutRecoveryWindowStart = null;
+        CheckoutRecoveryWindowEnd = null;
+        CheckoutRecoveryCursor = null;
+        CheckoutRecoverySessionId = null;
+        CheckoutRecoverySubscriptionId = null;
+    }
 
     private bool IsCurrentEvidence(uint evidenceRevision, string placementId) =>
         EvidenceRevision > 0

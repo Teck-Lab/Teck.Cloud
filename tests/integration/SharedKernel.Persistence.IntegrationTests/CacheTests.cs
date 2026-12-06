@@ -38,7 +38,7 @@ public sealed partial class CacheTests
         new CacheNamespace("s", "c", "1", DataScope.ForTenant("a")).Key("b/c").ShouldNotBe(new CacheNamespace("s", "c", "1", DataScope.ForTenant("a/b")).Key("c"), StringComparer.Ordinal);
     }
 
-    /// <summary>Independent hosts share Redis values and observe removals via the backplane.</summary>
+    /// <summary>Independent hosts read Redis L2 values and the backplane invalidates warmed L1 entries.</summary>
     /// <returns>The verification task.</returns>
     [Fact]
     public async Task RedisBackplaneAndLocksWorkAcrossHosts()
@@ -51,17 +51,41 @@ public sealed partial class CacheTests
         await using var disposeFirst = first.ConfigureAwait(true);
         var second = Build(redis.GetConnectionString());
         await using var disposeSecond = second.ConfigureAwait(true);
+        var third = Build(redis.GetConnectionString());
+        await using var disposeThird = third.ConfigureAwait(true);
+
         var firstCache = Create(first.GetRequiredService<IFusionCache>(), DataScope.ForTenant("alpha"));
         var secondCache = Create(second.GetRequiredService<IFusionCache>(), DataScope.ForTenant("alpha"));
-        await firstCache.SetAsync(1, new Projection { Name = "shared" }, cancellation).ConfigureAwait(true);
-        ((await secondCache.TryGetByIdAsync(1, cancellation).ConfigureAwait(true))?.Name).ShouldBe("shared");
+        var thirdCache = Create(third.GetRequiredService<IFusionCache>(), DataScope.ForTenant("alpha"));
+        var firstControl = Create(first.GetRequiredService<IFusionCache>(), DataScope.ForTenant("beta"));
+        var secondControl = Create(second.GetRequiredService<IFusionCache>(), DataScope.ForTenant("beta"));
+        var thirdControl = Create(third.GetRequiredService<IFusionCache>(), DataScope.ForTenant("beta"));
+
+        // Establish the backplane subscription before measuring propagation.
+        await firstCache.SetAsync(99, new Projection { Name = "handshake" }, cancellation).ConfigureAwait(true);
+        ((await secondCache.TryGetByIdAsync(99, cancellation).ConfigureAwait(true))?.Name).ShouldBe("handshake");
+        await firstCache.RemoveAsync(99, cancellation).ConfigureAwait(true);
+        await WaitForNameAsync(secondCache, 99, expected: null, cancellation).ConfigureAwait(true);
+
+        // A cold third host proves the shared value came from Redis L2, not a copied L1 entry.
+        await firstCache.SetAsync(1, new Projection { Name = "one" }, cancellation).ConfigureAwait(true);
+        ((await thirdCache.TryGetByIdAsync(1, cancellation).ConfigureAwait(true))?.Name).ShouldBe("one");
+
+        // Warm the second host's L1, then let the first host update the same key. The second host must
+        // reload the new value from the backplane-distributed L1 update, not serve its stale entry.
+        ((await secondCache.TryGetByIdAsync(1, cancellation).ConfigureAwait(true))?.Name).ShouldBe("one");
+        await firstControl.SetAsync(1, new Projection { Name = "control" }, cancellation).ConfigureAwait(true);
+        ((await secondControl.TryGetByIdAsync(1, cancellation).ConfigureAwait(true))?.Name).ShouldBe("control");
+        await firstCache.SetAsync(1, new Projection { Name = "two" }, cancellation).ConfigureAwait(true);
+        await WaitForNameAsync(secondCache, 1, expected: "two", cancellation).ConfigureAwait(true);
+        ((await secondControl.TryGetByIdAsync(1, cancellation).ConfigureAwait(true))?.Name).ShouldBe("control");
+
+        // Removal invalidates the warmed L1 entry through the same backplane without touching the
+        // independent tenant control key.
         await firstCache.RemoveAsync(1, cancellation).ConfigureAwait(true);
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        deadline.CancelAfter(TimeSpan.FromSeconds(10));
-        while (await secondCache.TryGetByIdAsync(1, deadline.Token).ConfigureAwait(true) is not null)
-        {
-            await Task.Delay(25, deadline.Token).ConfigureAwait(true);
-        }
+        await WaitForNameAsync(secondCache, 1, expected: null, cancellation).ConfigureAwait(true);
+        ((await secondControl.TryGetByIdAsync(1, cancellation).ConfigureAwait(true))?.Name).ShouldBe("control");
+        ((await thirdControl.TryGetByIdAsync(1, cancellation).ConfigureAwait(true))?.Name).ShouldBe("control");
 
         await using var firstScope = first.CreateAsyncScope();
         await using var secondScope = second.CreateAsyncScope();
@@ -90,6 +114,23 @@ public sealed partial class CacheTests
         _ = (await Should.ThrowAsync<InvalidOperationException>(() => alpha.GetOrSetByIdAsync(1, TestContext.Current.CancellationToken)).ConfigureAwait(true)).ShouldBeOfType<InvalidOperationException>();
         _ = (await Should.ThrowAsync<InvalidOperationException>(() => alpha.SetAsync(1, new TenantProjection { TenantId = "beta" }, TestContext.Current.CancellationToken)).ConfigureAwait(true)).ShouldBeOfType<InvalidOperationException>();
         _ = Should.Throw<ArgumentException>(() => new GenericCacheService<TenantProjection, int>(cache, new CacheNamespace("service", "tenant-projection", "1", DataScope.Global), CacheJson.Default.TenantProjection, (_, _) => Task.FromResult<TenantProjection?>(null), id => id.ToString(System.Globalization.CultureInfo.InvariantCulture), TimeSpan.FromMinutes(1))).ShouldBeOfType<ArgumentException>();
+    }
+
+    private static async Task WaitForNameAsync(
+        GenericCacheService<Projection, int> cache,
+        int id,
+        string? expected,
+        CancellationToken cancellationToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        while (!string.Equals(
+            (await cache.TryGetByIdAsync(id, deadline.Token).ConfigureAwait(false))?.Name,
+            expected,
+            StringComparison.Ordinal))
+        {
+            await Task.Delay(25, deadline.Token).ConfigureAwait(false);
+        }
     }
 
     private static ServiceProvider Build(string connection)

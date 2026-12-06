@@ -53,7 +53,18 @@ public static class PriceSnapshot
             order.ProviderSubscriptionId,
             order.CheckoutRequestedAt,
             order.ProviderInvoiceId,
-            order.PaidThrough);
+            order.PaidThrough)
+        {
+            CheckoutRecovery = order.CheckoutRecoveryWindowStart is { } windowStart &&
+                               order.CheckoutRecoveryWindowEnd is { } windowEnd
+                ? new CheckoutRecoveryState(
+                    windowStart,
+                    windowEnd,
+                    order.CheckoutRecoveryCursor,
+                    order.CheckoutRecoverySessionId,
+                    order.CheckoutRecoverySubscriptionId)
+                : null,
+        };
     }
 
     /// <summary>Encodes the server catalog price request immutably.</summary>

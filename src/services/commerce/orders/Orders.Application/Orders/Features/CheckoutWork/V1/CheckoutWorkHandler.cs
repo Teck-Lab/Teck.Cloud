@@ -78,22 +78,24 @@ public static class CheckoutWorkHandler
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
-        var now = clock.GetUtcNow();
         var job = await jobs.LoadForUpdateAsync(command.JobId, cancellationToken).ConfigureAwait(false);
         if (job is null)
         {
             return false;
         }
 
-        if (!job.HasLiveLease(command.LeaseToken, now) || job.OrderId != command.OrderId
-            || !string.Equals(job.TenantId, command.TenantId, StringComparison.Ordinal)
-            || job.Kind != ReconciliationKind.CheckoutSession || job.Status != ReconciliationStatus.Pending)
+        var order = await orders.LoadForUpdateAsync(command.OrderId, cancellationToken).ConfigureAwait(false);
+        if (order is null)
         {
             return false;
         }
 
-        var order = await orders.LoadForUpdateAsync(command.OrderId, cancellationToken).ConfigureAwait(false);
-        if (order is null)
+        // Read the clock after the tracked rows are loaded so the fixed recovery
+        // window and the lease check use one instant at the write boundary.
+        var now = clock.GetUtcNow();
+        if (!job.HasLiveLease(command.LeaseToken, now) || job.OrderId != command.OrderId
+            || !string.Equals(job.TenantId, command.TenantId, StringComparison.Ordinal)
+            || job.Kind != ReconciliationKind.CheckoutSession || job.Status != ReconciliationStatus.Pending)
         {
             return false;
         }
@@ -108,7 +110,16 @@ public static class CheckoutWorkHandler
             return false;
         }
 
-        if (!command.Recovery)
+        if (command.Recovery)
+        {
+            // Fix the provider lookup window once so restarted scans resume the
+            // exact bound; an already-fixed window is never moved.
+            if (!order.TryBeginCheckoutRecovery(now))
+            {
+                return false;
+            }
+        }
+        else
         {
             order.BeginCheckoutAttempt(now);
         }
@@ -249,22 +260,39 @@ public static class CheckoutWorkHandler
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
-        var now = clock.GetUtcNow();
         var job = await jobs.LoadForUpdateAsync(command.JobId, cancellationToken).ConfigureAwait(false);
         if (job is null)
         {
             return false;
         }
 
+        var order = await orders.LoadForUpdateAsync(command.OrderId, cancellationToken).ConfigureAwait(false);
+
+        // Read the clock after both tracked rows are loaded so an expired lease
+        // cannot be accepted at the persistence boundary.
+        var now = clock.GetUtcNow();
         if (!job.HasLiveLease(command.LeaseToken, now) || job.OrderId != command.OrderId
             || !string.Equals(job.TenantId, command.TenantId, StringComparison.Ordinal))
         {
             return false;
         }
 
-        var order = await orders.LoadForUpdateAsync(command.OrderId, cancellationToken).ConfigureAwait(false);
         if (order is not null && job.Kind == ReconciliationKind.CheckoutSession)
         {
+            if (command.Recovery is { } recovery)
+            {
+                // Persist the fixed window, provider cursor and verified candidate
+                // under the same live lease that performed the provider read.
+                _ = order.RecordCheckoutRecovery(
+                    command.LeaseToken,
+                    recovery.WindowStart,
+                    recovery.WindowEnd,
+                    recovery.Cursor,
+                    recovery.CandidateSessionId,
+                    recovery.CandidateSubscriptionId,
+                    now);
+            }
+
             order.ReleaseCheckoutLease(command.LeaseToken, command.Category, now);
         }
 

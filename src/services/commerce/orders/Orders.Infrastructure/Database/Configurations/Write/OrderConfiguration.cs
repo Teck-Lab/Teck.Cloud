@@ -27,6 +27,9 @@ public sealed class OrderConfiguration : IWriteModelConfiguration<Order>
         _ = builder.Property(order => order.CheckoutExpiresAt);
         _ = builder.Property(order => order.CheckoutLastErrorCategory).HasMaxLength(64);
         _ = builder.Property(order => order.CheckoutProviderMode).HasMaxLength(16);
+        _ = builder.Property(order => order.CheckoutRecoveryCursor).HasMaxLength(256);
+        _ = builder.Property(order => order.CheckoutRecoverySessionId).HasMaxLength(256);
+        _ = builder.Property(order => order.CheckoutRecoverySubscriptionId).HasMaxLength(256);
         _ = builder.Property(order => order.ProviderAccountId).HasMaxLength(128);
         _ = builder.Property(order => order.ProviderSubscriptionId).HasMaxLength(256);
         _ = builder.Property(order => order.ProviderInvoiceId).HasMaxLength(256);

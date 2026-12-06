@@ -23,9 +23,6 @@ internal static class CommerceStaticCase
     internal const string RegistryLogPrefix = "Using pre-generated Wolverine HandlerRegistry (";
     internal const string RegistryFallbackMessage = "no pre-generated HandlerRegistry";
 
-    internal const string Development = "Development";
-    internal const string Production = "Production";
-
     internal static readonly CommerceStaticHost Orders = new(
         "Orders",
         "src/services/commerce/orders/Orders.Host/Internal/Generated",
@@ -53,29 +50,9 @@ internal static class CommerceStaticCase
             typeof(IUnitOfWork),
         ]);
 
-    /// <summary>Reads the explicitly requested hosting profile; unset means the framework default.</summary>
-    /// <returns>The hosting environment every real commerce host must report.</returns>
-    /// <exception cref="InvalidOperationException">The requested profiles disagree or are not approved.</exception>
-    internal static string ExpectedProfile()
-    {
-        var dotnet = TrimmedEnvironment("DOTNET_ENVIRONMENT");
-        var aspnet = TrimmedEnvironment("ASPNETCORE_ENVIRONMENT");
-        if (dotnet is not null && aspnet is not null && !string.Equals(dotnet, aspnet, StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException(
-                "DOTNET_ENVIRONMENT and ASPNETCORE_ENVIRONMENT disagree: '" + dotnet + "' versus '" + aspnet + "'.");
-        }
-
-        var requested = aspnet ?? dotnet;
-        return requested switch
-        {
-            null => Production,
-            _ when string.Equals(requested, Development, StringComparison.Ordinal) => Development,
-            _ when string.Equals(requested, Production, StringComparison.Ordinal) => Production,
-            _ => throw new InvalidOperationException(
-                "The requested commerce hosting profile must be Development or Production; observed '" + requested + "'."),
-        };
-    }
+    /// <summary>Reads the hosting profile used by the disposable Commerce stack.</summary>
+    /// <returns>The Testing environment required by standalone Redis and isolated loopback listeners.</returns>
+    internal static string ExpectedProfile() => CommerceTestConfiguration.HostEnvironment;
 
     /// <summary>Reads the explicit test-only negative-control selection; null means the positive run.</summary>
     /// <returns>The selected corruption case, host and source roots.</returns>

@@ -11,8 +11,20 @@ public sealed class OrdersIdentityOptions
     /// <summary>Gets or sets the realm.</summary>
     public string Realm { get; set; } = string.Empty;
 
-    /// <summary>Gets or sets the canonical public issuer.</summary>
+    /// <summary>Gets or sets the canonical public issuer for the single configured realm.</summary>
     public string? PublicIssuer { get; set; }
+
+    /// <summary>Gets or sets the customer realm's canonical issuer; defaults to <see cref="PublicIssuer"/>.</summary>
+    public string? CustomerIssuer { get; set; }
+
+    /// <summary>Gets or sets the admin realm's backchannel server URL when it differs from <see cref="ServerUrl"/>.</summary>
+    public string? AdminServerUrl { get; set; }
+
+    /// <summary>Gets or sets the admin realm name when it differs from <see cref="Realm"/>.</summary>
+    public string? AdminRealm { get; set; }
+
+    /// <summary>Gets or sets the admin realm's canonical issuer; defaults to <see cref="PublicIssuer"/>.</summary>
+    public string? AdminIssuer { get; set; }
 
     /// <summary>Gets or sets the transport boundary name.</summary>
     public string Transport { get; set; } = "Https";
