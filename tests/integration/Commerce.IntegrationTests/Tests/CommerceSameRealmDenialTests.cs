@@ -188,6 +188,17 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         await AssertEdgeOperationRoleDeniedAsync(scenario, observed, wrongResourceToken, detailCall, cancellationToken).ConfigureAwait(true);
         await AssertEdgeOperationRoleDeniedAsync(scenario, observed, wrongResourceToken, decisionCall, cancellationToken).ConfigureAwait(true);
         await AssertEdgeOperationRoleDeniedAsync(scenario, observed, wrongResourceToken, evidenceCall, cancellationToken).ConfigureAwait(true);
+
+        // The inverse bucket: valid ingress roles but no Orders role. The gateway accepts the token,
+        // while Orders rejects its delegated form before tenant binding for every operation.
+        var ingressOnlyToken = await keycloak.StaffTokenIngressOnlyAsync(cancellationToken).ConfigureAwait(true);
+        AssertIngressOnlyStaffToken(ingressOnlyToken, keycloak, keycloak.StaffIngressOnly.SubjectId);
+        var ingressOnlyOrdersToken = await CommerceFlow.AdminOrdersTokenAsync(keycloak, ingressOnlyToken, cancellationToken).ConfigureAwait(true);
+        AssertExchangedHttpToken(ingressOnlyOrdersToken, keycloak, keycloak.StaffIngressOnly.SubjectId, expectStaffRoles: false);
+        await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, ingressOnlyOrdersToken, listCall, cancellationToken).ConfigureAwait(true);
+        await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, ingressOnlyOrdersToken, detailCall, cancellationToken).ConfigureAwait(true);
+        await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, ingressOnlyOrdersToken, decisionCall, cancellationToken).ConfigureAwait(true);
+        await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, ingressOnlyOrdersToken, evidenceCall, cancellationToken).ConfigureAwait(true);
     }
 #pragma warning restore MA0051
 
@@ -922,6 +933,18 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         ResourceRoles(token, CommerceAuth.CommerceAdminGatewayAudience).ShouldBeEmpty("The admin gateway bucket must not inherit the Orders HTTP grants.");
         ResourceRoles(token, CommerceAuth.OrdersHttpAudience).ToHashSet(StringComparer.Ordinal)
             .SetEquals(StaffRoles).ShouldBeTrue("The token must carry the operation roles under the Orders HTTP resource.");
+    }
+
+    private static void AssertIngressOnlyStaffToken(string token, CommerceKeycloakFixture keycloak, string subjectId)
+    {
+        var parsed = new JsonWebToken(token);
+        parsed.Issuer.ShouldBe(keycloak.Issuer.AbsoluteUri.TrimEnd('/'));
+        parsed.Audiences.ShouldContain(CommerceAuth.CommerceAdminGatewayAudience, StringComparer.Ordinal);
+        parsed.Azp.ShouldBe(CommerceAuth.AdminWebClientId);
+        parsed.Subject.ShouldBe(subjectId);
+        ResourceRoles(token, CommerceAuth.CommerceAdminGatewayAudience).ToHashSet(StringComparer.Ordinal)
+            .SetEquals(StaffRoles).ShouldBeTrue("The token must carry all ingress roles under the admin gateway resource.");
+        ResourceRoles(token, CommerceAuth.OrdersHttpAudience).ShouldBeEmpty("The token must have no Orders HTTP role.");
     }
 
     private static void AssertExactResourceRoles(string token, string resource, params string[] expectedRoles)

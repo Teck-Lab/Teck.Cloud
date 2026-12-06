@@ -62,6 +62,13 @@ internal sealed class CommerceStoreReadObserver
     internal IReadOnlyList<StoreRead> CorrelatedReads(long afterSequence, Guid orderId, string? table = null) =>
         [.. _reads.Where(read => read.Sequence > afterSequence && read.IsRead && read.ContainsParameter(orderId) && (table is null || read.CommandText.Contains(table, StringComparison.OrdinalIgnoreCase))).OrderBy(static read => read.Sequence)];
 
+    /// <summary>Returns all commands recorded after a window opened, including reads without an order predicate.</summary>
+    /// <param name="afterSequence">The sequence captured immediately before the request.</param>
+    /// <param name="table">The exact table fragment the command must target, or null for any table.</param>
+    /// <returns>The commands in recording order.</returns>
+    internal IReadOnlyList<StoreRead> ReadsAfter(long afterSequence, string? table = null) =>
+        [.. _reads.Where(read => read.Sequence > afterSequence && (table is null || read.CommandText.Contains(table, StringComparison.OrdinalIgnoreCase))).OrderBy(static read => read.Sequence)];
+
     private static void Attach<TContext>(IServiceCollection services, CommerceStoreReadObserver observer)
         where TContext : DbContext =>
         services.AddSingleton<IDbContextOptionsConfiguration<TContext>>(

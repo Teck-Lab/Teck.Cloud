@@ -178,6 +178,9 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     /// <summary>Gets a staff principal whose operation roles live under the Orders HTTP resource, not the admin gateway.</summary>
     public StaffAccount StaffWrongResource { get; private set; } = new(string.Empty, string.Empty);
 
+    /// <summary>Gets a staff principal with admin-gateway ingress roles and no Orders HTTP role.</summary>
+    public StaffAccount StaffIngressOnly { get; private set; } = new(string.Empty, string.Empty);
+
     /// <summary>Gets tenant one's immutable organization identifier.</summary>
     public Guid TenantOneId { get; private set; }
 
@@ -256,6 +259,12 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     /// <returns>An admin-audience token with no role in the admin gateway resource.</returns>
     public Task<string> StaffTokenWrongResourceAsync(CancellationToken cancellationToken = default) =>
         LoginAsync(AdminLoginClient, StaffWrongResource.Username, scope: null, cancellationToken);
+
+    /// <summary>Mints a real primary-realm staff token with ingress roles but no Orders HTTP resource role.</summary>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>An admin-audience token whose Orders HTTP bucket is empty.</returns>
+    public Task<string> StaffTokenIngressOnlyAsync(CancellationToken cancellationToken = default) =>
+        LoginAsync(AdminLoginClient, StaffIngressOnly.Username, scope: null, cancellationToken);
 
     /// <summary>Mints a real signed direct-grant token from the unrelated second realm.</summary>
     /// <remarks>
@@ -656,6 +665,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         var staffPlacementOnly = await CreateUserAsync("commerce-staff-placement", ["CommercePlacementRecord"], cancellationToken).ConfigureAwait(false);
         var staffNoRoles = await CreateUserAsync("commerce-staff-no-roles", [], cancellationToken).ConfigureAwait(false);
         var staffWrongResource = await CreateUserAsync("commerce-staff-wrong-resource", [], cancellationToken).ConfigureAwait(false);
+        var staffIngressOnly = await CreateUserAsync("commerce-staff-ingress-only", [], cancellationToken).ConfigureAwait(false);
 
         await AddMemberAsync(tenantOne, customerA, cancellationToken).ConfigureAwait(false);
         await AddMemberAsync(tenantOne, customerB, cancellationToken).ConfigureAwait(false);
@@ -683,6 +693,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         foreach (var role in new[] { CommerceAuth.OrdersReadPermission, CommerceAuth.OrdersDecidePermission, CommerceAuth.PlacementRecordPermission })
         {
             await AssignClientRoleAsync(clients.OrdersHttp, staffWrongResource, role, cancellationToken).ConfigureAwait(false);
+            await AssignClientRoleAsync(clients.AdminGateway, staffIngressOnly, role, cancellationToken).ConfigureAwait(false);
         }
 
         CustomerA = new CustomerAccount(TenantOneId, customerA);
@@ -695,6 +706,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         StaffPlacementOnly = new StaffAccount(_usernames[staffPlacementOnly], staffPlacementOnly);
         StaffNoRoles = new StaffAccount(_usernames[staffNoRoles], staffNoRoles);
         StaffWrongResource = new StaffAccount(_usernames[staffWrongResource], staffWrongResource);
+        StaffIngressOnly = new StaffAccount(_usernames[staffIngressOnly], staffIngressOnly);
     }
 #pragma warning restore MA0051
 

@@ -321,15 +321,44 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
         uint nextGeneration,
         CancellationToken cancellationToken)
     {
+        var missingOrderId = Guid.NewGuid();
+        var missingGenerationRowsBefore = await Db.ScalarAsync(
+            stack.Postgres.Licensing.ConnectionString,
+            "SELECT count(*) FROM licensing.license_generations WHERE tenant_id = $1 AND order_id = $2",
+            cancellationToken,
+            keycloak.CustomerA.TenantId.ToString("D"),
+            missingOrderId).ConfigureAwait(true);
+        var missingGrantRowsBefore = await Db.ScalarAsync(
+            stack.Postgres.Licensing.ConnectionString,
+            "SELECT count(*) FROM licensing.license_grants WHERE tenant_id = $1 AND order_id = $2",
+            cancellationToken,
+            keycloak.CustomerA.TenantId.ToString("D"),
+            missingOrderId).ConfigureAwait(true);
+        var readsBefore = stack.LicensingStoreReads.Sequence;
         var wrongBinding = await CommerceFlow.GetCurrentLicenseMissAsync(
             stack,
             keycloak.CustomerA.TenantId,
-            Guid.NewGuid(),
+            missingOrderId,
             checkout.SubscriptionId,
             nextGeneration,
             cancellationToken).ConfigureAwait(true);
         wrongBinding.StatusCode.ShouldBe(StatusCode.NotFound);
         wrongBinding.Trailers.Count(entry => string.Equals(entry.Key, "teck-commerce-error-code", StringComparison.Ordinal)).ShouldBe(1);
+        wrongBinding.Trailers.Single(entry => string.Equals(entry.Key, "teck-commerce-error-code", StringComparison.Ordinal)).Value.ShouldBe("not_found");
+        stack.LicensingStoreReads.ReadsAfter(readsBefore)
+            .ShouldNotBeEmpty("The same-tenant missing-binding request returned NOT_FOUND without a licensing store read.");
+        (await Db.ScalarAsync(
+            stack.Postgres.Licensing.ConnectionString,
+            "SELECT count(*) FROM licensing.license_generations WHERE tenant_id = $1 AND order_id = $2",
+            cancellationToken,
+            keycloak.CustomerA.TenantId.ToString("D"),
+            missingOrderId).ConfigureAwait(true)).ShouldBe(missingGenerationRowsBefore);
+        (await Db.ScalarAsync(
+            stack.Postgres.Licensing.ConnectionString,
+            "SELECT count(*) FROM licensing.license_grants WHERE tenant_id = $1 AND order_id = $2",
+            cancellationToken,
+            keycloak.CustomerA.TenantId.ToString("D"),
+            missingOrderId).ConfigureAwait(true)).ShouldBe(missingGrantRowsBefore);
 
         var wrongTenantToken = await CommerceFlow.WorkloadTokenAsync(keycloak, cancellationToken).ConfigureAwait(true);
         using var channel = CommerceFlow.LicensingChannel(stack);
