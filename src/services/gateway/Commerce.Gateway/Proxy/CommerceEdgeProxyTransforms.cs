@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Net.Http.Headers;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
@@ -22,35 +23,15 @@ internal static partial class CommerceEdgeProxyTransforms
     private const string ProblemMediaType = "application/problem+json";
     private const int MaximumProblemBytes = 64 * 1024;
 
-    private static readonly string[] StrippedRequestHeaders =
-    [
-        HeaderNames.Authorization,
-        HeaderNames.Cookie,
-        HeaderNames.ProxyAuthorization,
-        "X-Tenant-Id",
-        "X-Actor-Id",
-        "X-Actor",
-        "X-Roles",
-        "X-Role",
-        "X-Organization",
-        "X-Organization-Id",
-        "X-Forwarded-For",
-        "X-Forwarded-Host",
-        "X-Forwarded-Proto",
-        "X-Forwarded-Port",
-        "Forwarded",
-        "X-Real-IP",
-        "X-Original-URL",
-        "X-Rewrite-URL",
-        HeaderNames.AcceptEncoding,
-        HeaderNames.Host,
-        IdempotencyHeader,
-        CorrelationHeader,
-        CommerceAuth.TenantBindingMetadataKey,
-        CommerceAuth.OrderBindingMetadataKey,
-        CommerceAuth.SubscriptionBindingMetadataKey,
-        CommerceAuth.DesiredRevisionBindingMetadataKey,
-    ];
+    private static readonly FrozenSet<string> BodyOperations = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "putCommerceBasket",
+        "createCommerceOrder",
+        "decideAdminCommerceOrder",
+        "recordAdminPlacementEvidence",
+    }.ToFrozenSet(StringComparer.Ordinal);
+
+    private static readonly string[] TraceHeaders = ["traceparent", "tracestate"];
 
     [GeneratedRegex("^[A-Za-z0-9._-]{1,64}$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex CorrelationPattern { get; }
@@ -70,10 +51,8 @@ internal static partial class CommerceEdgeProxyTransforms
         }
 
         var proxyRequest = context.ProxyRequest;
-        foreach (var header in StrippedRequestHeaders)
-        {
-            _ = proxyRequest.Headers.Remove(header);
-        }
+        proxyRequest.Headers.Clear();
+        proxyRequest.Content?.Headers.Clear();
 
         if (route.RequiresIdempotencyKey)
         {
@@ -87,6 +66,7 @@ internal static partial class CommerceEdgeProxyTransforms
         }
 
         _ = proxyRequest.Headers.TryAddWithoutValidation(CorrelationHeader, CorrelationId(http.Request));
+        CopyAllowedRequestHeaders(http.Request, proxyRequest, route);
 
         var exchange = http.RequestServices.GetRequiredService<IOrdersHttpTokenExchange>();
         var result = await exchange.ExchangeAsync(http, context.CancellationToken).ConfigureAwait(false);
@@ -164,6 +144,33 @@ internal static partial class CommerceEdgeProxyTransforms
 
     private static CommerceEdgeRoute? CurrentRoute(HttpContext context) =>
         CommerceEdgeRouteTable.Find(context.GetEndpoint()?.Metadata.GetMetadata<RouteModel>()?.Config.RouteId);
+
+    private static void CopyAllowedRequestHeaders(
+        HttpRequest request,
+        HttpRequestMessage proxyRequest,
+        CommerceEdgeRoute route)
+    {
+        CopyRequestHeader(request, proxyRequest, HeaderNames.Accept);
+        if (BodyOperations.Contains(route.RouteId)
+            && proxyRequest.Content is not null
+            && !string.IsNullOrWhiteSpace(request.ContentType))
+        {
+            _ = proxyRequest.Content.Headers.TryAddWithoutValidation(HeaderNames.ContentType, request.ContentType);
+        }
+
+        foreach (var header in TraceHeaders)
+        {
+            CopyRequestHeader(request, proxyRequest, header);
+        }
+    }
+
+    private static void CopyRequestHeader(HttpRequest request, HttpRequestMessage proxyRequest, string header)
+    {
+        foreach (var value in request.Headers[header].Where(static value => !string.IsNullOrEmpty(value)))
+        {
+            _ = proxyRequest.Headers.TryAddWithoutValidation(header, value);
+        }
+    }
 
     private static bool TryIdempotencyKey(HttpRequest request, out string idempotencyKey)
     {

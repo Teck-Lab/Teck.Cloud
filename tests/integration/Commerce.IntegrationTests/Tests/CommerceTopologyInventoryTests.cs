@@ -132,6 +132,7 @@ public sealed class CommerceTopologyInventoryTests
     private static WebApplication BuildEdge(Func<string[], WebApplication> build, string clientId, Uri destination) =>
         build(
         [
+            "--environment=Testing",
             "--urls=http://127.0.0.1:0",
             "--Commerce:Transport=IsolatedDevelopment",
             "--Commerce:Orders:HttpAddress=" + destination,

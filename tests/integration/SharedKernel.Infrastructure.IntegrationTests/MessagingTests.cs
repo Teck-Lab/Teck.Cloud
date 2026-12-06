@@ -164,7 +164,11 @@ public sealed class MessagingTests
             options.UseFoundationMessaging<MessageDbContext>(database, "messages");
             options.UseRequiredRabbitMq(new Uri(rabbit));
             _ = options.UseRabbitMq(new Uri(rabbit)).AutoProvision()
-                .DeclareExchange("test-exchange", exchange => exchange.BindQueue("test-deliveries"))
+                .DeclareExchange("test-exchange", exchange =>
+                {
+                    _ = exchange.BindQueue("test-deliveries");
+                    _ = exchange.BindQueue(BinaryOutboundProbe.QueueName);
+                })
                 .DeclareExchange(JsonExchangeProbe.DesiredExchange, exchange => exchange.BindQueue(JsonExchangeProbe.DesiredExchange + "-wire"))
                 .DeclareExchange(JsonExchangeProbe.StateExchange, exchange => exchange.BindQueue(JsonExchangeProbe.StateExchange + "-wire"));
             _ = options.ListenToRabbitQueue("test-deliveries").Sequential();
@@ -229,6 +233,7 @@ public sealed class MessagingTests
         queues.Stdout.ShouldContain("wolverine.control.", Case.Sensitive);
         await InboxDuplicateProbe.VerifyAsync(host, rabbit.GetConnectionString(), database, cancellation).ConfigureAwait(false);
         await BinaryInboxProbe.VerifyAsync(host, rabbit.GetConnectionString(), database, cancellation).ConfigureAwait(false);
+        await BinaryOutboundProbe.VerifyAsync(host, rabbit.GetConnectionString(), cancellation).ConfigureAwait(false);
         await JsonExchangeProbe.VerifyAsync(host, rabbit.GetConnectionString(), cancellation).ConfigureAwait(false);
         await TelemetryEvidence.VerifyAsync(host, cancellation).ConfigureAwait(false);
     }

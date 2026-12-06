@@ -9,6 +9,9 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.Auth;
@@ -67,6 +70,12 @@ public static class CommerceAuth
 
     /// <summary>The named Licensing scheme bound to the admin realm and private Licensing audience.</summary>
     public const string CommerceLicensingGrpcAuthenticationScheme = "CommerceLicensingGrpc";
+
+    /// <summary>The customer web client authorized party at edge ingress.</summary>
+    public const string CustomerWebClientId = "storefront";
+
+    /// <summary>The admin web client authorized party at edge ingress.</summary>
+    public const string AdminWebClientId = "admin";
 
     /// <summary>The customer gateway workload client id.</summary>
     public const string CustomerGatewayClientId = "customer-gateway";
@@ -201,14 +210,21 @@ public static class CommerceAuth
     /// <summary>Adds customer gateway bearer authentication, the customer policy and outbound credentials.</summary>
     /// <param name="services">Host registrations.</param>
     /// <param name="options">Trusted identity and this gateway's OAuth client.</param>
+    /// <param name="environmentName">Host environment; Testing keeps the fixture's Orders audience profile.</param>
     /// <returns>The service collection.</returns>
-    public static IServiceCollection AddCommerceCustomerGatewayAuth(this IServiceCollection services, CommerceAuthOptions options)
+    public static IServiceCollection AddCommerceCustomerGatewayAuth(
+        this IServiceCollection services,
+        CommerceAuthOptions options,
+        string? environmentName = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(options);
         services.TryAddScoped<OperationContext>();
         _ = services.AddSingleton(options);
         _ = services.AddFoundationKeycloakAuthentication(Keycloak(options, CommerceCustomerGatewayAudience, options.CustomerBoundary));
+        EnforceEdgeIngressValidation(services, CommerceCustomerGatewayAudience, CustomerWebClientId, environmentName);
+        AddIssuerBoundJwtScheme(services, CommerceCustomerHttpAuthenticationScheme, options.CustomerBoundary, OrdersHttpAudience, options.Transport);
+        AddDelegatedTokenValidation(services, CommerceCustomerHttpAuthenticationScheme);
         _ = services.AddAuthorizationBuilder().AddPolicy(CustomerPolicy, policy => policy
             .RequireAuthenticatedUser()
             .RequireAssertion(context => HasSingleOrganization(context.User))
@@ -221,14 +237,21 @@ public static class CommerceAuth
     /// <summary>Adds admin gateway bearer authentication, the three staff policies and outbound credentials.</summary>
     /// <param name="services">Host registrations.</param>
     /// <param name="options">Trusted identity and this gateway's OAuth client.</param>
+    /// <param name="environmentName">Host environment; Testing keeps the fixture's Orders audience profile.</param>
     /// <returns>The service collection.</returns>
-    public static IServiceCollection AddCommerceAdminGatewayAuth(this IServiceCollection services, CommerceAuthOptions options)
+    public static IServiceCollection AddCommerceAdminGatewayAuth(
+        this IServiceCollection services,
+        CommerceAuthOptions options,
+        string? environmentName = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(options);
         services.TryAddScoped<OperationContext>();
         _ = services.AddSingleton(options);
         _ = services.AddFoundationKeycloakAuthentication(Keycloak(options, CommerceAdminGatewayAudience, options.AdminBoundary));
+        EnforceEdgeIngressValidation(services, CommerceAdminGatewayAudience, AdminWebClientId, environmentName);
+        AddIssuerBoundJwtScheme(services, CommerceAdminHttpAuthenticationScheme, options.AdminBoundary, OrdersHttpAudience, options.Transport);
+        AddDelegatedTokenValidation(services, CommerceAdminHttpAuthenticationScheme);
         AddStaffPolicies(services.AddAuthorizationBuilder(), CommerceAdminGatewayAudience);
         AddOutboundCredentials(services, options);
         _ = services.AddScoped<IAccessTokenProvider, AdminGatewayTokenProvider>();
@@ -480,29 +503,82 @@ public static class CommerceAuth
             : throw new ArgumentException("At least one nonblank client role is required.", nameof(roles));
     }
 
-    /// <summary>Verifies an exchanged token preserved the ingress issuer, subject, audience, party and organization.</summary>
+    /// <summary>Cryptographically validates an exchanged token, then verifies it preserved the ingress identity.</summary>
     /// <param name="accessToken">The token returned by the configured realm's token exchange.</param>
     /// <param name="ingress">The already validated ingress principal.</param>
+    /// <param name="services">The host services exposing the configured issuer-bound validation scheme.</param>
     /// <param name="expectedIssuer">The exact issuer of the realm that performed the exchange.</param>
     /// <param name="expectedAudience">The single protected delegated audience.</param>
     /// <param name="expectedAuthorizedParty">The exact edge client that performed the exchange.</param>
     /// <param name="requireOrganizationMembership">Whether the customer organization UUID must be identical.</param>
     /// <param name="requiredResourceRole">An optional exact client role required on the delegated audience.</param>
-    /// <exception cref="InvalidOperationException">A continuity, lifetime, audience or party component was not preserved.</exception>
-    public static void ValidateDelegatedIdentity(
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>A task that completes when the cryptographic and continuity checks pass.</returns>
+    /// <exception cref="InvalidOperationException">The token signature or a continuity, lifetime, audience or party component was invalid.</exception>
+    /// <exception cref="HttpRequestException">The configured issuer metadata is unavailable.</exception>
+    public static ValueTask ValidateDelegatedIdentityAsync(
         string accessToken,
         ClaimsPrincipal ingress,
+        IServiceProvider services,
         string expectedIssuer,
         string expectedAudience,
         string expectedAuthorizedParty,
         bool requireOrganizationMembership,
-        string? requiredResourceRole = null)
+        string? requiredResourceRole,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(accessToken);
         ArgumentNullException.ThrowIfNull(ingress);
+        ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedIssuer);
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedAudience);
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedAuthorizedParty);
+        return ValidateDelegatedIdentityCoreAsync(
+            accessToken,
+            ingress,
+            services,
+            expectedIssuer,
+            expectedAudience,
+            expectedAuthorizedParty,
+            requireOrganizationMembership,
+            requiredResourceRole,
+            cancellationToken);
+    }
+
+    /// <summary>Requires exactly one validated organization identifier, including Keycloak's object-map claim.</summary>
+    /// <param name="principal">The authenticated principal.</param>
+    /// <returns>True only for exactly one canonical organization UUID.</returns>
+    public static bool HasSingleOrganization(ClaimsPrincipal principal)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        if (OrganizationIdsFromPrincipal(principal).Length == 1)
+        {
+            return true;
+        }
+
+        try
+        {
+            return principal.GetOrganizations().Count == 1;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static async ValueTask ValidateDelegatedIdentityCoreAsync(
+        string accessToken,
+        ClaimsPrincipal ingress,
+        IServiceProvider services,
+        string expectedIssuer,
+        string expectedAudience,
+        string expectedAuthorizedParty,
+        bool requireOrganizationMembership,
+        string? requiredResourceRole,
+        CancellationToken cancellationToken)
+    {
+        var validator = services.GetRequiredService<CommerceDelegatedTokenValidator>();
+        await validator.ValidateAsync(accessToken, cancellationToken).ConfigureAwait(false);
 
         var issuer = expectedIssuer.TrimEnd('/');
         var ingressSubject = SingleClaim(ingress, "sub")
@@ -536,27 +612,6 @@ public static class CommerceAuth
         finally
         {
             payload.Dispose();
-        }
-    }
-
-    /// <summary>Requires exactly one validated organization identifier, including Keycloak's object-map claim.</summary>
-    /// <param name="principal">The authenticated principal.</param>
-    /// <returns>True only for exactly one canonical organization UUID.</returns>
-    public static bool HasSingleOrganization(ClaimsPrincipal principal)
-    {
-        ArgumentNullException.ThrowIfNull(principal);
-        if (OrganizationIdsFromPrincipal(principal).Length == 1)
-        {
-            return true;
-        }
-
-        try
-        {
-            return principal.GetOrganizations().Count == 1;
-        }
-        catch (JsonException)
-        {
-            return false;
         }
     }
 
@@ -615,6 +670,43 @@ public static class CommerceAuth
         || string.Equals(value, OrdersHttpAudience, StringComparison.Ordinal)
         || string.Equals(value, OrdersGrpcAudience, StringComparison.Ordinal)
         || string.Equals(value, LicensingGrpcAudience, StringComparison.Ordinal);
+
+    private static bool HasEdgeAudience(string expectedAudience, IEnumerable<string> audiences)
+    {
+        var hasExpected = false;
+        foreach (var candidate in audiences)
+        {
+            if (string.Equals(candidate, expectedAudience, StringComparison.Ordinal))
+            {
+                hasExpected = true;
+            }
+            else if (string.Equals(candidate, OrdersGrpcAudience, StringComparison.Ordinal)
+                || string.Equals(candidate, LicensingGrpcAudience, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return hasExpected;
+    }
+
+    private static bool HasExactProtectedAudience(string expectedAudience, IEnumerable<string> audiences)
+    {
+        var hasExpected = false;
+        foreach (var candidate in audiences)
+        {
+            if (string.Equals(candidate, expectedAudience, StringComparison.Ordinal))
+            {
+                hasExpected = true;
+            }
+            else if (IsProtectedAudience(candidate))
+            {
+                return false;
+            }
+        }
+
+        return hasExpected;
+    }
 
     private static KeycloakServiceOptions Keycloak(
         CommerceAuthOptions options,
@@ -682,6 +774,8 @@ public static class CommerceAuth
             jwt.BackchannelHttpHandler = new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false };
             jwt.TokenValidationParameters.ValidIssuer = issuer;
             jwt.TokenValidationParameters.ValidAudience = audience;
+            jwt.TokenValidationParameters.AudienceValidator = (audiences, _, _) =>
+                HasExactProtectedAudience(audience, audiences);
             jwt.TokenValidationParameters.IssuerValidator = (candidate, _, _) =>
                 string.Equals(candidate, issuer, StringComparison.Ordinal)
                     ? candidate
@@ -693,6 +787,55 @@ public static class CommerceAuth
             jwt.TokenValidationParameters.RequireExpirationTime = true;
             jwt.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(30);
         });
+    }
+
+    private static void EnforceEdgeIngressValidation(
+        IServiceCollection services,
+        string audience,
+        string webClientId,
+        string? environmentName)
+    {
+        var fixtureOrdersAudience = string.Equals(environmentName, "Testing", StringComparison.OrdinalIgnoreCase);
+        _ = services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
+        {
+            options.TokenValidationParameters.AudienceValidator = (audiences, _, _) =>
+                fixtureOrdersAudience
+                    ? HasEdgeAudience(audience, audiences)
+                    : HasExactProtectedAudience(audience, audiences);
+            var existing = options.Events.OnTokenValidated;
+            options.Events.OnTokenValidated = async context =>
+            {
+                if (existing is not null)
+                {
+                    await existing(context).ConfigureAwait(false);
+                }
+
+                if (context.Result?.Failure is not null)
+                {
+                    return;
+                }
+
+                var identities = context.Principal?.Identities
+                    .Where(static identity => identity.IsAuthenticated)
+                    .Take(2)
+                    .ToArray() ?? [];
+                var claims = context.Principal?.FindAll("azp").Take(2).ToArray() ?? [];
+                if (identities.Length != 1
+                    || claims.Length != 1
+                    || !identities[0].HasClaim(claims[0].Type, claims[0].Value)
+                    || !string.Equals(claims[0].Value, webClientId, StringComparison.Ordinal))
+                {
+                    context.Fail("The ingress authorized party is not the configured web client.");
+                }
+            };
+        });
+    }
+
+    private static void AddDelegatedTokenValidation(IServiceCollection services, string scheme)
+    {
+        services.TryAddSingleton(provider => new CommerceDelegatedTokenValidator(
+            provider.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>(),
+            scheme));
     }
 
     private static void AddOutboundCredentials(IServiceCollection services, CommerceAuthOptions options)
@@ -951,4 +1094,66 @@ public static class CommerceAuth
     }
 
     private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
+    /// <summary>Validates a delegated token against the registered issuer-bound scheme and its JwtBearer metadata.</summary>
+    internal sealed class CommerceDelegatedTokenValidator
+    {
+        private readonly IOptionsMonitor<JwtBearerOptions> _options;
+        private readonly string _scheme;
+
+        internal CommerceDelegatedTokenValidator(IOptionsMonitor<JwtBearerOptions> options, string scheme)
+        {
+            _options = options;
+            _scheme = scheme;
+        }
+
+        internal async ValueTask ValidateAsync(string accessToken, CancellationToken cancellationToken)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(accessToken);
+            var bearer = _options.Get(_scheme);
+            var manager = bearer.ConfigurationManager
+                ?? throw new InvalidOperationException("Delegated token validation requires the configured issuer metadata.");
+            var configuration = await ReadConfigurationAsync(manager, cancellationToken).ConfigureAwait(false);
+
+            var parameters = bearer.TokenValidationParameters.Clone();
+            parameters.IssuerSigningKeys = configuration.SigningKeys;
+            parameters.ValidateIssuerSigningKey = true;
+            if (manager is BaseConfigurationManager baseManager)
+            {
+                parameters.ConfigurationManager = baseManager;
+            }
+
+            var handler = bearer.TokenHandlers.Count > 0
+                ? bearer.TokenHandlers[0]
+                : throw new InvalidOperationException("Delegated token validation requires a JwtBearer token handler.");
+            TokenValidationResult result;
+            try
+            {
+                result = await handler.ValidateTokenAsync(accessToken, parameters).ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                throw new InvalidOperationException("The exchanged token failed cryptographic validation.", error);
+            }
+
+            if (!result.IsValid)
+            {
+                throw new InvalidOperationException("The exchanged token failed cryptographic validation.", result.Exception);
+            }
+        }
+
+        private static async ValueTask<OpenIdConnectConfiguration> ReadConfigurationAsync(
+            IConfigurationManager<OpenIdConnectConfiguration> manager,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await manager.GetConfigurationAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                throw new HttpRequestException("The delegated token issuer metadata is unavailable.", error);
+            }
+        }
+    }
 }

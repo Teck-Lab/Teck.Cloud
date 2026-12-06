@@ -14,9 +14,16 @@ internal sealed class ApiCatalogueEndpointRuntime
 
     /// <summary>Records the address Kestrel actually bound; only that loopback port is admitted.</summary>
     /// <param name="address">The bound HTTPS loopback address.</param>
+    /// <exception cref="InvalidOperationException">The bound address is not a loopback endpoint.</exception>
     internal void Bind(Uri address)
     {
         ArgumentNullException.ThrowIfNull(address);
+        if (address.Port == 0 || !IsLoopbackHost(address.Host))
+        {
+            throw new InvalidOperationException(
+                "The Commerce API catalogue listener must bind a concrete loopback address and port.");
+        }
+
         lock (_gate)
         {
             _port = address.Port;
@@ -82,4 +89,8 @@ internal sealed class ApiCatalogueEndpointRuntime
     private static bool IsLoopback(IPAddress? address) =>
         address is not null
         && IPAddress.IsLoopback(address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address);
+
+    private static bool IsLoopbackHost(string host) =>
+        LoopbackHosts.Contains(host, StringComparer.OrdinalIgnoreCase)
+        || string.Equals(host, "::1", StringComparison.OrdinalIgnoreCase);
 }

@@ -18,8 +18,8 @@ namespace Commerce.IntegrationTests.Infrastructure;
 public sealed class CommerceKeycloakFixture : IAsyncLifetime
 {
     private const string Realm = "teck-local";
-    private const string CustomerLoginClient = "commerce-customer-login";
-    private const string AdminLoginClient = "commerce-admin-login";
+    private const string CustomerLoginClient = "storefront";
+    private const string AdminLoginClient = "admin";
     private const string WrongClient = "commerce-wrong-client";
     private static readonly string[] CommerceRoles =
     [
@@ -387,10 +387,10 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         await AddMemberAsync(tenantTwo, customerC, cancellationToken).ConfigureAwait(false);
 
         await AssignClientRoleAsync(clients.CustomerGateway, customerA, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
-        await AssignClientRoleAsync(clients.CustomerGateway, customerB, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
-        await AssignClientRoleAsync(clients.CustomerGateway, customerC, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
         await AssignClientRoleAsync(clients.OrdersHttp, customerA, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
+        await AssignClientRoleAsync(clients.CustomerGateway, customerB, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
         await AssignClientRoleAsync(clients.OrdersHttp, customerB, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
+        await AssignClientRoleAsync(clients.CustomerGateway, customerC, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
         await AssignClientRoleAsync(clients.OrdersHttp, customerC, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
         foreach (var role in CommerceRoles)
         {

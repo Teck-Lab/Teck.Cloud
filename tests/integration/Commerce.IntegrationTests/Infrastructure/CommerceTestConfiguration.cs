@@ -92,6 +92,7 @@ internal static class CommerceTestConfiguration
 
     internal static string[] CustomerGateway(CommerceKeycloakFixture keycloak, Uri url, Uri ordersHttp) =>
     [
+        Argument("environment", HostEnvironment),
         Argument("urls", url.ToString()),
         Argument("Commerce:Transport", IsolatedDevelopment),
         Argument("Commerce:Orders:HttpAddress", ordersHttp.ToString()),
@@ -107,6 +108,7 @@ internal static class CommerceTestConfiguration
 
     internal static string[] AdminGateway(CommerceKeycloakFixture keycloak, Uri url, Uri ordersHttp) =>
     [
+        Argument("environment", HostEnvironment),
         Argument("urls", url.ToString()),
         Argument("Commerce:Transport", IsolatedDevelopment),
         Argument("Commerce:Orders:HttpAddress", ordersHttp.ToString()),

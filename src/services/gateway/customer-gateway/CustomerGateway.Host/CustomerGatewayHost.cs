@@ -23,8 +23,8 @@ public static class CustomerGatewayHost
         var builder = WebApplication.CreateBuilder(args);
         builder.AddFoundationHost();
         var authentication = CommerceAuth.FromConfiguration(builder.Configuration);
-        var gateway = CommerceGatewayOptions.Load(builder.Configuration);
-        _ = builder.Services.AddCommerceCustomerGatewayAuth(authentication);
+        var gateway = CommerceGatewayOptions.Load(builder.Configuration, builder.Environment);
+        _ = builder.Services.AddCommerceCustomerGatewayAuth(authentication, builder.Environment.EnvironmentName);
         _ = builder.Services.AddCustomerCommerceEdge(gateway);
         configure?.Invoke(builder);
 

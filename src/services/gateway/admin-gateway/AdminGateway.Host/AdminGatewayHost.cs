@@ -24,8 +24,8 @@ public static class AdminGatewayHost
         var builder = WebApplication.CreateBuilder(args);
         builder.AddFoundationHost();
         var authentication = CommerceAuth.FromConfiguration(builder.Configuration);
-        var gateway = CommerceGatewayOptions.Load(builder.Configuration);
-        _ = builder.Services.AddCommerceAdminGatewayAuth(authentication);
+        var gateway = CommerceGatewayOptions.Load(builder.Configuration, builder.Environment);
+        _ = builder.Services.AddCommerceAdminGatewayAuth(authentication, builder.Environment.EnvironmentName);
         _ = builder.Services.AddAdminCommerceEdge(gateway);
         _ = builder.Services.AddCommerceApiCatalogue(builder.Configuration, builder.Environment);
         configure?.Invoke(builder);

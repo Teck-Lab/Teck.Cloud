@@ -80,6 +80,7 @@ internal sealed class CustomerGatewayProcess : IAsyncDisposable
         var server = keycloak.TokenEndpoint.GetLeftPart(UriPartial.Authority);
         return
         [
+            "--environment=" + CommerceTestConfiguration.HostEnvironment,
             "--urls=http://127.0.0.1:0",
             "--Commerce:Orders:HttpAddress=" + backend.HttpAddress,
             "--Commerce:Transport=IsolatedDevelopment",

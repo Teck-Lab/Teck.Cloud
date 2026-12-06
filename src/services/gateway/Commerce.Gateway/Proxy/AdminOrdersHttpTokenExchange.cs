@@ -32,13 +32,16 @@ internal sealed class AdminOrdersHttpTokenExchange(OAuthTokenClient tokens, Comm
             var exchanged = await tokens
                 .ExchangeAsync(CommerceAuth.OrdersHttpAudience, subjectToken, cancellationToken)
                 .ConfigureAwait(false);
-            CommerceAuth.ValidateDelegatedIdentity(
+            await CommerceAuth.ValidateDelegatedIdentityAsync(
                 exchanged.AccessToken,
                 context.User,
+                context.RequestServices,
                 options.AdminBoundary.Issuer.AbsoluteUri,
                 CommerceAuth.OrdersHttpAudience,
                 options.ClientId ?? CommerceAuth.AdminGatewayClientId,
-                requireOrganizationMembership: false);
+                requireOrganizationMembership: false,
+                requiredResourceRole: null,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
             return OrdersHttpExchangeResult.Success(exchanged.AccessToken);
         }
         catch (InvalidOperationException error)

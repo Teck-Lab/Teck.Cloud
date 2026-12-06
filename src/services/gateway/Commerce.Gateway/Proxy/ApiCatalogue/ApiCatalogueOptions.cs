@@ -3,6 +3,7 @@ using System.Globalization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using SharedKernel.Infrastructure.Auth;
+using Teck.Cloud.Commerce.Gateway.Composition;
 
 namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 
@@ -77,6 +78,8 @@ internal sealed class ApiCatalogueOptions
 
         var transport = ParseTransport(configuration["Commerce:Transport"]);
         var trust = ApiCatalogueTrustPolicy.Load(section.GetSection("Trust"));
+        var topology = CommerceGatewayOptions.Load(configuration, environment);
+        var fixtureVersions = string.Equals(environment.EnvironmentName, "Testing", StringComparison.OrdinalIgnoreCase);
         return new ApiCatalogueOptions
         {
             Enabled = true,
@@ -89,7 +92,9 @@ internal sealed class ApiCatalogueOptions
                 section.GetSection("Documents"),
                 section.GetSection("Clusters"),
                 transport,
-                trust),
+                trust,
+                topology.OrdersHttpAddress,
+                fixtureVersions),
         };
     }
 
@@ -130,20 +135,34 @@ internal sealed class ApiCatalogueOptions
         || string.Equals(host, "[::1]", StringComparison.Ordinal)
         || string.Equals(host, "::1", StringComparison.Ordinal);
 
-    private static FrozenDictionary<string, Uri> LoadClusters(IConfigurationSection section, IdentityTransport transport)
+    private static FrozenDictionary<string, Uri> LoadClusters(
+        IConfigurationSection section,
+        IdentityTransport transport,
+        Uri ordersOrigin,
+        bool fixtureVersions)
     {
         var clusters = new Dictionary<string, Uri>(StringComparer.Ordinal);
         foreach (var child in section.GetChildren())
         {
             var clusterId = child.Key;
-            if (!ApiCatalogueContracts.TryParseDocumentIdentity(clusterId, out _, out _))
+            if (!ApiCatalogueContracts.TryParseDocumentIdentity(clusterId, out var service, out var majorVersion))
             {
                 throw new InvalidOperationException(
                     ClustersKey + " keys must be canonical <service>-v<major> ClusterId values"
                     + " with service orders or licensing and a canonical positive major version.");
             }
 
-            if (!clusters.TryAdd(clusterId, ParseClusterOrigin(child[OriginKey], transport, clusterId)))
+            RequireSupportedVersion(ClustersKey, clusterId, service, majorVersion, fixtureVersions);
+            var origin = ParseClusterOrigin(child[OriginKey], transport, clusterId);
+            if (string.Equals(clusterId, CommerceEdgeRouteTable.OrdersClusterId, StringComparison.Ordinal)
+                && !origin.Equals(ordersOrigin))
+            {
+                throw new InvalidOperationException(
+                    ClustersKey + " entry '" + clusterId + "' must use the authoritative Commerce:Orders:HttpAddress origin '"
+                    + ordersOrigin.AbsoluteUri + "'; the catalogue never fetches from a separate document-selected origin.");
+            }
+
+            if (!clusters.TryAdd(clusterId, origin))
             {
                 throw new InvalidOperationException(ClustersKey + " contains the duplicate ClusterId '" + clusterId + "'.");
             }
@@ -156,10 +175,12 @@ internal sealed class ApiCatalogueOptions
         IConfigurationSection section,
         IConfigurationSection clustersSection,
         IdentityTransport transport,
-        ApiCatalogueTrustPolicy trust)
+        ApiCatalogueTrustPolicy trust,
+        Uri ordersOrigin,
+        bool fixtureVersions)
     {
-        var configured = ReadConfiguredDocuments(section);
-        var clusters = LoadClusters(clustersSection, transport);
+        var configured = ReadConfiguredDocuments(section, fixtureVersions);
+        var clusters = LoadClusters(clustersSection, transport, ordersOrigin, fixtureVersions);
         var documents = new List<ApiCatalogueDocumentBinding>(configured.Count);
         foreach (var (id, service, majorVersion, child) in configured)
         {
@@ -198,7 +219,8 @@ internal sealed class ApiCatalogueOptions
     }
 
     private static List<(string Id, string Service, int MajorVersion, IConfigurationSection Child)> ReadConfiguredDocuments(
-        IConfigurationSection section)
+        IConfigurationSection section,
+        bool fixtureVersions)
     {
         var configured = new List<(string Id, string Service, int MajorVersion, IConfigurationSection Child)>();
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -211,6 +233,8 @@ internal sealed class ApiCatalogueOptions
                     DocumentsKey + " entries must use a configured <service>-v<major> document identity"
                     + " with service orders or licensing and a canonical positive major version.");
             }
+
+            RequireSupportedVersion(DocumentsKey, id, service, majorVersion, fixtureVersions);
 
             if (!ids.Add(id))
             {
@@ -234,6 +258,26 @@ internal sealed class ApiCatalogueOptions
         }
 
         return configured;
+    }
+
+    private static void RequireSupportedVersion(
+        string key,
+        string identity,
+        string service,
+        int majorVersion,
+        bool fixtureVersions)
+    {
+        var fixtureVersion = majorVersion == 2
+            && string.Equals(service, "orders", StringComparison.Ordinal)
+            && fixtureVersions;
+        if (majorVersion != 1 && !fixtureVersion)
+        {
+            throw new InvalidOperationException(
+                key + " entry '" + identity + "' uses major version "
+                + majorVersion.ToString(CultureInfo.InvariantCulture)
+                + "; only the v1 service contracts are authoritative and the isolated orders-v2 fixture is"
+                + " permitted only in Testing.");
+        }
     }
 
     private static FrozenSet<string> LoadOperationIds(IConfigurationSection documentSection, string documentId)

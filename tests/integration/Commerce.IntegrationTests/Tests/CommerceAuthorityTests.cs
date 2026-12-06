@@ -47,7 +47,7 @@ public sealed class CommerceAuthorityTests(CommerceKeycloakFixture keycloak)
                 1,
                 cancellationToken).ConfigureAwait(false);
         }).ConfigureAwait(true);
-        deniedEntitlement.StatusCode.ShouldBe(StatusCode.PermissionDenied);
+        deniedEntitlement.StatusCode.ShouldBe(StatusCode.Unauthenticated);
 
         var wrongLicenseToken = await CommerceFlow.ClientCredentialsTokenAsync(
             keycloak,
@@ -68,7 +68,7 @@ public sealed class CommerceAuthorityTests(CommerceKeycloakFixture keycloak)
             Guid.NewGuid(),
             1,
             cancellationToken).ConfigureAwait(true);
-        deniedLicense.StatusCode.ShouldBe(StatusCode.PermissionDenied);
+        deniedLicense.StatusCode.ShouldBe(StatusCode.Unauthenticated);
 
         await AssertLicensingWorkloadCannotReadLicenseAsync(stack, tenant, cancellationToken).ConfigureAwait(true);
         await AssertDesignatedCallersAcceptedAsync(stack, tenant, cancellationToken).ConfigureAwait(true);

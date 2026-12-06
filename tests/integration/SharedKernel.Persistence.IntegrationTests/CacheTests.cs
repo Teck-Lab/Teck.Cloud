@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
 using SharedKernel.Core.Domain;
 using SharedKernel.Core.MultiTenancy;
@@ -7,6 +8,7 @@ using Shouldly;
 using Testcontainers.Redis;
 using Xunit;
 using ZiggyCreatures.Caching.Fusion;
+using ZiggyCreatures.Caching.Fusion.Backplane;
 
 namespace SharedKernel.Persistence.IntegrationTests;
 
@@ -101,6 +103,66 @@ public sealed partial class CacheTests
         }).ConfigureAwait(true)).ShouldBeOfType<TimeoutException>();
     }
 
+    /// <summary>Without a backplane a shared Redis value is read once, while a warmed remote L1 stays stale.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+    public async Task DisabledBackplaneSharesL2AndKeepsRemoteL1UntilItExpires()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var redis = new RedisBuilder("redis:8-alpine").Build();
+        await redis.StartAsync(cancellation).ConfigureAwait(true);
+        var connection = redis.GetConnectionString();
+        await using var first = BuildWithoutBackplane(connection);
+        await using var second = BuildWithoutBackplane(connection);
+        await using var third = BuildWithoutBackplane(connection);
+        first.GetService<IFusionCacheBackplane>().ShouldBeNull();
+        second.GetService<IFusionCacheBackplane>().ShouldBeNull();
+        third.GetService<IFusionCacheBackplane>().ShouldBeNull();
+
+        var firstCache = Create(first.GetRequiredService<IFusionCache>(), DataScope.ForTenant("alpha"));
+        var loaderRuns = 0;
+        var secondCache = Create(
+            second.GetRequiredService<IFusionCache>(),
+            DataScope.ForTenant("alpha"),
+            (_, _) =>
+            {
+                _ = Interlocked.Increment(ref loaderRuns);
+                return Task.FromResult<Projection?>(new Projection { Name = "loaded" });
+            });
+        var thirdCache = Create(third.GetRequiredService<IFusionCache>(), DataScope.ForTenant("alpha"));
+
+        // A cold second host satisfies the first read from shared Redis L2 without running the loader.
+        await firstCache.SetAsync(1, new Projection { Name = "one" }, cancellation).ConfigureAwait(true);
+        var shared = await secondCache.GetOrSetByIdAsync(1, cancellation).ConfigureAwait(true);
+        _ = shared.ShouldNotBeNull();
+        shared.Name.ShouldBe("one");
+        loaderRuns.ShouldBe(0);
+
+        // The value is updated in Redis and a cold third host sees it, while the warmed second L1
+        // remains on the previous value because no backplane invalidates another host's memory.
+        await firstCache.SetAsync(1, new Projection { Name = "two" }, cancellation).ConfigureAwait(true);
+        var current = await thirdCache.TryGetByIdAsync(1, cancellation).ConfigureAwait(true);
+        _ = current.ShouldNotBeNull();
+        current.Name.ShouldBe("two");
+        await Task.Delay(TimeSpan.FromSeconds(1), cancellation).ConfigureAwait(true);
+        var stale = await secondCache.TryGetByIdAsync(1, cancellation).ConfigureAwait(true);
+        _ = stale.ShouldNotBeNull();
+        stale.Name.ShouldBe("one");
+        loaderRuns.ShouldBe(0);
+
+        // Dropping the second host's own entry forces exactly one source load; the following read
+        // is served from its refreshed L1 without another loader call.
+        await secondCache.RemoveAsync(1, cancellation).ConfigureAwait(true);
+        var loaded = await secondCache.GetOrSetByIdAsync(1, cancellation).ConfigureAwait(true);
+        _ = loaded.ShouldNotBeNull();
+        loaded.Name.ShouldBe("loaded");
+        loaderRuns.ShouldBe(1);
+        var again = await secondCache.GetOrSetByIdAsync(1, cancellation).ConfigureAwait(true);
+        _ = again.ShouldNotBeNull();
+        again.Name.ShouldBe("loaded");
+        loaderRuns.ShouldBe(1);
+    }
+
     /// <summary>A tenant-marked projection cannot enter another tenant's cache or a global namespace.</summary>
     /// <returns>The verification task.</returns>
     [Fact]
@@ -140,8 +202,25 @@ public sealed partial class CacheTests
         return services.BuildServiceProvider();
     }
 
-    private static GenericCacheService<Projection, int> Create(IFusionCache cache, DataScope scope) =>
-        new(cache, new CacheNamespace("test-service", "projection", "1", scope), CacheJson.Default.Projection, (_, _) => Task.FromResult<Projection?>(null), id => id.ToString(System.Globalization.CultureInfo.InvariantCulture), TimeSpan.FromMinutes(1));
+    private static ServiceProvider BuildWithoutBackplane(string connection)
+    {
+        var services = new ServiceCollection();
+        _ = services.AddStackExchangeRedisCache(options => options.Configuration = connection);
+        _ = services.AddFoundationCache().WithDistributedCache(provider => provider.GetRequiredService<IDistributedCache>());
+        return services.BuildServiceProvider();
+    }
+
+    private static GenericCacheService<Projection, int> Create(
+        IFusionCache cache,
+        DataScope scope,
+        Func<int, CancellationToken, Task<Projection?>>? load = null) =>
+        new(
+            cache,
+            new CacheNamespace("test-service", "projection", "1", scope),
+            CacheJson.Default.Projection,
+            load ?? ((_, _) => Task.FromResult<Projection?>(null)),
+            id => id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            TimeSpan.FromMinutes(1));
 
     /// <summary>A mutable projection used to verify cache copy isolation.</summary>
     public sealed class Projection

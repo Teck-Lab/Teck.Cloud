@@ -61,9 +61,21 @@ internal sealed class ApiCatalogueEndpointGuard
         }
 
         var path = context.Request.Path.Value ?? string.Empty;
-        if (TryMatchDocument(path, out var documentId))
+        if (TryMatchDocument(path, out _))
         {
-            await HandleDocumentAsync(context, documentId).ConfigureAwait(false);
+            if (!IsGet(context.Request.Method))
+            {
+                await MethodNotAllowedAsync(context).ConfigureAwait(false);
+                return;
+            }
+
+            if (!_authentication.IsAuthenticated(context.Request))
+            {
+                await UnauthorizedAsync(context).ConfigureAwait(false);
+                return;
+            }
+
+            await next(context).ConfigureAwait(false);
             return;
         }
 
@@ -74,6 +86,38 @@ internal sealed class ApiCatalogueEndpointGuard
         }
 
         await NotFoundAsync(context).ConfigureAwait(false);
+    }
+
+    /// <summary>Serves one authenticated document from the private listener endpoint.</summary>
+    /// <param name="context">The admitted catalogue request.</param>
+    /// <param name="documentId">The route-selected document identity.</param>
+    /// <returns>The response task.</returns>
+    internal async Task HandleDocumentAsync(HttpContext context, string documentId)
+    {
+        if (!_options.TryGetDocument(documentId, out var binding))
+        {
+            _store.Evict(documentId);
+            await NotFoundAsync(context).ConfigureAwait(false);
+            return;
+        }
+
+        var result = await _store.GetAsync(binding, context.RequestAborted).ConfigureAwait(false);
+        if (result.Kind == ApiCatalogueDocumentResultKind.NotFound)
+        {
+            _store.Evict(documentId);
+            await NotFoundAsync(context).ConfigureAwait(false);
+            return;
+        }
+
+        if (result.Kind == ApiCatalogueDocumentResultKind.Unavailable)
+        {
+            await CommerceEdgeProblems
+                .WriteAsync(context, CommerceProblemFactory.DependencyUnavailable())
+                .ConfigureAwait(false);
+            return;
+        }
+
+        await WriteDocumentAsync(context, result).ConfigureAwait(false);
     }
 
     private static bool IsGet(string method) =>
@@ -159,46 +203,6 @@ internal sealed class ApiCatalogueEndpointGuard
         }
 
         await response.Body.WriteAsync(bytes, context.RequestAborted).ConfigureAwait(false);
-    }
-
-    private async Task HandleDocumentAsync(HttpContext context, string documentId)
-    {
-        if (!IsGet(context.Request.Method))
-        {
-            await MethodNotAllowedAsync(context).ConfigureAwait(false);
-            return;
-        }
-
-        if (!_authentication.IsAuthenticated(context.Request))
-        {
-            await UnauthorizedAsync(context).ConfigureAwait(false);
-            return;
-        }
-
-        if (!_options.TryGetDocument(documentId, out var binding))
-        {
-            _store.Evict(documentId);
-            await NotFoundAsync(context).ConfigureAwait(false);
-            return;
-        }
-
-        var result = await _store.GetAsync(binding, context.RequestAborted).ConfigureAwait(false);
-        if (result.Kind == ApiCatalogueDocumentResultKind.NotFound)
-        {
-            _store.Evict(documentId);
-            await NotFoundAsync(context).ConfigureAwait(false);
-            return;
-        }
-
-        if (result.Kind == ApiCatalogueDocumentResultKind.Unavailable)
-        {
-            await CommerceEdgeProblems
-                .WriteAsync(context, CommerceProblemFactory.DependencyUnavailable())
-                .ConfigureAwait(false);
-            return;
-        }
-
-        await WriteDocumentAsync(context, result).ConfigureAwait(false);
     }
 
     private Task HandleScalarAsync(HttpContext context, string path, RequestDelegate next)

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -181,6 +182,13 @@ internal sealed class ApiCatalogueListener : IHostedService, IAsyncDisposable
             new ApiCatalogueBasicAuthentication(options.Password!));
         var application = builder.Build();
         _ = application.Use(guard.InvokeAsync);
+
+        // The document route is registered only on this private loopback application.
+        // The public Admin listener owns no catalogue endpoint, so document access is
+        // confined by the actual listener rather than by a host or path check.
+        _ = application.MapGet(
+            ApiCatalogueContracts.OpenApiRoutePattern,
+            (HttpContext context, string documentName) => guard.HandleDocumentAsync(context, documentName));
         _ = application.MapScalarApiReference(
             ApiCatalogueContracts.ScalarPath,
             (scalar, _) =>

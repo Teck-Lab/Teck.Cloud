@@ -38,14 +38,16 @@ internal sealed class CustomerOrdersHttpTokenExchange(OAuthTokenClient tokens, C
             var exchanged = await tokens
                 .ExchangeForOrganizationAsync(CommerceAuth.OrdersHttpAudience, subjectToken, organizationAlias, cancellationToken)
                 .ConfigureAwait(false);
-            CommerceAuth.ValidateDelegatedIdentity(
+            await CommerceAuth.ValidateDelegatedIdentityAsync(
                 exchanged.AccessToken,
                 context.User,
+                context.RequestServices,
                 options.CustomerBoundary.Issuer.AbsoluteUri,
                 CommerceAuth.OrdersHttpAudience,
                 options.ClientId ?? CommerceAuth.CustomerGatewayClientId,
                 requireOrganizationMembership: true,
-                requiredResourceRole: CommerceAuth.CustomerPermission);
+                requiredResourceRole: CommerceAuth.CustomerPermission,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
             return OrdersHttpExchangeResult.Success(exchanged.AccessToken);
         }
         catch (ArgumentException)
