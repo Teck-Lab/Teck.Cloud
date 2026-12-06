@@ -346,7 +346,7 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
         wrongBinding.Trailers.Count(entry => string.Equals(entry.Key, "teck-commerce-error-code", StringComparison.Ordinal)).ShouldBe(1);
         wrongBinding.Trailers.Single(entry => string.Equals(entry.Key, "teck-commerce-error-code", StringComparison.Ordinal)).Value.ShouldBe("not_found");
         stack.LicensingStoreReads.ReadsAfter(readsBefore)
-            .ShouldNotBeEmpty("The same-tenant missing-binding request returned NOT_FOUND without a licensing store read.");
+            .Count(read => read.IsRead).ShouldBeGreaterThan(0, "The same-tenant missing-binding request returned NOT_FOUND without a licensing store read.");
         (await Db.ScalarAsync(
             stack.Postgres.Licensing.ConnectionString,
             "SELECT count(*) FROM licensing.license_generations WHERE tenant_id = $1 AND order_id = $2",
