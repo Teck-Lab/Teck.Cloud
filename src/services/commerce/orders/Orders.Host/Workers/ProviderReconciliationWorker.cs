@@ -165,7 +165,6 @@ public sealed partial class ProviderReconciliationWorker(
     private static bool IsTerminalCheckoutFailure(string? failureCode) =>
         string.Equals(failureCode, BillingFailureCodes.InvalidConfiguration, StringComparison.Ordinal)
         || string.Equals(failureCode, BillingFailureCodes.BindingMismatch, StringComparison.Ordinal)
-        || string.Equals(failureCode, BillingFailureCodes.CheckoutConflict, StringComparison.Ordinal)
         || string.Equals(failureCode, BillingFailureCodes.CheckoutNotFound, StringComparison.Ordinal);
 
     private static bool IsApplicableCheckout(BillingCheckout checkout) =>

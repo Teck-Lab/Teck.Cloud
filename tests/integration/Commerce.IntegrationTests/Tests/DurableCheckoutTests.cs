@@ -1897,10 +1897,10 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             checkout.OrderId).ConfigureAwait(true)).ShouldBe(boundSession);
     }
 
-    /// <summary>Conflicting matching sessions never bind, and a closed empty window is still unknown visibility.</summary>
-    /// <returns>The conflict and closed-window assertion task.</returns>
+    /// <summary>Conflicting matching sessions stay actionable and resume without manual requeue.</summary>
+    /// <returns>The conflict recovery assertion task.</returns>
     [Fact]
-    public async Task ConflictingSessionsStayUnboundAndClosedAttemptWindowKeepsIntentRecoverable()
+    public async Task ConflictingSessionsStayActionableAndResumeWithoutManualRequeue()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
@@ -1908,7 +1908,11 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
         var connectionString = stack.Postgres.Orders.ConnectionString;
-        _ = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        var boundSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        await using var auxiliary = await stack.StartAuxiliaryOrdersHostAsync(
+            cancellationToken,
+            providerScanSeconds: 1,
+            providerRetrySeconds: 1).ConfigureAwait(true);
         stack.Stripe.SetSubscriptionSearchHidden(checkout.OrderId);
         stack.Stripe.AddBoundSessionAlias(checkout.OrderId);
         try
@@ -1921,41 +1925,23 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             await WaitForCheckoutJobAsync(
                 stack,
                 checkout.OrderId,
-                (int)ReconciliationStatus.Abandoned,
+                (int)ReconciliationStatus.Pending,
                 BillingFailureCodes.CheckoutConflict,
                 cancellationToken).ConfigureAwait(true);
             await AssertCheckoutUnboundWithoutSecondCreateAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
             await ReplayOrderIntentAsync(customer, token, checkout, expectUsableUrl: false, cancellationToken).ConfigureAwait(true);
             (await Db.ScalarAsync(
                 connectionString,
-                """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 1""",
+                """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 1 AND "Status" = 1""",
                 cancellationToken,
                 checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
 
-            // A closed fixed attempt window plus an empty provider list is still
-            // unknown visibility, not authoritative absence. Keep the same intent
-            // actionable so a hidden session can bind when it becomes visible.
+            // Remove the conflicting alias, then let the worker retry on its own. No manual requeue
+            // or nudge is allowed: the same intent must remain actionable until resolution.
             stack.Stripe.ClearSeededSessions(checkout.OrderId);
-            stack.Stripe.HideSession(checkout.OrderId);
-            var now = DateTimeOffset.UtcNow;
-            await ExpireCheckoutAndRequeueCreateAsync(
-                stack,
-                checkout.OrderId,
-                cancellationToken,
-                (now.AddHours(-48), now.AddHours(-25))).ConfigureAwait(true);
-            await WaitForCheckoutJobAsync(
-                stack,
-                checkout.OrderId,
-                (int)ReconciliationStatus.Pending,
-                BillingFailureCodes.CheckoutRecoveryIncomplete,
-                cancellationToken).ConfigureAwait(true);
-            await AssertCheckoutUnboundWithoutSecondCreateAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
-            await ReplayOrderIntentAsync(customer, token, checkout, expectUsableUrl: false, cancellationToken).ConfigureAwait(true);
-            (await Db.ScalarAsync(
-                connectionString,
-                """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 1 AND "Status" = 3""",
-                cancellationToken,
-                checkout.OrderId).ConfigureAwait(true)).ShouldBe(0);
+            await AssertCheckoutBoundAsync(stack, checkout.OrderId, boundSession, cancellationToken).ConfigureAwait(true);
+            await ReplayOrderIntentAsync(customer, token, checkout, expectUsableUrl: true, cancellationToken).ConfigureAwait(true);
+            await AssertRecoveredCheckoutCompletesOnceAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
         }
         finally
         {
@@ -1964,7 +1950,6 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             stack.Stripe.SetSubscriptionSearchHidden(checkout.OrderId, hidden: false);
         }
     }
-#pragma warning restore MA0051
 
     /// <summary>After the create ambiguity window the worker recovers by lookup and never creates again.</summary>
     /// <returns>The lookup-only recovery assertion task.</returns>

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -171,13 +172,19 @@ internal sealed class CommerceStack : IAsyncDisposable
 
     /// <summary>Starts an auxiliary Orders host whose built-in worker is effectively paused.</summary>
     /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <param name="providerScanSeconds">Provider reconciliation scan interval.</param>
+    /// <param name="providerRetrySeconds">Provider reconciliation retry interval.</param>
     /// <returns>The auxiliary host.</returns>
-    internal Task<CommerceHost> StartAuxiliaryOrdersHostAsync(CancellationToken cancellationToken)
+    internal Task<CommerceHost> StartAuxiliaryOrdersHostAsync(
+        CancellationToken cancellationToken,
+        int providerScanSeconds = 3600,
+        int providerRetrySeconds = 300)
     {
         var grpc = FreePort.Http(FreePort.Next());
         var http = FreePort.Http(FreePort.Next());
         var args = CommerceTestConfiguration.Orders(Keycloak, Postgres, Rabbit, Redis, Stripe, grpc, http, LicensingAddress)
-            .Append("--CommerceOrders:ProviderWork:ScanIntervalSeconds=3600")
+            .Append("--CommerceOrders:ProviderWork:ScanIntervalSeconds=" + providerScanSeconds.ToString(CultureInfo.InvariantCulture))
+            .Append("--CommerceOrders:ProviderWork:RetrySeconds=" + providerRetrySeconds.ToString(CultureInfo.InvariantCulture))
             .ToArray();
         return CommerceHost.StartAsync(BuildOrdersHost, args, http, grpc, cancellationToken);
     }
