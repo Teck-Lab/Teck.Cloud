@@ -310,6 +310,19 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         }
     }
 
+    /// <summary>Marks the current latest renewal invoice paid for the future period.</summary>
+    /// <param name="orderId">The order identifier.</param>
+    /// <exception cref="InvalidOperationException">The order has no open renewal invoice.</exception>
+    public void MarkLatestRenewalPaid(Guid orderId)
+    {
+        lock (_sync)
+        {
+            var renewalId = Controls(orderId).RenewalInvoiceId
+                ?? throw new InvalidOperationException("The order has no open renewal invoice.");
+            _renewalInvoices[renewalId] = _renewalInvoices[renewalId] with { Paid = true };
+        }
+    }
+
     /// <summary>Omits the inline payments list from invoice responses.</summary>
     /// <param name="orderId">The order identifier.</param>
     /// <param name="omitted">Whether invoices omit their inline payments.</param>
@@ -957,12 +970,12 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         {
             ["id"] = renewal.InvoiceId,
             ["object"] = "invoice",
-            ["status"] = "open",
-            ["paid"] = false,
+            ["status"] = renewal.Paid ? "paid" : "open",
+            ["paid"] = renewal.Paid,
             ["billing_reason"] = "subscription_cycle",
-            ["amount_paid"] = 0,
-            ["amount_remaining"] = state.AmountMinor,
-            ["amount_due"] = state.AmountMinor,
+            ["amount_paid"] = renewal.Paid ? state.AmountMinor : 0,
+            ["amount_remaining"] = renewal.Paid ? 0 : state.AmountMinor,
+            ["amount_due"] = renewal.Paid ? 0 : state.AmountMinor,
             ["currency"] = "usd",
             ["livemode"] = false,
             ["subscription"] = state.SubscriptionId,
@@ -1328,5 +1341,6 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         DateTimeOffset HeaderStart,
         DateTimeOffset HeaderEnd,
         DateTimeOffset LineStart,
-        DateTimeOffset LineEnd);
+        DateTimeOffset LineEnd,
+        bool Paid = false);
 }
