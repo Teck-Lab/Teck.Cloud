@@ -839,6 +839,43 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     }
 #pragma warning restore MA0051
 
+    /// <summary>A slow upstream consumes one fixed refresh budget across protocol attempts and body handling.</summary>
+    /// <returns>The bounded-deadline assertion task.</returns>
+    [Fact]
+    public async Task SlowUpstreamUsesOneFixedRefreshBudget()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var certificate = CreateCertificate();
+        await using var stub = await CatalogueStub.StartAsync(cancellationToken);
+        stub.Serve("orders-v1", OrdersDocument, delay: TimeSpan.FromSeconds(3));
+        var adminPort = FreePort.Next();
+        var cataloguePort = FreePort.Next();
+        var application = BuildCatalogueHost(
+            "Testing",
+            stub.Address,
+            adminPort,
+            cataloguePort,
+            certificate.Path,
+            enabled: true,
+            CataloguePassword);
+        await application.StartAsync(cancellationToken);
+        try
+        {
+            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            using var response = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken).ConfigureAwait(true);
+            var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started);
+            response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+            elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(2.5));
+        }
+        finally
+        {
+            await application.StopAsync(CancellationToken.None).ConfigureAwait(true);
+            await application.DisposeAsync().ConfigureAwait(true);
+            certificate.Dispose();
+        }
+    }
+
     /// <summary>The catalogue fetches both versioned documents from the owning real hosts and renders them together.</summary>
     /// <returns>The assembled catalogue assertion task.</returns>
     [Fact]
@@ -1643,7 +1680,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
 
     private sealed record StubObservation(string Path, string ConnectionId, string? Authorization, string IfNoneMatch);
 
-    private sealed record StubResponse(string? Document, string? ETag, HttpStatusCode? Status);
+    private sealed record StubResponse(string? Document, string? ETag, HttpStatusCode? Status, TimeSpan Delay = default);
 
     private sealed class CatalogueStub : IAsyncDisposable
     {
@@ -1721,8 +1758,8 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             return stub;
         }
 
-        internal void Serve(string documentId, string document, string? etag = null) =>
-            _responses[documentId] = new StubResponse(document, etag, Status: null);
+        internal void Serve(string documentId, string document, string? etag = null, TimeSpan delay = default) =>
+            _responses[documentId] = new StubResponse(document, etag, Status: null, delay);
 
         internal void Fail(string documentId) =>
             _responses[documentId] = new StubResponse(Document: null, ETag: null, HttpStatusCode.InternalServerError);
@@ -1787,6 +1824,11 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;
+            }
+
+            if (response.Delay > TimeSpan.Zero)
+            {
+                await Task.Delay(response.Delay, context.RequestAborted);
             }
 
             if (response.Status is { } status)

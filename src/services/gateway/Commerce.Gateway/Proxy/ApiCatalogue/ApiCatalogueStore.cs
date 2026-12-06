@@ -185,12 +185,16 @@ internal sealed class ApiCatalogueStore : IDisposable
         return ApiCatalogueDocumentResult.Found(updated.Bytes, isStale: false);
     }
 
+#pragma warning disable MA0051 // One refresh owns the shared deadline and its protocol fallback.
     private static async Task<ApiCatalogueFetchOutcome> FetchAsync(
         HttpClient client,
         ApiCatalogueDocumentBinding binding,
         string? etag,
         CancellationToken cancellationToken)
     {
+        // One refresh, including protocol fallback and body reads, has one fixed budget.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(ApiCatalogueContracts.FetchTimeout);
         try
         {
             var http1 = await FetchOnceAsync(
@@ -199,15 +203,29 @@ internal sealed class ApiCatalogueStore : IDisposable
                 etag,
                 HttpVersion.Version11,
                 HttpVersionPolicy.RequestVersionOrLower,
-                cancellationToken).ConfigureAwait(false);
-            if (http1.Kind != ApiCatalogueFetchKind.Failed)
+                deadline.Token).ConfigureAwait(false);
+            if (http1.Kind is not (ApiCatalogueFetchKind.Failed or ApiCatalogueFetchKind.ProtocolFailure))
+            {
+                return http1;
+            }
+
+            if (http1.Kind == ApiCatalogueFetchKind.Failed)
             {
                 return http1;
             }
         }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException)
+        {
+            return ApiCatalogueFetchOutcome.Failed();
+        }
+        catch (Exception) when (!deadline.IsCancellationRequested)
         {
             // Try the private listener's HTTP/2 path below.
+        }
+
+        if (deadline.IsCancellationRequested)
+        {
+            return ApiCatalogueFetchOutcome.Failed();
         }
 
         // Private Commerce listeners may be HTTP/2-only (for example the gRPC host's
@@ -220,13 +238,27 @@ internal sealed class ApiCatalogueStore : IDisposable
                 etag,
                 HttpVersion.Version20,
                 HttpVersionPolicy.RequestVersionExact,
-                cancellationToken).ConfigureAwait(false);
+                deadline.Token).ConfigureAwait(false);
         }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException)
+        {
+            return ApiCatalogueFetchOutcome.Failed();
+        }
+        catch (HttpRequestException)
+        {
+            return ApiCatalogueFetchOutcome.Failed();
+        }
+        catch (IOException)
+        {
+            return ApiCatalogueFetchOutcome.Failed();
+        }
+        catch (ObjectDisposedException)
         {
             return ApiCatalogueFetchOutcome.Failed();
         }
     }
+
+#pragma warning restore MA0051
 
     private static async Task<ApiCatalogueFetchOutcome> FetchOnceAsync(
         HttpClient client,
@@ -247,14 +279,19 @@ internal sealed class ApiCatalogueStore : IDisposable
             _ = request.Headers.TryAddWithoutValidation("If-None-Match", etag);
         }
 
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(ApiCatalogueContracts.FetchTimeout);
         using var response = await client
-            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token)
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
             .ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.NotModified)
         {
             return ApiCatalogueFetchOutcome.NotModified();
+        }
+
+        if (response.StatusCode == HttpStatusCode.BadRequest)
+        {
+            // A loopback HTTP/1 request to an HTTP/2-only private listener is
+            // rejected with 400 before the document path is handled.
+            return ApiCatalogueFetchOutcome.ProtocolFailure();
         }
 
         if (response.StatusCode != HttpStatusCode.OK)
@@ -262,7 +299,7 @@ internal sealed class ApiCatalogueStore : IDisposable
             return ApiCatalogueFetchOutcome.Failed();
         }
 
-        var body = await ReadBoundedAsync(response.Content, deadline.Token).ConfigureAwait(false);
+        var body = await ReadBoundedAsync(response.Content, cancellationToken).ConfigureAwait(false);
         return body is not null && ApiCatalogueDocumentValidator.TryValidate(body, binding, out var stripped)
             ? ApiCatalogueFetchOutcome.Success(stripped, response.Headers.ETag?.ToString())
             : ApiCatalogueFetchOutcome.Failed();

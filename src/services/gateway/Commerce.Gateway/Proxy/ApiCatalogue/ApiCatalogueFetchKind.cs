@@ -11,4 +11,7 @@ internal enum ApiCatalogueFetchKind
 
     /// <summary>The refresh failed validation, timed out or returned an unacceptable status.</summary>
     Failed = 2,
+
+    /// <summary>The listener rejected the HTTP version before a document response was available.</summary>
+    ProtocolFailure = 3,
 }

@@ -1792,7 +1792,21 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             return await LoadStoredInvoiceAsync(state, invoice, cancellationToken).ConfigureAwait(false);
         }
 
-        return SettleInvoice(state, invoice);
+        var settled = SettleInvoice(state, invoice);
+        if (settled is not null)
+        {
+            return settled;
+        }
+
+        // A settled renewal can start in the future while the invoice that funds
+        // today has been reversed. Re-check the stored funding invoice before the
+        // pending future period can leave the old paid proof in place.
+        var storedInvoiceId = NormalizeOptional(state.Order.ProviderInvoiceId);
+        return state.PeriodStart > state.Now
+            && storedInvoiceId is not null
+            && !string.Equals(storedInvoiceId, invoice.Id, StringComparison.Ordinal)
+                ? await LoadStoredInvoiceAsync(state, invoice, cancellationToken).ConfigureAwait(false)
+                : null;
     }
 
     private async Task<BillingReconciliation?> LoadStoredInvoiceAsync(

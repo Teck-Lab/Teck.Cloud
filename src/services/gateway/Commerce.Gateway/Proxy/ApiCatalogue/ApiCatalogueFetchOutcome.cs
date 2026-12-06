@@ -29,6 +29,11 @@ internal readonly struct ApiCatalogueFetchOutcome
     internal static ApiCatalogueFetchOutcome Failed() =>
         new(ApiCatalogueFetchKind.Failed, bytes: null, etag: null);
 
+    /// <summary>Creates the failed outcome for an HTTP-version rejection.</summary>
+    /// <returns>The protocol-failure outcome.</returns>
+    internal static ApiCatalogueFetchOutcome ProtocolFailure() =>
+        new(ApiCatalogueFetchKind.ProtocolFailure, bytes: null, etag: null);
+
     /// <summary>Creates a success outcome.</summary>
     /// <param name="bytes">The validated document bytes.</param>
     /// <param name="etag">The upstream ETag, when present.</param>
