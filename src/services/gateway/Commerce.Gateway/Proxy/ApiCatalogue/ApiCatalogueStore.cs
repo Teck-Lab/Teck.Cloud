@@ -35,8 +35,9 @@ internal sealed class ApiCatalogueStore : IDisposable
         _options = options;
         _time = timeProvider;
         _logger = logger;
-        _clientGeneration = options.Generation;
-        _transport = new ApiCatalogueTransport(options.Current.Trust);
+        var initial = options.Capture();
+        _clientGeneration = initial.Generation;
+        _transport = new ApiCatalogueTransport(initial.Options.Trust);
         _options.Reloaded += OnOptionsReloaded;
     }
 
@@ -87,9 +88,9 @@ internal sealed class ApiCatalogueStore : IDisposable
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(binding);
-        var generation = _options.Generation;
+        var snapshot = _options.Capture();
 #pragma warning disable CA2000 // The store retains ownership; GetAsync returns this lease in its finally block.
-        var transport = AcquireTransport(generation);
+        var transport = AcquireTransport(snapshot);
 #pragma warning restore CA2000
         if (transport is null)
         {
@@ -98,7 +99,7 @@ internal sealed class ApiCatalogueStore : IDisposable
 
         try
         {
-            var slot = AcquireSlot(binding, generation);
+            var slot = AcquireSlot(snapshot, binding);
             if (slot is null)
             {
                 return CurrentBindingResult(binding.Id);
@@ -107,8 +108,8 @@ internal sealed class ApiCatalogueStore : IDisposable
             await slot.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                return IsActive(slot, binding, generation)
-                    ? await ReadSlotAsync(slot, binding, generation, transport.Client, cancellationToken).ConfigureAwait(false)
+                return IsActive(snapshot, slot, binding)
+                    ? await ReadSlotAsync(snapshot, slot, binding, transport.Client, cancellationToken).ConfigureAwait(false)
                     : CurrentBindingResult(binding.Id);
             }
             finally
@@ -316,9 +317,9 @@ internal sealed class ApiCatalogueStore : IDisposable
     }
 
     private async Task<ApiCatalogueDocumentResult> ReadSlotAsync(
+        ApiCatalogueOptionsSnapshot snapshot,
         ApiCatalogueDocumentSlot slot,
         ApiCatalogueDocumentBinding binding,
-        long generation,
         HttpClient client,
         CancellationToken cancellationToken)
     {
@@ -326,14 +327,14 @@ internal sealed class ApiCatalogueStore : IDisposable
         var entry = CurrentEntry(slot, binding);
         if (entry is not null && now - entry.ValidatedAt < ApiCatalogueContracts.FreshTtl)
         {
-            return IsActive(slot, binding, generation)
+            return IsActive(snapshot, slot, binding)
                 ? ApiCatalogueDocumentResult.Found(entry.Bytes, isStale: false)
                 : CurrentBindingResult(binding.Id);
         }
 
         var etag = entry?.ETag;
         var fetch = await FetchAsync(client, binding, etag, cancellationToken).ConfigureAwait(false);
-        if (!IsActive(slot, binding, generation))
+        if (!IsActive(snapshot, slot, binding))
         {
             return CurrentBindingResult(binding.Id);
         }
@@ -345,7 +346,7 @@ internal sealed class ApiCatalogueStore : IDisposable
                 fetch.Bytes!,
                 fetch.ETag,
                 _time.GetUtcNow());
-            return TryPublish(slot, binding, generation, updated)
+            return TryPublish(snapshot, slot, binding, updated)
                 ? PublishOutcome(updated)
                 : CurrentBindingResult(binding.Id);
         }
@@ -362,7 +363,7 @@ internal sealed class ApiCatalogueStore : IDisposable
                 entry.Bytes,
                 entry.ETag,
                 _time.GetUtcNow());
-            return TryPublish(slot, binding, generation, refreshed)
+            return TryPublish(snapshot, slot, binding, refreshed)
                 ? PublishOutcome(refreshed)
                 : CurrentBindingResult(binding.Id);
         }
@@ -371,20 +372,20 @@ internal sealed class ApiCatalogueStore : IDisposable
     }
 
     private bool TryPublish(
+        ApiCatalogueOptionsSnapshot snapshot,
         ApiCatalogueDocumentSlot slot,
         ApiCatalogueDocumentBinding binding,
-        long generation,
         ApiCatalogueDocumentEntry entry)
     {
         lock (_stateGate)
         {
-            if (_disposed || !IsActive(slot, binding, generation))
+            if (_disposed || !IsActive(snapshot, slot, binding))
             {
                 return false;
             }
 
             slot.Entry = entry;
-            if (_options.Generation != generation)
+            if (!_options.IsCurrent(snapshot))
             {
                 slot.Entry = null;
                 return false;
@@ -394,39 +395,47 @@ internal sealed class ApiCatalogueStore : IDisposable
         }
     }
 
-    private bool IsActive(ApiCatalogueDocumentSlot slot, ApiCatalogueDocumentBinding binding, long generation) =>
-        _options.Generation == generation
-        && _options.TryGetDocument(binding.Id, out var current)
+    private bool IsActive(
+        ApiCatalogueOptionsSnapshot snapshot,
+        ApiCatalogueDocumentSlot slot,
+        ApiCatalogueDocumentBinding binding) =>
+        _options.IsCurrent(snapshot)
+        && slot.Generation == snapshot.Generation
+        && slot.Binding.Equals(binding)
+        && snapshot.TryGetDocument(binding.Id, out var current)
         && current.Equals(binding)
         && _slots.TryGetValue(binding.Id, out var active)
         && ReferenceEquals(active, slot);
 
-    private ApiCatalogueDocumentResult CurrentBindingResult(string documentId) =>
-        _options.TryGetDocument(documentId, out _)
+    private ApiCatalogueDocumentResult CurrentBindingResult(string documentId)
+    {
+        var snapshot = _options.Capture();
+        return snapshot.TryGetDocument(documentId, out _)
             ? ApiCatalogueDocumentResult.Unavailable()
             : ApiCatalogueDocumentResult.NotFound();
+    }
 
-    private ApiCatalogueTransport? AcquireTransport(long generation)
+    private ApiCatalogueTransport? AcquireTransport(ApiCatalogueOptionsSnapshot snapshot)
     {
         ApiCatalogueTransport? retired;
         ApiCatalogueTransport? rented;
         lock (_clientGate)
         {
-            if (_disposed || _options.Generation != generation)
+            if (_disposed || !_options.IsCurrent(snapshot))
             {
                 return null;
             }
 
-            if (_clientGeneration == generation && _transport is { } current)
+            if (_clientGeneration == snapshot.Generation && _transport is { } current)
             {
                 return current.TryRent() ? current : null;
             }
 
             retired = _transport;
 #pragma warning disable CA2000 // Ownership transfers to the store or is retired on every rejection path below.
-            var created = CreateTransport();
+            var created = CreateTransport(snapshot.Options.Trust);
 #pragma warning restore CA2000
-            if (created is null || _options.Generation != generation || _disposed)
+            if (created is null || !_options.IsCurrent(snapshot) || _disposed)
             {
                 created?.Retire();
                 retired?.Retire();
@@ -435,7 +444,7 @@ internal sealed class ApiCatalogueStore : IDisposable
             }
 
             _transport = created;
-            _clientGeneration = generation;
+            _clientGeneration = snapshot.Generation;
             rented = created.TryRent() ? created : null;
         }
 
@@ -443,28 +452,36 @@ internal sealed class ApiCatalogueStore : IDisposable
         return rented;
     }
 
-    private ApiCatalogueDocumentSlot? AcquireSlot(ApiCatalogueDocumentBinding binding, long generation)
+    private ApiCatalogueDocumentSlot? AcquireSlot(
+        ApiCatalogueOptionsSnapshot snapshot,
+        ApiCatalogueDocumentBinding binding)
     {
         lock (_stateGate)
         {
             if (_disposed
-                || _options.Generation != generation
-                || !_options.TryGetDocument(binding.Id, out var current)
+                || !_options.IsCurrent(snapshot)
+                || !snapshot.TryGetDocument(binding.Id, out var current)
                 || !current.Equals(binding))
             {
                 return null;
             }
 
-            if (_slots.TryGetValue(binding.Id, out var existing)
-                && existing.Generation == generation
-                && existing.Binding.Equals(binding))
+            if (_slots.TryGetValue(binding.Id, out var existing))
             {
-                return existing;
+                if (existing.Generation == snapshot.Generation && existing.Binding.Equals(binding))
+                {
+                    return existing;
+                }
+
+                if (existing.Generation > snapshot.Generation)
+                {
+                    return null;
+                }
             }
 
-            var candidate = new ApiCatalogueDocumentSlot(binding, generation);
+            var candidate = new ApiCatalogueDocumentSlot(binding, snapshot.Generation);
             _slots[binding.Id] = candidate;
-            if (_options.Generation != generation)
+            if (!_options.IsCurrent(snapshot))
             {
                 _ = _slots.TryRemove(binding.Id, out _);
                 return null;
@@ -483,12 +500,11 @@ internal sealed class ApiCatalogueStore : IDisposable
                 return;
             }
 
-            var options = _options.Current;
-            var generation = _options.Generation;
+            var snapshot = _options.Capture();
             foreach (var pair in _slots)
             {
-                if (pair.Value.Generation == generation
-                    && options.TryGetDocument(pair.Key, out var current)
+                if (pair.Value.Generation == snapshot.Generation
+                    && snapshot.TryGetDocument(pair.Key, out var current)
                     && pair.Value.Binding.Equals(current))
                 {
                     continue;
@@ -502,11 +518,11 @@ internal sealed class ApiCatalogueStore : IDisposable
         }
     }
 
-    private ApiCatalogueTransport? CreateTransport()
+    private ApiCatalogueTransport? CreateTransport(ApiCatalogueTrustPolicy trust)
     {
         try
         {
-            return new ApiCatalogueTransport(_options.Current.Trust);
+            return new ApiCatalogueTransport(trust);
         }
         catch (Exception error) when (error is InvalidOperationException
             or CryptographicException

@@ -307,6 +307,28 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         }
     }
 
+    /// <summary>Restores a hidden order session to list and get responses.</summary>
+    /// <param name="orderId">The order identifier.</param>
+    public void ShowSession(Guid orderId)
+    {
+        lock (_sync)
+        {
+            Update(_byOrder[orderId.ToString("D")]);
+        }
+    }
+
+    /// <summary>Overrides the provider-reported checkout session total to exercise price binding.</summary>
+    /// <param name="orderId">The order identifier.</param>
+    /// <param name="amountMinor">The provider-reported total in minor units.</param>
+    public void SetSessionAmountMinor(Guid orderId, long amountMinor)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(amountMinor);
+        lock (_sync)
+        {
+            Update(_byOrder[orderId.ToString("D")] with { AmountMinor = amountMinor });
+        }
+    }
+
     /// <summary>Switches the paid current invoice to a PaymentIntent-backed funding reference.</summary>
     /// <param name="orderId">The order identifier.</param>
     /// <param name="enabled">Whether the invoice payment is PaymentIntent-backed.</param>

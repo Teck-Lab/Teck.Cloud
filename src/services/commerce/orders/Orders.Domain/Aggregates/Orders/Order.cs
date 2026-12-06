@@ -8,8 +8,15 @@ namespace Teck.Cloud.Commerce.Orders.Domain.Aggregates.Orders;
 /// <summary>The authoritative commerce order with immutable checkout facts and separately tracked gates.</summary>
 public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
 {
+    /// <summary>The default provider idempotency retention used to bound an ambiguous checkout.</summary>
+    public const int DefaultCheckoutAmbiguityHours = 24;
+
     /// <summary>The maximum validity of a readiness proof.</summary>
     public static readonly TimeSpan ProofValidity = TimeSpan.FromMinutes(15);
+
+    private static readonly TimeSpan CheckoutAttemptLookback = TimeSpan.FromHours(1);
+
+    private static readonly TimeSpan CheckoutVisibilityGrace = TimeSpan.FromHours(1);
 
     private Order()
     {
@@ -90,10 +97,10 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     /// <summary>Gets the provider account mode bound to the checkout session.</summary>
     public string? CheckoutProviderMode { get; private set; }
 
-    /// <summary>Gets the fixed lookup-only recovery window start, fixed on the first attempt.</summary>
+    /// <summary>Gets the fixed lookup-only recovery window start, fixed by the first create attempt.</summary>
     public DateTimeOffset? CheckoutRecoveryWindowStart { get; private set; }
 
-    /// <summary>Gets the fixed lookup-only recovery window end, fixed on the first attempt.</summary>
+    /// <summary>Gets the fixed lookup-only recovery window end, fixed by the first create attempt.</summary>
     public DateTimeOffset? CheckoutRecoveryWindowEnd { get; private set; }
 
     /// <summary>Gets the provider session page cursor that the next recovery attempt resumes after.</summary>
@@ -530,6 +537,17 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     /// <param name="now">The current UTC instant.</param>
     public void BeginCheckoutAttempt(DateTimeOffset now)
     {
+        if (CheckoutCreateAttempts == 0)
+        {
+            // Fix the durable provider attempt window before the first network
+            // call. A failed or ambiguous create may only adopt a session this
+            // attempt could have produced, and the window survives restarts.
+            CheckoutRecoveryWindowStart ??= now - CheckoutAttemptLookback;
+            CheckoutRecoveryWindowEnd ??= now
+                .AddHours(DefaultCheckoutAmbiguityHours)
+                .Add(CheckoutVisibilityGrace);
+        }
+
         CheckoutCreateAttempts = checked(CheckoutCreateAttempts + 1);
         LastCheckoutAttemptAt = now;
         SetUpdatedProperties(now, updatedBy: null);
@@ -575,7 +593,7 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     }
 
     /// <summary>Fixes the provider lookup window once for all lookup-only recovery attempts.</summary>
-    /// <param name="now">The current UTC instant used as the first scan's upper bound.</param>
+    /// <param name="now">The current UTC instant used to bound a window that predates the attempt record.</param>
     /// <returns>True when the order can be recovered and carries a fixed window; false when already bound or malformed.</returns>
     public bool TryBeginCheckoutRecovery(DateTimeOffset now)
     {
@@ -590,14 +608,20 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
             return existingStart < existingEnd;
         }
 
-        var start = CheckoutRequestedAt == default ? now.AddHours(-1) : CheckoutRequestedAt.AddHours(-1);
+        // Recover relative to the persisted create attempt, not a moving request
+        // or scan instant. The first attempt normally fixed the window before
+        // any provider call; this fallback covers bindings written before the
+        // attempt window existed.
+        var anchor = LastCheckoutAttemptAt
+            ?? (CheckoutRequestedAt == default ? now : CheckoutRequestedAt);
+        var start = anchor - CheckoutAttemptLookback;
         if (start >= now)
         {
-            start = now.AddHours(-1);
+            start = now - CheckoutAttemptLookback;
         }
 
         CheckoutRecoveryWindowStart = start;
-        CheckoutRecoveryWindowEnd = now;
+        CheckoutRecoveryWindowEnd = now + CheckoutVisibilityGrace;
         return true;
     }
 
@@ -670,7 +694,7 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         {
             if (string.Equals(bound, sessionId, StringComparison.Ordinal))
             {
-                ClearCheckoutRecovery();
+                ClearCheckoutRecoveryScan();
                 CheckoutLeaseToken = null;
                 CheckoutLeaseUntil = null;
                 return Result.Success;
@@ -688,7 +712,7 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         CheckoutLeaseToken = null;
         CheckoutLeaseUntil = null;
         CheckoutLastErrorCategory = null;
-        ClearCheckoutRecovery();
+        ClearCheckoutRecoveryScan();
         Revision = checked(Revision + 1);
         SetUpdatedProperties(now, updatedBy: null);
         return Result.Success;
@@ -732,7 +756,7 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
             && string.Equals(CheckoutProviderMode, refreshedMode, StringComparison.Ordinal)
             && string.Equals(ProviderAccountId, refreshedAccount, StringComparison.Ordinal))
         {
-            ClearCheckoutRecovery();
+            ClearCheckoutRecoveryScan();
             return Result.Success;
         }
 
@@ -742,7 +766,7 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         CheckoutExpiresAt = expiresAt;
         CheckoutProviderMode = refreshedMode;
         ProviderAccountId = refreshedAccount;
-        ClearCheckoutRecovery();
+        ClearCheckoutRecoveryScan();
         Revision = checked(Revision + 1);
         SetUpdatedProperties(now, updatedBy: null);
         return Result.Success;
@@ -896,10 +920,10 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     private static string? NormalizeOptional(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private void ClearCheckoutRecovery()
+    private void ClearCheckoutRecoveryScan()
     {
-        CheckoutRecoveryWindowStart = null;
-        CheckoutRecoveryWindowEnd = null;
+        // The fixed attempt window stays durable evidence for verifying the
+        // already-bound provider session; only resumable scan progress clears.
         CheckoutRecoveryCursor = null;
         CheckoutRecoverySessionId = null;
         CheckoutRecoverySubscriptionId = null;

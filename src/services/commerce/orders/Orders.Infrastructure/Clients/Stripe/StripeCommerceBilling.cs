@@ -20,6 +20,8 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
     private static readonly TimeSpan IdempotencyRetention = TimeSpan.FromHours(24);
 
+    private static readonly TimeSpan RecoveryVisibilityGrace = TimeSpan.FromHours(1);
+
     private static readonly HashSet<string> ActiveDisputeStatuses = new(StringComparer.Ordinal)
     {
         "warning_needs_response",
@@ -657,15 +659,90 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
     private static string? VerifySessionBinding(Session session, BillingOrder order, BillingProviderMode mode)
     {
-        var mismatch = string.IsNullOrWhiteSpace(session.Id) ||
+        var mismatch = !MatchesOrderSession(session, order) ||
                        session.Livemode != IsLive(mode) ||
                        !string.Equals(session.Mode, SubscriptionMode, StringComparison.Ordinal) ||
-                       !string.Equals(session.ClientReferenceId, order.OrderId.ToString("D"), StringComparison.Ordinal) ||
-                       !MetadataMatches(session.Metadata, order) ||
                        (!string.IsNullOrWhiteSpace(session.SubscriptionId) &&
                         !string.IsNullOrWhiteSpace(order.ProviderSubscriptionId) &&
                         !string.Equals(session.SubscriptionId, order.ProviderSubscriptionId, StringComparison.Ordinal));
-        return mismatch ? BillingFailureCodes.BindingMismatch : null;
+        return mismatch ? BillingFailureCodes.BindingMismatch : VerifySessionPrice(session, order);
+    }
+
+    private static bool MatchesOrderSession(Session session, BillingOrder order) =>
+        !string.IsNullOrWhiteSpace(session.Id) &&
+        string.Equals(session.ClientReferenceId, order.OrderId.ToString("D"), StringComparison.Ordinal) &&
+        MetadataMatches(session.Metadata, order);
+
+    private static string? VerifySessionPrice(Session session, BillingOrder order)
+    {
+        if (!TryExpectedCurrency(order.Lines, out var expectedCurrency) ||
+            !TryExpectedTotal(order.Lines, out var expectedTotal))
+        {
+            return BillingFailureCodes.InvalidConfiguration;
+        }
+
+        if (!string.Equals(NormalizeCurrency(session.Currency), expectedCurrency, StringComparison.Ordinal))
+        {
+            return BillingFailureCodes.CurrencyMismatch;
+        }
+
+        // The canonical snapshot fixes the payable total even before the
+        // subscription exists. A session created for another price must never
+        // become the order's checkout binding.
+        if (session.AmountTotal != expectedTotal)
+        {
+            return BillingFailureCodes.AmountMismatch;
+        }
+
+        var lineItems = session.LineItems;
+        if (lineItems is null)
+        {
+            return null;
+        }
+
+        var items = lineItems.Data;
+        if (items is null || lineItems.HasMore || items.Count != order.Lines.Count)
+        {
+            return BillingFailureCodes.PriceMismatch;
+        }
+
+        string[] expectedPriceIds =
+        [
+            .. order.Lines
+                .Select(static line => line.ProviderPriceId)
+                .Order(StringComparer.Ordinal),
+        ];
+        string[] actualPriceIds =
+        [
+            .. items
+                .Select(static item => item.Price?.Id ?? string.Empty)
+                .Order(StringComparer.Ordinal),
+        ];
+
+        return !expectedPriceIds.SequenceEqual(actualPriceIds, StringComparer.Ordinal) ||
+               items.Exists(static item => item.Quantity != 1)
+            ? BillingFailureCodes.PriceMismatch
+            : null;
+    }
+
+    private static string? VerifySessionAttemptWindow(Session session, CheckoutRecoveryState recovery) =>
+        session.Created == default
+            ? BillingFailureCodes.CheckoutRecoveryIncomplete
+            : IsWithinAttemptWindow(session, recovery) switch
+            {
+                true => null,
+                false => BillingFailureCodes.BindingMismatch,
+            };
+
+    private static bool IsWithinAttemptWindow(Session session, CheckoutRecoveryState recovery)
+    {
+        if (session.Created == default)
+        {
+            return false;
+        }
+
+        var created = AsUtc(session.Created);
+        return created >= recovery.WindowStart && created <= recovery.WindowEnd;
     }
 
     private static string? VerifySubscriptionBinding(
@@ -741,6 +818,9 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         failureCode = valid ? string.Empty : BillingFailureCodes.InvalidConfiguration;
         return valid;
     }
+
+    private bool IsAttemptWindowClosed(CheckoutRecoveryState recovery) =>
+        _timeProvider.GetUtcNow() > recovery.WindowEnd;
 
     private async Task<FundingLookup> FindFundingReferenceAsync(
         Invoice invoice,
@@ -975,16 +1055,25 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         }
     }
 
+#pragma warning disable MA0051 // Known-id, subscription and create branches stay explicit about verified evidence.
     private async Task<BillingCheckout> RecoverBoundAsync(
         BillingOrder order,
         BillingProviderMode mode,
         bool withinRetention,
         CancellationToken cancellationToken)
     {
+        var recovery = ResolveRecoveryState(order);
         var boundSession = await GetSessionOrNullAsync(order.CheckoutSessionId, cancellationToken).ConfigureAwait(false);
         if (boundSession is not null)
         {
-            return ClassifySession(boundSession, order, mode);
+            var windowFailure = VerifySessionAttemptWindow(boundSession, recovery);
+            return windowFailure is null
+                ? ClassifySession(boundSession, order, mode)
+                : CheckoutFailure(
+                    BillingCheckoutStatus.Unavailable,
+                    mode,
+                    windowFailure,
+                    boundSession.Id);
         }
 
         if (order.CheckoutSessionId is not null)
@@ -1030,15 +1119,32 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             }
 
             var session = attempt.Sessions.Data?.FirstOrDefault();
-            return session is null
-                ? CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutUnavailable)
-                : ClassifySession(session, order, mode);
+            if (session is null)
+            {
+                // An empty filtered list is unknown visibility, not proof that
+                // the checkout was never created while the attempt window is open.
+                return CheckoutFailure(
+                    BillingCheckoutStatus.Unavailable,
+                    mode,
+                    BillingFailureCodes.CheckoutUnavailable,
+                    recovery: recovery);
+            }
+
+            var windowFailure = VerifySessionAttemptWindow(session, recovery);
+            return windowFailure is null
+                ? ClassifySession(session, order, mode)
+                : CheckoutFailure(
+                    BillingCheckoutStatus.Unavailable,
+                    mode,
+                    windowFailure,
+                    session.Id);
         }
 
         return withinRetention
             ? await CreateCoreAsync(order, mode, cancellationToken).ConfigureAwait(false)
             : await SearchAndAdoptAsync(order, mode, cancellationToken).ConfigureAwait(false);
     }
+#pragma warning restore MA0051
 
 #pragma warning disable MA0051 // The search branches stay explicit about verified, rejected and partial evidence.
     private async Task<BillingCheckout> SearchAndAdoptAsync(
@@ -1116,16 +1222,10 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             }
 
             // A partial subscription search or filtered session page may hide
-            // another binding match, so a single visible session is only adopted
-            // after the fixed-window scan proves the same unique binding.
+            // another binding match, and the visible session may be outside the
+            // durable attempt window. Only the fixed-window scan may adopt it,
+            // so no search or filtered-list result bypasses that proof.
             sessionListIncomplete = sessions.Sessions.HasMore;
-            if (bound.Count == 1 && !search.Results.HasMore && !sessionListIncomplete)
-            {
-                return ClassifySession(bound[0], order, mode);
-            }
-
-            // Subscription search is eventually consistent. Keep the known
-            // subscription and prove the session through the fixed-window scan.
             recovery = recovery with { CandidateSubscriptionId = verified[0].Id };
         }
 
@@ -1154,7 +1254,15 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             start = now.AddHours(-1);
         }
 
-        return new CheckoutRecoveryState(start, now, Cursor: null, CandidateSessionId: null, CandidateSubscriptionId: null);
+        // A synthesized window keeps a visibility grace before an empty scan
+        // may be read as confirmed absence. Normal worker recovery persists the
+        // first attempt's window instead of reaching this fallback.
+        return new CheckoutRecoveryState(
+            start,
+            now.Add(RecoveryVisibilityGrace),
+            Cursor: null,
+            CandidateSessionId: null,
+            CandidateSubscriptionId: null);
     }
 
 #pragma warning disable MA0051 // One provider scan chunk stays explicit about cursor and candidate handling.
@@ -1253,7 +1361,23 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
             foreach (var session in pageSessions)
             {
-                if (VerifySessionBinding(session, order, mode) is not null)
+                var bindingFailure = VerifySessionBinding(session, order, mode);
+                if (bindingFailure is not null)
+                {
+                    // Only a session that belongs to this order can carry a
+                    // meaningful price or binding conflict; unrelated pages are
+                    // expected provider noise inside the attempt window.
+                    if (MatchesOrderSession(session, order))
+                    {
+                        rejectedFailure ??= bindingFailure;
+                    }
+
+                    continue;
+                }
+
+                // The provider filters by creation instant, but a restarted
+                // scan must never trust a session outside the durable window.
+                if (!IsWithinAttemptWindow(session, recovery))
                 {
                     continue;
                 }
@@ -1395,7 +1519,22 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
                     mode,
                     BillingFailureCodes.CheckoutRecoveryIncomplete),
                 (false, _, { } failure) => CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, failure, recovery: recovery),
-                _ => CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutNotFound),
+
+                // An empty page only proves absence after the durable attempt
+                // window has closed; before then the provider may not yet expose
+                // a session the ambiguous create produced. Keep the intent
+                // actionable and never create a second session.
+                _ when IsAttemptWindowClosed(recovery) =>
+                    CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutNotFound),
+                _ => Incomplete(
+                    recovery with
+                    {
+                        Cursor = null,
+                        CandidateSessionId = null,
+                        CandidateSubscriptionId = null,
+                    },
+                    mode,
+                    BillingFailureCodes.CheckoutRecoveryIncomplete),
             };
         }
 
@@ -1427,6 +1566,16 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
                     mode,
                     BillingFailureCodes.CheckoutRecoveryIncomplete);
             }
+        }
+
+        if (!IsWithinAttemptWindow(candidate, recovery))
+        {
+            // A persisted candidate can only be adopted while it remains inside
+            // the immutable attempt window; otherwise restart the scan.
+            return Incomplete(
+                recovery with { Cursor = null, CandidateSessionId = null, CandidateSubscriptionId = null },
+                mode,
+                BillingFailureCodes.CheckoutRecoveryIncomplete);
         }
 
         var bindingFailure = VerifySessionBinding(candidate, order, mode);

@@ -665,7 +665,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         var staffPlacementOnly = await CreateUserAsync("commerce-staff-placement", ["CommercePlacementRecord"], cancellationToken).ConfigureAwait(false);
         var staffNoRoles = await CreateUserAsync("commerce-staff-no-roles", [], cancellationToken).ConfigureAwait(false);
         var staffWrongResource = await CreateUserAsync("commerce-staff-wrong-resource", [], cancellationToken).ConfigureAwait(false);
-        var staffIngressOnly = await CreateUserAsync("commerce-staff-ingress-only", [], cancellationToken).ConfigureAwait(false);
+        var staffIngressOnly = await CreateUserAsync("commerce-staff-ingress-only", CommerceRoles, cancellationToken).ConfigureAwait(false);
 
         await AddMemberAsync(tenantOne, customerA, cancellationToken).ConfigureAwait(false);
         await AddMemberAsync(tenantOne, customerB, cancellationToken).ConfigureAwait(false);

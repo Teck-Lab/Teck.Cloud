@@ -76,7 +76,7 @@ internal sealed class ApiCatalogueOptions
             throw new InvalidOperationException(CertificatePathKey + " is required when a certificate password is configured.");
         }
 
-        var transport = ParseTransport(configuration["Commerce:Transport"]);
+        var transport = ParseTransport(configuration["Commerce:ServiceTransport"] ?? configuration["Commerce:Transport"]);
         var trust = ApiCatalogueTrustPolicy.Load(section.GetSection("Trust"));
         var topology = CommerceGatewayOptions.Load(configuration, environment);
         var fixtureVersions = string.Equals(environment.EnvironmentName, "Testing", StringComparison.OrdinalIgnoreCase);
@@ -341,5 +341,5 @@ internal sealed class ApiCatalogueOptions
     private static IdentityTransport RequiredTransport(string value) =>
         Enum.TryParse<IdentityTransport>(value, ignoreCase: true, out var transport) && Enum.IsDefined(transport)
             ? transport
-            : throw new InvalidOperationException("Commerce:Transport must be Https, AmbientMesh or IsolatedDevelopment.");
+            : throw new InvalidOperationException("Commerce:ServiceTransport must be Https, AmbientMesh or IsolatedDevelopment.");
 }

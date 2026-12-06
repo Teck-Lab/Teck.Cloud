@@ -18,6 +18,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 using Xunit;
@@ -538,6 +539,59 @@ public sealed class ApiCatalogueIsolationTests
         var runtime = new ApiCatalogueEndpointRuntime();
         var exception = Should.Throw<InvalidOperationException>(() => runtime.Bind(new Uri("https://0.0.0.0:8443")));
         exception.Message.ShouldContain("loopback");
+    }
+
+    /// <summary>Every reload publishes the generation and the validated settings as one immutable snapshot.</summary>
+    [Fact]
+    public void OptionsProviderPublishesGenerationAndSettingsAsOneSnapshot()
+    {
+        using var configuration = new ConfigurationManager
+        {
+            ["Commerce:Transport"] = "IsolatedDevelopment",
+            ["Commerce:Orders:HttpAddress"] = "http://127.0.0.1:1234",
+            ["Commerce:ApiCatalog:Enabled"] = "true",
+            ["Commerce:ApiCatalog:Password"] = CataloguePassword,
+            ["Commerce:ApiCatalog:ListenUrl"] = "https://127.0.0.1:18443",
+            ["Commerce:ApiCatalog:Trust:Fingerprint"] = "initial-trust",
+            ["Commerce:ApiCatalog:Documents:0:Id"] = "orders-v1",
+            ["Commerce:ApiCatalog:Documents:0:Service"] = "orders",
+            ["Commerce:ApiCatalog:Documents:0:MajorVersion"] = "1",
+            ["Commerce:ApiCatalog:Documents:0:ClusterId"] = "orders-v1",
+            ["Commerce:ApiCatalog:Documents:0:OperationIds:0"] = "getCommerceCatalog",
+            ["Commerce:ApiCatalog:Clusters:orders-v1:Origin"] = "http://127.0.0.1:1234",
+        };
+        using var provider = new ApiCatalogueOptionsProvider(
+            configuration,
+            new TestHostEnvironment("Testing"),
+            NullLogger<ApiCatalogueOptionsProvider>.Instance);
+
+        var initial = provider.Capture();
+        initial.Generation.ShouldBe(0);
+        provider.Generation.ShouldBe(0);
+        provider.Current.ShouldBeSameAs(initial.Options);
+        initial.TryGetDocument("orders-v1", out _).ShouldBeTrue();
+
+        configuration["Commerce:ApiCatalog:Trust:Fingerprint"] = "rotated-trust";
+        ((IConfigurationRoot)configuration).Reload();
+        var rotated = provider.Capture();
+        rotated.Generation.ShouldBe(1);
+        provider.Generation.ShouldBe(1);
+        provider.Current.ShouldBeSameAs(rotated.Options);
+        provider.IsCurrent(initial).ShouldBeFalse();
+        provider.IsCurrent(rotated).ShouldBeTrue();
+        rotated.Options.Trust.TrustFingerprint.ShouldNotBe(
+            initial.Options.Trust.TrustFingerprint,
+            StringComparer.Ordinal);
+
+        configuration["Commerce:ApiCatalog:Trust:Fingerprint"] = string.Empty;
+        ((IConfigurationRoot)configuration).Reload();
+        var failed = provider.Capture();
+        failed.Generation.ShouldBe(2);
+        failed.Options.Enabled.ShouldBeFalse();
+        provider.Generation.ShouldBe(2);
+        provider.Current.ShouldBeSameAs(failed.Options);
+        provider.IsCurrent(rotated).ShouldBeFalse();
+        provider.IsCurrent(failed).ShouldBeTrue();
     }
 
     private static CatalogueDocument OrdersDocumentBinding(Uri origin) =>

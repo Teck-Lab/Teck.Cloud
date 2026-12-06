@@ -1,11 +1,15 @@
+using System.Net;
 using Commerce.IntegrationTests.Infrastructure;
 using Grpc.Core;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
 using Wolverine;
 using Xunit;
 using LicenseV2 = Teck.Cloud.Commerce.Licensing.V2;
+using LicensingHostApi = Teck.Cloud.Commerce.Licensing.Host.LicensingHost;
 
 namespace Commerce.IntegrationTests.Tests;
 
@@ -14,6 +18,12 @@ namespace Commerce.IntegrationTests.Tests;
 [Collection(CommerceIntegrationSuite.Name)]
 public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
 {
+    private const string MissingGenerationRowsSql =
+        "SELECT count(*) FROM licensing.license_generations WHERE tenant_id = $1 AND order_id = $2";
+
+    private const string MissingGrantRowsSql =
+        "SELECT count(*) FROM licensing.license_grants WHERE tenant_id = $1 AND order_id = $2";
+
     /// <summary>Superseding the same binding makes the old generation an exact miss and one active grant.</summary>
     /// <returns>The generation assertion task.</returns>
     [Fact]
@@ -112,6 +122,173 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
         await WaitOrdersEntitlementReadyAsync(client, getRequest, headers, document, cancellationToken).ConfigureAwait(true);
         await AssertActiveGrantAsync(client, getRequest, verifyRequest, headers, document, revision, cancellationToken).ConfigureAwait(true);
     }
+
+    /// <summary>The Orders workload hop rejects cleartext under the independent Commerce HTTPS transport.</summary>
+    [Fact]
+    public void LicensingOutboundCredentialsRejectCleartextUnderHttpsCommerceTransport()
+    {
+        // The identity transport remains the fixture's cleartext loopback profile. Only the independent
+        // Commerce selector can authorize the Orders hop, so this fails before credentials are composed.
+        var failure = Should.Throw<InvalidOperationException>(() => LicensingHostApi.Build(
+            LicensingGuardArguments(
+                transport: "Https",
+                listenUrl: "https://127.0.0.1:15081",
+                cleartext: false,
+                ordersAddress: "http://127.0.0.1:15080")));
+
+        failure.Message.ShouldContain("CommerceOrders:GrpcAddress", Case.Sensitive);
+    }
+
+    /// <summary>The Commerce transport selector is validated without consulting the identity transport.</summary>
+    /// <param name="environment">Host environment under test.</param>
+    /// <param name="transport">Configured Commerce transport.</param>
+    [Theory]
+    [InlineData("Staging", "IsolatedDevelopment")]
+    [InlineData("Testing", "Cleartext")]
+    public void LicensingCommerceTransportIsValidated(string environment, string transport)
+    {
+        _ = Should.Throw<InvalidOperationException>(() => LicensingHostApi.Build(
+            LicensingGuardArguments(environment: environment, transport: transport)));
+    }
+
+    /// <summary>A cleartext Licensing listener exists only in the explicit isolated loopback profile.</summary>
+    /// <param name="listenUrl">Configured gRPC listener, or null to exercise the fallback listener.</param>
+    /// <param name="cleartext">Whether the cleartext HTTP/2 flag is set.</param>
+    [Theory]
+    [InlineData("http://0.0.0.0:15081", true)]
+    [InlineData("http://localhost:15081", true)]
+    [InlineData("http://127.0.0.1", true)]
+    [InlineData("https://127.0.0.1:15081", true)]
+    [InlineData("http://127.0.0.1:15081", false)]
+    [InlineData(null, true)]
+    public void LicensingCleartextListenerRequiresExplicitLoopbackProfile(string? listenUrl, bool cleartext)
+    {
+        _ = Should.Throw<InvalidOperationException>(() => LicensingHostApi.Build(
+            LicensingGuardArguments(listenUrl: listenUrl, cleartext: cleartext)));
+    }
+
+    /// <summary>The isolated literal-loopback Commerce profile composes without a listener error.</summary>
+    /// <returns>The composition assertion task.</returns>
+    [Fact]
+    public async Task LicensingHostComposesIndependentLoopbackCommerceProfile()
+    {
+        await using var application = LicensingHostApi.Build(LicensingGuardArguments());
+        _ = application.Services.GetRequiredService<CommerceAuthOptions>().ShouldNotBeNull();
+    }
+
+    /// <summary>A Licensing host without a configured private listener never publishes the versioned document.</summary>
+    /// <returns>The listener-publication assertion task.</returns>
+    [Fact]
+    public async Task LicensingDocumentIsNotPublishedWithoutConfiguredPrivateListener()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var application = LicensingHostApi.Build(LicensingFallbackArguments(keycloak, stack));
+        try
+        {
+            await application.StartAsync(cancellationToken).ConfigureAwait(true);
+            var address = BoundAddress(application);
+            using var client = new HttpClient { BaseAddress = address };
+            using var response = await client
+                .GetAsync(new Uri("/openapi/licensing-v1.json", UriKind.Relative), cancellationToken)
+                .ConfigureAwait(true);
+
+            response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+            (await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(true)).ShouldBeEmpty();
+        }
+        finally
+        {
+            await application.StopAsync(CancellationToken.None).ConfigureAwait(true);
+            await application.DisposeAsync().ConfigureAwait(true);
+        }
+    }
+
+    private static string[] LicensingFallbackArguments(CommerceKeycloakFixture keycloak, CommerceStack stack)
+    {
+        var arguments = CommerceTestConfiguration
+            .Licensing(
+                keycloak,
+                stack.Postgres,
+                stack.Rabbit,
+                stack.Redis,
+                stack.LicensingAddress,
+                stack.OrdersAddress,
+                "K1",
+                stack.KeyRing.Initial())
+            .Where(static argument => !argument.StartsWith("--CommerceLicensing:Grpc:ListenUrl=", StringComparison.Ordinal)
+                && !argument.StartsWith("--CommerceLicensing:Grpc:CleartextHttp2=", StringComparison.Ordinal))
+            .Append("--urls=http://127.0.0.1:0");
+        return [.. arguments];
+    }
+
+    private static string[] LicensingGuardArguments(
+        string environment = "Testing",
+        string transport = "IsolatedDevelopment",
+        string? listenUrl = "http://127.0.0.1:15081",
+        bool cleartext = true,
+        string ordersAddress = "http://127.0.0.1:15080")
+    {
+        var arguments = new List<string>
+        {
+            "--environment=" + environment,
+            "--Commerce:Transport=" + transport,
+            "--ConnectionStrings:LicensingWrite=Host=127.0.0.1;Port=1;Database=licensing;Username=licensing;Password=licensing",
+            "--ConnectionStrings:LicensingRead=Host=127.0.0.1;Port=1;Database=licensing;Username=licensing;Password=licensing",
+            "--ConnectionStrings:rabbitmq=amqp://guest:guest@127.0.0.1:1/",
+            "--ConnectionStrings:redis=127.0.0.1:1",
+            "--CommerceLicensing:Redis:Standalone=true",
+            "--CommerceLicensing:ActiveKeyId=K1",
+            "--CommerceLicensing:Database:AutoMigrate=false",
+            "--CommerceOrders:GrpcAddress=" + ordersAddress,
+            "--Commerce:Identity:ServerUrl=http://127.0.0.1:1",
+            "--Commerce:Identity:Realm=teck-local",
+            "--Commerce:Identity:PublicIssuer=http://127.0.0.1:1/realms/teck-local",
+            "--Commerce:Identity:Transport=IsolatedDevelopment",
+            "--Commerce:Identity:TokenEndpoint=http://127.0.0.1:1/realms/teck-local/protocol/openid-connect/token",
+            "--Commerce:Identity:ClientId=" + CommerceAuth.LicensingWorkloadClientId,
+            "--Commerce:Identity:ClientSecret=focused-licensing-guard-secret",
+            "--Commerce:Identity:InternalClientIds:0=" + CommerceAuth.OrdersWorkloadClientId,
+            "--Commerce:Identity:TenantReaderSecret=focused-tenant-reader-secret",
+        };
+        if (listenUrl is not null)
+        {
+            arguments.Add("--CommerceLicensing:Grpc:ListenUrl=" + listenUrl);
+        }
+
+        if (cleartext)
+        {
+            arguments.Add("--CommerceLicensing:Grpc:CleartextHttp2=true");
+        }
+
+        foreach (var (key, value) in new CommerceKeyRing().Initial())
+        {
+            arguments.Add("--" + key + "=" + value);
+        }
+
+        return [.. arguments];
+    }
+
+    private static Uri BoundAddress(Microsoft.AspNetCore.Builder.WebApplication application)
+    {
+        var address = application.Services.GetRequiredService<IServer>().Features
+            .Get<IServerAddressesFeature>()?.Addresses.SingleOrDefault();
+        return Uri.TryCreate(address, UriKind.Absolute, out var bound)
+            ? bound
+            : throw new InvalidOperationException("The Licensing host did not bind a listener.");
+    }
+
+    private static Task<long> MissingBindingRowsAsync(
+        CommerceStack stack,
+        string sql,
+        Guid tenantId,
+        Guid orderId,
+        CancellationToken cancellationToken) =>
+        Db.ScalarAsync(
+            stack.Postgres.Licensing.ConnectionString,
+            sql,
+            cancellationToken,
+            tenantId.ToString("D"),
+            orderId);
 
     private static async Task<string[]> GrantStatesAsync(CommerceStack stack, Guid orderId, CancellationToken cancellationToken)
     {
@@ -322,18 +499,19 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
         CancellationToken cancellationToken)
     {
         var missingOrderId = Guid.NewGuid();
-        var missingGenerationRowsBefore = await Db.ScalarAsync(
-            stack.Postgres.Licensing.ConnectionString,
-            "SELECT count(*) FROM licensing.license_generations WHERE tenant_id = $1 AND order_id = $2",
-            cancellationToken,
-            keycloak.CustomerA.TenantId.ToString("D"),
-            missingOrderId).ConfigureAwait(true);
-        var missingGrantRowsBefore = await Db.ScalarAsync(
-            stack.Postgres.Licensing.ConnectionString,
-            "SELECT count(*) FROM licensing.license_grants WHERE tenant_id = $1 AND order_id = $2",
-            cancellationToken,
-            keycloak.CustomerA.TenantId.ToString("D"),
-            missingOrderId).ConfigureAwait(true);
+        var tenantId = keycloak.CustomerA.TenantId;
+        var missingGenerationRowsBefore = await MissingBindingRowsAsync(
+            stack,
+            MissingGenerationRowsSql,
+            tenantId,
+            missingOrderId,
+            cancellationToken).ConfigureAwait(true);
+        var missingGrantRowsBefore = await MissingBindingRowsAsync(
+            stack,
+            MissingGrantRowsSql,
+            tenantId,
+            missingOrderId,
+            cancellationToken).ConfigureAwait(true);
         var readsBefore = stack.LicensingStoreReads.Sequence;
         var wrongBinding = await CommerceFlow.GetCurrentLicenseMissAsync(
             stack,
@@ -345,20 +523,18 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
         wrongBinding.StatusCode.ShouldBe(StatusCode.NotFound);
         wrongBinding.Trailers.Count(entry => string.Equals(entry.Key, "teck-commerce-error-code", StringComparison.Ordinal)).ShouldBe(1);
         wrongBinding.Trailers.Single(entry => string.Equals(entry.Key, "teck-commerce-error-code", StringComparison.Ordinal)).Value.ShouldBe("not_found");
-        stack.LicensingStoreReads.ReadsAfter(readsBefore)
-            .Count(read => read.IsRead).ShouldBeGreaterThan(0, "The same-tenant missing-binding request returned NOT_FOUND without a licensing store read.");
-        (await Db.ScalarAsync(
-            stack.Postgres.Licensing.ConnectionString,
-            "SELECT count(*) FROM licensing.license_generations WHERE tenant_id = $1 AND order_id = $2",
-            cancellationToken,
-            keycloak.CustomerA.TenantId.ToString("D"),
-            missingOrderId).ConfigureAwait(true)).ShouldBe(missingGenerationRowsBefore);
-        (await Db.ScalarAsync(
-            stack.Postgres.Licensing.ConnectionString,
-            "SELECT count(*) FROM licensing.license_grants WHERE tenant_id = $1 AND order_id = $2",
-            cancellationToken,
-            keycloak.CustomerA.TenantId.ToString("D"),
-            missingOrderId).ConfigureAwait(true)).ShouldBe(missingGrantRowsBefore);
+
+        // The sequence window is opened immediately before the awaited RPC and commands are attributed
+        // by the missing order identifier, so this proves the missing-binding lookup itself read the
+        // generation store. It is not a trace-level attribution: a concurrent background worker that
+        // read the same unique missing order in this window would be indistinguishable.
+        stack.LicensingStoreReads
+            .CorrelatedReads(readsBefore, missingOrderId, CommerceStoreReadObserver.LicenseGenerationsTable)
+            .ShouldNotBeEmpty("The same-tenant missing-binding request returned NOT_FOUND without reading the licensing generation store for that order.");
+        (await MissingBindingRowsAsync(stack, MissingGenerationRowsSql, tenantId, missingOrderId, cancellationToken).ConfigureAwait(true))
+            .ShouldBe(missingGenerationRowsBefore);
+        (await MissingBindingRowsAsync(stack, MissingGrantRowsSql, tenantId, missingOrderId, cancellationToken).ConfigureAwait(true))
+            .ShouldBe(missingGrantRowsBefore);
 
         var wrongTenantToken = await CommerceFlow.WorkloadTokenAsync(keycloak, cancellationToken).ConfigureAwait(true);
         using var channel = CommerceFlow.LicensingChannel(stack);

@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using SharedKernel.Core.Domain;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Persistence.Caching;
@@ -89,18 +91,13 @@ public sealed partial class CacheTests
         ((await secondControl.TryGetByIdAsync(1, cancellation).ConfigureAwait(true))?.Name).ShouldBe("control");
         ((await thirdControl.TryGetByIdAsync(1, cancellation).ConfigureAwait(true))?.Name).ShouldBe("control");
 
-        await using var firstScope = first.CreateAsyncScope();
-        await using var secondScope = second.CreateAsyncScope();
-        var name = new CacheNamespace("service", "locks", "1", DataScope.ForTenant("alpha"));
-        var lease = await firstScope.ServiceProvider.GetRequiredService<ScopedDistributedLock>()
-            .AcquireAsync(name, "same", TimeSpan.FromSeconds(2), cancellation).ConfigureAwait(true);
-        await using var disposeLease = lease.ConfigureAwait(true);
-        _ = (await Should.ThrowAsync<TimeoutException>(async () =>
-        {
-            var other = await secondScope.ServiceProvider.GetRequiredService<ScopedDistributedLock>()
-                .AcquireAsync(name, "same", TimeSpan.Zero, cancellation).ConfigureAwait(true);
-            await other.DisposeAsync().ConfigureAwait(true);
-        }).ConfigureAwait(true)).ShouldBeOfType<TimeoutException>();
+        // Positive counted-loader: a backplane removal clears the warm remote L1 entry, so the
+        // next read executes the source loader exactly once and later reads stay cached.
+        await AssertBackplaneRemovalReloadsOnceAsync(
+            first.GetRequiredService<IFusionCache>(),
+            second.GetRequiredService<IFusionCache>(),
+            cancellation).ConfigureAwait(true);
+        await AssertDistributedLockIsExclusiveAsync(first, second, cancellation).ConfigureAwait(true);
     }
 
     /// <summary>Without a backplane a shared Redis value is read once, while a warmed remote L1 stays stale.</summary>
@@ -150,17 +147,18 @@ public sealed partial class CacheTests
         stale.Name.ShouldBe("one");
         loaderRuns.ShouldBe(0);
 
+        // Removing the shared value in Redis is observed by a host without warm memory, while the
+        // warmed second L1 keeps serving the stale value and suppresses the source loader.
+        await AssertRemovalLeavesStaleL1Async(
+            connection,
+            firstCache,
+            secondCache,
+            () => loaderRuns,
+            cancellation).ConfigureAwait(true);
+
         // Dropping the second host's own entry forces exactly one source load; the following read
         // is served from its refreshed L1 without another loader call.
-        await secondCache.RemoveAsync(1, cancellation).ConfigureAwait(true);
-        var loaded = await secondCache.GetOrSetByIdAsync(1, cancellation).ConfigureAwait(true);
-        _ = loaded.ShouldNotBeNull();
-        loaded.Name.ShouldBe("loaded");
-        loaderRuns.ShouldBe(1);
-        var again = await secondCache.GetOrSetByIdAsync(1, cancellation).ConfigureAwait(true);
-        _ = again.ShouldNotBeNull();
-        again.Name.ShouldBe("loaded");
-        loaderRuns.ShouldBe(1);
+        await AssertDroppedEntryReloadsOnceAsync(secondCache, () => loaderRuns, cancellation).ConfigureAwait(true);
     }
 
     /// <summary>A tenant-marked projection cannot enter another tenant's cache or a global namespace.</summary>
@@ -176,6 +174,155 @@ public sealed partial class CacheTests
         _ = (await Should.ThrowAsync<InvalidOperationException>(() => alpha.GetOrSetByIdAsync(1, TestContext.Current.CancellationToken)).ConfigureAwait(true)).ShouldBeOfType<InvalidOperationException>();
         _ = (await Should.ThrowAsync<InvalidOperationException>(() => alpha.SetAsync(1, new TenantProjection { TenantId = "beta" }, TestContext.Current.CancellationToken)).ConfigureAwait(true)).ShouldBeOfType<InvalidOperationException>();
         _ = Should.Throw<ArgumentException>(() => new GenericCacheService<TenantProjection, int>(cache, new CacheNamespace("service", "tenant-projection", "1", DataScope.Global), CacheJson.Default.TenantProjection, (_, _) => Task.FromResult<TenantProjection?>(null), id => id.ToString(System.Globalization.CultureInfo.InvariantCulture), TimeSpan.FromMinutes(1))).ShouldBeOfType<ArgumentException>();
+    }
+
+    /// <summary>A real host starts with explicit cache composition and rejects production standalone Redis.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+    public async Task RealHostsStartWithExplicitBackplaneAndRejectInvalidRedis()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var production = Host.CreateApplicationBuilder();
+        _ = Should.Throw<ArgumentException>(() => production.Services.AddFoundationRedis("localhost:6379"));
+        var unnamed = Host.CreateApplicationBuilder();
+        _ = Should.Throw<ArgumentException>(() => unnamed.Services.AddFoundationCache(string.Empty));
+        var connectionless = Host.CreateApplicationBuilder();
+        _ = Should.Throw<ArgumentException>(() => connectionless.Services.AddFoundationStandaloneRedis(" "));
+
+        await using var redis = new RedisBuilder("redis:8-alpine").Build();
+        await redis.StartAsync(cancellation).ConfigureAwait(true);
+        var firstBuilder = Host.CreateApplicationBuilder();
+        _ = firstBuilder.Services.AddFoundationStandaloneRedis(redis.GetConnectionString());
+        using var firstHost = firstBuilder.Build();
+        await firstHost.StartAsync(cancellation).ConfigureAwait(true);
+        try
+        {
+            var secondBuilder = Host.CreateApplicationBuilder();
+            _ = secondBuilder.Services.AddFoundationStandaloneRedis(redis.GetConnectionString());
+            using var secondHost = secondBuilder.Build();
+            await secondHost.StartAsync(cancellation).ConfigureAwait(true);
+            try
+            {
+                var first = Create(firstHost.Services.GetRequiredService<IFusionCache>(), DataScope.ForTenant("alpha"));
+                var second = Create(secondHost.Services.GetRequiredService<IFusionCache>(), DataScope.ForTenant("alpha"));
+                await first.SetAsync(1, new Projection { Name = "hosted" }, cancellation).ConfigureAwait(true);
+                await WaitForNameAsync(second, 1, expected: "hosted", cancellation).ConfigureAwait(true);
+                await first.RemoveAsync(1, cancellation).ConfigureAwait(true);
+                await WaitForNameAsync(second, 1, expected: null, cancellation).ConfigureAwait(true);
+            }
+            finally
+            {
+                await secondHost.StopAsync(cancellation).ConfigureAwait(true);
+            }
+        }
+        finally
+        {
+            await firstHost.StopAsync(cancellation).ConfigureAwait(true);
+        }
+    }
+
+    private static async Task AssertDistributedLockIsExclusiveAsync(
+        ServiceProvider first,
+        ServiceProvider second,
+        CancellationToken cancellationToken)
+    {
+        var firstScope = first.CreateAsyncScope();
+        await using (firstScope.ConfigureAwait(false))
+        {
+            var secondScope = second.CreateAsyncScope();
+            await using (secondScope.ConfigureAwait(false))
+            {
+                var name = new CacheNamespace("service", "locks", "1", DataScope.ForTenant("alpha"));
+                var lease = await firstScope.ServiceProvider.GetRequiredService<ScopedDistributedLock>()
+                    .AcquireAsync(name, "same", TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
+                await using (lease.ConfigureAwait(false))
+                {
+                    _ = (await Should.ThrowAsync<TimeoutException>(async () =>
+                    {
+                        var other = await secondScope.ServiceProvider.GetRequiredService<ScopedDistributedLock>()
+                            .AcquireAsync(name, "same", TimeSpan.Zero, cancellationToken).ConfigureAwait(false);
+                        await other.DisposeAsync().ConfigureAwait(false);
+                    }).ConfigureAwait(false)).ShouldBeOfType<TimeoutException>();
+                }
+            }
+        }
+    }
+
+    private static async Task AssertDroppedEntryReloadsOnceAsync(
+        GenericCacheService<Projection, int> cache,
+        Func<int> loaderRuns,
+        CancellationToken cancellationToken)
+    {
+        await cache.RemoveAsync(1, cancellationToken).ConfigureAwait(false);
+        var loaded = await cache.GetOrSetByIdAsync(1, cancellationToken).ConfigureAwait(false);
+        _ = loaded.ShouldNotBeNull();
+        loaded.Name.ShouldBe("loaded");
+        loaderRuns().ShouldBe(1);
+        var again = await cache.GetOrSetByIdAsync(1, cancellationToken).ConfigureAwait(false);
+        _ = again.ShouldNotBeNull();
+        again.Name.ShouldBe("loaded");
+        loaderRuns().ShouldBe(1);
+    }
+
+    private static async Task AssertBackplaneRemovalReloadsOnceAsync(
+        IFusionCache first,
+        IFusionCache second,
+        CancellationToken cancellationToken)
+    {
+        var firstCache = Create(first, DataScope.ForTenant("alpha"));
+        var loads = 0;
+        var loading = Create(
+            second,
+            DataScope.ForTenant("alpha"),
+            (_, _) => Task.FromResult<Projection?>(new Projection { Name = "load-" + Interlocked.Increment(ref loads).ToString(CultureInfo.InvariantCulture) }));
+        var firstLoad = await loading.GetOrSetByIdAsync(2, cancellationToken).ConfigureAwait(false);
+        _ = firstLoad.ShouldNotBeNull();
+        firstLoad.Name.ShouldBe("load-1");
+        loads.ShouldBe(1);
+        await firstCache.SetAsync(2, new Projection { Name = "external" }, cancellationToken).ConfigureAwait(false);
+        await WaitForNameAsync(loading, 2, expected: "external", cancellationToken).ConfigureAwait(false);
+        loads.ShouldBe(1);
+        await firstCache.RemoveAsync(2, cancellationToken).ConfigureAwait(false);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        while (true)
+        {
+            var reloaded = await loading.GetOrSetByIdAsync(2, deadline.Token).ConfigureAwait(false);
+            if (string.Equals(reloaded?.Name, "load-2", StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            await Task.Delay(25, deadline.Token).ConfigureAwait(false);
+        }
+
+        loads.ShouldBe(2);
+        ((await loading.GetOrSetByIdAsync(2, cancellationToken).ConfigureAwait(false))?.Name).ShouldBe("load-2");
+        loads.ShouldBe(2);
+    }
+
+    private static async Task AssertRemovalLeavesStaleL1Async(
+        string connection,
+        GenericCacheService<Projection, int> firstCache,
+        GenericCacheService<Projection, int> secondCache,
+        Func<int> loaderRuns,
+        CancellationToken cancellationToken)
+    {
+        var fourth = BuildWithoutBackplane(connection);
+        await using (fourth.ConfigureAwait(false))
+        {
+            fourth.GetService<IFusionCacheBackplane>().ShouldBeNull();
+            var fourthCache = Create(fourth.GetRequiredService<IFusionCache>(), DataScope.ForTenant("alpha"));
+            await firstCache.RemoveAsync(1, cancellationToken).ConfigureAwait(false);
+            (await fourthCache.TryGetByIdAsync(1, cancellationToken).ConfigureAwait(false)).ShouldBeNull();
+            var stale = await secondCache.TryGetByIdAsync(1, cancellationToken).ConfigureAwait(false);
+            _ = stale.ShouldNotBeNull();
+            stale.Name.ShouldBe("one");
+            var staleLoad = await secondCache.GetOrSetByIdAsync(1, cancellationToken).ConfigureAwait(false);
+            _ = staleLoad.ShouldNotBeNull();
+            staleLoad.Name.ShouldBe("one");
+            loaderRuns().ShouldBe(0);
+        }
     }
 
     private static async Task WaitForNameAsync(

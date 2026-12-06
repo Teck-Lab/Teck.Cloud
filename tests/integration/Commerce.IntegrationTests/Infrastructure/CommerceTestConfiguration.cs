@@ -61,6 +61,7 @@ internal static class CommerceTestConfiguration
         var args = new List<string>
         {
             Argument("environment", HostEnvironment),
+            Argument("Commerce:Transport", IsolatedDevelopment),
             Argument("ConnectionStrings:LicensingWrite", postgres.Licensing.ConnectionString),
             Argument("ConnectionStrings:LicensingRead", postgres.Licensing.ConnectionString),
             Argument("ConnectionStrings:rabbitmq", rabbit.Uri.ToString()),

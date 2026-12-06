@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Commerce.IntegrationTests.Infrastructure;
 using Shouldly;
@@ -7,7 +8,7 @@ using Xunit;
 
 namespace Commerce.IntegrationTests.Tests;
 
-/// <summary>Proves the published v1 broker envelopes match their persisted outbox rows and replay once.</summary>
+/// <summary>Proves the candidate consumes original v1 JSON broker envelopes after an unchanged-store restart.</summary>
 /// <param name="keycloak">The shared disposable identity provider.</param>
 [Collection(CommerceIntegrationSuite.Name)]
 public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture keycloak)
@@ -28,6 +29,18 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
         "SELECT source_message_id::text FROM licensing.license_grants " +
         "WHERE tenant_id = $1 AND order_id = $2 AND subscription_id = $3 AND desired_revision = $4 AND state = 'active' AND is_deleted = false";
 
+    private const string ActiveGrantRevisionSql =
+        "SELECT license_revision FROM licensing.license_grants " +
+        "WHERE tenant_id = $1 AND order_id = $2 AND subscription_id = $3 AND desired_revision = $4 AND state = 'active' AND is_deleted = false";
+
+    private const string ActiveGrantCountSql =
+        "SELECT count(*) FROM licensing.license_grants " +
+        "WHERE tenant_id = $1 AND order_id = $2 AND subscription_id = $3 AND state = 'active' AND is_deleted = false";
+
+    private const string GenerationCountSql =
+        "SELECT count(*) FROM licensing.license_generations " +
+        "WHERE tenant_id = $1 AND order_id = $2 AND subscription_id = $3 AND is_deleted = false";
+
     private const string OrderLicenseSnapshotSql =
         "SELECT jsonb_build_array(\"Revision\", \"DesiredRevision\", \"AppliedDesiredRevision\", \"LicenseState\", \"LicenseRevision\", " +
         "\"LicenseKeyId\", \"LicenseExpiresAt\")::text FROM orders.\"Orders\" WHERE \"Id\" = $1";
@@ -35,13 +48,30 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
     private const string AppliedRevisionSql =
         "SELECT \"AppliedDesiredRevision\" FROM orders.\"Orders\" WHERE \"Id\" = $1";
 
+    private const string DesiredRevisionSql =
+        "SELECT \"DesiredRevision\" FROM orders.\"Orders\" WHERE \"Id\" = $1";
+
+    private const string DesiredEnabledSql =
+        "SELECT \"DesiredEnabled\" FROM orders.\"Orders\" WHERE \"Id\" = $1";
+
+    private const string DesiredNotAfterSql =
+        "SELECT \"DesiredNotAfter\" FROM orders.\"Orders\" WHERE \"Id\" = $1";
+
+    private const string OrdersOutboxByIdSql =
+        "SELECT count(*) FROM orders_messaging.wolverine_outgoing_envelopes WHERE id = ANY($1)";
+
+    private const string LicensingOutboxByIdSql =
+        "SELECT count(*) FROM licensing_messages.wolverine_outgoing_envelopes WHERE id = ANY($1)";
+
     /// <summary>
-    /// Activates a real order, captures both v1 events from broker and outbox, replays each captured
-    /// form, and proves the durable inbox and business state remain single and unchanged.
+    /// Activates an order, then publishes a new enabled v1 generation while Licensing is stopped and
+    /// Orders is stopped before Licensing restarts. The candidate must consume the original broker
+    /// envelopes (not a post-consumption replay), keep their envelope identities, commit one durable
+    /// effect and publish no second copy of the same message.
     /// </summary>
     /// <returns>The compatibility assertion task.</returns>
     [Fact]
-    public async Task ActivationPreservesBrokerAndOutboxEnvelopesAcrossIdempotentReplay()
+    public async Task OriginalBaselineJsonEnvelopesSurviveRestartAndConsumeOnce()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
@@ -58,43 +88,202 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
                 customerToken,
                 staffToken,
                 cancellationToken).ConfigureAwait(true);
-            var desiredRevision = await CommerceFlow.DesiredRevisionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
-            desiredRevision.ShouldBeGreaterThan(0u);
+            var initialRevision = await CommerceFlow.DesiredRevisionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+            initialRevision.ShouldBeGreaterThan(0u);
             var tenantId = keycloak.CustomerA.TenantId;
-
-            var desired = await AwaitEventAsync(
+            var (desired, desiredRevision, desiredMessageId) = await ProduceOriginalDesiredAsync(
+                stack,
                 capture,
-                orders: true,
-                capture.DesiredQueue,
-                CommerceMessaging.LicenseDesired,
-                typeof(LicenseDesiredEvent),
-                tenantId,
                 checkout,
-                desiredRevision,
-                requiredState: null,
+                tenantId,
+                initialRevision,
                 cancellationToken).ConfigureAwait(true);
-            var state = await AwaitEventAsync(
+            var state = await ConsumeOriginalDesiredAsync(
+                stack,
                 capture,
-                orders: false,
-                capture.StateQueue,
-                CommerceMessaging.LicenseState,
-                typeof(LicenseStateEvent),
-                tenantId,
                 checkout,
+                tenantId,
                 desiredRevision,
-                CommerceMessaging.ActiveState,
+                desired.Broker.EnvelopeId,
                 cancellationToken).ConfigureAwait(true);
-
-            AssertWireMatchesOutbox(desired, typeof(LicenseDesiredEvent), tenantId, CommerceMessaging.LicenseDesired);
-            AssertWireMatchesOutbox(state, typeof(LicenseStateEvent), tenantId, CommerceMessaging.LicenseState);
-
-            await AssertDesiredReplayAsync(stack, capture, desired, tenantId, checkout, desiredRevision, cancellationToken).ConfigureAwait(true);
-            await AssertStateReplayAsync(stack, capture, state, tenantId, checkout, desiredRevision, cancellationToken).ConfigureAwait(true);
+            var customerDelegated = await CommerceFlow.CustomerOrdersTokenAsync(
+                keycloak,
+                customerToken,
+                keycloak.TenantOneAlias,
+                cancellationToken).ConfigureAwait(true);
+            var staffDelegated = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(true);
+            var run = new OriginalRun(
+                checkout,
+                tenantId,
+                desiredRevision,
+                desiredMessageId,
+                desired,
+                state,
+                customerDelegated,
+                staffDelegated);
+            await ApplyAndAssertOriginalStateAsync(stack, capture, orders, run, cancellationToken).ConfigureAwait(true);
         }
         finally
         {
-            await capture.DisposeAsync().ConfigureAwait(true);
+            await RestoreStackAsync(stack, capture).ConfigureAwait(true);
         }
+    }
+
+    private static async Task RestoreStackAsync(CommerceStack stack, CommerceMessageCapture capture)
+    {
+        try
+        {
+            if (!stack.Licensing.IsRunning)
+            {
+                await stack.Licensing.StartAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
+            if (!stack.Orders.IsRunning)
+            {
+                await stack.Orders.StartAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await capture.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static async Task ApplyAndAssertOriginalStateAsync(
+        CommerceStack stack,
+        CommerceMessageCapture capture,
+        CommerceHttp orders,
+        OriginalRun run,
+        CancellationToken cancellationToken)
+    {
+        var desiredNotAfter = DateTimeOffset.Parse(
+            ParsePayload(run.Desired.Broker)["notAfter"]!.GetValue<string>(),
+            CultureInfo.InvariantCulture);
+        var statePayload = ParsePayload(run.State.Broker);
+        var stateNotAfter = DateTimeOffset.Parse(statePayload["expiresAt"]!.GetValue<string>(), CultureInfo.InvariantCulture);
+        Math.Abs((stateNotAfter - desiredNotAfter).TotalSeconds).ShouldBeLessThan(5);
+
+        await stack.StartOrdersAsync(cancellationToken).ConfigureAwait(false);
+        await WaitInboxHandledAsync(stack, OrdersMessagingSchema, run.State.Broker.EnvelopeId, cancellationToken).ConfigureAwait(false);
+        _ = await CommerceFlow.WaitActiveAsync(
+            stack,
+            orders,
+            orders,
+            run.CustomerDelegated,
+            run.StaffDelegated,
+            run.TenantId,
+            run.Checkout.OrderId,
+            cancellationToken).ConfigureAwait(false);
+
+        await AssertDurableEffectsAsync(
+            stack,
+            run.Checkout,
+            run.TenantId,
+            run.DesiredRevision,
+            run.DesiredMessageId,
+            statePayload,
+            cancellationToken).ConfigureAwait(false);
+        await AssertNoRepublishAsync(
+            stack,
+            capture,
+            [run.Desired.Broker.EnvelopeId, run.State.Broker.EnvelopeId],
+            cancellationToken).ConfigureAwait(false);
+
+        // Duplicate replay is supplementary idempotency evidence; it is not the compatibility proof.
+        await AssertDesiredReplayAsync(stack, capture, run.Desired, run.TenantId, run.Checkout, run.DesiredRevision, cancellationToken).ConfigureAwait(false);
+        await AssertStateReplayAsync(stack, capture, run.State, run.TenantId, run.Checkout, run.DesiredRevision, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<(ObservedEvent Desired, uint Revision, Guid MessageId)> ProduceOriginalDesiredAsync(
+        CommerceStack stack,
+        CommerceMessageCapture capture,
+        Checkout checkout,
+        Guid tenantId,
+        uint initialRevision,
+        CancellationToken cancellationToken)
+    {
+        // Keep Licensing down: the provider-paid extension records a new enabled desired
+        // generation in the Orders outbox that cannot be consumed yet.
+        await stack.Licensing.StopAsync(cancellationToken).ConfigureAwait(false);
+        var proofEnd = await Db.TimestampAsync(
+            stack.Postgres.Orders.ConnectionString,
+            DesiredNotAfterSql,
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(false);
+        _ = proofEnd.ShouldNotBeNull("The active order must carry its current desired expiry.");
+        var extensionEnd = proofEnd.Value - TimeSpan.FromMinutes(1);
+        extensionEnd.ShouldBeGreaterThan(DateTimeOffset.UtcNow.AddMinutes(2));
+        stack.Stripe.MarkPaid(checkout.OrderId, extensionEnd);
+        var extensionEvent = "evt_extension_" + checkout.OrderId.ToString("N");
+        await CommerceFlow.WebhookAsync(
+            stack,
+            extensionEvent,
+            "checkout.session.completed",
+            checkout.OrderId,
+            "checkout.session",
+            cancellationToken).ConfigureAwait(false);
+        await CommerceFlow.WaitReceiptCompletedAsync(stack, extensionEvent, cancellationToken).ConfigureAwait(false);
+        var desiredRevision = await WaitForEnabledDesiredRevisionAboveAsync(
+            stack,
+            checkout.OrderId,
+            initialRevision,
+            cancellationToken).ConfigureAwait(false);
+        var desired = await CaptureMatchingEventAsync(
+            capture,
+            orders: true,
+            capture.DesiredQueue,
+            CommerceMessaging.LicenseDesired,
+            typeof(LicenseDesiredEvent),
+            payload => PayloadGuid(payload, "tenantId") == tenantId
+                && PayloadGuid(payload, "orderId") == checkout.OrderId
+                && PayloadGuid(payload, "subscriptionId") == checkout.SubscriptionId
+                && PayloadUInt(payload, "revision") == desiredRevision
+                && payload["enabled"]?.GetValue<bool>() == true,
+            "The original enabled v1 desired envelope was not published.",
+            cancellationToken).ConfigureAwait(false);
+        AssertWireMatchesOutbox(desired, typeof(LicenseDesiredEvent), tenantId, CommerceMessaging.LicenseDesired);
+        var payload = ParsePayload(desired.Broker);
+        PayloadUInt(payload, "revision").ShouldBe(desiredRevision);
+        payload["enabled"]!.GetValue<bool>().ShouldBeTrue();
+        var notAfter = DateTimeOffset.Parse(payload["notAfter"]!.GetValue<string>(), CultureInfo.InvariantCulture);
+        Math.Abs((notAfter - extensionEnd).TotalSeconds).ShouldBeLessThan(5);
+        await AssertUnconsumedAsync(stack, LicensingMessagingSchema, desired.Broker.EnvelopeId, cancellationToken).ConfigureAwait(false);
+        return (desired, desiredRevision, PayloadGuid(payload, "messageId"));
+    }
+
+    private static async Task<ObservedEvent> ConsumeOriginalDesiredAsync(
+        CommerceStack stack,
+        CommerceMessageCapture capture,
+        Checkout checkout,
+        Guid tenantId,
+        uint desiredRevision,
+        Guid desiredEnvelopeId,
+        CancellationToken cancellationToken)
+    {
+        // Orders stops before Licensing restarts, so the original state envelopes stay queued.
+        await stack.StopOrdersAsync(cancellationToken).ConfigureAwait(false);
+        await stack.Licensing.StartAsync(cancellationToken).ConfigureAwait(false);
+        await WaitInboxHandledAsync(stack, LicensingMessagingSchema, desiredEnvelopeId, cancellationToken).ConfigureAwait(false);
+        var state = await CaptureMatchingEventAsync(
+            capture,
+            orders: false,
+            capture.StateQueue,
+            CommerceMessaging.LicenseState,
+            typeof(LicenseStateEvent),
+            payload => PayloadGuid(payload, "tenantId") == tenantId
+                && PayloadGuid(payload, "orderId") == checkout.OrderId
+                && PayloadGuid(payload, "subscriptionId") == checkout.SubscriptionId
+                && PayloadUInt(payload, "desiredRevision") == desiredRevision
+                && string.Equals(payload["state"]?.GetValue<string>(), CommerceMessaging.ActiveState, StringComparison.Ordinal),
+            "The original active v1 state envelope was not published.",
+            cancellationToken).ConfigureAwait(false);
+        AssertWireMatchesOutbox(state, typeof(LicenseStateEvent), tenantId, CommerceMessaging.LicenseState);
+        var statePayload = ParsePayload(state.Broker);
+        PayloadUInt(statePayload, "revision").ShouldBe(desiredRevision);
+        PayloadUInt(statePayload, "desiredRevision").ShouldBe(desiredRevision);
+        statePayload["state"]!.GetValue<string>().ShouldBe(CommerceMessaging.ActiveState);
+        await AssertUnconsumedAsync(stack, OrdersMessagingSchema, state.Broker.EnvelopeId, cancellationToken).ConfigureAwait(false);
+        return state;
     }
 
     private static async Task<Checkout> ActivateDirectAsync(
@@ -154,46 +343,71 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
         return checkout;
     }
 
-    private static async Task<ObservedEvent> AwaitEventAsync(
+    private static async Task<uint> WaitForEnabledDesiredRevisionAboveAsync(
+        CommerceStack stack,
+        Guid orderId,
+        uint initialRevision,
+        CancellationToken cancellationToken)
+    {
+        uint revision = 0;
+        await BoundedWait.UntilAsync(
+            async probe =>
+            {
+                var value = await Db.ScalarAsync(
+                    stack.Postgres.Orders.ConnectionString,
+                    DesiredRevisionSql,
+                    probe,
+                    orderId).ConfigureAwait(false);
+                revision = value > 0 ? checked((uint)value) : 0u;
+                return revision > initialRevision
+                    && await Db.ScalarAsync(
+                        stack.Postgres.Orders.ConnectionString,
+                        DesiredEnabledSql,
+                        probe,
+                        orderId).ConfigureAwait(false) == 1;
+            },
+            TimeSpan.FromSeconds(120),
+            "The provider extension never committed a new enabled desired generation.",
+            cancellationToken).ConfigureAwait(true);
+        return revision;
+    }
+
+    private static async Task<ObservedEvent> CaptureMatchingEventAsync(
         CommerceMessageCapture capture,
         bool orders,
         string queue,
         string exchange,
         Type messageType,
-        Guid tenantId,
-        Checkout checkout,
-        uint desiredRevision,
-        string? requiredState,
+        Func<JsonObject, bool> predicate,
+        string because,
         CancellationToken cancellationToken)
     {
+        var drained = new List<CapturedBrokerMessage>();
+        ObservedEvent? observed = null;
         await BoundedWait.UntilAsync(
-            async probe => await capture.HasMessagesAsync(queue, probe).ConfigureAwait(false)
-                && (await capture.ReadOutboxAsync(orders, messageType.ToMessageTypeName(), probe).ConfigureAwait(false)).Count > 0,
+            async probe =>
+            {
+                drained.AddRange(await capture.DrainBrokerAsync(queue, exchange, probe).ConfigureAwait(false));
+                var candidate = drained.FirstOrDefault(message => predicate(ParsePayload(message)));
+                if (candidate is null)
+                {
+                    return false;
+                }
+
+                var outbox = await capture.ReadOutboxAsync(orders, messageType.ToMessageTypeName(), probe).ConfigureAwait(false);
+                var persisted = outbox.FirstOrDefault(row => row.Envelope.Id == candidate.EnvelopeId);
+                if (persisted is null)
+                {
+                    return false;
+                }
+
+                observed = new ObservedEvent(candidate, persisted);
+                return true;
+            },
             TimeSpan.FromSeconds(60),
-            $"The {messageType.Name} broker capture or persisted outbox mirror stayed empty.",
+            because,
             cancellationToken).ConfigureAwait(true);
-        var broker = await capture.DrainBrokerAsync(queue, exchange, cancellationToken).ConfigureAwait(true);
-        var outbox = await capture.ReadOutboxAsync(orders, messageType.ToMessageTypeName(), cancellationToken).ConfigureAwait(true);
-        var candidates = broker
-            .Select(message => (Message: message, Payload: ParsePayload(message)))
-            .Where(item => PayloadGuid(item.Payload, "tenantId") == tenantId
-                && PayloadGuid(item.Payload, "orderId") == checkout.OrderId
-                && PayloadGuid(item.Payload, "subscriptionId") == checkout.SubscriptionId
-                && PayloadUInt(item.Payload, "revision") == desiredRevision
-                && MatchesState(item.Payload, requiredState))
-            .GroupBy(item => item.Message.EnvelopeId)
-            .Select(group => group.First())
-            .ToArray();
-        candidates.ShouldNotBeEmpty($"No {messageType.Name} envelope for desired revision {desiredRevision} was captured.");
-        var outboxById = outbox
-            .GroupBy(envelope => envelope.Envelope.Id)
-            .ToDictionary(group => group.Key, group => group.First());
-        return candidates
-            .Where(candidate => outboxById.ContainsKey(candidate.Message.EnvelopeId))
-            .Select(candidate => new ObservedEvent(candidate.Message, outboxById[candidate.Message.EnvelopeId]))
-            .FirstOrDefault()
-            ?? throw new InvalidOperationException(
-                $"No {messageType.Name} broker envelope for desired revision {desiredRevision} has a matching persisted outbox row.");
+        return observed ?? throw new InvalidOperationException(because);
     }
 
     private static void AssertWireMatchesOutbox(ObservedEvent observed, Type messageType, Guid tenantId, string exchange)
@@ -216,6 +430,109 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
         PayloadGuid(payload, "orderId").ShouldNotBe(Guid.Empty);
         PayloadGuid(payload, "subscriptionId").ShouldNotBe(Guid.Empty);
     }
+
+    private static async Task AssertDurableEffectsAsync(
+        CommerceStack stack,
+        Checkout checkout,
+        Guid tenantId,
+        uint desiredRevision,
+        Guid desiredMessageId,
+        JsonObject statePayload,
+        CancellationToken cancellationToken)
+    {
+        var ordersConnection = stack.Postgres.Orders.ConnectionString;
+        var licensingConnection = stack.Postgres.Licensing.ConnectionString;
+        var applied = await Db.ScalarAsync(ordersConnection, AppliedRevisionSql, cancellationToken, checkout.OrderId).ConfigureAwait(true);
+        applied.ShouldBe(desiredRevision);
+        var snapshot = await Db.TextAsync(ordersConnection, OrderLicenseSnapshotSql, cancellationToken, checkout.OrderId).ConfigureAwait(true);
+        snapshot.ShouldNotBeNullOrWhiteSpace();
+        var order = JsonNode.Parse(snapshot)!.AsArray();
+        order[1]!.GetValue<uint>().ShouldBe(desiredRevision);
+        order[2]!.GetValue<uint>().ShouldBe(desiredRevision);
+        order[3]!.GetValue<int>().ShouldBe(2);
+        var stateRevision = statePayload["licenseRevision"]!.GetValue<uint>();
+        order[4]!.GetValue<uint>().ShouldBe(stateRevision);
+        order[5]!.GetValue<string>().ShouldBe(statePayload["keyId"]!.GetValue<string>());
+
+        var generationCount = await Db.ScalarAsync(
+            licensingConnection,
+            GenerationCountSql,
+            cancellationToken,
+            tenantId.ToString("D"),
+            checkout.OrderId,
+            checkout.SubscriptionId).ConfigureAwait(true);
+        generationCount.ShouldBe(1);
+        var source = await Db.TextAsync(
+            licensingConnection,
+            ActiveGrantSourceSql,
+            cancellationToken,
+            tenantId.ToString("D"),
+            checkout.OrderId,
+            checkout.SubscriptionId,
+            (long)desiredRevision).ConfigureAwait(true);
+        source.ShouldBe(desiredMessageId.ToString("D"));
+        var grantRevision = await Db.ScalarAsync(
+            licensingConnection,
+            ActiveGrantRevisionSql,
+            cancellationToken,
+            tenantId.ToString("D"),
+            checkout.OrderId,
+            checkout.SubscriptionId,
+            (long)desiredRevision).ConfigureAwait(true);
+        grantRevision.ShouldBe(stateRevision);
+        var activeGrants = await Db.ScalarAsync(
+            licensingConnection,
+            ActiveGrantCountSql,
+            cancellationToken,
+            tenantId.ToString("D"),
+            checkout.OrderId,
+            checkout.SubscriptionId).ConfigureAwait(true);
+        activeGrants.ShouldBe(1);
+    }
+
+    private static async Task AssertNoRepublishAsync(
+        CommerceStack stack,
+        CommerceMessageCapture capture,
+        IReadOnlyCollection<Guid> envelopeIds,
+        CancellationToken cancellationToken)
+    {
+        var desired = await capture.DrainBrokerAsync(capture.DesiredQueue, CommerceMessaging.LicenseDesired, cancellationToken).ConfigureAwait(true);
+        var state = await capture.DrainBrokerAsync(capture.StateQueue, CommerceMessaging.LicenseState, cancellationToken).ConfigureAwait(true);
+        desired.Concat(state).Where(message => envelopeIds.Contains(message.EnvelopeId)).ShouldBeEmpty(
+            "The consumer must not publish a second copy of an already consumed baseline envelope.");
+        var ids = envelopeIds.ToArray();
+        (await Db.ScalarAsync(
+            stack.Postgres.Orders.ConnectionString,
+            OrdersOutboxByIdSql,
+            cancellationToken,
+            ids).ConfigureAwait(true)).ShouldBe(0);
+        (await Db.ScalarAsync(
+            stack.Postgres.Licensing.ConnectionString,
+            LicensingOutboxByIdSql,
+            cancellationToken,
+            ids).ConfigureAwait(true)).ShouldBe(0);
+    }
+
+    private static async Task AssertUnconsumedAsync(
+        CommerceStack stack,
+        string schema,
+        Guid envelopeId,
+        CancellationToken cancellationToken)
+    {
+        var count = await InboxCountAsync(stack, schema, envelopeId, cancellationToken).ConfigureAwait(false);
+        count.ShouldBe(0, $"The original envelope {envelopeId} was already consumed before the candidate restarted.");
+    }
+
+    private static Task WaitInboxHandledAsync(
+        CommerceStack stack,
+        string schema,
+        Guid envelopeId,
+        CancellationToken cancellationToken) =>
+        BoundedWait.UntilAsync(
+            async probe => await InboxCountAsync(stack, schema, envelopeId, probe).ConfigureAwait(false) == 1,
+            TimeSpan.FromSeconds(60),
+            $"The candidate did not handle the original envelope {envelopeId}.",
+            cancellationToken);
 
     private static async Task AssertDesiredReplayAsync(
         CommerceStack stack,
@@ -311,16 +628,21 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
         JsonNode.Parse(message.Body.AsSpan())?.AsObject()
             ?? throw new InvalidOperationException("A captured broker envelope has no JSON object payload.");
 
-    private static bool MatchesState(JsonObject payload, string? requiredState) =>
-        requiredState is null
-            ? payload["enabled"]?.GetValue<bool>() == true
-            : string.Equals(payload["state"]?.GetValue<string>(), requiredState, StringComparison.Ordinal);
-
     private static Guid PayloadGuid(JsonObject payload, string name) =>
         Guid.Parse(payload[name]?.GetValue<string>() ?? throw new InvalidOperationException($"The event payload has no {name}."));
 
     private static uint PayloadUInt(JsonObject payload, string name) =>
         payload[name]?.GetValue<uint>() ?? throw new InvalidOperationException($"The event payload has no {name}.");
+
+    private sealed record OriginalRun(
+        Checkout Checkout,
+        Guid TenantId,
+        uint DesiredRevision,
+        Guid DesiredMessageId,
+        ObservedEvent Desired,
+        ObservedEvent State,
+        string CustomerDelegated,
+        string StaffDelegated);
 
     private sealed record ObservedEvent(CapturedBrokerMessage Broker, PersistedOutboxEnvelope Outbox);
 }

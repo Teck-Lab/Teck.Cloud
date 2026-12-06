@@ -63,9 +63,29 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         {"openapi":"3.1.0","info":{"title":"Orders","version":"1.0.0"},"x-teck-document-id":"orders-v1","x-fixture-marker":"held-refresh-bytes","paths":{"/v1/commerce/catalog":{"get":{"operationId":"getCommerceCatalog"}}}}
         """;
 
+    private const string HeldRefreshExternalOrdersDocumentTemplate =
+        """
+        {"openapi":"3.1.0","info":{"title":"Orders","version":"1.0.0"},"x-teck-document-id":"orders-v1","x-fixture-marker":"held-refresh-bytes","paths":{"/v1/commerce/catalog":{"get":{"operationId":"getCommerceCatalog","responses":{"200":{"description":"ok","content":{"application/json":{"schema":{"$ref":"__OBSERVER__held.json"}}}}}}}},"components":{"schemas":{"Escaped":{"type":"object","x-fixture-marker":"held-external-reference"}}}}
+        """;
+
     private const string RotatedTrustOrdersDocument =
         """
-        {"openapi":"3.1.0","info":{"title":"Orders","version":"1.0.0"},"x-teck-document-id":"orders-v1","x-fixture-marker":"rotated-trust-bytes","paths":{"/v1/commerce/catalog":{"get":{"operationId":"getCommerceCatalog"}}}}
+        {"openapi":"3.1.0","info":{"title":"Orders","version":"1.0.0"},"x-teck-document-id":"orders-v1","x-fixture-marker":"rotated-trust-bytes","paths":{"/v1/commerce/catalog":{"get":{"operationId":"getCommerceCatalog","responses":{"200":{"description":"ok","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Catalog"}}}}}}}},"components":{"schemas":{"Catalog":{"type":"object","x-fixture-marker":"rotated-local-reference"}}}}
+        """;
+
+    private const string WrongMethodOrdersDocument =
+        """
+        {"openapi":"3.1.0","info":{"title":"Orders wrong method","version":"1.0.0"},"x-teck-document-id":"orders-v1","paths":{"/v1/commerce/catalog":{"post":{"operationId":"getCommerceCatalog","x-fixture-marker":"ineffective-route-marker"}}}}
+        """;
+
+    private const string WrongPathOrdersDocument =
+        """
+        {"openapi":"3.1.0","info":{"title":"Orders wrong path","version":"1.0.0"},"x-teck-document-id":"orders-v1","paths":{"/v1/commerce/catalog/purge":{"get":{"operationId":"getCommerceCatalog","x-fixture-marker":"ineffective-route-marker"}}}}
+        """;
+
+    private const string PathItemReferenceOrdersDocument =
+        """
+        {"openapi":"3.1.0","info":{"title":"Orders path item reference","version":"1.0.0"},"x-teck-document-id":"orders-v1","paths":{"/v1/commerce/catalog":{"$ref":"#/components/pathItems/Catalog"}},"components":{"pathItems":{"Catalog":{"get":{"operationId":"getCommerceCatalog","x-fixture-marker":"effective-path-item"}}}}}
         """;
 
     private const string OrdersV2Document =
@@ -75,7 +95,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
 
     private const string ReaddedOrdersDocument =
         """
-        {"openapi":"3.1.0","info":{"title":"Orders re-added","version":"1.0.0"},"x-teck-document-id":"orders-v1","servers":[{"url":"http://orders.internal"}],"paths":{"/v1/commerce/catalog/readded":{"get":{"operationId":"getCommerceCatalogReadded","x-fixture-marker":"readded-orders-bytes"}}}}
+        {"openapi":"3.1.0","info":{"title":"Orders re-added","version":"1.0.0"},"x-teck-document-id":"orders-v1","servers":[{"url":"http://orders.internal"}],"paths":{"/v1/commerce/catalog":{"get":{"operationId":"getCommerceCatalog","x-fixture-marker":"readded-orders-bytes"}}}}
         """;
 
     private const string LicensingDocument =
@@ -94,6 +114,10 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
 
     private const string ExternalReferenceMarker = "external-reference-marker";
 
+    private const string BaseChangeMarker = "base-change-marker";
+
+    private const string IneffectiveRouteMarker = "ineffective-route-marker";
+
     private const string ReferenceConfinedOrdersDocument =
         """
         {"openapi":"3.1.0","info":{"title":"Orders","version":"1.0.0"},"x-teck-document-id":"orders-v1","paths":{"/v1/commerce/catalog":{"get":{"operationId":"getCommerceCatalog","responses":{"200":{"description":"ok","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Catalog"}}}}}}}},"components":{"schemas":{"Catalog":{"type":"object","x-fixture-marker":"local-reference-marker"}}}}
@@ -107,6 +131,11 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     private const string ReferenceConfinedLicensingDocument =
         """
         {"openapi":"3.1.0","info":{"title":"Licensing","version":"1.0.0"},"x-teck-document-id":"licensing-v1","paths":{"/v1/licensing":{"get":{"operationId":"getLicense","responses":{"200":{"description":"ok","content":{"application/json":{"schema":{"$ref":"#/components/schemas/License"}}}}}}}},"components":{"schemas":{"License":{"type":"object","x-fixture-marker":"local-license-reference-marker"}}}}
+        """;
+
+    private const string BaseChangeLicensingDocumentTemplate =
+        """
+        {"openapi":"3.1.0","info":{"title":"Licensing","version":"1.0.0"},"x-teck-document-id":"licensing-v1","paths":{"/v1/licensing":{"get":{"operationId":"getLicense","responses":{"200":{"description":"ok","content":{"application/json":{"schema":{"$ref":"#/components/schemas/License"}}}}}}}},"components":{"schemas":{"License":{"$id":"__OBSERVER__license.json","type":"object","x-fixture-marker":"base-change-marker"}}}}
         """;
 
     private static readonly TimeSpan FreshWindow = TimeSpan.FromSeconds(60);
@@ -660,8 +689,92 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     }
 
     /// <summary>
-    /// A trust rotation retires the old transport, the active generation establishes a new cache entry before the
-    /// retired refresh is released, and that retired completion can neither populate nor replace the active bytes.
+    /// An allowlisted operationId is still rejected when its effective method or path differs from the frozen
+    /// orders-v1 route table, and the rejected document is never cached or rendered.
+    /// </summary>
+    /// <param name="document">The document whose effective operation location is outside the route contract.</param>
+    /// <returns>The verification task.</returns>
+    [Theory]
+    [InlineData(WrongMethodOrdersDocument)]
+    [InlineData(WrongPathOrdersDocument)]
+    public async Task RejectsOrdersOperationOutsideItsFrozenMethodOrPath(string document)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var certificate = CreateCertificate();
+        await using var stub = await CatalogueStub.StartAsync(cancellationToken);
+        stub.Serve("orders-v1", document);
+        var adminPort = FreePort.Next();
+        var cataloguePort = FreePort.Next();
+        var application = BuildCatalogueHost(
+            "Testing",
+            stub.Address,
+            adminPort,
+            cataloguePort,
+            certificate.Path,
+            enabled: true,
+            CataloguePassword);
+        await application.StartAsync(cancellationToken);
+        try
+        {
+            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                using var rejected = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+                rejected.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+                var rejectedBody = await rejected.Content.ReadAsStringAsync(cancellationToken);
+                rejectedBody.ShouldContain("dependency_unavailable");
+                rejectedBody.ShouldNotContain(IneffectiveRouteMarker);
+            }
+
+            stub.BodyWrites.ShouldBe(2);
+        }
+        finally
+        {
+            await application.StopAsync(CancellationToken.None);
+            await application.DisposeAsync();
+            certificate.Dispose();
+        }
+    }
+
+    /// <summary>A path-item reference is resolved before the effective method, path and operation are validated.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+    public async Task ServesOperationFromAnEffectivePathItemReference()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var certificate = CreateCertificate();
+        await using var stub = await CatalogueStub.StartAsync(cancellationToken);
+        stub.Serve("orders-v1", PathItemReferenceOrdersDocument);
+        var adminPort = FreePort.Next();
+        var cataloguePort = FreePort.Next();
+        var application = BuildCatalogueHost(
+            "Testing",
+            stub.Address,
+            adminPort,
+            cataloguePort,
+            certificate.Path,
+            enabled: true,
+            CataloguePassword);
+        await application.StartAsync(cancellationToken);
+        try
+        {
+            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            var body = await GetDocumentTextAsync(client, "/openapi/orders-v1.json", cancellationToken);
+            body.ShouldContain("\"operationId\":\"getCommerceCatalog\"");
+            body.ShouldContain("#/components/pathItems/Catalog");
+            body.ShouldNotContain("\"servers\"");
+        }
+        finally
+        {
+            await application.StopAsync(CancellationToken.None);
+            await application.DisposeAsync();
+            certificate.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// A same-origin TLS trust rotation retires the old transport, the active generation validates the rotated root
+    /// on a new connection, and the held old refresh can neither publish nor fetch any external reference.
     /// </summary>
     /// <returns>The verification task.</returns>
     [Fact]
@@ -671,10 +784,15 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         var cancellationToken = TestContext.Current.CancellationToken;
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
         var certificate = CreateCertificate();
-        await using var stub = await CatalogueStub.StartAsync(cancellationToken);
+        using var tls = new UpstreamTlsMaterial();
+        await using var stub = await CatalogueStub.StartTlsAsync(
+            tls.Server,
+            requireClientCertificate: false,
+            cancellationToken);
+        await using var egress = await EgressObserver.StartAsync(cancellationToken);
         stub.Serve("orders-v1", OldTrustOrdersDocument);
         var mutableConfiguration = new CatalogueConfigurationProvider();
-        mutableConfiguration.SetTrustFingerprint(TrustFingerprint);
+        mutableConfiguration.SetTrust(TrustFingerprint, tls.AuthorityPath);
         mutableConfiguration.ReplaceDocuments(
         [
             new CatalogueDocument("orders-v1", "orders", 1, "orders-v1", stub.Address, ["getCommerceCatalog"]),
@@ -696,7 +814,8 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             {
                 _ = ((IConfigurationBuilder)builder.Configuration).Add(new CatalogueConfigurationSource(mutableConfiguration));
                 configuration = builder.Configuration;
-            });
+            },
+            caCertificatePath: tls.AuthorityPath);
         await application.StartAsync(cancellationToken);
         try
         {
@@ -707,21 +826,25 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
 
             clock.Advance(FreshWindow + TimeSpan.FromSeconds(1));
             var holdStarted = stub.HoldNextAsync("orders-v1");
-            stub.Serve("orders-v1", HeldRefreshOrdersDocument);
+            stub.Serve("orders-v1", HeldRefreshExternalOrdersDocument(egress.Address));
             var retiredRefresh = SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
 #pragma warning disable VSTHRD003 // The stub-owned hold is a test signal awaited under a bounded deadline.
             _ = await holdStarted.WaitAsync(TimeSpan.FromSeconds(10), TimeProvider.System, cancellationToken);
 #pragma warning restore VSTHRD003
 
-            mutableConfiguration.SetTrustFingerprint(RotatedTrustFingerprint);
+            mutableConfiguration.SetTrust(RotatedTrustFingerprint, tls.RotatedAuthorityPath);
             configuration.Reload();
-
+            stub.RotateServerCertificate(tls.RotatedServer);
             stub.Serve("orders-v1", RotatedTrustOrdersDocument);
+
             var activeBytes = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
             var activeBody = Encoding.UTF8.GetString(activeBytes);
             activeBody.ShouldContain(RotatedTrustOrderMarker);
+            activeBody.ShouldContain("rotated-local-reference");
+            activeBody.ShouldContain("#/components/schemas/Catalog");
             activeBody.ShouldNotContain(OldTrustOrderMarker);
             activeBody.ShouldNotContain(HeldRefreshOrderMarker);
+            activeBody.ShouldNotContain(egress.Address.AbsoluteUri);
             stub.BodyWrites.ShouldBe(2);
 
             var established = stub.Observations;
@@ -731,19 +854,35 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             string.Equals(established[2].ConnectionId, established[1].ConnectionId, StringComparison.Ordinal)
                 .ShouldBeFalse("the active generation must fetch on a new trusted connection");
 
+            using (var scalar = await SendAuthorizedAsync(client, HttpMethod.Get, "/scalar", cancellationToken))
+            {
+                scalar.StatusCode.ShouldBe(HttpStatusCode.OK);
+                var scalarHtml = await scalar.Content.ReadAsStringAsync(cancellationToken);
+                scalarHtml.ShouldContain("orders-v1");
+                scalarHtml.ShouldNotContain(egress.Address.AbsoluteUri);
+            }
+
+            var rendered = await GetDocumentTextAsync(client, "/openapi/orders-v1.json", cancellationToken);
+            rendered.ShouldContain("rotated-local-reference");
+            rendered.ShouldContain("#/components/schemas/Catalog");
+            egress.Requests.ShouldBe(0);
+
             stub.ReleaseHold();
             using var retired = await retiredRefresh;
             retired.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
             var retiredBody = await retired.Content.ReadAsStringAsync(cancellationToken);
             retiredBody.ShouldContain("dependency_unavailable");
             retiredBody.ShouldNotContain(HeldRefreshOrderMarker);
+            retiredBody.ShouldNotContain(egress.Address.AbsoluteUri);
             stub.BodyWrites.ShouldBe(3);
+            egress.Requests.ShouldBe(0);
 
             var afterRelease = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
             afterRelease.AsSpan().SequenceEqual(activeBytes)
                 .ShouldBeTrue("the retired completion must not replace the active cache bytes");
             stub.Observations.Count.ShouldBe(3);
             stub.BodyWrites.ShouldBe(3);
+            egress.Requests.ShouldBe(0);
         }
         finally
         {
@@ -756,7 +895,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
 
     /// <summary>
     /// Through the authenticated staff catalogue surface, a permitted local reference is served while an external
-    /// reference is rejected before it can be rendered or cached, with no resolver or egress observation.
+    /// reference and a schema base change are rejected before they can be rendered or cached, with no egress.
     /// </summary>
     /// <returns>The verification task.</returns>
     [Fact]
@@ -796,6 +935,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             scalarHtml.ShouldContain("orders-v1");
             scalarHtml.ShouldContain("licensing-v1");
             scalarHtml.ShouldNotContain(ExternalReferenceMarker);
+            scalarHtml.ShouldNotContain(BaseChangeMarker);
 
             var ordersBody = await GetDocumentTextAsync(client, "/openapi/orders-v1.json", cancellationToken);
             ordersBody.ShouldContain("#/components/schemas/Catalog");
@@ -812,10 +952,22 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                 rejectedBody.ShouldNotContain(egress.Address.AbsoluteUri);
             }
 
+            stub.Serve("licensing-v1", BaseChangeLicensingDocument(egress.Address));
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                using var rejected = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/licensing-v1.json", cancellationToken);
+                rejected.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+                var rejectedBody = await rejected.Content.ReadAsStringAsync(cancellationToken);
+                rejectedBody.ShouldContain("dependency_unavailable");
+                rejectedBody.ShouldNotContain(BaseChangeMarker);
+                rejectedBody.ShouldNotContain(egress.Address.AbsoluteUri);
+            }
+
             using var renderedAgain = await SendAuthorizedAsync(client, HttpMethod.Get, "/scalar", cancellationToken);
             renderedAgain.StatusCode.ShouldBe(HttpStatusCode.OK);
             var renderedAgainHtml = await renderedAgain.Content.ReadAsStringAsync(cancellationToken);
             renderedAgainHtml.ShouldNotContain(ExternalReferenceMarker);
+            renderedAgainHtml.ShouldNotContain(BaseChangeMarker);
             renderedAgainHtml.ShouldNotContain(egress.Address.AbsoluteUri);
             egress.Requests.ShouldBe(0);
 
@@ -824,10 +976,11 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             licensingBody.ShouldContain("#/components/schemas/License");
             licensingBody.ShouldContain(LocalLicenseReferenceMarker);
             licensingBody.ShouldNotContain(ExternalReferenceMarker);
+            licensingBody.ShouldNotContain(BaseChangeMarker);
             licensingBody.ShouldNotContain(egress.Address.AbsoluteUri);
             egress.Requests.ShouldBe(0);
 
-            stub.Observations.Count.ShouldBe(4);
+            stub.Observations.Count.ShouldBe(6);
             stub.Observations.ShouldAllBe(observation => observation.Authorization == null);
         }
         finally
@@ -991,7 +1144,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             stub.Serve("orders-v1", ReaddedOrdersDocument);
             mutableConfiguration.ReplaceDocuments(
             [
-                new CatalogueDocument("orders-v1", "orders", 1, "orders-v1", stub.Address, ["getCommerceCatalogReadded"]),
+                new CatalogueDocument("orders-v1", "orders", 1, "orders-v1", stub.Address, ["getCommerceCatalog"]),
             ]);
             configuration.Reload();
 
@@ -1430,7 +1583,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         stub.Serve("orders-v1", ReaddedOrdersDocument);
         mutableConfiguration.ReplaceDocuments(
         [
-            new CatalogueDocument("orders-v1", "orders", 1, "orders-v1", stub.Address, ["getCommerceCatalogReadded"]),
+            new CatalogueDocument("orders-v1", "orders", 1, "orders-v1", stub.Address, ["getCommerceCatalog"]),
             new CatalogueDocument("licensing-v1", "licensing", 1, "licensing-v1", stub.Address, ["getLicense"]),
         ]);
         configuration.Reload();
@@ -1438,7 +1591,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         var readdedBytes = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
         var readdedBody = Encoding.UTF8.GetString(readdedBytes);
         readdedBody.ShouldContain(ReaddedOrdersMarker);
-        readdedBody.ShouldNotContain("\"operationId\":\"getCommerceCatalog\"");
+        readdedBody.ShouldNotContain("\"title\":\"Orders\"");
         stub.BodyWrites.ShouldBe(2);
         stub.Observations.Count.ShouldBe(2);
         return readdedBytes;
@@ -1577,6 +1730,18 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             observerAddress.AbsoluteUri,
             StringComparison.Ordinal);
 
+    private static string BaseChangeLicensingDocument(Uri observerAddress) =>
+        BaseChangeLicensingDocumentTemplate.Replace(
+            "__OBSERVER__",
+            observerAddress.AbsoluteUri,
+            StringComparison.Ordinal);
+
+    private static string HeldRefreshExternalOrdersDocument(Uri observerAddress) =>
+        HeldRefreshExternalOrdersDocumentTemplate.Replace(
+            "__OBSERVER__",
+            observerAddress.AbsoluteUri,
+            StringComparison.Ordinal);
+
     private static List<string> BaseArguments(string environment, Uri stubAddress, int adminPort) =>
     [
         "--environment=" + environment,
@@ -1685,6 +1850,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     private sealed class CatalogueStub : IAsyncDisposable
     {
         private readonly WebApplication _application;
+        private readonly ServerCertificateSelection? _certificateSelection;
         private readonly ConcurrentDictionary<string, StubResponse> _responses = new(StringComparer.Ordinal);
         private readonly ConcurrentQueue<StubObservation> _observations = new();
         private readonly Lock _holdGate = new();
@@ -1694,9 +1860,10 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         private int _holdRemaining;
         private int _bodyWrites;
 
-        private CatalogueStub(WebApplication application)
+        private CatalogueStub(WebApplication application, ServerCertificateSelection? certificateSelection = null)
         {
             _application = application;
+            _certificateSelection = certificateSelection;
         }
 
         internal Uri Address { get; private set; } = null!;
@@ -1730,6 +1897,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             bool requireClientCertificate,
             CancellationToken cancellationToken)
         {
+            var certificateSelection = new ServerCertificateSelection(serverCertificate);
             var builder = WebApplication.CreateBuilder();
             _ = builder.WebHost.ConfigureKestrel(kestrel =>
             {
@@ -1738,7 +1906,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                     listen.Protocols = HttpProtocols.Http1;
                     _ = listen.UseHttps(https =>
                     {
-                        https.ServerCertificate = serverCertificate;
+                        https.ServerCertificateSelector = (_, _) => certificateSelection.Certificate;
                         if (requireClientCertificate)
                         {
                             https.ClientCertificateMode = ClientCertificateMode.RequireCertificate;
@@ -1748,7 +1916,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                 });
             });
             var application = builder.Build();
-            var stub = new CatalogueStub(application);
+            var stub = new CatalogueStub(application, certificateSelection);
             _ = application.MapGet("/openapi/{documentId}.json", stub.HandleAsync);
             await application.StartAsync(cancellationToken);
             var address = application.Services.GetRequiredService<IServer>()
@@ -1757,6 +1925,10 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             stub.Address = new Uri(address);
             return stub;
         }
+
+        internal void RotateServerCertificate(X509Certificate2 serverCertificate) =>
+            (_certificateSelection ?? throw new InvalidOperationException("Only TLS catalogue stubs can rotate certificates."))
+                .Rotate(serverCertificate);
 
         internal void Serve(string documentId, string document, string? etag = null, TimeSpan delay = default) =>
             _responses[documentId] = new StubResponse(document, etag, Status: null, delay);
@@ -1853,6 +2025,15 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         }
     }
 
+    private sealed class ServerCertificateSelection(X509Certificate2 certificate)
+    {
+        private X509Certificate2 _certificate = certificate;
+
+        internal X509Certificate2 Certificate => Volatile.Read(ref _certificate);
+
+        internal void Rotate(X509Certificate2 certificate) => Volatile.Write(ref _certificate, certificate);
+    }
+
     private sealed class EgressObserver : IAsyncDisposable
     {
         private readonly WebApplication _application;
@@ -1904,6 +2085,8 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
 
     private sealed class CatalogueConfigurationProvider : ConfigurationProvider
     {
+        private const string TrustCaCertificatePathKey = "Commerce:ApiCatalog:Trust:CaCertificatePath";
+
         private readonly Dictionary<string, string?> _values = new(StringComparer.OrdinalIgnoreCase);
         private string? _trustFingerprint;
 
@@ -1918,7 +2101,18 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             Data = values;
         }
 
-        internal void SetTrustFingerprint(string trustFingerprint) => _trustFingerprint = trustFingerprint;
+        internal void SetTrust(string trustFingerprint, string? caCertificatePath)
+        {
+            _trustFingerprint = trustFingerprint;
+            if (caCertificatePath is null)
+            {
+                _ = _values.Remove(TrustCaCertificatePathKey);
+            }
+            else
+            {
+                _values[TrustCaCertificatePathKey] = caCertificatePath;
+            }
+        }
 
         internal void ReplaceDocuments(IEnumerable<CatalogueDocument> documents)
         {
@@ -1965,18 +2159,27 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                 WrongAuthorityPath = WriteCertificatePem(wrongAuthority, "fixture-wrong-ca-");
             }
 
+            RotatedAuthority = CreateAuthority();
+            RotatedAuthorityPath = WriteCertificatePem(RotatedAuthority, "fixture-rotated-ca-");
             Server = CreateServerCertificate(Authority);
+            RotatedServer = CreateServerCertificate(RotatedAuthority);
             Client = CreateClientCertificate(Authority);
             ClientPath = WriteClientCertificate(Client, "fixture-client-");
         }
 
         internal X509Certificate2 Authority { get; }
 
+        internal X509Certificate2 RotatedAuthority { get; }
+
         internal X509Certificate2 Server { get; }
+
+        internal X509Certificate2 RotatedServer { get; }
 
         internal X509Certificate2 Client { get; }
 
         internal string AuthorityPath { get; }
+
+        internal string RotatedAuthorityPath { get; }
 
         internal string WrongAuthorityPath { get; }
 
@@ -1985,8 +2188,10 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         public void Dispose()
         {
             Server.Dispose();
+            RotatedServer.Dispose();
             Client.Dispose();
             Authority.Dispose();
+            RotatedAuthority.Dispose();
             foreach (var path in _paths)
             {
                 File.Delete(path);

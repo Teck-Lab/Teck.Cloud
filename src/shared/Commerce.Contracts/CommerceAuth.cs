@@ -252,7 +252,17 @@ public static class CommerceAuth
         EnforceEdgeIngressValidation(services, CommerceAdminGatewayAudience, AdminWebClientId, environmentName);
         AddIssuerBoundJwtScheme(services, CommerceAdminHttpAuthenticationScheme, options.AdminBoundary, OrdersHttpAudience, options.Transport);
         AddDelegatedTokenValidation(services, CommerceAdminHttpAuthenticationScheme);
-        AddStaffPolicies(services.AddAuthorizationBuilder(), CommerceAdminGatewayAudience);
+        _ = services.AddKeycloakAssurance();
+
+        // The Admin BFF boundary requires native ACR 2 and the original authentication age on every
+        // administrative route policy. The disposable Keycloak fixture mints real direct-grant staff
+        // tokens, which are browser-less grants: they carry ACR 1 and no auth_time. The Testing profile
+        // is therefore the only environment that keeps the fixture's otherwise-real staff principals
+        // usable; every other environment fails closed on assurance.
+        AddStaffPolicies(
+            services.AddAuthorizationBuilder(),
+            CommerceAdminGatewayAudience,
+            requireAssurance: !IsTestingFixture(environmentName));
         AddOutboundCredentials(services, options);
         _ = services.AddScoped<IAccessTokenProvider, AdminGatewayTokenProvider>();
         return services;
@@ -671,7 +681,7 @@ public static class CommerceAuth
         || string.Equals(value, OrdersGrpcAudience, StringComparison.Ordinal)
         || string.Equals(value, LicensingGrpcAudience, StringComparison.Ordinal);
 
-    private static bool HasEdgeAudience(string expectedAudience, IEnumerable<string> audiences)
+    private static bool HasFixtureEdgeAudience(string expectedAudience, IEnumerable<string> audiences)
     {
         var hasExpected = false;
         foreach (var candidate in audiences)
@@ -680,8 +690,8 @@ public static class CommerceAuth
             {
                 hasExpected = true;
             }
-            else if (string.Equals(candidate, OrdersGrpcAudience, StringComparison.Ordinal)
-                || string.Equals(candidate, LicensingGrpcAudience, StringComparison.Ordinal))
+            else if (!string.Equals(candidate, OrdersHttpAudience, StringComparison.Ordinal)
+                && IsProtectedAudience(candidate))
             {
                 return false;
             }
@@ -720,17 +730,27 @@ public static class CommerceAuth
             Transport = options.Transport,
         };
 
-    private static void AddStaffPolicies(AuthorizationBuilder authorization, string resource)
+    private static void AddStaffPolicies(AuthorizationBuilder authorization, string resource, bool requireAssurance)
     {
-        _ = authorization.AddPolicy(OrdersReadPolicy, policy => policy
-            .RequireAuthenticatedUser()
-            .RequireClientRoles(resource, OrdersReadPermission));
-        _ = authorization.AddPolicy(OrdersDecidePolicy, policy => policy
-            .RequireAuthenticatedUser()
-            .RequireClientRoles(resource, OrdersDecidePermission));
-        _ = authorization.AddPolicy(PlacementRecordPolicy, policy => policy
-            .RequireAuthenticatedUser()
-            .RequireClientRoles(resource, PlacementRecordPermission));
+        _ = authorization.AddPolicy(OrdersReadPolicy, policy =>
+            StaffPolicy(policy, resource, OrdersReadPermission, requireAssurance));
+        _ = authorization.AddPolicy(OrdersDecidePolicy, policy =>
+            StaffPolicy(policy, resource, OrdersDecidePermission, requireAssurance));
+        _ = authorization.AddPolicy(PlacementRecordPolicy, policy =>
+            StaffPolicy(policy, resource, PlacementRecordPermission, requireAssurance));
+    }
+
+    private static void StaffPolicy(
+        AuthorizationPolicyBuilder policy,
+        string resource,
+        string role,
+        bool requireAssurance)
+    {
+        _ = policy.RequireAuthenticatedUser().RequireClientRoles(resource, role);
+        if (requireAssurance)
+        {
+            _ = policy.RequireKeycloakAssurance("2", TimeSpan.FromMinutes(5));
+        }
     }
 
     private static void AddOrdersStaffPolicies(AuthorizationBuilder authorization)
@@ -795,12 +815,17 @@ public static class CommerceAuth
         string webClientId,
         string? environmentName)
     {
-        var fixtureOrdersAudience = string.Equals(environmentName, "Testing", StringComparison.OrdinalIgnoreCase);
+        var fixtureProfile = IsTestingFixture(environmentName);
         _ = services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
         {
+            // The Orders audience is only an exchange target. An ingress credential carries exactly its
+            // edge audience plus any non-Commerce audience; an additional protected Commerce audience is
+            // never a variant of the same principal. The disposable Keycloak fixture's realm roles scope
+            // resolves the Orders HTTP resource onto real direct-grant tokens, so only Testing permits
+            // that one exchange-target audience as a documented fixture artifact.
             options.TokenValidationParameters.AudienceValidator = (audiences, _, _) =>
-                fixtureOrdersAudience
-                    ? HasEdgeAudience(audience, audiences)
+                fixtureProfile
+                    ? HasFixtureEdgeAudience(audience, audiences)
                     : HasExactProtectedAudience(audience, audiences);
             var existing = options.Events.OnTokenValidated;
             options.Events.OnTokenValidated = async context =>
@@ -820,16 +845,23 @@ public static class CommerceAuth
                     .Take(2)
                     .ToArray() ?? [];
                 var claims = context.Principal?.FindAll("azp").Take(2).ToArray() ?? [];
+                var subjects = context.Principal?.FindAll("sub").Take(2).ToArray() ?? [];
                 if (identities.Length != 1
                     || claims.Length != 1
                     || !identities[0].HasClaim(claims[0].Type, claims[0].Value)
-                    || !string.Equals(claims[0].Value, webClientId, StringComparison.Ordinal))
+                    || !string.Equals(claims[0].Value, webClientId, StringComparison.Ordinal)
+                    || subjects.Length != 1
+                    || string.IsNullOrWhiteSpace(subjects[0].Value)
+                    || !identities[0].HasClaim(subjects[0].Type, subjects[0].Value))
                 {
-                    context.Fail("The ingress authorized party is not the configured web client.");
+                    context.Fail("The ingress token is not the configured realm access token for the web client.");
                 }
             };
         });
     }
+
+    private static bool IsTestingFixture(string? environmentName) =>
+        string.Equals(environmentName, "Testing", StringComparison.OrdinalIgnoreCase);
 
     private static void AddDelegatedTokenValidation(IServiceCollection services, string scheme)
     {

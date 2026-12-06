@@ -25,10 +25,10 @@ public sealed class CommerceGatewayOptions
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(environment);
         var environmentName = environment.EnvironmentName;
-        var transport = ParseTransport(configuration["Commerce:Transport"]);
+        var transport = ParseTransport(configuration["Commerce:ServiceTransport"] ?? configuration["Commerce:Transport"]);
         return transport == IdentityTransport.IsolatedDevelopment && !IsTestingOrDevelopment(environmentName)
             ? throw new InvalidOperationException(
-                "Commerce:Transport may select IsolatedDevelopment only in Testing or Development.")
+                "Commerce:ServiceTransport may select IsolatedDevelopment only in Testing or Development.")
             : new CommerceGatewayOptions
             {
                 OrdersHttpAddress = ParseAddress(
@@ -110,5 +110,5 @@ public sealed class CommerceGatewayOptions
     private static IdentityTransport RequiredTransport(string value) =>
         Enum.TryParse<IdentityTransport>(value, ignoreCase: true, out var transport) && Enum.IsDefined(transport)
             ? transport
-            : throw new InvalidOperationException("Commerce:Transport must be Https, AmbientMesh or IsolatedDevelopment.");
+            : throw new InvalidOperationException("Commerce:ServiceTransport must be Https, AmbientMesh or IsolatedDevelopment.");
 }
