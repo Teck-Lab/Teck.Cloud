@@ -102,6 +102,95 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         await AssertNoHandlerOrDurableEffectsAsync(scenario, observed, initial, cancellationToken).ConfigureAwait(true);
     }
 
+#pragma warning disable MA0051 // The per-operation authorization matrix reads as one acceptance proof.
+    /// <summary>The full staff principal reaches all four gateway operations while each operation requires its own role.</summary>
+    /// <returns>The per-operation authorization and pre-tenant-read assertion task.</returns>
+    [Fact]
+    public async Task SameRealmStaffOperationRolesAreEnforcedPerOperation()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        using var admin = new CommerceHttp(stack.AdminGatewayAddress);
+        using var orders = new CommerceHttp(stack.OrdersHttpAddress);
+        using var observed = new CommerceBoundaryObserver();
+
+        var customerToken = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffFull, cancellationToken).ConfigureAwait(true);
+        AssertPrimaryStaffToken(staffToken, keycloak, keycloak.StaffFull.SubjectId, expectStaffRoles: true);
+        var scenario = await PrepareScenarioAsync(keycloak, stack, customer, admin, customerToken, staffToken, cancellationToken).ConfigureAwait(true);
+
+        var evidenceTarget = await CreatePaidTargetAsync(scenario, customer, customerToken, "evt_role_matrix_evidence_", cancellationToken).ConfigureAwait(true);
+        await AssertAllStaffRoutesAuthorizedAsync(scenario, evidenceTarget, staffToken, cancellationToken).ConfigureAwait(true);
+
+        // Each primary token carries exactly one real staff role. It authenticates at the edge but
+        // lacks the named role of the addressed operation.
+        var decideOnlyToken = await keycloak.StaffTokenAsync(keycloak.StaffDecideOnly, cancellationToken).ConfigureAwait(true);
+        var placementOnlyToken = await keycloak.StaffTokenAsync(keycloak.StaffPlacementOnly, cancellationToken).ConfigureAwait(true);
+        AssertPrimaryStaffTokenWithRoles(decideOnlyToken, keycloak, keycloak.StaffDecideOnly.SubjectId, CommerceAuth.OrdersDecidePermission);
+        AssertPrimaryStaffTokenWithRoles(placementOnlyToken, keycloak, keycloak.StaffPlacementOnly.SubjectId, CommerceAuth.PlacementRecordPermission);
+        var decideOnlyOrdersToken = await CommerceFlow.AdminOrdersTokenAsync(keycloak, decideOnlyToken, cancellationToken).ConfigureAwait(true);
+        var placementOnlyOrdersToken = await CommerceFlow.AdminOrdersTokenAsync(keycloak, placementOnlyToken, cancellationToken).ConfigureAwait(true);
+        AssertExchangedHttpTokenWithRoles(
+            decideOnlyOrdersToken,
+            keycloak,
+            keycloak.StaffDecideOnly.SubjectId,
+            CommerceAuth.OrdersDecidePermission);
+        AssertExchangedHttpTokenWithRoles(
+            placementOnlyOrdersToken,
+            keycloak,
+            keycloak.StaffPlacementOnly.SubjectId,
+            CommerceAuth.PlacementRecordPermission);
+
+        // The same operation roles in a different resource bucket must not authorize the gateway.
+        var wrongResourceToken = await keycloak.StaffTokenWrongResourceAsync(cancellationToken).ConfigureAwait(true);
+        AssertWrongResourceStaffToken(wrongResourceToken, keycloak, keycloak.StaffWrongResource.SubjectId);
+
+        var tenant = scenario.Keycloak.TenantOneId;
+        var tenantOrdersPath = TenantOrdersPath(tenant.ToString("D"));
+        var orderPath = tenantOrdersPath + "/" + scenario.StaffTarget.OrderId.ToString("D");
+        var listCall = new OperationCall(Method: HttpMethod.Get, Path: tenantOrdersPath, Body: null, Handler: ListAdminHandler);
+        var detailCall = new OperationCall(Method: HttpMethod.Get, Path: orderPath, Body: null, Handler: AdminDetailHandler);
+        var decisionCall = new OperationCall(
+            Method: HttpMethod.Post,
+            Path: orderPath + "/decision",
+            Body: new JsonObject
+            {
+                ["decision"] = "reject",
+                ["reason"] = "role-matrix-denied",
+                ["expectedRevision"] = scenario.StaffTargetRevision,
+            },
+            Handler: DecideHandler);
+        var evidenceCall = new OperationCall(
+            Method: HttpMethod.Post,
+            Path: orderPath + "/placement-evidence",
+            Body: new JsonObject
+            {
+                ["placementId"] = CommerceTestConfiguration.SharedPlacementId.ToString("D"),
+                ["evidenceReference"] = "role-matrix-denied",
+                ["expectedRevision"] = scenario.StaffTargetRevision,
+            },
+            Handler: PlacementHandler);
+
+        // A decision-only token cannot read or record evidence; a placement-only token cannot decide.
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, decideOnlyToken, listCall, cancellationToken).ConfigureAwait(true);
+        await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, decideOnlyOrdersToken, listCall, cancellationToken).ConfigureAwait(true);
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, decideOnlyToken, detailCall, cancellationToken).ConfigureAwait(true);
+        await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, decideOnlyOrdersToken, detailCall, cancellationToken).ConfigureAwait(true);
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, placementOnlyToken, decisionCall, cancellationToken).ConfigureAwait(true);
+        await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, placementOnlyOrdersToken, decisionCall, cancellationToken).ConfigureAwait(true);
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, decideOnlyToken, evidenceCall, cancellationToken).ConfigureAwait(true);
+        await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, decideOnlyOrdersToken, evidenceCall, cancellationToken).ConfigureAwait(true);
+
+        // All three operation roles exist, but under commerce-orders-http rather than the admin
+        // gateway bucket. The edge must ignore the wrong-resource grants for every operation.
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, wrongResourceToken, listCall, cancellationToken).ConfigureAwait(true);
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, wrongResourceToken, detailCall, cancellationToken).ConfigureAwait(true);
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, wrongResourceToken, decisionCall, cancellationToken).ConfigureAwait(true);
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, wrongResourceToken, evidenceCall, cancellationToken).ConfigureAwait(true);
+    }
+#pragma warning restore MA0051
+
 #pragma warning disable SA1202, SA1204 // Public scenarios and static helpers sit beside the private scenarios that use them.
     private static async Task<DenialScenario> PrepareScenarioAsync(
         CommerceKeycloakFixture keycloak,
@@ -156,6 +245,190 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             checked((uint)staffTargetRevisionValue));
     }
 
+    private static async Task<Checkout> CreatePaidTargetAsync(
+        DenialScenario scenario,
+        CommerceHttp customer,
+        string customerToken,
+        string eventPrefix,
+        CancellationToken cancellationToken)
+    {
+        var target = await CommerceFlow.CreatePayableOrderAsync(
+            scenario.Stack,
+            customer,
+            customerToken,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        scenario.Stack.Stripe.MarkPaid(target.OrderId, scenario.Stack.Stripe.Now.AddMonths(1));
+        var paidEvent = eventPrefix + target.OrderId.ToString("N");
+        await CommerceFlow.WebhookAsync(
+            scenario.Stack,
+            paidEvent,
+            "checkout.session.completed",
+            target.OrderId,
+            "checkout.session",
+            cancellationToken).ConfigureAwait(true);
+        await CommerceFlow.WaitReceiptCompletedAsync(scenario.Stack, paidEvent, cancellationToken).ConfigureAwait(true);
+        await CommerceFlow.WaitPaymentAsync(scenario.Stack, target.OrderId, cancellationToken).ConfigureAwait(true);
+        return target;
+    }
+
+#pragma warning disable MA0051 // The four ordered gateway operations read as one acceptance proof.
+    private static async Task AssertAllStaffRoutesAuthorizedAsync(
+        DenialScenario scenario,
+        Checkout evidenceTarget,
+        string staffToken,
+        CancellationToken cancellationToken)
+    {
+        var tenant = scenario.Keycloak.TenantOneId;
+        var tenantOrdersPath = TenantOrdersPath(tenant.ToString("D"));
+
+        // listAdminCommerceOrders and getAdminCommerceOrder through the real admin edge.
+        var list = await scenario.Admin.GetAsync(tenantOrdersPath, staffToken, cancellationToken).ConfigureAwait(true);
+        list.Status.ShouldBe(HttpStatusCode.OK, list.Body);
+        _ = list.Json()["items"].ShouldNotBeNull();
+        _ = await CommerceFlow.AdminOrderAsync(
+            scenario.Admin,
+            staffToken,
+            tenant,
+            scenario.LicenseOrder.OrderId,
+            cancellationToken).ConfigureAwait(true);
+
+        // decideAdminCommerceOrder and recordAdminPlacementEvidence, including their detail reads.
+        var approved = await CommerceFlow.ApproveAsync(
+            scenario.Stack,
+            scenario.Admin,
+            staffToken,
+            tenant,
+            evidenceTarget.OrderId,
+            "role-matrix-approval",
+            cancellationToken).ConfigureAwait(true);
+        string.Equals((string?)approved["approval"]!["status"], "approved", StringComparison.Ordinal).ShouldBeTrue();
+        var evidence = await CommerceFlow.RecordEvidenceAsync(
+            scenario.Stack,
+            scenario.Admin,
+            staffToken,
+            tenant,
+            evidenceTarget.OrderId,
+            evidenceTarget.SubscriptionId,
+            "shared",
+            "role-matrix-evidence-" + evidenceTarget.OrderId.ToString("N"),
+            cancellationToken).ConfigureAwait(true);
+        string.Equals((string?)evidence["fulfillment"]!["status"], "verifying", StringComparison.Ordinal).ShouldBeTrue();
+    }
+#pragma warning restore MA0051
+
+    private static void AssertPrimaryStaffTokenWithRoles(
+        string token,
+        CommerceKeycloakFixture keycloak,
+        string subjectId,
+        params string[] roles)
+    {
+        var parsed = new JsonWebToken(token);
+        parsed.Issuer.ShouldBe(keycloak.Issuer.AbsoluteUri.TrimEnd('/'));
+        parsed.Audiences.ShouldContain(CommerceAuth.CommerceAdminGatewayAudience, StringComparer.Ordinal);
+        parsed.Azp.ShouldBe(CommerceAuth.AdminWebClientId);
+        parsed.Subject.ShouldBe(subjectId);
+        AssertExactResourceRoles(token, CommerceAuth.CommerceAdminGatewayAudience, roles);
+    }
+
+    private static void AssertExchangedHttpTokenWithRoles(
+        string token,
+        CommerceKeycloakFixture keycloak,
+        string subjectId,
+        params string[] roles)
+    {
+        var parsed = new JsonWebToken(token);
+        parsed.Issuer.ShouldBe(keycloak.Issuer.AbsoluteUri.TrimEnd('/'));
+        parsed.Audiences.ShouldContain(CommerceAuth.OrdersHttpAudience, StringComparer.Ordinal);
+        parsed.Azp.ShouldBe(CommerceAuth.AdminEdgeClientId);
+        parsed.Subject.ShouldBe(subjectId);
+        AssertExactResourceRoles(token, CommerceAuth.OrdersHttpAudience, roles);
+    }
+
+    private static async Task AssertEdgeOperationRoleDeniedAsync(
+        DenialScenario scenario,
+        CommerceBoundaryObserver observed,
+        string token,
+        OperationCall call,
+        CancellationToken cancellationToken)
+    {
+        var stack = scenario.Stack;
+        var tenant = scenario.Keycloak.TenantOneId;
+        var path = call.Path;
+
+        // A bypass at the edge would resolve the directory or reach Orders; invalidating first keeps
+        // that lookup observable instead of serving a warm cache.
+        await InvalidateTenantAsync(stack.Orders, tenant, cancellationToken).ConfigureAwait(true);
+        var before = observed.Counts(stack);
+        var sideEffects = await CaptureSideEffectsAsync(scenario, observed, cancellationToken).ConfigureAwait(true);
+        var ordersReadsBefore = stack.OrdersStoreReads.Sequence;
+        var licensingReadsBefore = stack.LicensingStoreReads.Sequence;
+        var ordersHttpBefore = observed.ServerCount(stack.OrdersHttpAddress.Port, path);
+        var started = DateTime.UtcNow;
+        var denied = await scenario.Admin.SendAsync(call.Method, path, token, call.Body, cancellationToken).ConfigureAwait(true);
+        AssertForbidden(denied, "wrong-operation staff ingress " + path);
+        var roots = await observed.WaitForServerRootsAsync(stack.AdminGatewayAddress.Port, path, started, cancellationToken).ConfigureAwait(true);
+        var after = observed.Counts(stack);
+
+        (after.TokenExchange - before.TokenExchange).ShouldBe(0, "A wrong-operation staff ingress performed a token exchange: " + path);
+        (observed.ServerCount(stack.OrdersHttpAddress.Port, path) - ordersHttpBefore).ShouldBe(0, "A wrong-operation staff ingress reached the Orders HTTP listener: " + path);
+        (after.Directory - before.Directory).ShouldBe(0, "A wrong-operation staff ingress resolved a tenant directory: " + path);
+        (after.GrpcOrders - before.GrpcOrders).ShouldBe(0, "A wrong-operation staff ingress made an Orders gRPC call: " + path);
+        (after.GrpcLicensing - before.GrpcLicensing).ShouldBe(0, "A wrong-operation staff ingress made a Licensing gRPC call: " + path);
+        observed.HasServiceSideDescendant(roots, IsTokenExchange).ShouldBeFalse("The edge exchanged before rejecting the operation role: " + path);
+        observed.HasServiceSideDescendant(roots, observation => IsHttpTo(observation, stack.OrdersHttpAddress)).ShouldBeFalse("The edge forwarded before rejecting the operation role: " + path);
+        observed.HasServiceSideDescendant(roots, observation => IsServer(observation, stack.OrdersHttpAddress.Port, path)).ShouldBeFalse("The Orders listener accepted a wrong-role request: " + path);
+        stack.OrdersStoreReads
+            .CorrelatedReads(ordersReadsBefore, scenario.StaffTarget.OrderId)
+            .ShouldBeEmpty("A wrong-operation staff ingress read the Orders store: " + path);
+        stack.LicensingStoreReads
+            .CorrelatedReads(licensingReadsBefore, scenario.StaffTarget.OrderId)
+            .ShouldBeEmpty("A wrong-operation staff ingress read the Licensing store: " + path);
+        await AssertNoSideEffectsAsync(scenario, observed, sideEffects, [call.Handler], cancellationToken).ConfigureAwait(true);
+    }
+
+    private static async Task AssertDirectOperationRoleDeniedAsync(
+        DenialScenario scenario,
+        CommerceBoundaryObserver observed,
+        CommerceHttp orders,
+        string token,
+        OperationCall call,
+        CancellationToken cancellationToken)
+    {
+        var stack = scenario.Stack;
+        var tenant = scenario.Keycloak.TenantOneId;
+        var path = call.Path;
+
+        // The exchanged token is valid and authenticated, but its single operation role is not
+        // the one this route requires. Orders must reject before parsing or resolving tenantId.
+        await InvalidateTenantAsync(stack.Orders, tenant, cancellationToken).ConfigureAwait(true);
+        var before = observed.Counts(stack);
+        var sideEffects = await CaptureSideEffectsAsync(scenario, observed, cancellationToken).ConfigureAwait(true);
+        var ordersReadsBefore = stack.OrdersStoreReads.Sequence;
+        var licensingReadsBefore = stack.LicensingStoreReads.Sequence;
+        var ordersHttpBefore = observed.ServerCount(stack.OrdersHttpAddress.Port, path);
+        var started = DateTime.UtcNow;
+        var denied = await orders.SendAsync(call.Method, path, token, call.Body, cancellationToken).ConfigureAwait(true);
+        AssertForbidden(denied, "wrong-operation direct Orders request " + path);
+        _ = await observed.WaitForServerRootsAsync(stack.OrdersHttpAddress.Port, path, started, cancellationToken).ConfigureAwait(true);
+        var after = observed.Counts(stack);
+
+        (observed.ServerCount(stack.OrdersHttpAddress.Port, path) - ordersHttpBefore).ShouldBe(1, "The wrong-operation direct request did not reach Orders: " + path);
+        (after.TokenExchange - before.TokenExchange).ShouldBe(0, "A wrong-operation direct request performed a token exchange: " + path);
+        (after.Directory - before.Directory).ShouldBe(0, "A wrong-operation direct request resolved a tenant directory: " + path);
+        (after.Provider - before.Provider).ShouldBe(0, "A wrong-operation direct request reached the Stripe provider: " + path);
+        (after.GrpcOrders - before.GrpcOrders).ShouldBe(0, "A wrong-operation direct request made an Orders gRPC call: " + path);
+        (after.GrpcLicensing - before.GrpcLicensing).ShouldBe(0, "A wrong-operation direct request made a Licensing gRPC call: " + path);
+        stack.OrdersStoreReads
+            .CorrelatedReads(ordersReadsBefore, scenario.StaffTarget.OrderId)
+            .ShouldBeEmpty("A wrong-operation direct request read the Orders store: " + path);
+        stack.LicensingStoreReads
+            .CorrelatedReads(licensingReadsBefore, scenario.StaffTarget.OrderId)
+            .ShouldBeEmpty("A wrong-operation direct request read the Licensing store: " + path);
+        await AssertNoSideEffectsAsync(scenario, observed, sideEffects, [call.Handler], cancellationToken).ConfigureAwait(true);
+    }
+
 #pragma warning disable MA0051 // The ordered positive-control sequence reads better as one acceptance proof.
     private static async Task AssertPrimaryPositiveControlsAsync(
         DenialScenario scenario,
@@ -198,6 +471,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         await InvalidateTenantAsync(stack.Orders, tenant, cancellationToken).ConfigureAwait(true);
         var entitlementDirectoryBefore = observed.DirectoryRequestCount();
         var entitlementStarted = DateTime.UtcNow;
+        var entitlementReads = stack.OrdersStoreReads.Sequence;
         (await CommerceFlow.CheckEntitlementAsync(
             stack,
             licensingWorkloadToken,
@@ -208,12 +482,16 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             cancellationToken).ConfigureAwait(true)).ShouldBeTrue();
         _ = await observed.WaitForServerRootsAsync(stack.OrdersAddress.Port, OrdersEntitlementPath, entitlementStarted, cancellationToken).ConfigureAwait(true);
         (observed.DirectoryRequestCount() - entitlementDirectoryBefore).ShouldBeGreaterThan(0, "The entitlement positive control did not resolve tenant metadata.");
+        stack.OrdersStoreReads
+            .CorrelatedReads(entitlementReads, scenario.LicenseOrder.OrderId, CommerceStoreReadObserver.OrdersTable)
+            .ShouldNotBeEmpty("The authorized entitlement check did not read the authoritative Orders store.");
 
         var ordersWorkloadToken = await CommerceFlow.WorkloadTokenAsync(scenario.Keycloak, cancellationToken).ConfigureAwait(true);
         await InvalidateTenantAsync(stack.Licensing, tenant, cancellationToken).ConfigureAwait(true);
         var downCallsBefore = observed.OrdersServiceCallCount(stack);
         var licenseDirectoryBefore = observed.DirectoryRequestCount();
         var licenseStarted = DateTime.UtcNow;
+        var licenseReads = stack.LicensingStoreReads.Sequence;
         var currentLicense = await CommerceFlow.GetCurrentLicenseWithTokenAsync(
             stack,
             ordersWorkloadToken,
@@ -226,10 +504,17 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         _ = await observed.WaitForServerRootsAsync(stack.LicensingAddress.Port, LicensingReadPath, licenseStarted, cancellationToken).ConfigureAwait(true);
         (observed.OrdersServiceCallCount(stack) - downCallsBefore).ShouldBeGreaterThan(0, "The Licensing-to-Orders gRPC observer was not live.");
         (observed.DirectoryRequestCount() - licenseDirectoryBefore).ShouldBeGreaterThan(0, "The license positive control did not resolve tenant metadata.");
+        stack.LicensingStoreReads
+            .CorrelatedReads(licenseReads, scenario.LicenseOrder.OrderId, CommerceStoreReadObserver.LicenseGenerationsTable)
+            .ShouldNotBeEmpty("The authorized license read did not read the licensing generation store.");
+        stack.LicensingStoreReads
+            .CorrelatedReads(licenseReads, scenario.LicenseOrder.OrderId, CommerceStoreReadObserver.LicenseGrantsTable)
+            .ShouldNotBeEmpty("The authorized license read did not read the licensing grant store.");
 
         await InvalidateTenantAsync(stack.Licensing, tenant, cancellationToken).ConfigureAwait(true);
         var verifyDirectoryBefore = observed.DirectoryRequestCount();
         var verifyStarted = DateTime.UtcNow;
+        var verifyReads = stack.LicensingStoreReads.Sequence;
         var verified = await CommerceFlow.VerifyWithTokenAsync(
             stack,
             ordersWorkloadToken,
@@ -240,6 +525,12 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         verified.Valid.ShouldBeTrue();
         _ = await observed.WaitForServerRootsAsync(stack.LicensingAddress.Port, LicensingVerifyPath, verifyStarted, cancellationToken).ConfigureAwait(true);
         (observed.DirectoryRequestCount() - verifyDirectoryBefore).ShouldBeGreaterThan(0, "The verification positive control did not resolve tenant metadata.");
+        stack.LicensingStoreReads
+            .CorrelatedReads(verifyReads, scenario.LicenseOrder.OrderId, CommerceStoreReadObserver.LicenseGenerationsTable)
+            .ShouldNotBeEmpty("The authorized verification did not read the licensing generation store.");
+        stack.LicensingStoreReads
+            .CorrelatedReads(verifyReads, scenario.LicenseOrder.OrderId, CommerceStoreReadObserver.LicenseGrantsTable)
+            .ShouldNotBeEmpty("The authorized verification did not read the licensing grant store.");
 
         await BoundedWait.UntilAsync(
             _ => Task.FromResult(AllHandlers.All(handler => observed.HandlerCount(handler) > 0)),
@@ -283,12 +574,20 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             var before = observed.Counts(stack);
             var ordersServerBefore = observed.ServerCount(stack.OrdersHttpAddress.Port, call.Path);
             var sideEffects = await CaptureSideEffectsAsync(scenario, observed, cancellationToken).ConfigureAwait(true);
+            var ordersReadsBefore = stack.OrdersStoreReads.Sequence;
+            var licensingReadsBefore = stack.LicensingStoreReads.Sequence;
             var started = DateTime.UtcNow;
             var denied = await scenario.Admin.SendAsync(call.Method, call.Path, noRoleToken, call.Body, cancellationToken).ConfigureAwait(true);
             AssertForbidden(denied, "roleless staff ingress " + call.Path);
             var roots = await observed.WaitForServerRootsAsync(stack.AdminGatewayAddress.Port, call.Path, started, cancellationToken).ConfigureAwait(true);
             var after = observed.Counts(stack);
 
+            stack.OrdersStoreReads
+                .CorrelatedReads(ordersReadsBefore, scenario.StaffTarget.OrderId)
+                .ShouldBeEmpty("A roleless ingress request read the Orders store: " + call.Path);
+            stack.LicensingStoreReads
+                .CorrelatedReads(licensingReadsBefore, scenario.StaffTarget.OrderId)
+                .ShouldBeEmpty("A roleless ingress request read the Licensing store: " + call.Path);
             (after.TokenExchange - before.TokenExchange).ShouldBe(0, "A denied ingress request performed a token exchange: " + call.Path);
             (observed.ServerCount(stack.OrdersHttpAddress.Port, call.Path) - ordersServerBefore).ShouldBe(0, "A denied ingress request reached the Orders HTTP listener: " + call.Path);
             (after.Directory - before.Directory).ShouldBe(0, "A denied ingress request resolved a tenant directory: " + call.Path);
@@ -346,12 +645,16 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
                 await InvalidateTenantAsync(stack.Orders, tenant, cancellationToken).ConfigureAwait(true);
                 var before = observed.Counts(stack);
                 var sideEffects = await CaptureSideEffectsAsync(scenario, observed, cancellationToken).ConfigureAwait(true);
+                var ordersReadsBefore = stack.OrdersStoreReads.Sequence;
                 var started = DateTime.UtcNow;
                 var denied = await orders.SendAsync(call.Method, call.Path, noRoleOrdersToken, call.Body, cancellationToken).ConfigureAwait(true);
                 AssertForbidden(denied, $"{label} tenant {call.Path}");
                 _ = await observed.WaitForServerRootsAsync(stack.OrdersHttpAddress.Port, call.Path, started, cancellationToken).ConfigureAwait(true);
                 var after = observed.Counts(stack);
 
+                stack.OrdersStoreReads
+                    .CorrelatedReads(ordersReadsBefore, scenario.StaffTarget.OrderId)
+                    .ShouldBeEmpty($"{label} tenant read the Orders store: {call.Path}");
                 (after.Directory - before.Directory).ShouldBe(0, $"{label} tenant reached the directory: {call.Path}");
                 (after.Provider - before.Provider).ShouldBe(0, $"{label} tenant reached the Stripe provider: {call.Path}");
                 (after.GrpcOrders - before.GrpcOrders).ShouldBe(0, $"{label} tenant made an Orders gRPC call: {call.Path}");
@@ -375,6 +678,8 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         await InvalidateTenantAsync(stack.Orders, tenant, cancellationToken).ConfigureAwait(true);
         var entitlementSideEffects = await CaptureSideEffectsAsync(scenario, observed, cancellationToken).ConfigureAwait(true);
         var entitlementWindow = observed.Counts(stack);
+        var entitlementOrdersReads = stack.OrdersStoreReads.Sequence;
+        var entitlementLicensingReads = stack.LicensingStoreReads.Sequence;
         var entitlementStarted = DateTime.UtcNow;
         var entitlementDenied = await Should.ThrowAsync<RpcException>(async () =>
             _ = await CommerceFlow.CheckEntitlementAsync(
@@ -391,6 +696,8 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             observed,
             entitlementSideEffects,
             entitlementWindow,
+            entitlementOrdersReads,
+            entitlementLicensingReads,
             stack.OrdersAddress.Port,
             OrdersEntitlementPath,
             entitlementStarted,
@@ -401,6 +708,8 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         await InvalidateTenantAsync(stack.Licensing, tenant, cancellationToken).ConfigureAwait(true);
         var licenseSideEffects = await CaptureSideEffectsAsync(scenario, observed, cancellationToken).ConfigureAwait(true);
         var licenseWindow = observed.Counts(stack);
+        var licenseOrdersReads = stack.OrdersStoreReads.Sequence;
+        var licenseLicensingReads = stack.LicensingStoreReads.Sequence;
         var licenseStarted = DateTime.UtcNow;
         var licenseDenied = await Should.ThrowAsync<RpcException>(async () =>
             _ = await CommerceFlow.GetCurrentLicenseWithTokenAsync(
@@ -417,6 +726,8 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             observed,
             licenseSideEffects,
             licenseWindow,
+            licenseOrdersReads,
+            licenseLicensingReads,
             stack.LicensingAddress.Port,
             LicensingReadPath,
             licenseStarted,
@@ -427,6 +738,8 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         await InvalidateTenantAsync(stack.Licensing, tenant, cancellationToken).ConfigureAwait(true);
         var verifySideEffects = await CaptureSideEffectsAsync(scenario, observed, cancellationToken).ConfigureAwait(true);
         var verifyWindow = observed.Counts(stack);
+        var verifyOrdersReads = stack.OrdersStoreReads.Sequence;
+        var verifyLicensingReads = stack.LicensingStoreReads.Sequence;
         var verifyStarted = DateTime.UtcNow;
         var verifyDenied = await Should.ThrowAsync<RpcException>(async () =>
             _ = await CommerceFlow.VerifyWithTokenAsync(
@@ -442,6 +755,8 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             observed,
             verifySideEffects,
             verifyWindow,
+            verifyOrdersReads,
+            verifyLicensingReads,
             stack.LicensingAddress.Port,
             LicensingVerifyPath,
             verifyStarted,
@@ -456,6 +771,8 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         CommerceBoundaryObserver observed,
         SideEffectSnapshot sideEffects,
         BoundaryCounts before,
+        long ordersReadsBefore,
+        long licensingReadsBefore,
         int port,
         string path,
         DateTime started,
@@ -466,6 +783,12 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         var stack = scenario.Stack;
         _ = await observed.WaitForServerRootsAsync(port, path, started, cancellationToken).ConfigureAwait(true);
         var after = observed.Counts(stack);
+        stack.OrdersStoreReads
+            .CorrelatedReads(ordersReadsBefore, scenario.LicenseOrder.OrderId)
+            .ShouldBeEmpty("A denied private RPC read the Orders store: " + path);
+        stack.LicensingStoreReads
+            .CorrelatedReads(licensingReadsBefore, scenario.LicenseOrder.OrderId)
+            .ShouldBeEmpty("A denied private RPC read the Licensing store: " + path);
         (after.Directory - before.Directory).ShouldBe(0, "A denied private RPC resolved a tenant directory: " + path);
         (after.Provider - before.Provider).ShouldBe(0, "A denied private RPC reached the Stripe provider: " + path);
         var triggerDelta = triggerTargetsOrders ? after.GrpcOrders - before.GrpcOrders : after.GrpcLicensing - before.GrpcLicensing;
@@ -582,27 +905,47 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
 
     private static void AssertResourceRoles(string token, string resource, bool expectStaffRoles)
     {
+        var granted = ResourceRoles(token, resource);
+        foreach (var role in StaffRoles)
+        {
+            granted.Contains(role, StringComparer.Ordinal).ShouldBe(expectStaffRoles, role);
+        }
+    }
+
+    private static void AssertWrongResourceStaffToken(string token, CommerceKeycloakFixture keycloak, string subjectId)
+    {
+        var parsed = new JsonWebToken(token);
+        parsed.Issuer.ShouldBe(keycloak.Issuer.AbsoluteUri.TrimEnd('/'));
+        parsed.Audiences.ShouldContain(CommerceAuth.CommerceAdminGatewayAudience, StringComparer.Ordinal);
+        parsed.Azp.ShouldBe(CommerceAuth.AdminWebClientId);
+        parsed.Subject.ShouldBe(subjectId);
+        ResourceRoles(token, CommerceAuth.CommerceAdminGatewayAudience).ShouldBeEmpty("The admin gateway bucket must not inherit the Orders HTTP grants.");
+        ResourceRoles(token, CommerceAuth.OrdersHttpAudience).ToHashSet(StringComparer.Ordinal)
+            .SetEquals(StaffRoles).ShouldBeTrue("The token must carry the operation roles under the Orders HTTP resource.");
+    }
+
+    private static void AssertExactResourceRoles(string token, string resource, params string[] expectedRoles)
+    {
+        var granted = ResourceRoles(token, resource);
+        granted.ToHashSet(StringComparer.Ordinal).SetEquals(expectedRoles).ShouldBeTrue(
+            "The token resource-role bucket " + resource + " did not contain exactly " + string.Join(", ", expectedRoles) + ".");
+    }
+
+    private static string[] ResourceRoles(string token, string resource)
+    {
         var parts = token.Split('.');
         parts.Length.ShouldBe(3);
         var body = parts[1].Replace('-', '+').Replace('_', '/');
         body = body.PadRight(body.Length + ((4 - (body.Length % 4)) % 4), '=');
         using var document = JsonDocument.Parse(Convert.FromBase64String(body));
-        var granted = document.RootElement.TryGetProperty("resource_access", out var access)
+        return document.RootElement.TryGetProperty("resource_access", out var access)
             && access.ValueKind == JsonValueKind.Object
             && access.TryGetProperty(resource, out var client)
             && client.ValueKind == JsonValueKind.Object
             && client.TryGetProperty("roles", out var roles)
             && roles.ValueKind == JsonValueKind.Array
-            ? roles.EnumerateArray()
-                .Where(value => value.ValueKind == JsonValueKind.String)
-                .Select(value => value.GetString())
-                .OfType<string>()
-                .ToArray()
+            ? [.. roles.EnumerateArray().Where(value => value.ValueKind == JsonValueKind.String).Select(value => value.GetString()).OfType<string>()]
             : [];
-        foreach (var role in StaffRoles)
-        {
-            granted.Contains(role, StringComparer.Ordinal).ShouldBe(expectStaffRoles, role);
-        }
     }
 
     private static Task<string?> OrderStateAsync(CommerceStack stack, Guid orderId, CancellationToken cancellationToken) =>
@@ -648,6 +991,8 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         return false;
     }
 #pragma warning restore SA1202, SA1204
+
+    private sealed record OperationCall(HttpMethod Method, string Path, JsonObject? Body, string Handler);
 
     private sealed record DenialScenario(
         CommerceKeycloakFixture Keycloak,

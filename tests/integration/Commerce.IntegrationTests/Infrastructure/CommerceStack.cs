@@ -42,6 +42,10 @@ internal sealed class CommerceStack : IAsyncDisposable
 
     internal CommerceKeyRing KeyRing { get; } = new();
 
+    internal CommerceStoreReadObserver OrdersStoreReads { get; } = new();
+
+    internal CommerceStoreReadObserver LicensingStoreReads { get; } = new();
+
     internal HostLogCapture OrdersLogs { get; } = new();
 
     internal HostLogCapture LicensingLogs { get; } = new();
@@ -249,13 +253,21 @@ internal sealed class CommerceStack : IAsyncDisposable
     private WebApplication BuildOrdersHost(string[] args)
     {
         _ = OrdersLogs.BeginStart();
-        return OrdersHostApi.Build(args, services => AttachLogCapture(services, OrdersLogs));
+        return OrdersHostApi.Build(args, services =>
+        {
+            AttachLogCapture(services, OrdersLogs);
+            CommerceStoreReadObserver.AttachOrders(services, OrdersStoreReads);
+        });
     }
 
     private WebApplication BuildLicensingHost(string[] args)
     {
         _ = LicensingLogs.BeginStart();
-        return LicensingHostApi.Build(args, services => AttachLogCapture(services, LicensingLogs));
+        return LicensingHostApi.Build(args, services =>
+        {
+            AttachLogCapture(services, LicensingLogs);
+            CommerceStoreReadObserver.AttachLicensing(services, LicensingStoreReads);
+        });
     }
 
     private string[] LicensingArgs(string activeKeyId, IReadOnlyList<(string Key, string Value)> keyRing) =>

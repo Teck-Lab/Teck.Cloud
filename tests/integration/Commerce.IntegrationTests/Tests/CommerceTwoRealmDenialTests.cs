@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Commerce.IntegrationTests.Infrastructure;
 using Grpc.Core;
@@ -37,6 +38,13 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
         LicenseVerifyHandler,
     ];
 
+    private static readonly string[] StaffRoles =
+    [
+        CommerceAuth.OrdersReadPermission,
+        CommerceAuth.OrdersDecidePermission,
+        CommerceAuth.PlacementRecordPermission,
+    ];
+
     /// <summary>The second realm's real signed storefront token is denied at all seven Commerce operation boundaries.</summary>
     /// <returns>The denial-matrix assertion task.</returns>
     [Fact]
@@ -54,14 +62,18 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
         // A real Keycloak-signed token from a second, unrelated realm with the same storefront
         // client id and a customer-edge audience. It has no staff, admin or workload authority.
         var secondRealmToken = await scenario.Keycloak.SecondRealmStorefrontTokenAsync(cancellationToken).ConfigureAwait(true);
+        var primaryToken = await scenario.Keycloak.StaffTokenAsync(scenario.Keycloak.StaffFull, cancellationToken).ConfigureAwait(true);
         var foreignToken = new JsonWebToken(secondRealmToken);
+        var primaryHeader = new JsonWebToken(primaryToken);
         foreignToken.Issuer.ShouldBe(scenario.Keycloak.SecondRealmIssuer.AbsoluteUri.TrimEnd('/'));
         foreignToken.Audiences.ShouldContain(CommerceAuth.CommerceCustomerGatewayAudience, StringComparer.Ordinal);
         foreignToken.Azp.ShouldBe(CommerceAuth.CustomerWebClientId);
         foreignToken.Subject.ShouldNotBeNullOrWhiteSpace();
+        foreignToken.Kid.ShouldBe(primaryHeader.Kid, "Both realms must use the imported shared signing key so only the issuer differs.");
 
         await AssertStaffRoutesDeniedAsync(scenario, observed, baseline, secondRealmToken, cancellationToken).ConfigureAwait(true);
         await AssertPrivateRpcsDeniedAsync(scenario, observed, baseline, secondRealmToken, cancellationToken).ConfigureAwait(true);
+        await AssertSecondRealmClaimCorrectProfilesDeniedAsync(scenario, observed, cancellationToken).ConfigureAwait(true);
         await AssertNoHandlerOrDurableEffectsAsync(scenario, observed, baseline, cancellationToken).ConfigureAwait(true);
     }
 
@@ -121,6 +133,7 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
             checked((uint)staffTargetRevisionValue));
     }
 
+#pragma warning disable MA0051 // The ordered positive controls read as one acceptance proof.
     private static async Task AssertPositiveControlsAsync(
         DenialScenario scenario,
         HandlerExecutionObserver observed,
@@ -136,6 +149,7 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
 
         var licensingWorkloadToken = await CommerceFlow.LicensingWorkloadTokenAsync(scenario.Keycloak, cancellationToken).ConfigureAwait(true);
         var ordersWorkloadToken = await CommerceFlow.WorkloadTokenAsync(scenario.Keycloak, cancellationToken).ConfigureAwait(true);
+        var entitlementReads = scenario.Stack.OrdersStoreReads.Sequence;
         (await CommerceFlow.CheckEntitlementAsync(
             scenario.Stack,
             licensingWorkloadToken,
@@ -144,6 +158,11 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
             scenario.LicenseOrder.SubscriptionId,
             scenario.DesiredRevision,
             cancellationToken).ConfigureAwait(true)).ShouldBeTrue();
+        scenario.Stack.OrdersStoreReads
+            .CorrelatedReads(entitlementReads, scenario.LicenseOrder.OrderId, CommerceStoreReadObserver.OrdersTable)
+            .ShouldNotBeEmpty("The authorized entitlement check did not read the authoritative Orders store.");
+
+        var licenseReads = scenario.Stack.LicensingStoreReads.Sequence;
         var currentLicense = await CommerceFlow.GetCurrentLicenseWithTokenAsync(
             scenario.Stack,
             ordersWorkloadToken,
@@ -153,6 +172,14 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
             scenario.DesiredRevision,
             cancellationToken).ConfigureAwait(true);
         _ = currentLicense.License.ShouldNotBeNull();
+        scenario.Stack.LicensingStoreReads
+            .CorrelatedReads(licenseReads, scenario.LicenseOrder.OrderId, CommerceStoreReadObserver.LicenseGenerationsTable)
+            .ShouldNotBeEmpty("The authorized license read did not read the licensing generation store.");
+        scenario.Stack.LicensingStoreReads
+            .CorrelatedReads(licenseReads, scenario.LicenseOrder.OrderId, CommerceStoreReadObserver.LicenseGrantsTable)
+            .ShouldNotBeEmpty("The authorized license read did not read the licensing grant store.");
+
+        var verifyReads = scenario.Stack.LicensingStoreReads.Sequence;
         var verified = await CommerceFlow.VerifyWithTokenAsync(
             scenario.Stack,
             ordersWorkloadToken,
@@ -161,6 +188,12 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
             scenario.LicenseOrder.SubscriptionId,
             cancellationToken).ConfigureAwait(true);
         verified.Valid.ShouldBeTrue();
+        scenario.Stack.LicensingStoreReads
+            .CorrelatedReads(verifyReads, scenario.LicenseOrder.OrderId, CommerceStoreReadObserver.LicenseGenerationsTable)
+            .ShouldNotBeEmpty("The authorized verification did not read the licensing generation store.");
+        scenario.Stack.LicensingStoreReads
+            .CorrelatedReads(verifyReads, scenario.LicenseOrder.OrderId, CommerceStoreReadObserver.LicenseGrantsTable)
+            .ShouldNotBeEmpty("The authorized verification did not read the licensing grant store.");
 
         await BoundedWait.UntilAsync(
             _ => Task.FromResult(
@@ -199,6 +232,7 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
             (await LicensingDurableStateAsync(scenario.Stack, scenario.Keycloak.TenantOneId, scenario.StaffTarget.OrderId, cancellationToken).ConfigureAwait(true)).ShouldNotBeNull(),
             (await LicensingDurableStateAsync(scenario.Stack, scenario.Keycloak.TenantOneId, scenario.LicenseOrder.OrderId, cancellationToken).ConfigureAwait(true)).ShouldNotBeNull());
     }
+#pragma warning restore MA0051
 
     private static async Task AssertStaffRoutesDeniedAsync(
         DenialScenario scenario,
@@ -227,9 +261,11 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
         };
         foreach (var (method, path, body) in staffCalls)
         {
+            var exchangesBefore = observed.TokenExchangeCount();
             var denied = await scenario.Admin.SendAsync(method, path, secondRealmToken, body, cancellationToken).ConfigureAwait(true);
             denied.Status.ShouldBe(HttpStatusCode.Unauthorized);
             denied.Code().ShouldBe(CommerceErrorCodes.Unauthenticated);
+            observed.TokenExchangeCount().ShouldBe(exchangesBefore, "The wrong-issuer staff request performed a token exchange: " + path);
         }
 
         // The denied staff calls never reached the Orders HTTP listener.
@@ -247,6 +283,7 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
         string secondRealmToken,
         CancellationToken cancellationToken)
     {
+        var entitlementReads = scenario.Stack.OrdersStoreReads.Sequence;
         var entitlementDenied = await Should.ThrowAsync<RpcException>(async () =>
             _ = await CommerceFlow.CheckEntitlementAsync(
                 scenario.Stack,
@@ -257,7 +294,11 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
                 scenario.DesiredRevision,
                 cancellationToken).ConfigureAwait(false)).ConfigureAwait(true);
         entitlementDenied.StatusCode.ShouldBe(StatusCode.Unauthenticated);
+        scenario.Stack.OrdersStoreReads
+            .CorrelatedReads(entitlementReads, scenario.LicenseOrder.OrderId)
+            .ShouldBeEmpty("The denied entitlement RPC read a business store.");
 
+        var licenseReads = scenario.Stack.LicensingStoreReads.Sequence;
         var licenseDenied = await Should.ThrowAsync<RpcException>(async () =>
             _ = await CommerceFlow.GetCurrentLicenseWithTokenAsync(
                 scenario.Stack,
@@ -268,7 +309,11 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
                 scenario.DesiredRevision,
                 cancellationToken).ConfigureAwait(false)).ConfigureAwait(true);
         licenseDenied.StatusCode.ShouldBe(StatusCode.Unauthenticated);
+        scenario.Stack.LicensingStoreReads
+            .CorrelatedReads(licenseReads, scenario.LicenseOrder.OrderId)
+            .ShouldBeEmpty("The denied license read RPC read a business store.");
 
+        var verifyReads = scenario.Stack.LicensingStoreReads.Sequence;
         var verifyDenied = await Should.ThrowAsync<RpcException>(async () =>
             _ = await CommerceFlow.VerifyWithTokenAsync(
                 scenario.Stack,
@@ -278,6 +323,9 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
                 scenario.LicenseOrder.SubscriptionId,
                 cancellationToken).ConfigureAwait(false)).ConfigureAwait(true);
         verifyDenied.StatusCode.ShouldBe(StatusCode.Unauthenticated);
+        scenario.Stack.LicensingStoreReads
+            .CorrelatedReads(verifyReads, scenario.LicenseOrder.OrderId)
+            .ShouldBeEmpty("The denied verification RPC read a business store.");
 
         // The denied private calls reached the real service listeners, so each observation is an
         // authentication rejection at the intended boundary rather than a transport failure.
@@ -289,6 +337,201 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
             TimeSpan.FromSeconds(10),
             "The denied private gRPC calls did not reach the real service listeners.",
             cancellationToken).ConfigureAwait(true);
+    }
+
+#pragma warning disable MA0051 // The ordered wrong-issuer profile matrix reads as one acceptance proof.
+    private static async Task AssertSecondRealmClaimCorrectProfilesDeniedAsync(
+        DenialScenario scenario,
+        HandlerExecutionObserver observed,
+        CancellationToken cancellationToken)
+    {
+        var staffToken = await scenario.Keycloak.SecondRealmStaffTokenAsync(cancellationToken).ConfigureAwait(true);
+        var ordersWorkloadToken = await scenario.Keycloak.SecondRealmOrdersWorkloadTokenAsync(cancellationToken).ConfigureAwait(true);
+        var licensingWorkloadToken = await scenario.Keycloak.SecondRealmLicensingWorkloadTokenAsync(cancellationToken).ConfigureAwait(true);
+
+        AssertSecondRealmStaffProfile(scenario, staffToken);
+        AssertSecondRealmWorkloadProfile(
+            scenario,
+            ordersWorkloadToken,
+            CommerceAuth.LicensingGrpcAudience,
+            CommerceAuth.OrdersWorkloadClientId,
+            CommerceAuth.LicenseReadPermission,
+            CommerceAuth.LicenseVerifyPermission);
+        AssertSecondRealmWorkloadProfile(
+            scenario,
+            licensingWorkloadToken,
+            CommerceAuth.OrdersGrpcAudience,
+            CommerceAuth.LicensingWorkloadClientId,
+            CommerceAuth.EntitlementCheckPermission);
+
+        // Both realms import the same disposable fixture signing key, so the second-realm token's
+        // signature is valid against primary metadata. With matching audience, authorized party and
+        // resource roles, the only remaining rejection reason is the issuer claim.
+        var primaryStaffKid = new JsonWebToken(scenario.StaffToken).Kid;
+        new JsonWebToken(staffToken).Kid.ShouldBe(primaryStaffKid, "The second realm must reuse the primary signing key to isolate issuer rejection.");
+        new JsonWebToken(ordersWorkloadToken).Kid.ShouldBe(primaryStaffKid, "The second realm workload must reuse the primary signing key.");
+        new JsonWebToken(licensingWorkloadToken).Kid.ShouldBe(primaryStaffKid, "The second realm workload must reuse the primary signing key.");
+
+        var tenantOrdersPath = "/v1/admin/commerce/tenants/" + scenario.Keycloak.TenantOneId.ToString("D") + "/orders";
+        var orderPath = tenantOrdersPath + "/" + scenario.StaffTarget.OrderId.ToString("D");
+        var staffCalls = new (HttpMethod Method, string Path, JsonObject? Body)[]
+        {
+            (HttpMethod.Get, tenantOrdersPath, null),
+            (HttpMethod.Get, orderPath, null),
+            (HttpMethod.Post, orderPath + "/decision", new JsonObject
+            {
+                ["decision"] = "reject",
+                ["reason"] = "second-realm-staff-denied",
+                ["expectedRevision"] = scenario.StaffTargetRevision,
+            }),
+            (HttpMethod.Post, orderPath + "/placement-evidence", new JsonObject
+            {
+                ["placementId"] = CommerceTestConfiguration.SharedPlacementId.ToString("D"),
+                ["evidenceReference"] = "second-realm-staff-denied",
+                ["expectedRevision"] = scenario.StaffTargetRevision,
+            }),
+        };
+        foreach (var (method, path, body) in staffCalls)
+        {
+            var spansBefore = observed.ServerCount(scenario.Stack.OrdersHttpAddress.Port, path);
+            var exchangesBefore = observed.TokenExchangeCount();
+            var denied = await scenario.Admin.SendAsync(method, path, staffToken, body, cancellationToken).ConfigureAwait(true);
+            denied.Status.ShouldBe(HttpStatusCode.Unauthorized);
+            denied.Code().ShouldBe(CommerceErrorCodes.Unauthenticated);
+            observed.TokenExchangeCount().ShouldBe(exchangesBefore, "The wrong-issuer staff request performed a token exchange: " + path);
+            observed.ServerCount(scenario.Stack.OrdersHttpAddress.Port, path)
+                .ShouldBe(spansBefore, "The wrong-issuer staff request reached the Orders HTTP listener: " + path);
+        }
+
+        var ordersRpcBefore = observed.ServerCount(scenario.Stack.OrdersAddress.Port, OrdersEntitlementPath);
+        var licensingReadBefore = observed.ServerCount(scenario.Stack.LicensingAddress.Port, LicensingReadPath);
+        var licensingVerifyBefore = observed.ServerCount(scenario.Stack.LicensingAddress.Port, LicensingVerifyPath);
+
+        var entitlementReads = scenario.Stack.OrdersStoreReads.Sequence;
+        var entitlementDenied = await Should.ThrowAsync<RpcException>(async () =>
+            _ = await CommerceFlow.CheckEntitlementAsync(
+                scenario.Stack,
+                licensingWorkloadToken,
+                scenario.Keycloak.TenantOneId,
+                scenario.LicenseOrder.OrderId,
+                scenario.LicenseOrder.SubscriptionId,
+                scenario.DesiredRevision,
+                cancellationToken).ConfigureAwait(false)).ConfigureAwait(true);
+        entitlementDenied.StatusCode.ShouldBe(StatusCode.Unauthenticated);
+        scenario.Stack.OrdersStoreReads
+            .CorrelatedReads(entitlementReads, scenario.LicenseOrder.OrderId)
+            .ShouldBeEmpty("The wrong-issuer entitlement RPC read a business store.");
+
+        var licenseReads = scenario.Stack.LicensingStoreReads.Sequence;
+        var licenseDenied = await Should.ThrowAsync<RpcException>(async () =>
+            _ = await CommerceFlow.GetCurrentLicenseWithTokenAsync(
+                scenario.Stack,
+                ordersWorkloadToken,
+                scenario.Keycloak.TenantOneId,
+                scenario.LicenseOrder.OrderId,
+                scenario.LicenseOrder.SubscriptionId,
+                scenario.DesiredRevision,
+                cancellationToken).ConfigureAwait(false)).ConfigureAwait(true);
+        licenseDenied.StatusCode.ShouldBe(StatusCode.Unauthenticated);
+        scenario.Stack.LicensingStoreReads
+            .CorrelatedReads(licenseReads, scenario.LicenseOrder.OrderId)
+            .ShouldBeEmpty("The wrong-issuer license read RPC read a business store.");
+
+        var verifyReads = scenario.Stack.LicensingStoreReads.Sequence;
+        var verifyDenied = await Should.ThrowAsync<RpcException>(async () =>
+            _ = await CommerceFlow.VerifyWithTokenAsync(
+                scenario.Stack,
+                ordersWorkloadToken,
+                scenario.LicenseDocument,
+                scenario.Keycloak.TenantOneId,
+                scenario.LicenseOrder.SubscriptionId,
+                cancellationToken).ConfigureAwait(false)).ConfigureAwait(true);
+        verifyDenied.StatusCode.ShouldBe(StatusCode.Unauthenticated);
+        scenario.Stack.LicensingStoreReads
+            .CorrelatedReads(verifyReads, scenario.LicenseOrder.OrderId)
+            .ShouldBeEmpty("The wrong-issuer verification RPC read a business store.");
+
+        // The claim-correct credentials reached the real listeners and were rejected before dispatch.
+        await BoundedWait.UntilAsync(
+            _ => Task.FromResult(
+                observed.ServerCount(scenario.Stack.OrdersAddress.Port, OrdersEntitlementPath) == ordersRpcBefore + 1
+                && observed.ServerCount(scenario.Stack.LicensingAddress.Port, LicensingReadPath) == licensingReadBefore + 1
+                && observed.ServerCount(scenario.Stack.LicensingAddress.Port, LicensingVerifyPath) == licensingVerifyBefore + 1),
+            TimeSpan.FromSeconds(10),
+            "The wrong-issuer private calls did not reach the real service listeners.",
+            cancellationToken).ConfigureAwait(true);
+    }
+#pragma warning restore MA0051
+
+    private static void AssertSecondRealmStaffProfile(DenialScenario scenario, string token)
+    {
+        var parsed = new JsonWebToken(token);
+        AssertSecondRealmIssuer(scenario, parsed);
+        parsed.Audiences.ShouldContain(CommerceAuth.CommerceAdminGatewayAudience, StringComparer.Ordinal);
+        parsed.Azp.ShouldBe(CommerceAuth.AdminWebClientId);
+        parsed.Claims.FirstOrDefault(claim => string.Equals(claim.Type, "typ", StringComparison.Ordinal))?.Value.ShouldBe("Bearer");
+        parsed.Subject.ShouldNotBeNullOrWhiteSpace();
+        parsed.ValidTo.ShouldBeGreaterThan(DateTime.UtcNow);
+        parsed.Claims.FirstOrDefault(claim => string.Equals(claim.Type, "acr", StringComparison.Ordinal))?.Value.ShouldBe("1", "A direct-grant staff token carries the applicable ACR 1.");
+        if (parsed.Claims.FirstOrDefault(claim => string.Equals(claim.Type, "auth_time", StringComparison.Ordinal)) is { } authTime)
+        {
+            var authenticatedAt = long.Parse(authTime.Value, CultureInfo.InvariantCulture);
+            authenticatedAt.ShouldBeLessThanOrEqualTo(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            (DateTimeOffset.UtcNow.ToUnixTimeSeconds() - authenticatedAt).ShouldBeLessThanOrEqualTo(300);
+        }
+
+        AssertResourceRoles(token, CommerceAuth.CommerceAdminGatewayAudience, StaffRoles);
+    }
+
+    private static void AssertSecondRealmWorkloadProfile(
+        DenialScenario scenario,
+        string token,
+        string audience,
+        string authorizedParty,
+        params string[] roles)
+    {
+        var parsed = new JsonWebToken(token);
+        AssertSecondRealmIssuer(scenario, parsed);
+        parsed.Audiences.ShouldContain(audience, StringComparer.Ordinal);
+        parsed.Azp.ShouldBe(authorizedParty);
+        parsed.Claims.FirstOrDefault(claim => string.Equals(claim.Type, "typ", StringComparison.Ordinal))?.Value.ShouldBe("Bearer");
+        parsed.Subject.ShouldNotBeNullOrWhiteSpace();
+        parsed.ValidTo.ShouldBeGreaterThan(DateTime.UtcNow);
+        AssertResourceRoles(token, audience, roles);
+    }
+
+    private static void AssertSecondRealmIssuer(DenialScenario scenario, JsonWebToken parsed)
+    {
+        parsed.Issuer.ShouldBe(scenario.Keycloak.SecondRealmIssuer.AbsoluteUri.TrimEnd('/'));
+        string.Equals(
+            parsed.Issuer,
+            scenario.Keycloak.Issuer.AbsoluteUri.TrimEnd('/'),
+            StringComparison.Ordinal).ShouldBeFalse();
+    }
+
+    private static void AssertResourceRoles(string token, string resource, IReadOnlyList<string> expectedRoles)
+    {
+        var parts = token.Split('.');
+        parts.Length.ShouldBe(3);
+        var body = parts[1].Replace('-', '+').Replace('_', '/');
+        body = body.PadRight(body.Length + ((4 - (body.Length % 4)) % 4), '=');
+        using var document = JsonDocument.Parse(Convert.FromBase64String(body));
+        var granted = document.RootElement.TryGetProperty("resource_access", out var access)
+            && access.ValueKind == JsonValueKind.Object
+            && access.TryGetProperty(resource, out var client)
+            && client.ValueKind == JsonValueKind.Object
+            && client.TryGetProperty("roles", out var roles)
+            && roles.ValueKind == JsonValueKind.Array
+            ? roles.EnumerateArray()
+                .Where(value => value.ValueKind == JsonValueKind.String)
+                .Select(value => value.GetString())
+                .OfType<string>()
+                .ToArray()
+            : throw new InvalidOperationException("The second-realm token has no resource-role bucket for " + resource + ".");
+        foreach (var role in expectedRoles)
+        {
+            granted.Contains(role, StringComparer.Ordinal).ShouldBeTrue("The second-realm token is missing " + role + " for " + resource + ".");
+        }
     }
 
     private static async Task AssertNoHandlerOrDurableEffectsAsync(
@@ -353,14 +596,17 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
             {
                 ShouldListenTo = source => string.Equals(source.Name, "Wolverine", StringComparison.Ordinal)
                     || string.Equals(source.Name, "Microsoft.AspNetCore", StringComparison.Ordinal)
-                    || string.Equals(source.Name, "Grpc.AspNetCore.Server", StringComparison.Ordinal),
+                    || string.Equals(source.Name, "Grpc.AspNetCore.Server", StringComparison.Ordinal)
+                    || string.Equals(source.Name, "System.Net.Http", StringComparison.Ordinal),
                 Sample = AlwaysSample,
                 SampleUsingParentId = AlwaysSampleParent,
                 ActivityStopped = activity => _observations.Enqueue(new Observation(
+                    activity.Source?.Name ?? string.Empty,
                     activity.OperationName,
                     activity.GetTagItem("message.handler") as string,
                     ServerPort(activity),
-                    ServerPath(activity))),
+                    ServerPath(activity),
+                    activity.GetTagItem("url.full") as string)),
             };
             ActivitySource.AddActivityListener(_listener);
         }
@@ -392,6 +638,12 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
 
             return counts;
         }
+
+        internal int TokenExchangeCount() => _observations.Count(observation =>
+            string.Equals(observation.Source, "System.Net.Http", StringComparison.Ordinal)
+            && observation.Url is not null
+            && Uri.TryCreate(observation.Url, UriKind.Absolute, out var uri)
+            && uri.AbsolutePath.EndsWith("/protocol/openid-connect/token", StringComparison.Ordinal));
 
 #pragma warning disable SA1204 // Static tag readers stay beside the observer that records them.
         private static ActivitySamplingResult AlwaysSample(ref ActivityCreationOptions<ActivityContext> options)
@@ -425,6 +677,12 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
             ?? activity.GetTagItem("http.target") as string;
 #pragma warning restore SA1204
 
-        private sealed record Observation(string Operation, string? Handler, int? ListenerPort, string? HttpPath);
+        private sealed record Observation(
+            string Source,
+            string Operation,
+            string? Handler,
+            int? ListenerPort,
+            string? HttpPath,
+            string? Url);
     }
 }
