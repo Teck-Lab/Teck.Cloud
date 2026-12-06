@@ -37,7 +37,8 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         SessionCreatedAt: null,
         OmitInvoicePayments: false,
         SplitInvoicePayments: false,
-        HideSubscriptionSearch: false);
+        HideSubscriptionSearch: false,
+        IncompleteSubscriptionSessionList: false);
 
     private readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web);
     private readonly Dictionary<string, ProviderState> _byOrder = new(StringComparer.Ordinal);
@@ -48,6 +49,9 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     private readonly Dictionary<string, OrderControls> _controls = new(StringComparer.Ordinal);
     private readonly Dictionary<string, RenewalInvoice> _renewalInvoices = new(StringComparer.Ordinal);
     private readonly List<SeededSession> _seededSessions = [];
+    private readonly HashSet<string> _stalledSessionScanCursors = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _stalledSessionScanServes = new(StringComparer.Ordinal);
+    private readonly List<string> _sessionScanStartingAfterRequests = [];
     private readonly Dictionary<string, List<Dictionary<string, string>>> _createForms = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _paymentIntentReads = new(StringComparer.Ordinal);
     private readonly Lock _sync = new();
@@ -193,24 +197,74 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     /// <param name="orderId">The order whose window owns the seeded sessions.</param>
     /// <param name="count">The number of distinct non-matching sessions to seed.</param>
     /// <param name="firstCreated">The first seeded creation instant; each subsequent session is one second later.</param>
-    public void SeedSessionPageNoise(Guid orderId, int count, DateTimeOffset? firstCreated = null)
+    /// <returns>The seeded session identifiers in creation order.</returns>
+    public IReadOnlyList<string> SeedSessionPageNoise(Guid orderId, int count, DateTimeOffset? firstCreated = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
         lock (_sync)
         {
             var orderKey = orderId.ToString("D");
             var created = firstCreated ?? DateTimeOffset.UtcNow.AddHours(-2);
+            var ids = new List<string>(count);
             for (var index = 0; index < count; index++)
             {
                 var id = "cs_noise_" + orderId.ToString("N") + "_" +
                          _seededSessions.Count.ToString("D6", CultureInfo.InvariantCulture);
                 var sessionCreated = created.AddSeconds(index);
+                ids.Add(id);
                 _seededSessions.Add(new SeededSession(
                     orderKey,
                     id,
                     sessionCreated.ToUnixTimeSeconds(),
                     NoiseSessionJson(id, sessionCreated)));
             }
+
+            return ids;
+        }
+    }
+
+    /// <summary>Makes unfiltered session scans repeat a page ending at the cursor instead of advancing.</summary>
+    /// <param name="cursorSessionId">The exact starting-after cursor to stall.</param>
+    /// <remarks>Only the named cursor stalls, so unrelated concurrent provider scans are unaffected.</remarks>
+    public void StallSessionScanAfter(string cursorSessionId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(cursorSessionId);
+        lock (_sync)
+        {
+            _ = _stalledSessionScanCursors.Add(cursorSessionId);
+        }
+    }
+
+    /// <summary>Stops stalling the named unfiltered session scan cursor.</summary>
+    /// <param name="cursorSessionId">The exact starting-after cursor to release.</param>
+    public void ClearSessionScanStall(string cursorSessionId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(cursorSessionId);
+        lock (_sync)
+        {
+            _ = _stalledSessionScanCursors.Remove(cursorSessionId);
+        }
+    }
+
+    /// <summary>Counts stalled pages served for the named unfiltered session scan cursor.</summary>
+    /// <param name="cursorSessionId">The exact starting-after cursor to inspect.</param>
+    /// <returns>The number of stalled pages served for the cursor.</returns>
+    public int SessionScanStallCount(string cursorSessionId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(cursorSessionId);
+        lock (_sync)
+        {
+            return _stalledSessionScanServes.TryGetValue(cursorSessionId, out var served) ? served : 0;
+        }
+    }
+
+    /// <summary>Gets the unfiltered session scan cursors requested so far.</summary>
+    /// <returns>The requested starting-after cursor identifiers in request order.</returns>
+    public IReadOnlyList<string> SessionScanCursors()
+    {
+        lock (_sync)
+        {
+            return [.. _sessionScanStartingAfterRequests];
         }
     }
 
@@ -367,6 +421,17 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         lock (_sync)
         {
             UpdateControls(orderId, controls => controls with { HideSubscriptionSearch = hidden });
+        }
+    }
+
+    /// <summary>Makes the subscription-filtered session list report more pages after its single visible session.</summary>
+    /// <param name="orderId">The order identifier.</param>
+    /// <param name="incomplete">Whether the filtered session list stays partial.</param>
+    public void SetSubscriptionSessionListIncomplete(Guid orderId, bool incomplete = true)
+    {
+        lock (_sync)
+        {
+            UpdateControls(orderId, controls => controls with { IncompleteSubscriptionSessionList = incomplete });
         }
     }
 
@@ -1027,6 +1092,12 @@ public sealed class StripeProviderFixture : IAsyncLifetime
 
         lock (_sync)
         {
+            ProviderState? filteredState = null;
+            if (!string.IsNullOrWhiteSpace(subscriptionId))
+            {
+                _ = _bySubscription.TryGetValue(subscriptionId, out filteredState);
+            }
+
             List<(string Id, long Created, string Json)> entries = [];
             if (string.IsNullOrWhiteSpace(subscriptionId))
             {
@@ -1043,13 +1114,12 @@ public sealed class StripeProviderFixture : IAsyncLifetime
                     entries.Add((seeded.Id, seeded.Created, seeded.Json));
                 }
             }
-            else if (_bySubscription.TryGetValue(subscriptionId, out var state) &&
-                     _bySession.ContainsKey(state.SessionId))
+            else if (filteredState is not null && _bySession.ContainsKey(filteredState.SessionId))
             {
                 entries.Add((
-                    state.SessionId,
-                    SessionCreatedAt(state).ToUnixTimeSeconds(),
-                    SessionJson(state)));
+                    filteredState.SessionId,
+                    SessionCreatedAt(filteredState).ToUnixTimeSeconds(),
+                    SessionJson(filteredState)));
             }
 
             var ordered = entries
@@ -1059,14 +1129,38 @@ public sealed class StripeProviderFixture : IAsyncLifetime
                 .ThenByDescending(static entry => entry.Id, StringComparer.Ordinal)
                 .ToList();
 
-            var startIndex = 0;
-            if (!string.IsNullOrWhiteSpace(startingAfter))
+            var cursorIndex = string.IsNullOrWhiteSpace(startingAfter)
+                ? -1
+                : ordered.FindIndex(entry => string.Equals(entry.Id, startingAfter, StringComparison.Ordinal));
+            var startIndex = cursorIndex >= 0 ? cursorIndex + 1 : 0;
+            if (string.IsNullOrWhiteSpace(subscriptionId) && cursorIndex >= 0)
             {
-                var cursorIndex = ordered.FindIndex(entry => string.Equals(entry.Id, startingAfter, StringComparison.Ordinal));
-                startIndex = cursorIndex >= 0 ? cursorIndex + 1 : 0;
+                _sessionScanStartingAfterRequests.Add(startingAfter);
             }
 
-            var page = ordered.Skip(startIndex).Take(limit).ToList();
+            List<(string Id, long Created, string Json)> page;
+            bool hasMore;
+            if (cursorIndex >= 0 && _stalledSessionScanCursors.Contains(startingAfter))
+            {
+                // Replay the window ending at the requested cursor so the last
+                // identifier equals starting_after and the scan cannot advance.
+                var pageStart = Math.Max(0, cursorIndex - limit + 1);
+                page = [.. ordered.Skip(pageStart).Take(cursorIndex - pageStart + 1)];
+                hasMore = true;
+                _ = _stalledSessionScanServes.TryGetValue(startingAfter, out var served);
+                _stalledSessionScanServes[startingAfter] = served + 1;
+            }
+            else
+            {
+                page = [.. ordered.Skip(startIndex).Take(limit)];
+                hasMore = startIndex + page.Count < ordered.Count;
+            }
+
+            if (filteredState is not null && Controls(filteredState.OrderId).IncompleteSubscriptionSessionList)
+            {
+                hasMore = true;
+            }
+
             var data = new JsonArray();
             foreach (var (_, _, json) in page)
             {
@@ -1076,7 +1170,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
             return new JsonObject
             {
                 ["object"] = "list",
-                ["has_more"] = startIndex + page.Count < ordered.Count,
+                ["has_more"] = hasMore,
                 ["url"] = "/v1/checkout/sessions",
                 ["data"] = data,
             }.ToJsonString(_json);
@@ -1331,7 +1425,8 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         DateTimeOffset? SessionCreatedAt,
         bool OmitInvoicePayments,
         bool SplitInvoicePayments,
-        bool HideSubscriptionSearch);
+        bool HideSubscriptionSearch,
+        bool IncompleteSubscriptionSessionList);
 
     private sealed record SeededSession(string OrderKey, string Id, long Created, string Json);
 

@@ -1010,6 +1010,25 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
                     attempt.FailureCode);
             }
 
+            if (attempt.Sessions.HasMore)
+            {
+                // A filtered page is not authoritative: the single visible session
+                // may hide another binding match behind more pages. Carry the known
+                // subscription into the fixed-window scan and stay incomplete until
+                // that scan is conclusive and the filtered list stops reporting more.
+                return await ScanAttemptWindowAsync(
+                    order,
+                    mode,
+                    ResolveRecoveryState(order) with
+                    {
+                        CandidateSubscriptionId = order.ProviderSubscriptionId,
+                    },
+                    searchIncomplete: false,
+                    sessionListIncomplete: true,
+                    rejectedFailure: null,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
             var session = attempt.Sessions.Data?.FirstOrDefault();
             return session is null
                 ? CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutUnavailable)
@@ -1040,6 +1059,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
         var expectedCurrency = NormalizeCurrency(order.Lines[0].Currency);
         List<Subscription> verified = [];
+        var sessionListIncomplete = false;
         string? rejectedFailure = null;
         foreach (var candidate in search.Results.Data ?? [])
         {
@@ -1095,10 +1115,11 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
                     recovery: recovery);
             }
 
-            // A partial subscription search may hide another candidate, so a
-            // single visible session is only adopted after the fixed-window
-            // scan proves the same unique binding.
-            if (bound.Count == 1 && !search.Results.HasMore)
+            // A partial subscription search or filtered session page may hide
+            // another binding match, so a single visible session is only adopted
+            // after the fixed-window scan proves the same unique binding.
+            sessionListIncomplete = sessions.Sessions.HasMore;
+            if (bound.Count == 1 && !search.Results.HasMore && !sessionListIncomplete)
             {
                 return ClassifySession(bound[0], order, mode);
             }
@@ -1113,6 +1134,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             mode,
             recovery,
             searchIncomplete: search.Results.HasMore,
+            sessionListIncomplete,
             rejectedFailure,
             cancellationToken).ConfigureAwait(false);
     }
@@ -1141,11 +1163,18 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         BillingProviderMode mode,
         CheckoutRecoveryState recovery,
         bool searchIncomplete,
+        bool sessionListIncomplete,
         string? rejectedFailure,
         CancellationToken cancellationToken)
     {
         const int maxPagesPerAttempt = 10;
         var cursor = recovery.Cursor;
+        var advancedCursors = new HashSet<string>(StringComparer.Ordinal);
+        if (cursor is not null)
+        {
+            _ = advancedCursors.Add(cursor);
+        }
+
         var candidateSessionId = recovery.CandidateSessionId;
         var candidateSubscriptionId = recovery.CandidateSubscriptionId;
         Session? candidate = null;
@@ -1265,6 +1294,25 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
                 }
             }
 
+            var last = pageSessions.LastOrDefault()?.Id;
+
+            // A page that ends at the requested cursor, or at any cursor already
+            // consumed in this chunk, did not advance. Keep the checkpoint bounded
+            // instead of replaying pages to the budget, and never treat a stalled
+            // scan as conclusive absence.
+            if (!string.IsNullOrWhiteSpace(last) && !advancedCursors.Add(last))
+            {
+                return Incomplete(
+                    recovery with
+                    {
+                        Cursor = cursor,
+                        CandidateSessionId = candidateSessionId,
+                        CandidateSubscriptionId = candidateSubscriptionId,
+                    },
+                    mode,
+                    BillingFailureCodes.CheckoutRecoveryIncomplete);
+            }
+
             if (!sessions.HasMore)
             {
                 return await CompleteAttemptWindowScanAsync(
@@ -1275,11 +1323,11 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
                     candidateSubscriptionId,
                     candidate,
                     searchIncomplete,
+                    sessionListIncomplete,
                     rejectedFailure,
                     cancellationToken).ConfigureAwait(false);
             }
 
-            var last = pageSessions.LastOrDefault()?.Id;
             if (string.IsNullOrWhiteSpace(last))
             {
                 return Incomplete(
@@ -1312,6 +1360,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
     }
 #pragma warning restore MA0051
 
+#pragma warning disable MA0051 // Response branches stay explicit about partial evidence and the bound outcome.
     private async Task<BillingCheckout> CompleteAttemptWindowScanAsync(
         BillingOrder order,
         BillingProviderMode mode,
@@ -1320,18 +1369,25 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         string? candidateSubscriptionId,
         Session? candidate,
         bool searchIncomplete,
+        bool sessionListIncomplete,
         string? rejectedFailure,
         CancellationToken cancellationToken)
     {
         if (candidateSessionId is null)
         {
-            // A partially visible subscription search or a known provider
-            // subscription is not authoritative absence. Reset the scan and
-            // retry without creating a session.
-            return (searchIncomplete, candidateSubscriptionId, rejectedFailure) switch
+            // A partially visible subscription search, a partial filtered session
+            // list, or a known provider subscription is not authoritative absence.
+            // Reset the scan and retry without creating a session while keeping
+            // the known subscription evidence.
+            return (searchIncomplete || sessionListIncomplete, candidateSubscriptionId, rejectedFailure) switch
             {
                 (true, _, _) => Incomplete(
-                    recovery with { Cursor = null, CandidateSessionId = null, CandidateSubscriptionId = null },
+                    recovery with
+                    {
+                        Cursor = null,
+                        CandidateSessionId = null,
+                        CandidateSubscriptionId = candidateSubscriptionId,
+                    },
                     mode,
                     BillingFailureCodes.CheckoutRecoveryIncomplete),
                 (false, { } knownSubscription, _) => Incomplete(
@@ -1341,6 +1397,22 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
                 (false, _, { } failure) => CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, failure, recovery: recovery),
                 _ => CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutNotFound),
             };
+        }
+
+        if (sessionListIncomplete)
+        {
+            // The filtered list still has unseen pages that could hide a second
+            // binding match. Keep the verified candidate as evidence but never
+            // commit it to the order from partial provider evidence.
+            return Incomplete(
+                recovery with
+                {
+                    Cursor = null,
+                    CandidateSessionId = candidateSessionId,
+                    CandidateSubscriptionId = candidateSubscriptionId,
+                },
+                mode,
+                BillingFailureCodes.CheckoutRecoveryIncomplete);
         }
 
         if (candidate is null || !string.Equals(candidate.Id, candidateSessionId, StringComparison.Ordinal))
@@ -1370,6 +1442,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             ? CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutConflict, candidate.Id)
             : ClassifySession(candidate, order, mode);
     }
+#pragma warning restore MA0051
 
     private BillingCheckout Incomplete(
         CheckoutRecoveryState recovery,
