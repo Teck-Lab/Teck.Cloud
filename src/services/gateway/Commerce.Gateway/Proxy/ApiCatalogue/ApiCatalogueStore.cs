@@ -191,7 +191,56 @@ internal sealed class ApiCatalogueStore : IDisposable
         string? etag,
         CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, binding.DocumentAddress);
+        try
+        {
+            var http1 = await FetchOnceAsync(
+                client,
+                binding,
+                etag,
+                HttpVersion.Version11,
+                HttpVersionPolicy.RequestVersionOrLower,
+                cancellationToken).ConfigureAwait(false);
+            if (http1.Kind != ApiCatalogueFetchKind.Failed)
+            {
+                return http1;
+            }
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Try the private listener's HTTP/2 path below.
+        }
+
+        // Private Commerce listeners may be HTTP/2-only (for example the gRPC host's
+        // cleartext listener). Retry a failed HTTP/1 GET with prior-knowledge HTTP/2.
+        try
+        {
+            return await FetchOnceAsync(
+                client,
+                binding,
+                etag,
+                HttpVersion.Version20,
+                HttpVersionPolicy.RequestVersionExact,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return ApiCatalogueFetchOutcome.Failed();
+        }
+    }
+
+    private static async Task<ApiCatalogueFetchOutcome> FetchOnceAsync(
+        HttpClient client,
+        ApiCatalogueDocumentBinding binding,
+        string? etag,
+        Version version,
+        HttpVersionPolicy versionPolicy,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, binding.DocumentAddress)
+        {
+            Version = version,
+            VersionPolicy = versionPolicy,
+        };
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         if (etag is not null)
         {
@@ -200,42 +249,23 @@ internal sealed class ApiCatalogueStore : IDisposable
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(ApiCatalogueContracts.FetchTimeout);
-        try
+        using var response = await client
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token)
+            .ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.NotModified)
         {
-            using var response = await client
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token)
-                .ConfigureAwait(false);
-            if (response.StatusCode == HttpStatusCode.NotModified)
-            {
-                return ApiCatalogueFetchOutcome.NotModified();
-            }
+            return ApiCatalogueFetchOutcome.NotModified();
+        }
 
-            if (response.StatusCode != HttpStatusCode.OK)
-            {
-                return ApiCatalogueFetchOutcome.Failed();
-            }
+        if (response.StatusCode != HttpStatusCode.OK)
+        {
+            return ApiCatalogueFetchOutcome.Failed();
+        }
 
-            var body = await ReadBoundedAsync(response.Content, deadline.Token).ConfigureAwait(false);
-            return body is not null && ApiCatalogueDocumentValidator.TryValidate(body, binding, out var stripped)
-                ? ApiCatalogueFetchOutcome.Success(stripped, response.Headers.ETag?.ToString())
-                : ApiCatalogueFetchOutcome.Failed();
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            return ApiCatalogueFetchOutcome.Failed();
-        }
-        catch (HttpRequestException)
-        {
-            return ApiCatalogueFetchOutcome.Failed();
-        }
-        catch (IOException)
-        {
-            return ApiCatalogueFetchOutcome.Failed();
-        }
-        catch (ObjectDisposedException)
-        {
-            return ApiCatalogueFetchOutcome.Failed();
-        }
+        var body = await ReadBoundedAsync(response.Content, deadline.Token).ConfigureAwait(false);
+        return body is not null && ApiCatalogueDocumentValidator.TryValidate(body, binding, out var stripped)
+            ? ApiCatalogueFetchOutcome.Success(stripped, response.Headers.ETag?.ToString())
+            : ApiCatalogueFetchOutcome.Failed();
     }
 
     private async Task<ApiCatalogueDocumentResult> ReadSlotAsync(

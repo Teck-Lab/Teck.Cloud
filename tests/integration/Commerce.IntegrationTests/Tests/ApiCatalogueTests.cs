@@ -5,6 +5,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.Json;
 using Commerce.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -26,7 +27,9 @@ using AdminGatewayHostApi = Teck.Cloud.Commerce.AdminGateway.Host.AdminGatewayHo
 namespace Commerce.IntegrationTests.Tests;
 
 /// <summary>Verifies the isolated Admin catalogue surface, its Basic challenge and its allowlist-only fetch.</summary>
-public sealed class ApiCatalogueTests
+/// <param name="keycloak">The shared identity fixture that owns the real commerce stack.</param>
+[Collection(CommerceIntegrationSuite.Name)]
+public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
 {
     private const string CataloguePassword = "fixture-catalogue-password";
     private const string CertificatePassword = "fixture-certificate-password";
@@ -836,6 +839,59 @@ public sealed class ApiCatalogueTests
     }
 #pragma warning restore MA0051
 
+    /// <summary>The catalogue fetches both versioned documents from the owning real hosts and renders them together.</summary>
+    /// <returns>The assembled catalogue assertion task.</returns>
+    [Fact]
+    public async Task CatalogueStaffRenderUsesOwningHostDocuments()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var orderOperations = await ReadOperationIdsAsync(
+            stack.OrdersHttpAddress,
+            "/openapi/orders-v1.json",
+            cancellationToken).ConfigureAwait(true);
+        var certificate = CreateCertificate();
+        var adminPort = FreePort.Next();
+        var cataloguePort = FreePort.Next();
+        var documents = new CatalogueDocument[]
+        {
+            new("orders-v1", "orders", 1, "orders-v1", stack.OrdersHttpAddress, orderOperations),
+            new("licensing-v1", "licensing", 1, "licensing-v1", stack.LicensingAddress, ["getLicense"]),
+        };
+        var application = BuildCatalogueHost(
+            "Testing",
+            stack.OrdersHttpAddress,
+            adminPort,
+            cataloguePort,
+            certificate.Path,
+            enabled: true,
+            CataloguePassword,
+            documents);
+        await application.StartAsync(cancellationToken).ConfigureAwait(true);
+        try
+        {
+            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            var orders = await GetDocumentTextAsync(client, "/openapi/orders-v1.json", cancellationToken).ConfigureAwait(true);
+            orders.ShouldContain("\"x-teck-document-id\":\"orders-v1\"");
+            orders.ShouldContain("\"operationId\"");
+
+            var licensing = await GetDocumentTextAsync(client, "/openapi/licensing-v1.json", cancellationToken).ConfigureAwait(true);
+            licensing.ShouldContain("\"x-teck-document-id\":\"licensing-v1\"");
+
+            using var scalar = await SendAuthorizedAsync(client, HttpMethod.Get, "/scalar", cancellationToken).ConfigureAwait(true);
+            scalar.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var html = await scalar.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(true);
+            html.ShouldContain("orders-v1");
+            html.ShouldContain("licensing-v1");
+        }
+        finally
+        {
+            await application.StopAsync(CancellationToken.None).ConfigureAwait(true);
+            await application.DisposeAsync().ConfigureAwait(true);
+            certificate.Dispose();
+        }
+    }
+
     /// <summary>A removed binding is retired on reload and a held refresh cannot revive it when re-added.</summary>
     /// <returns>The verification task.</returns>
     [Fact]
@@ -1522,6 +1578,39 @@ public sealed class ApiCatalogueTests
             arguments.Add(
                 "--Commerce:ApiCatalog:Clusters:" + cluster.ClusterId + ":Origin=" + cluster.Origin);
         }
+    }
+
+    /// <summary>Reads the operation ids published by one owning host document.</summary>
+    /// <param name="origin">The owning host origin.</param>
+    /// <param name="path">The fixed versioned document path.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>The ordered operation ids in the document.</returns>
+    /// <exception cref="InvalidOperationException">The owning host did not publish the required document shape.</exception>
+    private static async Task<IReadOnlyList<string>> ReadOperationIdsAsync(
+        Uri origin,
+        string path,
+        CancellationToken cancellationToken)
+    {
+#pragma warning disable CA5399 // The owning host is a loopback HTTP fixture; revocation is not applicable.
+        using var handler = new HttpClientHandler { AllowAutoRedirect = false };
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
+#pragma warning restore CA5399
+        using var response = await client.GetAsync(new Uri(origin, path), cancellationToken).ConfigureAwait(true);
+        _ = response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(true);
+        using var document = JsonDocument.Parse(body);
+        var paths = document.RootElement.TryGetProperty("paths", out var published)
+            && published.ValueKind == JsonValueKind.Object
+                ? published
+                : throw new InvalidOperationException("The owning host document has no paths.");
+
+        return
+        [
+            .. paths.EnumerateObject()
+                .SelectMany(pathItem => pathItem.Value.EnumerateObject())
+                .Where(operation => operation.Value.TryGetProperty("operationId", out _))
+                .Select(operation => operation.Value.GetProperty("operationId").GetString()!),
+        ];
     }
 
     private static TestCertificate CreateCertificate()
