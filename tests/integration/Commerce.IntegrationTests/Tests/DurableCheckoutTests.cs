@@ -1394,6 +1394,131 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         }
     }
 
+    /// <summary>A matching session older than the ten-page chunk leaves a cursor and binds once after restart resumes the scan.</summary>
+    /// <returns>The scan-continuation assertion task.</returns>
+    [Fact]
+    public async Task CheckoutRecoveryResumesBeyondTenPageScanBudgetAcrossRestart()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        var boundSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        var subscriptionId = stack.Stripe.State(checkout.OrderId).SubscriptionId;
+
+        // The matching session is older than twelve hundred newer provider
+        // sessions, so the ten-page chunk stops before reaching it. A fixed
+        // window six hours back keeps unrelated scenarios out of the page order.
+        var targetCreated = DateTimeOffset.UtcNow.AddHours(-6);
+        stack.Stripe.SetSessionCreated(checkout.OrderId, targetCreated);
+        var noise = stack.Stripe.SeedSessionPageNoise(checkout.OrderId, 1200, targetCreated.AddSeconds(1));
+        var window = (Start: targetCreated.AddMinutes(-1), End: targetCreated.AddMinutes(21));
+        stack.Stripe.SetSubscriptionSessionListIncomplete(checkout.OrderId);
+        try
+        {
+            await ExpireCheckoutAndRequeueCreateAsync(stack, checkout.OrderId, cancellationToken, window).ConfigureAwait(true);
+            await BoundedWait.UntilAsync(
+                async probe => await Db.TextAsync(
+                    connectionString,
+                    """SELECT "CheckoutRecoveryCursor" FROM orders."Orders" WHERE "Id" = $1""",
+                    probe,
+                    checkout.OrderId).ConfigureAwait(true) is not null,
+                TimeSpan.FromSeconds(120),
+                "The first recovery chunk did not persist its resumable cursor.",
+                cancellationToken).ConfigureAwait(true);
+
+            // The chunk exhausted its ten pages without the matching session:
+            // the last serviceable page leaves the older noise cursor, no
+            // candidate and no bound checkout behind.
+            var persistedCursor = await Db.TextAsync(
+                connectionString,
+                """SELECT "CheckoutRecoveryCursor" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true);
+            persistedCursor.ShouldBe(noise[200]);
+            (await Db.ScalarAsync(
+                connectionString,
+                """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 AND "CheckoutProviderSessionId" IS NULL""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
+            (await Db.TextAsync(
+                connectionString,
+                """SELECT "CheckoutRecoverySessionId" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBeNull();
+            (await Db.TextAsync(
+                connectionString,
+                """SELECT "CheckoutRecoverySubscriptionId" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBe(subscriptionId);
+            stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+            stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
+
+            // Completing the filtered list and hiding search leaves the
+            // restarted fixed-window scan as the only path into the session.
+            stack.Stripe.SetSubscriptionSearchHidden(checkout.OrderId);
+            stack.Stripe.SetSubscriptionSessionListIncomplete(checkout.OrderId, incomplete: false);
+            await stack.RestartOrdersAsync(cancellationToken).ConfigureAwait(true);
+            _ = await ExecuteAsync(
+                stack,
+                """WITH due AS (UPDATE orders."ReconciliationJobs" SET "DueAt" = now(), "LeaseToken" = NULL, "LeaseUntil" = NULL WHERE "OrderId" = $1 AND "Kind" = 1 AND "Status" = 1 RETURNING 1) SELECT count(*) FROM due""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true);
+            await BoundedWait.UntilAsync(
+                async probe => string.Equals(
+                    await Db.TextAsync(
+                        connectionString,
+                        """SELECT "CheckoutProviderSessionId" FROM orders."Orders" WHERE "Id" = $1""",
+                        probe,
+                        checkout.OrderId).ConfigureAwait(true),
+                    boundSession,
+                    StringComparison.Ordinal),
+                TimeSpan.FromSeconds(120),
+                "The restarted worker did not resume the scan and bind the original session.",
+                cancellationToken).ConfigureAwait(true);
+
+            // The restarted attempt requested the persisted cursor and reached
+            // the session beyond the budget without another provider create.
+            stack.Stripe.SessionScanCursors().Contains(persistedCursor, StringComparer.Ordinal).ShouldBeTrue();
+            stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+            stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
+            (await Db.ScalarAsync(
+                connectionString,
+                """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 AND "CheckoutProviderSessionId" = $2""",
+                cancellationToken,
+                checkout.OrderId,
+                boundSession).ConfigureAwait(true)).ShouldBe(1);
+            (await Db.TextAsync(
+                connectionString,
+                """SELECT "CheckoutRecoveryCursor" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBeNull();
+            (await Db.TextAsync(
+                connectionString,
+                """SELECT "CheckoutRecoverySessionId" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBeNull();
+            (await Db.TextAsync(
+                connectionString,
+                """SELECT "CheckoutRecoverySubscriptionId" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBeNull();
+            (await Db.ScalarAsync(
+                connectionString,
+                """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 1 AND "Status" = 2""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
+        }
+        finally
+        {
+            stack.Stripe.SetSubscriptionSessionListIncomplete(checkout.OrderId, incomplete: false);
+            stack.Stripe.SetSubscriptionSearchHidden(checkout.OrderId, hidden: false);
+            stack.Stripe.ClearSeededSessions(checkout.OrderId);
+        }
+    }
+
     /// <summary>A partial filtered session list never binds its visible session and becomes actionable once the list settles.</summary>
     /// <returns>The incomplete-filtered-list assertion task.</returns>
     [Fact]
@@ -1667,8 +1792,14 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     private static async Task ExpireCheckoutAndRequeueCreateAsync(
         CommerceStack stack,
         Guid orderId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        (DateTimeOffset Start, DateTimeOffset End)? recoveryWindow = null)
     {
+        // A supplied window isolates the worker's provider scan from sessions
+        // created by unrelated scenarios; the default lets the worker fix it.
+        var windowColumns = recoveryWindow is null
+            ? "        \"CheckoutRecoveryWindowStart\" = NULL,\n        \"CheckoutRecoveryWindowEnd\" = NULL,"
+            : "        \"CheckoutRecoveryWindowStart\" = $2,\n        \"CheckoutRecoveryWindowEnd\" = $3,";
         var expireSql = string.Join(
             '\n',
             "WITH expired AS (",
@@ -1679,8 +1810,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             "        \"CheckoutSessionBoundAt\" = NULL,",
             "        \"CheckoutLeaseToken\" = NULL,",
             "        \"CheckoutLeaseUntil\" = NULL,",
-            "        \"CheckoutRecoveryWindowStart\" = NULL,",
-            "        \"CheckoutRecoveryWindowEnd\" = NULL,",
+            windowColumns,
             "        \"CheckoutRecoveryCursor\" = NULL,",
             "        \"CheckoutRecoverySessionId\" = NULL,",
             "        \"CheckoutRecoverySubscriptionId\" = NULL,",
@@ -1689,7 +1819,9 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             "    RETURNING 1",
             ")",
             "SELECT count(*) FROM expired");
-        _ = await ExecuteAsync(stack, expireSql, cancellationToken, orderId).ConfigureAwait(true);
+        _ = recoveryWindow is { } window
+            ? await ExecuteAsync(stack, expireSql, cancellationToken, orderId, window.Start, window.End).ConfigureAwait(true)
+            : await ExecuteAsync(stack, expireSql, cancellationToken, orderId).ConfigureAwait(true);
 
         var requeueSql = string.Join(
             '\n',

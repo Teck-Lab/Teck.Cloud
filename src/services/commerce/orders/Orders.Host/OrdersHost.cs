@@ -64,11 +64,11 @@ public static class OrdersHost
         var section = configuration.GetSection("CommerceOrders");
         var identity = ReadIdentity(section, builder.Environment);
         var licensing = CommerceLicensingSettings.Load(section, builder.Environment);
-        ConfigureListeners(builder, section, identity.Transport);
+        var documentListener = ConfigureListeners(builder, section, identity.Transport);
         AddHostServices(builder, configuration, section, identity, licensing);
         configureServices?.Invoke(builder.Services);
         var app = builder.Build();
-        ConfigurePipeline(app);
+        ConfigurePipeline(app, documentListener);
         return app;
     }
 
@@ -103,7 +103,7 @@ public static class OrdersHost
             : throw new InvalidOperationException("CommerceOrders:Identity requires ServerUrl, Realm and TenantReaderClientSecret.");
     }
 
-    private static void ConfigureListeners(WebApplicationBuilder builder, IConfigurationSection section, IdentityTransport transport)
+    private static ListenEndpoint ConfigureListeners(WebApplicationBuilder builder, IConfigurationSection section, IdentityTransport transport)
     {
         var listen = section.GetSection("Listen").Get<OrdersListenOptions>() ?? new OrdersListenOptions();
         var grpc = ParseListen(listen.GrpcUrl, "CommerceOrders:Listen:GrpcUrl", transport, builder.Environment);
@@ -132,6 +132,8 @@ public static class OrdersHost
                 }
             });
         });
+
+        return http;
     }
 
     private static void AddHostServices(
@@ -371,7 +373,7 @@ public static class OrdersHost
     }
 #endif
 
-    private static void ConfigurePipeline(WebApplication app)
+    private static void ConfigurePipeline(WebApplication app, ListenEndpoint documentListener)
     {
         _ = app.UseForwardedHeaders();
         _ = app.UseRouting();
@@ -379,11 +381,37 @@ public static class OrdersHost
         _ = app.UseAuthorization();
         _ = app.UseMiddleware<OperationScopeMiddleware>();
         _ = app.UseFastEndpoints(config => config.Errors.UseProblemDetails());
+
+        // The versioned document is published only on the configured HTTP service listener, the trusted
+        // catalogue origin for orders-v1. The private gRPC listener is not a document surface, and caller
+        // Host or forwarded headers never admit a request.
+        _ = app.Use(next => context =>
+        {
+            if (context.Request.Path.StartsWithSegments("/openapi", StringComparison.Ordinal)
+                && !IsDocumentListenerConnection(context.Connection, documentListener))
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return Task.CompletedTask;
+            }
+
+            return next(context);
+        });
         _ = app.UseOpenApi(options => options.Path = "/openapi/{documentName}.json");
         app.MapFoundationHealth();
         _ = app.MapGrpcService<OrdersV2GrpcService>();
         app.MapOrdersWebhook();
     }
+
+    private static bool IsDocumentListenerConnection(ConnectionInfo connection, ListenEndpoint documentListener)
+    {
+        var localAddress = connection.LocalIpAddress;
+        return localAddress is not null
+            && connection.LocalPort == documentListener.Port
+            && NormalizeAddress(localAddress).Equals(NormalizeAddress(documentListener.Address));
+    }
+
+    private static IPAddress NormalizeAddress(IPAddress address) =>
+        address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
 
     private static async Task ApplyMigrationsAsync(IServiceProvider services, CancellationToken cancellationToken)
     {

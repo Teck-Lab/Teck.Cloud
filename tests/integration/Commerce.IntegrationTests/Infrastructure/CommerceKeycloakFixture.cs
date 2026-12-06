@@ -18,6 +18,8 @@ namespace Commerce.IntegrationTests.Infrastructure;
 public sealed class CommerceKeycloakFixture : IAsyncLifetime
 {
     private const string Realm = "teck-local";
+    private const string SecondRealm = "commerce-customer";
+    private const string SecondRealmStorefrontUser = "commerce-second-realm-storefront";
     private const string CustomerLoginClient = "storefront";
     private const string AdminLoginClient = "admin";
     private const string WrongClient = "commerce-wrong-client";
@@ -81,6 +83,12 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
 
     /// <summary>Gets the disposable realm token endpoint.</summary>
     public Uri TokenEndpoint => new(new Uri(_container.GetBaseAddress()), "realms/" + Realm + "/protocol/openid-connect/token");
+
+    /// <summary>Gets the second realm's canonical issuer.</summary>
+    public Uri SecondRealmIssuer => new(ServerUrl, "realms/" + SecondRealm);
+
+    /// <summary>Gets the second realm's access-token endpoint.</summary>
+    public Uri SecondRealmTokenEndpoint => new(new Uri(_container.GetBaseAddress()), "realms/" + SecondRealm + "/protocol/openid-connect/token");
 
     /// <summary>Gets the confidential customer edge client identifier used for delegation.</summary>
     public string CustomerEdgeClientId { get; } = "commerce-customer-gateway";
@@ -221,6 +229,17 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     public Task<string> StaffTokenAsync(StaffAccount account, CancellationToken cancellationToken = default) =>
         LoginAsync(AdminLoginClient, account.Username, scope: null, cancellationToken);
 
+    /// <summary>Mints a real signed direct-grant token from the unrelated second realm.</summary>
+    /// <remarks>
+    /// The principal is the second realm's fixture-only <c lang="text">storefront</c> client and a user with no
+    /// realm or client roles. It exists only to prove issuer isolation; no admin or workload client
+    /// is provisioned in that realm.
+    /// </remarks>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>The second realm access token.</returns>
+    public Task<string> SecondRealmStorefrontTokenAsync(CancellationToken cancellationToken = default) =>
+        LoginAsync(SecondRealmTokenEndpoint, CustomerLoginClient, SecondRealmStorefrontUser, scope: null, cancellationToken);
+
     /// <summary>Starts the shared real commerce stack once for the collection.</summary>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The running stack.</returns>
@@ -249,6 +268,45 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         await CreateRealmRolesAsync(cancellationToken).ConfigureAwait(false);
         var clients = await CreateClientsAsync(cancellationToken).ConfigureAwait(false);
         await ProvisionTenancyAsync(clients, cancellationToken).ConfigureAwait(false);
+        await ProvisionSecondRealmAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task ProvisionSecondRealmAsync(CancellationToken cancellationToken)
+    {
+        using var realm = await PostAdminAsync(
+            new Uri(new Uri(_container.GetBaseAddress()), "admin/realms"),
+            new JsonObject
+            {
+                ["realm"] = SecondRealm,
+                ["enabled"] = true,
+                ["displayName"] = "Commerce fixture second realm",
+                ["registrationAllowed"] = false,
+                ["resetPasswordAllowed"] = false,
+                ["loginWithEmailAllowed"] = false,
+                ["duplicateEmailsAllowed"] = false,
+            },
+            cancellationToken).ConfigureAwait(false);
+        _ = realm;
+
+        // The audience target is an identifier only: no grants, service account or roles.
+        using var audience = await PostSecondRealmAsync(
+            "clients",
+            ClientDefinition(CommerceAuth.CommerceCustomerGatewayAudience, publicClient: false, directGrants: false, audience: null),
+            cancellationToken).ConfigureAwait(false);
+        _ = audience;
+
+        // Fixture-only direct grant; production web clients keep the authorization-code flow.
+        using var storefront = await PostSecondRealmAsync(
+            "clients",
+            ClientDefinition(CustomerLoginClient, publicClient: true, directGrants: true, audience: CommerceAuth.CommerceCustomerGatewayAudience, includeOrganization: false),
+            cancellationToken).ConfigureAwait(false);
+        _ = storefront;
+
+        using var user = await PostSecondRealmAsync(
+            "users",
+            UserDefinition(SecondRealmStorefrontUser),
+            cancellationToken).ConfigureAwait(false);
+        _ = user;
     }
 
     private async Task AuthenticateAdminAsync(CancellationToken cancellationToken)
@@ -409,7 +467,10 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         StaffReadOnly = new StaffAccount(_usernames[staffReadOnly], staffReadOnly);
     }
 
-    private async Task<string> LoginAsync(string clientId, string username, string? scope, CancellationToken cancellationToken)
+    private Task<string> LoginAsync(string clientId, string username, string? scope, CancellationToken cancellationToken) =>
+        LoginAsync(TokenEndpoint, clientId, username, scope, cancellationToken);
+
+    private async Task<string> LoginAsync(Uri endpoint, string clientId, string username, string? scope, CancellationToken cancellationToken)
     {
         var fields = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -423,7 +484,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
             fields["scope"] = scope;
         }
 
-        using var token = await GrantAsync(TokenEndpoint, fields, cancellationToken).ConfigureAwait(false);
+        using var token = await GrantAsync(endpoint, fields, cancellationToken).ConfigureAwait(false);
         return token.RootElement.GetProperty("access_token").GetString()
             ?? throw new InvalidOperationException("The identity provider returned no access token.");
     }
@@ -446,6 +507,24 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
 
     private async Task CreateClientAsync(string clientId, bool publicClient, bool directGrants, string? audience, CancellationToken cancellationToken, bool serviceAccounts = false, string? secret = null, bool organizationScope = false)
     {
+        using var created = await PostAsync(
+            "clients",
+            ClientDefinition(clientId, publicClient, directGrants, audience, serviceAccounts, secret, organizationScope),
+            cancellationToken).ConfigureAwait(false);
+        _ = created;
+    }
+
+#pragma warning disable SA1204 // The pure client-definition helper stays beside client creation for readability.
+    private static JsonObject ClientDefinition(
+        string clientId,
+        bool publicClient,
+        bool directGrants,
+        string? audience,
+        bool serviceAccounts = false,
+        string? secret = null,
+        bool organizationScope = false,
+        bool includeOrganization = true)
+    {
         var definition = new JsonObject
         {
             ["clientId"] = clientId,
@@ -456,7 +535,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
             ["serviceAccountsEnabled"] = serviceAccounts,
             ["defaultClientScopes"] = new JsonArray("basic", "profile", "email", "roles"),
         };
-        if (publicClient || serviceAccounts || organizationScope)
+        if (includeOrganization && (publicClient || serviceAccounts || organizationScope))
         {
             definition["optionalClientScopes"] = new JsonArray("organization");
             if (organizationScope)
@@ -493,9 +572,9 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
             });
         }
 
-        using var created = await PostAsync("clients", definition, cancellationToken).ConfigureAwait(false);
-        _ = created;
+        return definition;
     }
+#pragma warning restore SA1204
 
     private async Task AssignServiceAccountRealmRoleAsync(string clientId, string role, CancellationToken cancellationToken)
     {
@@ -574,22 +653,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
 
     private async Task<string> CreateUserAsync(string username, IReadOnlyList<string> roles, CancellationToken cancellationToken)
     {
-        var user = new JsonObject
-        {
-            ["username"] = username,
-            ["email"] = username + "@example.test",
-            ["firstName"] = "Commerce",
-            ["lastName"] = "Fixture",
-            ["emailVerified"] = true,
-            ["enabled"] = true,
-            ["credentials"] = new JsonArray(new JsonObject
-            {
-                ["type"] = "password",
-                ["value"] = _userPassword,
-                ["temporary"] = false,
-            }),
-        };
-        using var created = await PostAsync("users", user, cancellationToken).ConfigureAwait(false);
+        using var created = await PostAsync("users", UserDefinition(username), cancellationToken).ConfigureAwait(false);
         _ = created;
         using var users = await GetAsync("users?username=" + Uri.EscapeDataString(username) + "&exact=true", cancellationToken).ConfigureAwait(false);
         var id = users.RootElement.EnumerateArray().Single().GetProperty("id").GetString()
@@ -604,6 +668,22 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
 
         return id;
     }
+
+    private JsonObject UserDefinition(string username) => new()
+    {
+        ["username"] = username,
+        ["email"] = username + "@example.test",
+        ["firstName"] = "Commerce",
+        ["lastName"] = "Fixture",
+        ["emailVerified"] = true,
+        ["enabled"] = true,
+        ["credentials"] = new JsonArray(new JsonObject
+        {
+            ["type"] = "password",
+            ["value"] = _userPassword,
+            ["temporary"] = false,
+        }),
+    };
 
     private async Task AddMemberAsync(Guid organizationId, string userId, CancellationToken cancellationToken)
     {
@@ -621,9 +701,15 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         _ = assigned;
     }
 
-    private async Task<JsonDocument> PostAsync(string path, JsonNode? body, CancellationToken cancellationToken)
+    private Task<JsonDocument> PostAsync(string path, JsonNode? body, CancellationToken cancellationToken) =>
+        PostAdminAsync(AdminUri(path), body, cancellationToken);
+
+    private Task<JsonDocument> PostSecondRealmAsync(string path, JsonNode? body, CancellationToken cancellationToken) =>
+        PostAdminAsync(SecondRealmAdminUri(path), body, cancellationToken);
+
+    private async Task<JsonDocument> PostAdminAsync(Uri uri, JsonNode? body, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, AdminUri(path));
+        using var request = new HttpRequestMessage(HttpMethod.Post, uri);
         if (body is not null)
         {
             request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
@@ -650,6 +736,8 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     }
 
     private Uri AdminUri(string path) => new(new Uri(_container.GetBaseAddress()), "admin/realms/" + Realm + "/" + path);
+
+    private Uri SecondRealmAdminUri(string path) => new(new Uri(_container.GetBaseAddress()), "admin/realms/" + SecondRealm + "/" + path);
 
     private sealed record CommerceClientIds(
         string CustomerGateway,
