@@ -162,6 +162,9 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     /// <summary>Gets the read-only staff principal.</summary>
     public StaffAccount StaffReadOnly { get; private set; } = new(string.Empty, string.Empty);
 
+    /// <summary>Gets a staff principal that authenticates with no staff role.</summary>
+    public StaffAccount StaffNoRoles { get; private set; } = new(string.Empty, string.Empty);
+
     /// <summary>Gets tenant one's immutable organization identifier.</summary>
     public Guid TenantOneId { get; private set; }
 
@@ -228,6 +231,12 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     /// <returns>The access token.</returns>
     public Task<string> StaffTokenAsync(StaffAccount account, CancellationToken cancellationToken = default) =>
         LoginAsync(AdminLoginClient, account.Username, scope: null, cancellationToken);
+
+    /// <summary>Mints a real primary-realm staff token for a principal with no staff role.</summary>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>An admin-audience access token whose authorized party is the admin web client.</returns>
+    public Task<string> StaffTokenWithoutRolesAsync(CancellationToken cancellationToken = default) =>
+        LoginAsync(AdminLoginClient, StaffNoRoles.Username, scope: null, cancellationToken);
 
     /// <summary>Mints a real signed direct-grant token from the unrelated second realm.</summary>
     /// <remarks>
@@ -438,6 +447,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         var customerD = await CreateUserAsync("commerce-customer-denied", [], cancellationToken).ConfigureAwait(false);
         var staffFull = await CreateUserAsync("commerce-staff-full", CommerceRoles, cancellationToken).ConfigureAwait(false);
         var staffReadOnly = await CreateUserAsync("commerce-staff-read", ["CommerceOrdersRead"], cancellationToken).ConfigureAwait(false);
+        var staffNoRoles = await CreateUserAsync("commerce-staff-no-roles", [], cancellationToken).ConfigureAwait(false);
 
         await AddMemberAsync(tenantOne, customerA, cancellationToken).ConfigureAwait(false);
         await AddMemberAsync(tenantOne, customerB, cancellationToken).ConfigureAwait(false);
@@ -465,6 +475,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         CustomerWithoutCommercePermission = new CustomerAccount(TenantOneId, customerD);
         StaffFull = new StaffAccount(_usernames[staffFull], staffFull);
         StaffReadOnly = new StaffAccount(_usernames[staffReadOnly], staffReadOnly);
+        StaffNoRoles = new StaffAccount(_usernames[staffNoRoles], staffNoRoles);
     }
 
     private Task<string> LoginAsync(string clientId, string username, string? scope, CancellationToken cancellationToken) =>
