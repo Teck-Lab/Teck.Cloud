@@ -1402,11 +1402,19 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
                 {
                     // Two distinct binding-verified sessions cannot be narrowed
                     // automatically; adopt neither and surface the conflict.
+                    // A conflict may span pages. Never resume after the page
+                    // that exposed the second candidate: the next retry must
+                    // rescan from the start so both candidates remain visible.
                     return CheckoutFailure(
                         BillingCheckoutStatus.Unavailable,
                         mode,
                         BillingFailureCodes.CheckoutConflict,
-                        recovery: recovery with { Cursor = cursor });
+                        recovery: recovery with
+                        {
+                            Cursor = null,
+                            CandidateSessionId = null,
+                            CandidateSubscriptionId = null,
+                        });
                 }
 
                 candidate = session;
@@ -1417,11 +1425,19 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
                 else if (sessionSubscriptionId is not null &&
                          !string.Equals(candidateSubscriptionId, sessionSubscriptionId, StringComparison.Ordinal))
                 {
+                    // A conflict may span pages. Never resume after the page
+                    // that exposed the second candidate: the next retry must
+                    // rescan from the start so both candidates remain visible.
                     return CheckoutFailure(
                         BillingCheckoutStatus.Unavailable,
                         mode,
                         BillingFailureCodes.CheckoutConflict,
-                        recovery: recovery with { Cursor = cursor });
+                        recovery: recovery with
+                        {
+                            Cursor = null,
+                            CandidateSessionId = null,
+                            CandidateSubscriptionId = null,
+                        });
                 }
             }
 

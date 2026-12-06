@@ -1897,7 +1897,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             checkout.OrderId).ConfigureAwait(true)).ShouldBe(boundSession);
     }
 
-    /// <summary>Conflicting matching sessions stay actionable and resume without manual requeue.</summary>
+    /// <summary>Cross-page conflicting evidence keeps the intent actionable and resumes without manual requeue.</summary>
     /// <returns>The conflict recovery assertion task.</returns>
     [Fact]
     public async Task ConflictingSessionsStayActionableAndResumeWithoutManualRequeue()
@@ -1913,7 +1913,14 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             cancellationToken,
             providerScanSeconds: 1,
             providerRetrySeconds: 1).ConfigureAwait(true);
+
+        // Page one carries the alias and most noise; page two carries the original
+        // session. A retry that resumes after the alias must not skip it and bind
+        // the later-page session while both still exist.
+        var now = DateTimeOffset.UtcNow;
+        stack.Stripe.SetSessionCreated(checkout.OrderId, now.AddMinutes(-30));
         stack.Stripe.SetSubscriptionSearchHidden(checkout.OrderId);
+        _ = stack.Stripe.SeedSessionPageNoise(checkout.OrderId, 120, now.AddMinutes(-20));
         stack.Stripe.AddBoundSessionAlias(checkout.OrderId);
         try
         {
@@ -1930,14 +1937,25 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                 cancellationToken).ConfigureAwait(true);
             await AssertCheckoutUnboundWithoutSecondCreateAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
             await ReplayOrderIntentAsync(customer, token, checkout, expectUsableUrl: false, cancellationToken).ConfigureAwait(true);
-            (await Db.ScalarAsync(
-                connectionString,
-                """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 1 AND "Status" = 1""",
-                cancellationToken,
-                checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
 
-            // Remove the conflicting alias, then let the worker retry on its own. No manual requeue
-            // or nudge is allowed: the same intent must remain actionable until resolution.
+            var attemptsBeforeRetry = await Db.ScalarAsync(
+                connectionString,
+                """SELECT "Attempts" FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true);
+            await BoundedWait.UntilAsync(
+                async probe => await Db.ScalarAsync(
+                    connectionString,
+                    """SELECT "Attempts" FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 1 AND "Status" = 1 AND "LastErrorCategory" = 'checkout_conflict'""",
+                    probe,
+                    checkout.OrderId).ConfigureAwait(true) > attemptsBeforeRetry,
+                TimeSpan.FromSeconds(60),
+                "The worker did not retry the cross-page conflict while both provider sessions remained.",
+                cancellationToken).ConfigureAwait(true);
+            await AssertCheckoutUnboundWithoutSecondCreateAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+
+            // Remove the conflicting alias and noise, then let the worker retry on its own.
+            // No manual requeue or nudge is allowed.
             stack.Stripe.ClearSeededSessions(checkout.OrderId);
             await AssertCheckoutBoundAsync(stack, checkout.OrderId, boundSession, cancellationToken).ConfigureAwait(true);
             await ReplayOrderIntentAsync(customer, token, checkout, expectUsableUrl: true, cancellationToken).ConfigureAwait(true);
