@@ -20,6 +20,9 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     /// <summary>The configured dedicated monthly price identifier.</summary>
     public const string DedicatedPriceId = "price_dedicated_fixture";
 
+    /// <summary>A different price identifier carrying the same fixture total as the shared price.</summary>
+    public const string SameTotalAlternatePriceId = "price_same_total_fixture";
+
     /// <summary>The configured replica add-on price identifier.</summary>
     public const string ReplicaPriceId = "price_replica_fixture";
 
@@ -80,6 +83,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         _ = _app.MapGet("/v1/prices/{id}", (string id) => PriceJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
         _ = _app.MapPost("/v1/checkout/sessions", CreateSessionAsync);
         _ = _app.MapGet("/v1/checkout/sessions/{id}", (string id) => SessionJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
+        _ = _app.MapGet("/v1/checkout/sessions/{id}/line_items", (string id) => SessionLineItemsPayload(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
         _ = _app.MapGet("/v1/checkout/sessions", (HttpRequest request) => Results.Content(SessionListJson(request.Query), "application/json"));
         _ = _app.MapGet("/v1/subscriptions/{id}", (string id) => SubscriptionJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
         _ = _app.MapGet("/v1/subscriptions/search", (HttpRequest request) => Results.Content(SubscriptionSearchJson(request.Query["query"].ToString()), "application/json"));
@@ -314,6 +318,27 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         lock (_sync)
         {
             Update(_byOrder[orderId.ToString("D")]);
+        }
+    }
+
+    /// <summary>Changes a session line item to a different price without changing the total.</summary>
+    /// <param name="orderId">The order identifier.</param>
+    /// <param name="priceId">The replacement provider price identifier.</param>
+    public void SetSessionPriceId(Guid orderId, string priceId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(priceId);
+        lock (_sync)
+        {
+            var key = orderId.ToString("D");
+            var state = _byOrder[key];
+            var updated = state with
+            {
+                PriceIds = [priceId, .. state.PriceIds.Skip(1)],
+            };
+            _byOrder[key] = updated;
+            _bySession[updated.SessionId] = updated;
+            _bySubscription[updated.SubscriptionId] = updated;
+            _byInvoice[updated.InvoiceId] = updated;
         }
     }
 
@@ -689,6 +714,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     private static long Amount(string priceId) => priceId switch
     {
         SharedPriceId => 1000,
+        SameTotalAlternatePriceId => 1000,
         DedicatedPriceId => 3000,
         ReplicaPriceId => 500,
         _ => 0,
@@ -894,6 +920,40 @@ public sealed class StripeProviderFixture : IAsyncLifetime
             ["subscriptionId"] = state.CommerceSubscriptionId.ToString("D"),
         },
     }.ToJsonString(_json);
+
+    private string? SessionLineItemsPayload(string id)
+    {
+        lock (_sync)
+        {
+            return _bySession.TryGetValue(id, out var state) ? SessionLineItemsPayload(state) : null;
+        }
+    }
+
+    private string SessionLineItemsPayload(ProviderState state)
+    {
+        var data = new JsonArray();
+        for (var index = 0; index < state.PriceIds.Count; index++)
+        {
+            var priceId = state.PriceIds[index];
+            var amount = Amount(priceId);
+            data.Add(new JsonObject
+            {
+                ["id"] = "li_" + state.OrderId.ToString("N") + "_" + index.ToString(CultureInfo.InvariantCulture),
+                ["object"] = "line_item",
+                ["amount"] = amount,
+                ["currency"] = "usd",
+                ["quantity"] = 1,
+                ["price"] = PriceNode(priceId),
+            });
+        }
+
+        return new JsonObject
+        {
+            ["object"] = "list",
+            ["has_more"] = false,
+            ["data"] = data,
+        }.ToJsonString(_json);
+    }
 
     private string NoiseSessionJson(string id, DateTimeOffset created) => new JsonObject
     {

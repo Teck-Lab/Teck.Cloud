@@ -1695,16 +1695,20 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
 
         stack.Stripe.SetSubscriptionSearchHidden(checkout.OrderId);
         stack.Stripe.HideSession(checkout.OrderId);
+        var now = DateTimeOffset.UtcNow;
+        var closedWindow = (now.AddHours(-48), now.AddHours(-25));
+        stack.Stripe.SetSessionCreated(checkout.OrderId, now.AddHours(-30));
         try
         {
             // The provider already created this session but currently hides it
-            // from every list and get response. Recovery must keep the intent
-            // actionable instead of treating an empty page as conclusive.
+            // from every list and get response. The persisted attempt window has
+            // also elapsed; an empty page is still unknown visibility, not
+            // conclusive absence, and recovery must keep the intent actionable.
             await ExpireCheckoutAndRequeueCreateAsync(
                 stack,
                 checkout.OrderId,
                 cancellationToken,
-                preserveAttemptWindow: true).ConfigureAwait(true);
+                closedWindow).ConfigureAwait(true);
             await WaitForCheckoutJobAsync(
                 stack,
                 checkout.OrderId,
@@ -1766,6 +1770,49 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         finally
         {
             stack.Stripe.SetSessionAmountMinor(checkout.OrderId, checkout.TotalMinor);
+            stack.Stripe.SetSubscriptionSearchHidden(checkout.OrderId, hidden: false);
+        }
+    }
+
+    /// <summary>A same-total session carrying another price id is not bound and recovers after correction.</summary>
+    /// <returns>The price-identity recovery assertion task.</returns>
+    [Fact]
+    public async Task SameTotalDifferentPriceProviderSessionIsNotBoundAndRecoversAfterCorrection()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
+        var boundSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+
+        stack.Stripe.SetSubscriptionSearchHidden(checkout.OrderId);
+        stack.Stripe.SetSessionPriceId(checkout.OrderId, StripeProviderFixture.SameTotalAlternatePriceId);
+        try
+        {
+            await ExpireCheckoutAndRequeueCreateAsync(
+                stack,
+                checkout.OrderId,
+                cancellationToken,
+                preserveAttemptWindow: true).ConfigureAwait(true);
+            await WaitForCheckoutJobAsync(
+                stack,
+                checkout.OrderId,
+                (int)ReconciliationStatus.Pending,
+                BillingFailureCodes.PriceMismatch,
+                cancellationToken).ConfigureAwait(true);
+            await AssertCheckoutUnboundWithoutSecondCreateAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+            await ReplayOrderIntentAsync(customer, token, checkout, expectUsableUrl: false, cancellationToken).ConfigureAwait(true);
+
+            stack.Stripe.SetSessionPriceId(checkout.OrderId, StripeProviderFixture.SharedPriceId);
+            _ = await NudgeCheckoutJobAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+            await AssertCheckoutBoundAsync(stack, checkout.OrderId, boundSession, cancellationToken).ConfigureAwait(true);
+            await ReplayOrderIntentAsync(customer, token, checkout, expectUsableUrl: true, cancellationToken).ConfigureAwait(true);
+            await AssertRecoveredCheckoutCompletesOnceAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        }
+        finally
+        {
+            stack.Stripe.SetSessionPriceId(checkout.OrderId, StripeProviderFixture.SharedPriceId);
             stack.Stripe.SetSubscriptionSearchHidden(checkout.OrderId, hidden: false);
         }
     }
@@ -1850,10 +1897,10 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             checkout.OrderId).ConfigureAwait(true)).ShouldBe(boundSession);
     }
 
-    /// <summary>Conflicting matching sessions never bind, and only a closed window confirms absence.</summary>
+    /// <summary>Conflicting matching sessions never bind, and a closed empty window is still unknown visibility.</summary>
     /// <returns>The conflict and closed-window assertion task.</returns>
     [Fact]
-    public async Task ConflictingSessionsStayUnboundAndClosedAttemptWindowConfirmsAbsence()
+    public async Task ConflictingSessionsStayUnboundAndClosedAttemptWindowKeepsIntentRecoverable()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
@@ -1885,8 +1932,9 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                 cancellationToken,
                 checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
 
-            // Once the fixed attempt window has closed, a complete scan of the
-            // provider is confirmed absence rather than unknown visibility.
+            // A closed fixed attempt window plus an empty provider list is still
+            // unknown visibility, not authoritative absence. Keep the same intent
+            // actionable so a hidden session can bind when it becomes visible.
             stack.Stripe.ClearSeededSessions(checkout.OrderId);
             stack.Stripe.HideSession(checkout.OrderId);
             var now = DateTimeOffset.UtcNow;
@@ -1898,8 +1946,8 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             await WaitForCheckoutJobAsync(
                 stack,
                 checkout.OrderId,
-                (int)ReconciliationStatus.Abandoned,
-                BillingFailureCodes.CheckoutNotFound,
+                (int)ReconciliationStatus.Pending,
+                BillingFailureCodes.CheckoutRecoveryIncomplete,
                 cancellationToken).ConfigureAwait(true);
             await AssertCheckoutUnboundWithoutSecondCreateAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
             await ReplayOrderIntentAsync(customer, token, checkout, expectUsableUrl: false, cancellationToken).ConfigureAwait(true);
@@ -1907,7 +1955,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                 connectionString,
                 """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 1 AND "Status" = 3""",
                 cancellationToken,
-                checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
+                checkout.OrderId).ConfigureAwait(true)).ShouldBe(0);
         }
         finally
         {

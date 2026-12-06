@@ -52,6 +52,8 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
     private readonly SessionService? _sessions;
 
+    private readonly SessionLineItemService? _sessionLineItems;
+
     private readonly SubscriptionService? _subscriptions;
 
     private readonly InvoiceService? _invoices;
@@ -84,6 +86,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             var client = new StripeClient(settings.ApiKey, apiBase: settings.ApiBase);
             _prices = new PriceService(client);
             _sessions = new SessionService(client);
+            _sessionLineItems = new SessionLineItemService(client);
             _subscriptions = new SubscriptionService(client);
             _invoices = new InvoiceService(client);
             _invoicePayments = new InvoicePaymentService(client);
@@ -657,7 +660,12 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         [MetadataCatalogKey] = order.CatalogKey,
     };
 
-    private static string? VerifySessionBinding(Session session, BillingOrder order, BillingProviderMode mode)
+    private static string? VerifySessionBinding(Session session, BillingOrder order, BillingProviderMode mode) =>
+        VerifySessionIdentity(session, order, mode) is { } identityFailure
+            ? identityFailure
+            : VerifySessionPrice(session, order);
+
+    private static string? VerifySessionIdentity(Session session, BillingOrder order, BillingProviderMode mode)
     {
         var mismatch = !MatchesOrderSession(session, order) ||
                        session.Livemode != IsLive(mode) ||
@@ -665,7 +673,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
                        (!string.IsNullOrWhiteSpace(session.SubscriptionId) &&
                         !string.IsNullOrWhiteSpace(order.ProviderSubscriptionId) &&
                         !string.Equals(session.SubscriptionId, order.ProviderSubscriptionId, StringComparison.Ordinal));
-        return mismatch ? BillingFailureCodes.BindingMismatch : VerifySessionPrice(session, order);
+        return mismatch ? BillingFailureCodes.BindingMismatch : null;
     }
 
     private static bool MatchesOrderSession(Session session, BillingOrder order) =>
@@ -697,13 +705,15 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         var lineItems = session.LineItems;
         if (lineItems is null)
         {
-            return null;
+            // Adoption is not authorized on an unverified amount alone. The caller
+            // must fetch the complete line-item page before binding.
+            return BillingFailureCodes.CheckoutRecoveryIncomplete;
         }
 
         var items = lineItems.Data;
         if (items is null || lineItems.HasMore || items.Count != order.Lines.Count)
         {
-            return BillingFailureCodes.PriceMismatch;
+            return BillingFailureCodes.CheckoutRecoveryIncomplete;
         }
 
         string[] expectedPriceIds =
@@ -818,9 +828,6 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         failureCode = valid ? string.Empty : BillingFailureCodes.InvalidConfiguration;
         return valid;
     }
-
-    private bool IsAttemptWindowClosed(CheckoutRecoveryState recovery) =>
-        _timeProvider.GetUtcNow() > recovery.WindowEnd;
 
     private async Task<FundingLookup> FindFundingReferenceAsync(
         Invoice invoice,
@@ -1011,7 +1018,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         var attempt = await CreateAttemptAsync(options, requestOptions, cancellationToken).ConfigureAwait(false);
         if (attempt.Session is not null)
         {
-            return ClassifySession(attempt.Session, order, mode);
+            return await ClassifySessionAsync(attempt.Session, order, mode, cancellationToken).ConfigureAwait(false);
         }
 
         if (!attempt.Retryable)
@@ -1022,7 +1029,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         attempt = await CreateAttemptAsync(options, requestOptions, cancellationToken).ConfigureAwait(false);
         var status = attempt.Retryable ? BillingCheckoutStatus.Pending : BillingCheckoutStatus.Unavailable;
         return attempt.Session is not null
-            ? ClassifySession(attempt.Session, order, mode)
+            ? await ClassifySessionAsync(attempt.Session, order, mode, cancellationToken).ConfigureAwait(false)
             : CheckoutFailure(status, mode, attempt.FailureCode);
     }
 
@@ -1068,7 +1075,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         {
             var windowFailure = VerifySessionAttemptWindow(boundSession, recovery);
             return windowFailure is null
-                ? ClassifySession(boundSession, order, mode)
+                ? await ClassifySessionAsync(boundSession, order, mode, cancellationToken).ConfigureAwait(false)
                 : CheckoutFailure(
                     BillingCheckoutStatus.Unavailable,
                     mode,
@@ -1132,7 +1139,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
             var windowFailure = VerifySessionAttemptWindow(session, recovery);
             return windowFailure is null
-                ? ClassifySession(session, order, mode)
+                ? await ClassifySessionAsync(session, order, mode, cancellationToken).ConfigureAwait(false)
                 : CheckoutFailure(
                     BillingCheckoutStatus.Unavailable,
                     mode,
@@ -1361,7 +1368,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
             foreach (var session in pageSessions)
             {
-                var bindingFailure = VerifySessionBinding(session, order, mode);
+                var bindingFailure = VerifySessionIdentity(session, order, mode);
                 if (bindingFailure is not null)
                 {
                     // Only a session that belongs to this order can carry a
@@ -1524,8 +1531,6 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
                 // window has closed; before then the provider may not yet expose
                 // a session the ambiguous create produced. Keep the intent
                 // actionable and never create a second session.
-                _ when IsAttemptWindowClosed(recovery) =>
-                    CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutNotFound),
                 _ => Incomplete(
                     recovery with
                     {
@@ -1578,6 +1583,14 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
                 BillingFailureCodes.CheckoutRecoveryIncomplete);
         }
 
+        if (!await EnsureLineItemsAsync(candidate, cancellationToken).ConfigureAwait(false))
+        {
+            return Incomplete(
+                recovery with { Cursor = null, CandidateSessionId = null, CandidateSubscriptionId = null },
+                mode,
+                BillingFailureCodes.CheckoutRecoveryIncomplete);
+        }
+
         var bindingFailure = VerifySessionBinding(candidate, order, mode);
         if (bindingFailure is not null)
         {
@@ -1589,7 +1602,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
                serverSubscriptionId is not null &&
                !string.Equals(candidateSubscriptionId, serverSubscriptionId, StringComparison.Ordinal)
             ? CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutConflict, candidate.Id)
-            : ClassifySession(candidate, order, mode);
+            : ClassifyVerifiedSession(candidate, order, mode);
     }
 #pragma warning restore MA0051
 
@@ -1630,7 +1643,55 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         }
     }
 
-    private BillingCheckout ClassifySession(Session session, BillingOrder order, BillingProviderMode mode)
+    private async Task<BillingCheckout> ClassifySessionAsync(
+        Session session,
+        BillingOrder order,
+        BillingProviderMode mode,
+        CancellationToken cancellationToken)
+    {
+        return await EnsureLineItemsAsync(session, cancellationToken).ConfigureAwait(false)
+            ? ClassifyVerifiedSession(session, order, mode)
+            : CheckoutFailure(
+                BillingCheckoutStatus.Unavailable,
+                mode,
+                BillingFailureCodes.CheckoutRecoveryIncomplete,
+                session.Id);
+    }
+
+    private async Task<bool> EnsureLineItemsAsync(
+        Session session,
+        CancellationToken cancellationToken)
+    {
+        if (session.LineItems is not null)
+        {
+            return true;
+        }
+
+        try
+        {
+            session.LineItems = await _sessionLineItems!.ListAsync(
+                    session.Id,
+                    new SessionLineItemListOptions { Limit = 100 },
+                    requestOptions: null,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            return session.LineItems is not null;
+        }
+        catch (StripeException)
+        {
+            return false;
+        }
+        catch (HttpRequestException)
+        {
+            return false;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
+    private BillingCheckout ClassifyVerifiedSession(Session session, BillingOrder order, BillingProviderMode mode)
     {
         var bindingFailure = VerifySessionBinding(session, order, mode);
         if (bindingFailure is not null)
@@ -1936,6 +1997,15 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         if (session is null)
         {
             return Reconciliation(state, BillingEvidenceStatus.Unavailable, BillingFailureCodes.ProviderUnavailable, sessionId: state.Order.CheckoutSessionId);
+        }
+
+        if (!await EnsureLineItemsAsync(session, cancellationToken).ConfigureAwait(false))
+        {
+            return Reconciliation(
+                state,
+                BillingEvidenceStatus.Unavailable,
+                BillingFailureCodes.CheckoutRecoveryIncomplete,
+                sessionId: session.Id);
         }
 
         var bindingFailure = VerifySessionBinding(session, state.Order, state.Mode);
