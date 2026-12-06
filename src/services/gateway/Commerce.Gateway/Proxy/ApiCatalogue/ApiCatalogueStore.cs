@@ -287,10 +287,15 @@ internal sealed class ApiCatalogueStore : IDisposable
             return ApiCatalogueFetchOutcome.NotModified();
         }
 
-        if (response.StatusCode == HttpStatusCode.BadRequest)
+        if (response.StatusCode == HttpStatusCode.BadRequest
+            && !string.Equals(
+                response.Content.Headers.ContentType?.MediaType,
+                "application/json",
+                StringComparison.OrdinalIgnoreCase))
         {
             // A loopback HTTP/1 request to an HTTP/2-only private listener is
-            // rejected with 400 before the document path is handled.
+            // rejected with a non-JSON 400 before the document path is handled.
+            // JSON 400s are document rejections and are never retried.
             return ApiCatalogueFetchOutcome.ProtocolFailure();
         }
 
