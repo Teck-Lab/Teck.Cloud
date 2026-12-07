@@ -6,7 +6,7 @@ The upstream Keycloak 26.8.2-4 rebuild contains the `sqlite-libs` release that f
 
 - Pin the same immutable Keycloak rebuild in both Dockerfile stages and the runtime descriptor.
 - Keep the native Trivy gate with no suppressions. Add an Actions summary that identifies the image and step, shows blocking package findings, and distinguishes scanner or report errors from findings.
-- Retain both unsuppressed JSON reports, native SARIF, image provenance and a copy of the summary.
+- Keep both raw Trivy JSON reports and native SARIF on the runner only. Upload complete allowlisted vulnerability rows, the verified scan outcome and provenance, and a safe summary; never upload secret-bearing scanner payloads.
 
 ## Capabilities
 
