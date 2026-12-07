@@ -356,9 +356,50 @@ jobs:
             echo "image=$(jq -r .image src/aspire/Teck.Cloud.AppHost/Identity/runtime.json)" >> "$GITHUB_OUTPUT"
             mkdir -p .artifacts/security
           fi
+      - name: Verify Keycloak image provenance
+        id: keycloak-image-provenance
+        if: steps.keycloak-image.outputs.affected == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          runtime=src/aspire/Teck.Cloud.AppHost/Identity/runtime.json
+          image_ref="$(jq -r .image "$runtime")"
+          base_image="$(jq -r .baseImage "$runtime")"
+          dockerfile="$(jq -r .dockerfile "$runtime")"
+          test "$image_ref" = "${{ steps.keycloak-image.outputs.image }}"
+          test "$(grep -Fxc "FROM ${base_image} AS keycloak-build" "$dockerfile")" -eq 1
+          test "$(grep -Fxc "FROM ${base_image}" "$dockerfile")" -eq 1
+          test "$(awk '/^FROM / { line = $0 } END { print line }' "$dockerfile")" = "FROM ${base_image}"
+          source_fingerprint="$(node --input-type=module -e 'import { imageSourceFingerprint } from "./src/apps/keycloak-theme/image/build.mjs"; process.stdout.write(imageSourceFingerprint());')"
+          inspect="$(docker image inspect "$image_ref")"
+          image_id="$(jq -r '.[0].Id' <<< "$inspect")"
+          case "$image_id" in
+            sha256:*) ;;
+            *) echo "Keycloak image ID is not a sha256 digest" >&2; exit 1 ;;
+          esac
+          source_label="$(jq -r '.[0].Config.Labels["org.teck.cloud.source-sha256"] // empty' <<< "$inspect")"
+          test "$source_label" = "$source_fingerprint"
+          checkout="$(git rev-parse HEAD)"
+          parents="$(git rev-list --parents -n 1 HEAD)"
+          jq -n \
+            --arg checkout "$checkout" \
+            --arg parents "$parents" \
+            --arg imageRef "$image_ref" \
+            --arg imageId "$image_id" \
+            --arg baseImage "$base_image" \
+            --arg sourceFingerprint "$source_fingerprint" \
+            --arg runId "$GITHUB_RUN_ID" \
+            --arg runAttempt "$GITHUB_RUN_ATTEMPT" \
+            '{checkout:$checkout,parents:$parents,imageRef:$imageRef,imageId:$imageId,baseImage:$baseImage,sourceFingerprint:$sourceFingerprint,runId:$runId,runAttempt:$runAttempt}' \
+            > .artifacts/security/keycloak-image-provenance.json
+          echo "image-id=$image_id" >> "$GITHUB_OUTPUT"
+          echo "image-ref=$image_ref" >> "$GITHUB_OUTPUT"
+          echo "checkout=$checkout parents=$parents imageRef=$image_ref imageId=$image_id baseImage=$base_image sourceFingerprint=$source_fingerprint runId=$GITHUB_RUN_ID runAttempt=$GITHUB_RUN_ATTEMPT NX_BASE=$NX_BASE NX_HEAD=$NX_HEAD"
       - name: Record all Keycloak image vulnerabilities
         if: steps.keycloak-image.outputs.affected == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IMAGE_SRC: docker
         with:
           version: v0.76.2
           scan-type: image
@@ -367,11 +408,38 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: "0"
           format: json
-          output: .artifacts/security/trivy-keycloak-image-all.json
+          output: ${{ github.workspace }}/.artifacts/security/trivy-keycloak-image-all.json
           cache: false
+      - name: Record fixable Keycloak image vulnerabilities
+        if: steps.keycloak-image.outputs.affected == 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IMAGE_SRC: docker
+        with:
+          version: v0.76.2
+          scan-type: image
+          image-ref: ${{ steps.keycloak-image.outputs.image }}
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+          format: json
+          output: ${{ github.workspace }}/.artifacts/security/trivy-keycloak-image-fixable.json
+          cache: false
+      - name: Recheck Keycloak image identity before the native gate
+        if: steps.keycloak-image.outputs.affected == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s .artifacts/security/trivy-keycloak-image-all.json
+          test -s .artifacts/security/trivy-keycloak-image-fixable.json
+          current_id="$(docker image inspect "${{ steps.keycloak-image-provenance.outputs.image-ref }}" | jq -r '.[0].Id')"
+          test "$current_id" = "${{ steps.keycloak-image-provenance.outputs.image-id }}"
       - name: Gate fixable Keycloak image vulnerabilities
         if: steps.keycloak-image.outputs.affected == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IMAGE_SRC: docker
         with:
           version: v0.76.2
           scan-type: image
@@ -384,6 +452,18 @@ jobs:
           limit-severities-for-sarif: true
           output: .artifacts/security/trivy-keycloak-image-fixable.sarif
           cache: false
+      - name: Upload Keycloak image scan evidence
+        if: always() && steps.keycloak-image.outputs.affected == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: keycloak-image-scan-${{ github.sha }}
+          path: |
+            ${{ github.workspace }}/.artifacts/security/trivy-keycloak-image-all.json
+            ${{ github.workspace }}/.artifacts/security/trivy-keycloak-image-fixable.json
+            ${{ github.workspace }}/.artifacts/security/keycloak-image-provenance.json
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 7
       - name: Upload verification evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
