@@ -360,13 +360,15 @@ jobs:
         id: keycloak-image-provenance
         if: steps.keycloak-image.outputs.affected == 'true'
         shell: bash
+        env:
+          SELECTED_IMAGE: ${{ steps.keycloak-image.outputs.image }}
         run: |
           set -euo pipefail
           runtime=src/aspire/Teck.Cloud.AppHost/Identity/runtime.json
           image_ref="$(jq -r .image "$runtime")"
           base_image="$(jq -r .baseImage "$runtime")"
           dockerfile="$(jq -r .dockerfile "$runtime")"
-          test "$image_ref" = "${{ steps.keycloak-image.outputs.image }}"
+          test "$image_ref" = "$SELECTED_IMAGE"
           test "$(grep -Fxc "FROM ${base_image} AS keycloak-build" "$dockerfile")" -eq 1
           test "$(grep -Fxc "FROM ${base_image}" "$dockerfile")" -eq 1
           test "$(awk '/^FROM / { line = $0 } END { print line }' "$dockerfile")" = "FROM ${base_image}"
@@ -429,12 +431,15 @@ jobs:
       - name: Recheck Keycloak image identity before the native gate
         if: steps.keycloak-image.outputs.affected == 'true'
         shell: bash
+        env:
+          PROVENANCE_IMAGE_REF: ${{ steps.keycloak-image-provenance.outputs.image-ref }}
+          PROVENANCE_IMAGE_ID: ${{ steps.keycloak-image-provenance.outputs.image-id }}
         run: |
           set -euo pipefail
           test -s .artifacts/security/trivy-keycloak-image-all.json
           test -s .artifacts/security/trivy-keycloak-image-fixable.json
-          current_id="$(docker image inspect "${{ steps.keycloak-image-provenance.outputs.image-ref }}" | jq -r '.[0].Id')"
-          test "$current_id" = "${{ steps.keycloak-image-provenance.outputs.image-id }}"
+          current_id="$(docker image inspect "$PROVENANCE_IMAGE_REF" | jq -r '.[0].Id')"
+          test "$current_id" = "$PROVENANCE_IMAGE_ID"
       - name: Gate fixable Keycloak image vulnerabilities
         if: steps.keycloak-image.outputs.affected == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
