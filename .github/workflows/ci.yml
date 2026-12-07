@@ -349,12 +349,15 @@ jobs:
         run: bun run affected:images
       - name: Select affected Keycloak image
         id: keycloak-image
+        shell: bash
         run: |
+          set -euo pipefail
           projects="$(bunx nx show projects --affected --with-target=container:build --json)"
           if jq -e 'index("keycloak-theme") != null' <<< "$projects" >/dev/null; then
+            mkdir -p .artifacts/security
+            mkdir -m 700 "$RUNNER_TEMP/teck-keycloak-trivy" "$RUNNER_TEMP/teck-keycloak-evidence"
             echo "affected=true" >> "$GITHUB_OUTPUT"
             echo "image=$(jq -r .image src/aspire/Teck.Cloud.AppHost/Identity/runtime.json)" >> "$GITHUB_OUTPUT"
-            mkdir -p .artifacts/security
           fi
       - name: Verify Keycloak image provenance
         id: keycloak-image-provenance
@@ -398,6 +401,7 @@ jobs:
           echo "image-ref=$image_ref" >> "$GITHUB_OUTPUT"
           echo "checkout=$checkout parents=$parents imageRef=$image_ref imageId=$image_id baseImage=$base_image sourceFingerprint=$source_fingerprint runId=$GITHUB_RUN_ID runAttempt=$GITHUB_RUN_ATTEMPT NX_BASE=$NX_BASE NX_HEAD=$NX_HEAD"
       - name: Record all Keycloak image vulnerabilities
+        id: keycloak-scan-all
         if: steps.keycloak-image.outputs.affected == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
@@ -410,9 +414,10 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: "0"
           format: json
-          output: ${{ github.workspace }}/.artifacts/security/trivy-keycloak-image-all.json
+          output: ${{ runner.temp }}/teck-keycloak-trivy/all.json
           cache: false
       - name: Record fixable Keycloak image vulnerabilities
+        id: keycloak-scan-fixable
         if: steps.keycloak-image.outputs.affected == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
@@ -426,9 +431,10 @@ jobs:
           ignore-unfixed: true
           exit-code: "0"
           format: json
-          output: ${{ github.workspace }}/.artifacts/security/trivy-keycloak-image-fixable.json
+          output: ${{ runner.temp }}/teck-keycloak-trivy/fixable.json
           cache: false
       - name: Recheck Keycloak image identity before the native gate
+        id: keycloak-image-recheck
         if: steps.keycloak-image.outputs.affected == 'true'
         shell: bash
         env:
@@ -436,11 +442,12 @@ jobs:
           PROVENANCE_IMAGE_ID: ${{ steps.keycloak-image-provenance.outputs.image-id }}
         run: |
           set -euo pipefail
-          test -s .artifacts/security/trivy-keycloak-image-all.json
-          test -s .artifacts/security/trivy-keycloak-image-fixable.json
+          test -s "$RUNNER_TEMP/teck-keycloak-trivy/all.json"
+          test -s "$RUNNER_TEMP/teck-keycloak-trivy/fixable.json"
           current_id="$(docker image inspect "$PROVENANCE_IMAGE_REF" | jq -r '.[0].Id')"
           test "$current_id" = "$PROVENANCE_IMAGE_ID"
       - name: Gate fixable Keycloak image vulnerabilities
+        id: keycloak-gate
         if: steps.keycloak-image.outputs.affected == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
@@ -455,17 +462,31 @@ jobs:
           exit-code: "1"
           format: sarif
           limit-severities-for-sarif: true
-          output: .artifacts/security/trivy-keycloak-image-fixable.sarif
+          output: ${{ runner.temp }}/teck-keycloak-trivy/gate.sarif
           cache: false
+      - name: Summarize Keycloak image scan
+        if: always() && !cancelled() && steps.keycloak-image.outputs.affected == 'true'
+        shell: bash
+        env:
+          KEYCLOAK_IMAGE_REF: ${{ steps.keycloak-image.outputs.image }}
+          KEYCLOAK_IMAGE_ID: ${{ steps.keycloak-image-provenance.outputs.image-id }}
+          KEYCLOAK_PROVENANCE_OUTCOME: ${{ steps.keycloak-image-provenance.outcome }}
+          KEYCLOAK_ALL_OUTCOME: ${{ steps.keycloak-scan-all.outcome }}
+          KEYCLOAK_FIXABLE_OUTCOME: ${{ steps.keycloak-scan-fixable.outcome }}
+          KEYCLOAK_RECHECK_OUTCOME: ${{ steps.keycloak-image-recheck.outcome }}
+          KEYCLOAK_GATE_OUTCOME: ${{ steps.keycloak-gate.outcome }}
+        run: node tools/summarize-keycloak-image-scan.mjs
       - name: Upload Keycloak image scan evidence
         if: always() && steps.keycloak-image.outputs.affected == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: keycloak-image-scan-${{ github.sha }}
           path: |
-            ${{ github.workspace }}/.artifacts/security/trivy-keycloak-image-all.json
-            ${{ github.workspace }}/.artifacts/security/trivy-keycloak-image-fixable.json
             ${{ github.workspace }}/.artifacts/security/keycloak-image-provenance.json
+            ${{ runner.temp }}/teck-keycloak-evidence/all-vulnerabilities.json
+            ${{ runner.temp }}/teck-keycloak-evidence/fixable-vulnerabilities.json
+            ${{ runner.temp }}/teck-keycloak-evidence/gate-evidence.json
+            ${{ runner.temp }}/teck-keycloak-evidence/summary.md
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 7
