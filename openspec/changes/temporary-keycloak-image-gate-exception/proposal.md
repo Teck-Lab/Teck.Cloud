@@ -1,18 +1,18 @@
 ## Why
 
-The required image-scan lane rejects the current pinned upstream Keycloak image for three known fixable package findings. Permit a narrowly scoped, time-limited acceptance only if independently captured scanner evidence proves the gate has accounted for every fixable finding on the actual built image.
+The upstream Keycloak 26.8.2-4 rebuild contains the `sqlite-libs` release that fixes three findings blocking the themed image. The current failed scan reports an exit code without showing the package and versions needed to fix it. Ship the upstream fix and explain future failures without changing enforcement.
 
 ## What Changes
 
-- Retain the native blocking scan while capturing a baseline evidence pair.
-- Thereafter verify the full and fixable report pair for identity and completeness before evaluating the temporary exception. Keep both raw reports and a separate decision artifact; missing or inconsistent evidence fails the image gate.
-- Limit acceptance to the reviewed Keycloak base and exact findings before the UTC cutoff. Keep every other finding subject to the existing policy; do not change the image or publish it.
+- Pin the same immutable Keycloak rebuild in both Dockerfile stages and the runtime descriptor.
+- Keep the native Trivy gate with no suppressions. Add an Actions summary that identifies the image and step, shows blocking package findings, and distinguishes scanner or report errors from findings.
+- Retain both unsuppressed JSON reports, native SARIF, image provenance and a copy of the summary.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `keycloak-image-vulnerability-gate`: Verifiable report collection and bounded risk acceptance for the affected Keycloak candidate.
+- `keycloak-image-vulnerability-gate`: Digest-bound remediation, unchanged native enforcement and actionable scan evidence. The change directory retains its historical name; this proposal supersedes the earlier risk exception.
 
 ### Modified Capabilities
 
@@ -20,4 +20,4 @@ None.
 
 ## Impact
 
-Changes only the affected container validation path and its tooling tests. No runtime, public contract, deployment, data migration, or tenant authorization change. Proof is the no-waiver hosted capture, deterministic fixture tests, and exact-candidate hosted evidence.
+The themed Keycloak image and its Actions validation lane change. Public contracts, identity configuration, data migrations and deployment do not. Verify the old-pin failure diagnostics first and the rebuilt image and identity runtime on the exact remediated candidate.

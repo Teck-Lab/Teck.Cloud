@@ -1,14 +1,13 @@
-## 1. Establish hosted evidence while native blocking remains
+## 1. Explain the existing gate before changing the pin
 
-- [ ] In the current affected container lane, capture raw full/fixable reports and local image/source/checkout/run provenance; retain the exit-1 native gate.
-- [ ] Bind the downloaded artifact to the evidence-only candidate and obtain independent readback of both raw scan reports, scanner semantics, and matching local image provenance before activation.
+- [ ] Keep native settings and render the same-gate SARIF and step outcome into the Actions summary; retain it and SARIF with the existing raw evidence. Exercise blockers, a clean scan, operational/report errors and safe rendering in `node --test tools/summarize-keycloak-image-scan.test.mjs` and `bun run test:tooling`.
+- [ ] Publish diagnostics-only `D` on the existing PR. Read the actual normal run's native gate conclusion, Actions summary and same-attempt evidence before publishing the digest. Verify that a finding still fails the required check and identifies the package and versions.
 
-## 2. Enforce complete evidence and the exact expiry
+## 2. Remediate and verify the themed candidate
 
-- [ ] Replace the native gate invocation only after evidence readback, retaining both raw JSON scans. Add the exact status/version/multiset decision and separate decision artifact with no effect on scan scope.
-- [ ] Prove completeness and expiry through `node --test tools/check-keycloak-image-vulnerabilities.test.mjs`, including an unrelated fixable finding present only in the full report, multiplicity mismatches, wrong image, clean report pair, and unchanged input bytes.
+- [ ] In `H` on top of `D`, pin the reviewed 26.8.2-4 index in both Keycloak Dockerfile stages and the runtime descriptor. Check that the input, local tag and build options match the plan and the source diff contains only the intended pin changes.
+- [ ] On the exact remediated candidate, verify native success with no suppressions and all three known CVEs absent from both unsuppressed reports; match the summary and SARIF to the same image and attempt. Verify actual startup, readiness and authentication/authorization checks with the rebuilt theme image.
 
-## 3. Prove the hosted candidate and retain delivery controls
+## 3. Preserve delivery and recovery controls
 
-- [ ] Verify raw report and decision readback from the same commit, tested checkout and job attempt; prove only the reviewed tuples were accepted and the retained Commerce and security checks ran.
-- [ ] Verify independent current-head review, required integration CI and the clean removal/rollback path. Do not treat historical runs or a published registry image as candidate evidence.
+- [ ] Verify independent current-head review, required exact-candidate checks, landed integration tree and refreshed integration evidence. Confirm reverting all three pin placements would restore the known blocked baseline, retaining diagnostics and without data migration or deployment.
