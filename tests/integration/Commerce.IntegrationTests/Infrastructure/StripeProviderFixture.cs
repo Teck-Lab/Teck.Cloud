@@ -41,7 +41,8 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         OmitInvoicePayments: false,
         SplitInvoicePayments: false,
         HideSubscriptionSearch: false,
-        IncompleteSubscriptionSessionList: false);
+        IncompleteSubscriptionSessionList: false,
+        InvoicePaymentAmountMinor: null);
 
     private readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web);
     private readonly Dictionary<string, ProviderState> _byOrder = new(StringComparer.Ordinal);
@@ -365,6 +366,18 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         }
     }
 
+    /// <summary>Overrides the invoice-payment amount applied to the settled invoice.</summary>
+    /// <param name="orderId">The order identifier.</param>
+    /// <param name="amountMinor">The provider-reported applied amount in minor units.</param>
+    public void SetInvoicePaymentAmountMinor(Guid orderId, long amountMinor)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(amountMinor);
+        lock (_sync)
+        {
+            UpdateControls(orderId, controls => controls with { InvoicePaymentAmountMinor = amountMinor });
+        }
+    }
+
     /// <summary>Sets independent invoice header and recurring line-item periods.</summary>
     /// <param name="orderId">The order identifier.</param>
     /// <param name="headerStart">The invoice header period start.</param>
@@ -593,7 +606,9 @@ public sealed class StripeProviderFixture : IAsyncLifetime
 
     private JsonObject InvoicePaymentNode(ProviderState state)
     {
-        var payment = Controls(state.OrderId).PaymentIntentBacked
+        var controls = Controls(state.OrderId);
+        var amountPaid = controls.InvoicePaymentAmountMinor ?? (state.Paid ? state.AmountMinor : 0);
+        var payment = controls.PaymentIntentBacked
             ? new JsonObject
             {
                 ["type"] = "payment_intent",
@@ -610,7 +625,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
             ["id"] = "inpay_" + state.OrderId.ToString("N"),
             ["object"] = "invoice_payment",
             ["status"] = state.Paid ? "paid" : "open",
-            ["amount_paid"] = state.Paid ? state.AmountMinor : 0,
+            ["amount_paid"] = amountPaid,
             ["amount_requested"] = state.AmountMinor,
             ["currency"] = "usd",
             ["invoice"] = state.InvoiceId,
@@ -1508,7 +1523,8 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         bool OmitInvoicePayments,
         bool SplitInvoicePayments,
         bool HideSubscriptionSearch,
-        bool IncompleteSubscriptionSessionList);
+        bool IncompleteSubscriptionSessionList,
+        long? InvoicePaymentAmountMinor);
 
     private sealed record SeededSession(string OrderKey, string Id, long Created, string Json);
 

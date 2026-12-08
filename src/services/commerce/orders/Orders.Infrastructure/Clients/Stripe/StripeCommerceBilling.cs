@@ -857,6 +857,21 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             return FundingLookup.Mismatch();
         }
 
+        // A paid invoice-payment entry is not proof that its funds were applied
+        // to this invoice. Require the provider allocation, currency and mode to
+        // agree with the settled invoice before following its funding reference.
+        if (!string.Equals(paid.InvoiceId, invoice.Id, StringComparison.Ordinal)
+            || paid.AmountPaid is not { } appliedAmount
+            || appliedAmount != invoice.AmountPaid
+            || !string.Equals(
+                NormalizeCurrency(paid.Currency),
+                NormalizeCurrency(invoice.Currency),
+                StringComparison.Ordinal)
+            || paid.Livemode != invoice.Livemode)
+        {
+            return FundingLookup.Mismatch();
+        }
+
         var detail = paid.Payment;
         var type = NormalizeOptional(detail?.Type);
         var chargeId = NormalizeOptional(detail?.ChargeId);
@@ -988,8 +1003,13 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         }
 
         var now = _timeProvider.GetUtcNow();
-        var requestedAt = order.RequestedAt == default ? now : order.RequestedAt;
-        var withinRetention = allowCreate && now - requestedAt <= IdempotencyRetention;
+
+        // The idempotency key belongs to the durable provider attempt, not the
+        // immutable order intent. A first create after a long-pending order
+        // must still use same-key recovery within its own retention window.
+        var attemptedAt = order.AttemptedAt
+            ?? (order.RequestedAt == default ? now : order.RequestedAt);
+        var withinRetention = allowCreate && now - attemptedAt <= IdempotencyRetention;
 
         return (order.CheckoutSessionId is not null || order.ProviderSubscriptionId is not null, allowCreate) switch
         {
@@ -1559,11 +1579,11 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             };
         }
 
-        if (sessionListIncomplete)
+        if (searchIncomplete || sessionListIncomplete)
         {
-            // The filtered list still has unseen pages that could hide a second
-            // binding match. Keep the verified candidate as evidence but never
-            // commit it to the order from partial provider evidence.
+            // Discovery still has unseen pages that could expose a second binding
+            // match. Keep the verified candidate as evidence but never bind it
+            // from partial provider evidence; restart the incomplete discovery.
             return Incomplete(
                 recovery with
                 {

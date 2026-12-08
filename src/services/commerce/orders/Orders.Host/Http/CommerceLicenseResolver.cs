@@ -16,7 +16,8 @@ namespace Teck.Cloud.Commerce.Orders.Host.Http;
 /// <summary>Resolves the confirmed customer license envelope for one active order.</summary>
 /// <remarks>
 /// The initial lookup may be resolved by exactly one scoped order reread when Licensing reports
-/// NOT_FOUND. Every other non-OK, malformed or missing result fails closed as dependency-unavailable.
+/// NOT_FOUND. Scoped FORBIDDEN remains an ordinary forbidden result; every other non-OK,
+/// malformed, trailered-success or missing result fails closed as dependency-unavailable.
 /// </remarks>
 public sealed class CommerceLicenseResolver
 {
@@ -82,6 +83,9 @@ public sealed class CommerceLicenseResolver
     private static Error ScopedNotFound() =>
         Error.NotFound(CommerceErrorCodes.NotFound, "The order is not available.");
 
+    private static Error ScopedForbidden() =>
+        Error.Forbidden(CommerceErrorCodes.Forbidden, "The customer license projection is forbidden.");
+
     private static bool IsDependencyFailure(Exception exception) =>
         exception is RpcException
             or HttpRequestException
@@ -94,6 +98,9 @@ public sealed class CommerceLicenseResolver
 
     private static bool IsNotFound(RpcException error) =>
         string.Equals(CommerceRpc.ErrorCode(error), CommerceErrorCodes.NotFound, StringComparison.Ordinal);
+
+    private static bool IsForbidden(RpcException error) =>
+        string.Equals(CommerceRpc.ErrorCode(error), CommerceErrorCodes.Forbidden, StringComparison.Ordinal);
 
     private static LicensingV2.LicenseEnvelope? ValidatedEnvelope(LicensingV2.LicenseEnvelope? envelope)
     {
@@ -146,7 +153,7 @@ public sealed class CommerceLicenseResolver
     {
         try
         {
-            var response = await _client.GetCurrentLicenseAsync(
+            var call = _client.GetCurrentLicenseAsync(
                 new LicensingV2.GetCurrentLicenseRequest
                 {
                     TenantId = tenant,
@@ -154,7 +161,13 @@ public sealed class CommerceLicenseResolver
                     SubscriptionId = order.SubscriptionId.ToString("D"),
                     DesiredRevision = generation,
                 },
-                BuildCallOptions(tenant, order, generation, cancellationToken)).ConfigureAwait(false);
+                BuildCallOptions(tenant, order, generation, cancellationToken));
+            var response = await call.ResponseAsync.ConfigureAwait(false);
+            if (CommerceRpc.ReadErrorCode(call.GetStatus().StatusCode, call.GetTrailers()) is not null)
+            {
+                return DependencyUnavailable();
+            }
+
             var envelope = ValidatedEnvelope(response.License);
             return envelope is null
                 ? DependencyUnavailable()
@@ -168,6 +181,10 @@ public sealed class CommerceLicenseResolver
         {
             return ScopedNotFound();
         }
+        catch (RpcException error) when (IsForbidden(error))
+        {
+            return ScopedForbidden();
+        }
         catch (Exception exception) when (IsDependencyFailure(exception))
         {
             return DependencyUnavailable();
@@ -179,9 +196,12 @@ public sealed class CommerceLicenseResolver
         string tenant,
         Error error,
         CancellationToken cancellationToken) =>
-        string.Equals(error.Code, CommerceErrorCodes.NotFound, StringComparison.Ordinal)
-            ? await RereadAsync(order, tenant, cancellationToken).ConfigureAwait(false)
-            : DependencyUnavailable();
+        error.Code switch
+        {
+            CommerceErrorCodes.NotFound => await RereadAsync(order, tenant, cancellationToken).ConfigureAwait(false),
+            CommerceErrorCodes.Forbidden => ScopedForbidden(),
+            _ => DependencyUnavailable(),
+        };
 
     private async Task<ErrorOr<ResolvedOrder>> RereadAsync(
         CustomerOrderDto original,
@@ -213,9 +233,12 @@ public sealed class CommerceLicenseResolver
 
         if (reread.IsError)
         {
-            return string.Equals(reread.FirstError.Code, CommerceErrorCodes.NotFound, StringComparison.Ordinal)
-                ? ScopedNotFound()
-                : DependencyUnavailable();
+            return reread.FirstError.Code switch
+            {
+                CommerceErrorCodes.NotFound => ScopedNotFound(),
+                CommerceErrorCodes.Forbidden => ScopedForbidden(),
+                _ => DependencyUnavailable(),
+            };
         }
 
         var latest = reread.Value;
@@ -237,7 +260,11 @@ public sealed class CommerceLicenseResolver
 
         var confirmation = await LookupAsync(tenant, latest, desired.Value, cancellationToken).ConfigureAwait(false);
         return confirmation.IsError
-            ? DependencyUnavailable()
+            ? confirmation.FirstError.Code switch
+            {
+                CommerceErrorCodes.Forbidden => ScopedForbidden(),
+                _ => DependencyUnavailable(),
+            }
             : new ResolvedOrder(latest, confirmation.Value);
     }
 

@@ -1090,6 +1090,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                 facts.CheckoutRecoverySessionId,
                 facts.CheckoutRecoverySubscriptionId)
             : null,
+        AttemptedAt = facts.LastCheckoutAttemptAt,
     };
 
     private static async Task HoldPaymentFenceThroughCommitAsync(
@@ -2061,7 +2062,8 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             "        \"CheckoutRecoveryCursor\" = NULL,",
             "        \"CheckoutRecoverySessionId\" = NULL,",
             "        \"CheckoutRecoverySubscriptionId\" = NULL,",
-            "        \"CheckoutRequestedAt\" = now() - interval '25 hours'",
+            "        \"CheckoutRequestedAt\" = now() - interval '25 hours',",
+            "        \"LastCheckoutAttemptAt\" = now() - interval '25 hours'",
             "    WHERE \"Id\" = $1",
             "    RETURNING 1",
             ")",

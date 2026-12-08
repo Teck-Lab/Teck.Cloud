@@ -64,6 +64,7 @@ public static class PriceSnapshot
                     order.CheckoutRecoverySessionId,
                     order.CheckoutRecoverySubscriptionId)
                 : null,
+            AttemptedAt = order.LastCheckoutAttemptAt,
         };
     }
 

@@ -490,6 +490,18 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
             return false;
         }
 
+        var equivalent = LicenseState == state
+            && LicenseRevision == licenseRevision
+            && string.Equals(LicenseKeyId, keyId, StringComparison.Ordinal)
+            && LicenseExpiresAt == expiresAt
+            && AppliedDesiredRevision == desiredRevision;
+        if (equivalent)
+        {
+            // A redelivered outcome with a new transport envelope must not bump
+            // the public order revision or its update watermark.
+            return false;
+        }
+
         LicenseState = state;
         LicenseRevision = licenseRevision;
         LicenseKeyId = keyId;
@@ -573,7 +585,8 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     /// <param name="ambiguityHours">The provider idempotency retention window.</param>
     /// <returns>Whether the provider idempotency retention window has elapsed.</returns>
     public bool IsCheckoutAmbiguityExpiredAt(DateTimeOffset now, int ambiguityHours = 24) =>
-        CheckoutCreateAttempts > 0 && now > CheckoutRequestedAt.AddHours(Math.Max(1, ambiguityHours));
+        CheckoutCreateAttempts > 0
+        && now > (LastCheckoutAttemptAt ?? CheckoutRequestedAt).AddHours(Math.Max(1, ambiguityHours));
 
     /// <summary>Starts or verifies a checkout work lease.</summary>
     /// <param name="token">The new lease token.</param>

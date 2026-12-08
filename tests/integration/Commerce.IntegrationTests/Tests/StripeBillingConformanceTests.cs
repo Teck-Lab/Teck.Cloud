@@ -1,6 +1,11 @@
 using System.Net;
 using Commerce.IntegrationTests.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Shouldly;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Billing;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
+using Teck.Cloud.Commerce.Orders.Infrastructure.Work;
 using Xunit;
 
 namespace Commerce.IntegrationTests.Tests;
@@ -79,6 +84,101 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
         (await ProviderPaymentIntentIdAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true))
             .ShouldBe("pi_" + checkout.OrderId.ToString("N"));
         stack.Stripe.PaymentIntentReadCount(checkout.OrderId).ShouldBeGreaterThan(0);
+    }
+
+    /// <summary>A paid invoice-payment amount that was not fully applied to the invoice never proves payment.</summary>
+    /// <returns>The invoice allocation assertion task.</returns>
+    [Fact]
+    public async Task InvoicePaymentAllocationMustMatchSettledInvoice()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customer,
+            token,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        stack.Stripe.MarkPaid(checkout.OrderId, FuturePaidThrough());
+        stack.Stripe.SetInvoicePaymentAmountMinor(checkout.OrderId, checkout.TotalMinor - 1);
+
+        var tenant = keycloak.CustomerA.TenantId.ToString("D");
+        await using var dataSource = NpgsqlDataSource.Create(stack.Postgres.Orders.ConnectionString);
+        var facts = await new OrderWorkStore(dataSource).LoadAsync(tenant, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        _ = facts.ShouldNotBeNull();
+        var billingOrder = new BillingOrder(
+            Guid.Parse(facts.TenantId),
+            facts.OrderId,
+            facts.SubscriptionId,
+            facts.OfferId,
+            facts.Tier == (int)Teck.Cloud.Commerce.Orders.Domain.Common.Tier.Dedicated ? "dedicated" : "shared",
+            PriceSnapshot.Decode(facts.VerifiedPriceSnapshot),
+            facts.SessionId,
+            facts.ProviderSubscriptionId,
+            facts.CheckoutRequestedAt,
+            facts.ProviderInvoiceId,
+            facts.PaidThrough)
+        {
+            AttemptedAt = facts.LastCheckoutAttemptAt,
+        };
+        var scope = stack.Orders.Application.Services.CreateAsyncScope();
+        await using var scopeLifetime = scope.ConfigureAwait(true);
+        var billing = scope.ServiceProvider.GetRequiredService<ICommerceBilling>();
+
+        var reconciliation = await billing.ReconcileAsync(billingOrder, cancellationToken).ConfigureAwait(true);
+
+        reconciliation.Status.ShouldBe(BillingEvidenceStatus.Mismatch);
+        reconciliation.FailureCode.ShouldBe(BillingFailureCodes.BindingMismatch);
+        (await PaymentStatusAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(1);
+    }
+
+    /// <summary>A first provider attempt after a long-pending order still uses same-key create recovery.</summary>
+    /// <returns>The durable attempt retention assertion task.</returns>
+    [Fact]
+    public async Task DurableAttemptAnchorPreservesSameKeyCreateRecovery()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customer,
+            token,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var tenant = keycloak.CustomerA.TenantId.ToString("D");
+        await using var dataSource = NpgsqlDataSource.Create(stack.Postgres.Orders.ConnectionString);
+        var facts = await new OrderWorkStore(dataSource).LoadAsync(tenant, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        _ = facts.ShouldNotBeNull();
+        var now = DateTimeOffset.UtcNow;
+        var billingOrder = new BillingOrder(
+            Guid.Parse(facts.TenantId),
+            facts.OrderId,
+            facts.SubscriptionId,
+            facts.OfferId,
+            facts.Tier == (int)Teck.Cloud.Commerce.Orders.Domain.Common.Tier.Dedicated ? "dedicated" : "shared",
+            PriceSnapshot.Decode(facts.VerifiedPriceSnapshot),
+            CheckoutSessionId: null,
+            ProviderSubscriptionId: null,
+            RequestedAt: now.AddHours(-25),
+            ProviderInvoiceId: facts.ProviderInvoiceId,
+            PaidThrough: facts.PaidThrough)
+        {
+            AttemptedAt = now,
+        };
+        var scope = stack.Orders.Application.Services.CreateAsyncScope();
+        await using var scopeLifetime = scope.ConfigureAwait(true);
+        var billing = scope.ServiceProvider.GetRequiredService<ICommerceBilling>();
+
+        var created = await billing.CreateAsync(billingOrder, cancellationToken).ConfigureAwait(true);
+
+        created.ProviderSessionId.ShouldBe(stack.Stripe.State(checkout.OrderId).SessionId);
+        stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(2);
     }
 
     /// <summary>An invoice without inline payments still settles from the explicit payment listing.</summary>

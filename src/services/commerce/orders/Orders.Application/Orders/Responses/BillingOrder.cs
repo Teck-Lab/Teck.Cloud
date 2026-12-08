@@ -27,4 +27,7 @@ public sealed record BillingOrder(
 {
     /// <summary>Gets the persisted fixed-window recovery scan state, or null before the first recovery attempt.</summary>
     public CheckoutRecoveryState? CheckoutRecovery { get; init; }
+
+    /// <summary>Gets the durable provider attempt instant used to bound same-key create recovery, or null before an attempt.</summary>
+    public DateTimeOffset? AttemptedAt { get; init; }
 }

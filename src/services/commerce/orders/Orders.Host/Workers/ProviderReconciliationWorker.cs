@@ -133,6 +133,7 @@ public sealed partial class ProviderReconciliationWorker(
                 facts.CheckoutRecoverySessionId,
                 facts.CheckoutRecoverySubscriptionId)
             : null,
+        AttemptedAt = facts.LastCheckoutAttemptAt,
     };
 
     private static string TierName(int tier) => tier == (int)Tier.Dedicated ? "dedicated" : "shared";
@@ -302,8 +303,9 @@ public sealed partial class ProviderReconciliationWorker(
             return;
         }
 
+        var attemptAnchor = facts.LastCheckoutAttemptAt ?? facts.CheckoutRequestedAt;
         if (facts.CheckoutCreateAttempts > 0
-            && now > facts.CheckoutRequestedAt.AddHours(Math.Max(1, options.Value.AmbiguityHours)))
+            && now > attemptAnchor.AddHours(Math.Max(1, options.Value.AmbiguityHours)))
         {
             await RecoverCheckoutAsync(claim, facts, bus, billing, orders, receipts, now, cancellationToken).ConfigureAwait(false);
             return;
@@ -527,6 +529,7 @@ public sealed partial class ProviderReconciliationWorker(
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
+        var firstAttempt = facts.CheckoutCreateAttempts == 0;
         var began = await bus.InvokeForTenantAsync<ErrorOr<bool>>(
             claim.TenantId,
             new BeginCheckoutAttemptCommand(
@@ -544,11 +547,18 @@ public sealed partial class ProviderReconciliationWorker(
             return;
         }
 
-        var order = BuildOrder(facts, verification.Lines);
+        // The durable attempt just recorded bounds same-key create recovery. Before
+        // idempotency retention expires, recreate with the stable key instead of
+        // falling into lookup-only recovery, which cannot recover a create that
+        // never became visible to the provider.
+        var attemptAnchor = facts.LastCheckoutAttemptAt ?? facts.CheckoutRequestedAt;
+        var withinRetention = firstAttempt ||
+            now - attemptAnchor <= TimeSpan.FromHours(Math.Max(1, options.Value.AmbiguityHours));
+        var order = BuildOrder(facts, verification.Lines) with { AttemptedAt = now };
         BillingCheckout checkout;
         try
         {
-            checkout = facts.CheckoutCreateAttempts == 0
+            checkout = withinRetention
                 ? await billing.CreateAsync(order, cancellationToken).ConfigureAwait(false)
                 : await billing.RecoverAsync(order, cancellationToken).ConfigureAwait(false);
         }

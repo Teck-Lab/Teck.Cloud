@@ -465,6 +465,7 @@ jobs:
           output: ${{ runner.temp }}/teck-keycloak-trivy/gate.sarif
           cache: false
       - name: Summarize Keycloak image scan
+        id: keycloak_report
         if: always() && !cancelled() && steps.keycloak-image.outputs.affected == 'true'
         shell: bash
         env:
@@ -477,7 +478,7 @@ jobs:
           KEYCLOAK_GATE_OUTCOME: ${{ steps.keycloak-gate.outcome }}
         run: node tools/summarize-keycloak-image-scan.mjs
       - name: Upload Keycloak image scan evidence
-        if: always() && steps.keycloak-image.outputs.affected == 'true'
+        if: always() && steps.keycloak-image.outputs.affected == 'true' && steps.keycloak_report.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: keycloak-image-scan-${{ github.sha }}

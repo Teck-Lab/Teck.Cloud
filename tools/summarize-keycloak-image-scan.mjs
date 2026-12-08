@@ -772,12 +772,13 @@ function run() {
   };
   const summaryText = buildSummary(summaryContext);
 
-  if (stageSummary(evidenceDirectory, summaryText)) {
-    if (!appendJobSummary(environment.githubStepSummary, summaryText)) {
-      reportSafe("Keycloak image scan summary could not be appended to the job summary.");
-      failed = true;
-    }
-  } else {
+  // Publish the staged evidence summary only after the job summary succeeds.
+  // Otherwise a reporting failure could leave a clean summary behind for the
+  // artifact upload to publish without a validated report.
+  if (!appendJobSummary(environment.githubStepSummary, summaryText)) {
+    reportSafe("Keycloak image scan summary could not be appended to the job summary.");
+    failed = true;
+  } else if (!stageSummary(evidenceDirectory, summaryText)) {
     reportSafe("Keycloak image scan summary could not be staged.");
     const diagnosticText = buildSummary({ ...summaryContext, stagingError: true });
     if (!appendJobSummary(environment.githubStepSummary, diagnosticText)) {

@@ -1822,7 +1822,10 @@ test("K6 earlier outcomes take precedence and every write failure is a reporting
   try {
     assert.equal(appendFailure.status, 1);
     assert.match(appendFailure.stderr, /summary/iu);
-    assert.ok(appendFailure.summary.includes("Passed: no blocking findings"));
+    assert.ok(
+      !appendFailure.summary?.includes("Passed: no blocking findings"),
+      "a reporting failure must not stage a clean evidence summary",
+    );
     assert.ok(!appendFailure.stderr.includes(marker));
   } finally {
     cleanup(appendFailure);
@@ -1841,11 +1844,24 @@ test("K6 upload boundaries contain only the safe five files and never the raw re
     assert.equal(dedicated.with["retention-days"], 7);
     assert.match(String(dedicated.with.name), /keycloak-image-scan-\$\{\{\s*github\.sha\s*\}\}/u);
 
+    const reporter = workflowStep(workflow, "Summarize Keycloak image scan");
+    assert.equal(reporter.id, "keycloak_report");
+    assert.match(String(dedicated.if), /steps\.keycloak_report\.outcome\s*==\s*'success'/u);
+
     const dedicatedEntries = String(dedicated.with.path)
       .split("\n")
       .map((entry) => entry.trim())
       .filter(Boolean);
     assert.equal(dedicatedEntries.length, 5, "dedicated upload must list exactly five paths");
+    const workspace = "$" + "{{ github.workspace }}";
+    const runnerTemp = "$" + "{{ runner.temp }}";
+    assert.deepEqual(dedicatedEntries, [
+      `${workspace}/.artifacts/security/keycloak-image-provenance.json`,
+      `${runnerTemp}/teck-keycloak-evidence/all-vulnerabilities.json`,
+      `${runnerTemp}/teck-keycloak-evidence/fixable-vulnerabilities.json`,
+      `${runnerTemp}/teck-keycloak-evidence/gate-evidence.json`,
+      `${runnerTemp}/teck-keycloak-evidence/summary.md`,
+    ]);
     for (const entry of dedicatedEntries) {
       assert.ok(
         !entry.includes("*") && !entry.includes("?"),
