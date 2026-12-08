@@ -120,15 +120,8 @@ internal sealed class PrivateRpcDataAccessWitness : IDisposable
         }
     }
 
-    private RequestRecord? FindRecord(string? traceId)
-    {
-        if (traceId is not null && _requests.TryGetValue(traceId, out var exact))
-        {
-            return exact;
-        }
-
-        return _requests.Count == 1 ? _requests.Values.Single() : null;
-    }
+    private RequestRecord? FindRecord(string? traceId) =>
+        traceId is not null && _requests.TryGetValue(traceId, out var exact) ? exact : null;
 
     private void RecordDatabase(string? traceId, bool mutation)
     {

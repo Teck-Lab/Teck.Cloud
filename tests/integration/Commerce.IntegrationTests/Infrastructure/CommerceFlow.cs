@@ -1,3 +1,5 @@
+#pragma warning disable CA2000
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
@@ -403,19 +405,35 @@ internal static class CommerceFlow
             HttpHandler = new SocketsHttpHandler { EnableMultipleHttp2Connections = true },
         });
 
+    internal static Activity? StartTrace(string? traceId)
+    {
+        if (string.IsNullOrWhiteSpace(traceId))
+        {
+            return null;
+        }
+
+        var activity = new Activity("commerce.private-rpc");
+        _ = activity.SetParentId(ActivityTraceId.CreateFromString(traceId), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded);
+        _ = activity.Start();
+        return activity;
+    }
+
     internal static Metadata BindingHeaders(
-        string token,
+        string? token,
         Guid tenantId,
         Guid? orderId,
         Guid? subscriptionId,
-        uint? desiredRevision,
-        string? traceId = null)
+        uint? desiredRevision)
     {
         var metadata = new Metadata
         {
-            { "authorization", "Bearer " + token },
             { CommerceAuth.TenantBindingMetadataKey, tenantId.ToString("D") },
         };
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            metadata.Add("authorization", "Bearer " + token);
+        }
+
         if (orderId is { } order)
         {
             metadata.Add(CommerceAuth.OrderBindingMetadataKey, order.ToString("D"));
@@ -431,18 +449,12 @@ internal static class CommerceFlow
             metadata.Add(CommerceAuth.DesiredRevisionBindingMetadataKey, revision.ToString(CultureInfo.InvariantCulture));
         }
 
-        if (!string.IsNullOrWhiteSpace(traceId))
-        {
-            var spanId = Guid.NewGuid().ToString("N")[..16];
-            metadata.Add("traceparent", "00-" + traceId + "-" + spanId + "-01");
-        }
-
         return metadata;
     }
 
     internal static async Task<bool> CheckEntitlementAsync(
         CommerceStack stack,
-        string token,
+        string? token,
         Guid tenantId,
         Guid orderId,
         Guid subscriptionId,
@@ -450,6 +462,7 @@ internal static class CommerceFlow
         CancellationToken cancellationToken,
         string? traceId = null)
     {
+        using var activity = StartTrace(traceId);
         using var channel = OrdersChannel(stack);
         var client = new OrdersService.OrdersClient(channel);
         var response = await client.CheckCurrentEntitlementAsync(
@@ -460,7 +473,7 @@ internal static class CommerceFlow
                 SubscriptionId = subscriptionId.ToString("D"),
                 DesiredRevision = desiredRevision,
             },
-            BindingHeaders(token, tenantId, orderId, subscriptionId, desiredRevision, traceId),
+            BindingHeaders(token, tenantId, orderId, subscriptionId, desiredRevision),
             cancellationToken: cancellationToken).ConfigureAwait(false);
         return response.Eligible;
     }
@@ -485,13 +498,14 @@ internal static class CommerceFlow
 
     internal static async Task<LicenseV2.VerifyLicenseResponse> VerifyWithTokenAsync(
         CommerceStack stack,
-        string token,
+        string? token,
         string document,
         Guid tenantId,
         Guid subscriptionId,
         CancellationToken cancellationToken,
         string? traceId = null)
     {
+        using var activity = StartTrace(traceId);
         using var channel = LicensingChannel(stack);
         var client = new LicensingService.LicensingClient(channel);
         return await client.VerifyLicenseAsync(
@@ -501,7 +515,7 @@ internal static class CommerceFlow
                 ExpectedTenantId = tenantId.ToString("D"),
                 ExpectedSubscriptionId = subscriptionId.ToString("D"),
             },
-            BindingHeaders(token, tenantId, orderId: null, subscriptionId, desiredRevision: null, traceId),
+            BindingHeaders(token, tenantId, orderId: null, subscriptionId, desiredRevision: null),
             cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
@@ -519,7 +533,7 @@ internal static class CommerceFlow
 
     internal static async Task<LicenseV2.GetCurrentLicenseResponse> GetCurrentLicenseWithTokenAsync(
         CommerceStack stack,
-        string token,
+        string? token,
         Guid tenantId,
         Guid orderId,
         Guid subscriptionId,
@@ -527,6 +541,7 @@ internal static class CommerceFlow
         CancellationToken cancellationToken,
         string? traceId = null)
     {
+        using var activity = StartTrace(traceId);
         using var channel = LicensingChannel(stack);
         var client = new LicensingService.LicensingClient(channel);
         return await client.GetCurrentLicenseAsync(
@@ -537,7 +552,7 @@ internal static class CommerceFlow
                 SubscriptionId = subscriptionId.ToString("D"),
                 DesiredRevision = desiredRevision,
             },
-            BindingHeaders(token, tenantId, orderId, subscriptionId, desiredRevision, traceId),
+            BindingHeaders(token, tenantId, orderId, subscriptionId, desiredRevision),
             cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 

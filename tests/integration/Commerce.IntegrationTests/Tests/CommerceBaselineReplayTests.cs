@@ -85,12 +85,21 @@ public sealed class CommerceBaselineReplayTests(CommerceKeycloakFixture keycloak
             outboxEnvelope.Data.ShouldNotBeNull().AsSpan().SequenceEqual(baseline.StateBroker.Body).ShouldBeTrue(
                 "The persisted outbox payload must be the captured state payload byte-for-byte.");
 
+            await stack.StartOrdersAsync(cancellationToken).ConfigureAwait(true);
+            await BoundedWait.UntilAsync(
+                async probe => await Db.ScalarAsync(
+                    stack.Postgres.Orders.ConnectionString,
+                    "SELECT \"AppliedDesiredRevision\" FROM orders.\"Orders\" WHERE \"Id\" = $1",
+                    probe,
+                    baseline.OrderId).ConfigureAwait(true) == baseline.DesiredRevision,
+                TimeSpan.FromSeconds(60),
+                "The candidate state did not settle before the captured state replay.",
+                cancellationToken).ConfigureAwait(true);
             await capture.ReplayOutboxAsync(
                 new PersistedOutboxEnvelope(outboxEnvelope.Id, outboxEnvelope.MessageType ?? throw new InvalidOperationException("No state message type."), outboxEnvelope),
                 baseline.TenantId,
                 baseline.StateBroker.Exchange,
                 cancellationToken).ConfigureAwait(true);
-            await stack.StartOrdersAsync(cancellationToken).ConfigureAwait(true);
             await WaitInboxAsync(
                 stack.Postgres.Orders.ConnectionString,
                 OrdersSchema,

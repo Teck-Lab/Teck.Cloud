@@ -806,7 +806,34 @@ public static class CommerceAuth
             jwt.TokenValidationParameters.RequireSignedTokens = true;
             jwt.TokenValidationParameters.RequireExpirationTime = true;
             jwt.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(30);
+            jwt.Events = new JwtBearerEvents
+            {
+                OnChallenge = context =>
+                {
+                    AppendPrivateRpcDenialTrailer(context.HttpContext, CommerceErrorCodes.Unauthenticated);
+                    return Task.CompletedTask;
+                },
+                OnForbidden = context =>
+                {
+                    AppendPrivateRpcDenialTrailer(context.HttpContext, CommerceErrorCodes.Forbidden);
+                    return Task.CompletedTask;
+                },
+            };
         });
+    }
+
+    private static void AppendPrivateRpcDenialTrailer(HttpContext context, string code)
+    {
+        var path = context.Request.Path.Value;
+        if (path is null
+            || (!path.Contains("teck.cloud.commerce.orders.v2", StringComparison.Ordinal)
+                && !path.Contains("teck.cloud.commerce.licensing.v2", StringComparison.Ordinal))
+            || !context.Response.SupportsTrailers())
+        {
+            return;
+        }
+
+        context.Response.AppendTrailer(CommerceRpc.ErrorTrailer, code);
     }
 
     private static void EnforceEdgeIngressValidation(

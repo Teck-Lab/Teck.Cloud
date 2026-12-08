@@ -1,4 +1,4 @@
-#pragma warning disable MA0051
+#pragma warning disable MA0051, SA1202
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -306,6 +306,52 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
             _secondRealmOrdersWorkloadSecret,
             CommerceAuth.LicensingGrpcAudience,
             cancellationToken);
+
+    /// <summary>Mints a designated Licensing-workload token with the entitlement permission removed.</summary>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>A signed primary-realm service-account token.</returns>
+    public Task<string> LicensingWorkloadTokenWithoutEntitlementAsync(CancellationToken cancellationToken = default) =>
+        WorkloadTokenWithoutRoleAsync(
+            LicensingWorkloadClientId,
+            InternalClientSecret,
+            CommerceAuth.OrdersGrpcAudience,
+            CommerceAuth.OrdersGrpcAudience,
+            CommerceAuth.EntitlementCheckPermission,
+            cancellationToken);
+
+    /// <summary>Mints a designated Orders-workload token with one Licensing operation permission removed.</summary>
+    /// <param name="role">The operation permission to omit.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>A signed primary-realm service-account token.</returns>
+    public Task<string> OrdersWorkloadTokenWithoutLicenseRoleAsync(string role, CancellationToken cancellationToken = default) =>
+        WorkloadTokenWithoutRoleAsync(
+            OrdersWorkloadClientId,
+            OrdersWorkloadClientSecret,
+            CommerceAuth.LicensingGrpcAudience,
+            CommerceAuth.LicensingGrpcAudience,
+            role,
+            cancellationToken);
+
+    private async Task<string> WorkloadTokenWithoutRoleAsync(
+        string clientId,
+        string clientSecret,
+        string resourceClientId,
+        string audience,
+        string role,
+        CancellationToken cancellationToken)
+    {
+        var clientUuid = await ClientIdAsync(clientId, cancellationToken).ConfigureAwait(false);
+        var resourceUuid = await ClientIdAsync(resourceClientId, cancellationToken).ConfigureAwait(false);
+        await RemoveServiceAccountClientRoleAsync(clientUuid, resourceUuid, role, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await ClientCredentialsAsync(TokenEndpoint, clientId, clientSecret, audience, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            await AssignServiceAccountClientRoleAsync(clientUuid, resourceUuid, role, cancellationToken).ConfigureAwait(false);
+        }
+    }
 
     /// <summary>Mints an Orders-audience token with the entitlement role but the wrong authorized party.</summary>
     /// <param name="cancellationToken">Operation cancellation.</param>
@@ -676,7 +722,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         await AssignServiceAccountClientRoleAsync(clients.Wrong, clients.OrdersHttp, CommerceAuth.OrdersReadPermission, cancellationToken).ConfigureAwait(false);
     }
 
-#pragma warning disable MA0051 // The fixture tenancy matrix is one ordered provisioning proof.
+#pragma warning disable MA0051, SA1202 // The fixture tenancy matrix is one ordered provisioning proof.
     private async Task ProvisionTenancyAsync(CommerceClientIds clients, CancellationToken cancellationToken)
     {
         await CreateResourceRolesAsync(clients, cancellationToken).ConfigureAwait(false);
@@ -911,6 +957,25 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
             AdminUri("users/" + userId + "/role-mappings/realm"))
         {
             Content = new StringContent(new JsonArray(JsonNode.Parse(realmRole.RootElement.GetRawText())).ToJsonString(), Encoding.UTF8, "application/json"),
+        };
+        using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        _ = response.EnsureSuccessStatusCode();
+    }
+
+    private async Task RemoveServiceAccountClientRoleAsync(
+        string clientId,
+        string resourceClientId,
+        string role,
+        CancellationToken cancellationToken)
+    {
+        using var serviceAccount = await GetAsync("clients/" + clientId + "/service-account-user", cancellationToken).ConfigureAwait(false);
+        var userId = serviceAccount.RootElement.GetProperty("id").GetString();
+        using var definition = await GetAsync("clients/" + resourceClientId + "/roles/" + Uri.EscapeDataString(role), cancellationToken).ConfigureAwait(false);
+        using var request = new HttpRequestMessage(
+            HttpMethod.Delete,
+            AdminUri("users/" + userId + "/role-mappings/clients/" + resourceClientId))
+        {
+            Content = new StringContent(new JsonArray(JsonNode.Parse(definition.RootElement.GetRawText())).ToJsonString(), Encoding.UTF8, "application/json"),
         };
         using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
         _ = response.EnsureSuccessStatusCode();

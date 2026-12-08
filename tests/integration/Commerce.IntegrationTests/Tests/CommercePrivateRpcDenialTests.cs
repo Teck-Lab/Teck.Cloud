@@ -2,6 +2,7 @@
 using Commerce.IntegrationTests.Infrastructure;
 using Grpc.Core;
 using Shouldly;
+using Teck.Cloud.Commerce.Contracts;
 using Xunit;
 
 namespace Commerce.IntegrationTests.Tests;
@@ -49,30 +50,70 @@ public sealed class CommercePrivateRpcDenialTests(CommerceKeycloakFixture keyclo
         var secondRealmLicensingWorkload = await keycloak.SecondRealmLicensingWorkloadTokenAsync(cancellationToken).ConfigureAwait(true);
         var wrongOrdersWorkload = await keycloak.WrongOrdersWorkloadTokenAsync(cancellationToken).ConfigureAwait(true);
         var wrongLicensingWorkload = await keycloak.WrongLicensingWorkloadTokenAsync(cancellationToken).ConfigureAwait(true);
+        var licensingWithoutEntitlement = await keycloak.LicensingWorkloadTokenWithoutEntitlementAsync(cancellationToken).ConfigureAwait(true);
+        var ordersWithoutRead = await keycloak.OrdersWorkloadTokenWithoutLicenseRoleAsync(CommerceAuth.LicenseReadPermission, cancellationToken).ConfigureAwait(true);
+        var ordersWithoutVerify = await keycloak.OrdersWorkloadTokenWithoutLicenseRoleAsync(CommerceAuth.LicenseVerifyPermission, cancellationToken).ConfigureAwait(true);
 
         await AssertDeniedAsync(
             OrdersPath,
             StatusCode.Unauthenticated,
+            CommerceErrorCodes.Unauthenticated,
+            traceId => CommerceFlow.CheckEntitlementAsync(stack, token: null, tenant, checkout.OrderId, checkout.SubscriptionId, revision, cancellationToken, traceId)).ConfigureAwait(true);
+        await AssertDeniedAsync(
+            LicenseReadPath,
+            StatusCode.Unauthenticated,
+            CommerceErrorCodes.Unauthenticated,
+            traceId => CommerceFlow.GetCurrentLicenseWithTokenAsync(stack, token: null, tenant, checkout.OrderId, checkout.SubscriptionId, revision, cancellationToken, traceId)).ConfigureAwait(true);
+        await AssertDeniedAsync(
+            LicenseVerifyPath,
+            StatusCode.Unauthenticated,
+            CommerceErrorCodes.Unauthenticated,
+            traceId => CommerceFlow.VerifyWithTokenAsync(stack, token: null, licenseDocument, tenant, checkout.SubscriptionId, cancellationToken, traceId)).ConfigureAwait(true);
+        await AssertDeniedAsync(
+            OrdersPath,
+            StatusCode.PermissionDenied,
+            CommerceErrorCodes.Forbidden,
+            traceId => CommerceFlow.CheckEntitlementAsync(stack, licensingWithoutEntitlement, tenant, checkout.OrderId, checkout.SubscriptionId, revision, cancellationToken, traceId)).ConfigureAwait(true);
+        await AssertDeniedAsync(
+            LicenseReadPath,
+            StatusCode.PermissionDenied,
+            CommerceErrorCodes.Forbidden,
+            traceId => CommerceFlow.GetCurrentLicenseWithTokenAsync(stack, ordersWithoutRead, tenant, checkout.OrderId, checkout.SubscriptionId, revision, cancellationToken, traceId)).ConfigureAwait(true);
+        await AssertDeniedAsync(
+            LicenseVerifyPath,
+            StatusCode.PermissionDenied,
+            CommerceErrorCodes.Forbidden,
+            traceId => CommerceFlow.VerifyWithTokenAsync(stack, ordersWithoutVerify, licenseDocument, tenant, checkout.SubscriptionId, cancellationToken, traceId)).ConfigureAwait(true);
+
+        await AssertDeniedAsync(
+            OrdersPath,
+            StatusCode.Unauthenticated,
+            CommerceErrorCodes.Unauthenticated,
             traceId => CommerceFlow.CheckEntitlementAsync(stack, secondRealmLicensingWorkload, tenant, checkout.OrderId, checkout.SubscriptionId, revision, cancellationToken, traceId)).ConfigureAwait(true);
         await AssertDeniedAsync(
             LicenseReadPath,
             StatusCode.Unauthenticated,
+            CommerceErrorCodes.Unauthenticated,
             traceId => CommerceFlow.GetCurrentLicenseWithTokenAsync(stack, secondRealmOrdersWorkload, tenant, checkout.OrderId, checkout.SubscriptionId, revision, cancellationToken, traceId)).ConfigureAwait(true);
         await AssertDeniedAsync(
             LicenseVerifyPath,
             StatusCode.Unauthenticated,
+            CommerceErrorCodes.Unauthenticated,
             traceId => CommerceFlow.VerifyWithTokenAsync(stack, secondRealmOrdersWorkload, licenseDocument, tenant, checkout.SubscriptionId, cancellationToken, traceId)).ConfigureAwait(true);
         await AssertDeniedAsync(
             OrdersPath,
             StatusCode.PermissionDenied,
+            CommerceErrorCodes.Forbidden,
             traceId => CommerceFlow.CheckEntitlementAsync(stack, wrongOrdersWorkload, tenant, checkout.OrderId, checkout.SubscriptionId, revision, cancellationToken, traceId)).ConfigureAwait(true);
         await AssertDeniedAsync(
             LicenseReadPath,
             StatusCode.PermissionDenied,
+            CommerceErrorCodes.Forbidden,
             traceId => CommerceFlow.GetCurrentLicenseWithTokenAsync(stack, wrongLicensingWorkload, tenant, checkout.OrderId, checkout.SubscriptionId, revision, cancellationToken, traceId)).ConfigureAwait(true);
         await AssertDeniedAsync(
             LicenseVerifyPath,
             StatusCode.PermissionDenied,
+            CommerceErrorCodes.Forbidden,
             traceId => CommerceFlow.VerifyWithTokenAsync(stack, wrongLicensingWorkload, licenseDocument, tenant, checkout.SubscriptionId, cancellationToken, traceId)).ConfigureAwait(true);
 
         var (ordersEligible, ordersCounts) = await MeasureAsync(
@@ -96,6 +137,7 @@ public sealed class CommercePrivateRpcDenialTests(CommerceKeycloakFixture keyclo
         var miss = await MeasureDeniedAsync(
             LicenseReadPath,
             StatusCode.NotFound,
+            CommerceErrorCodes.NotFound,
             traceId => CommerceFlow.GetCurrentLicenseWithTokenAsync(stack, ordersWorkload, tenant, checkout.OrderId, checkout.SubscriptionId, revision + 1, cancellationToken, traceId)).ConfigureAwait(true);
         miss.Ingress.ShouldBe(1);
         miss.Completion.ShouldBe(1);
@@ -105,9 +147,9 @@ public sealed class CommercePrivateRpcDenialTests(CommerceKeycloakFixture keyclo
         miss.DownCall.ShouldBe(0);
     }
 
-    private async Task AssertDeniedAsync(string path, StatusCode expected, Func<string, Task> call)
+    private async Task AssertDeniedAsync(string path, StatusCode expected, string expectedCode, Func<string, Task> call)
     {
-        var counts = await MeasureDeniedAsync(path, expected, call).ConfigureAwait(true);
+        var counts = await MeasureDeniedAsync(path, expected, expectedCode, call).ConfigureAwait(true);
         counts.Ingress.ShouldBe(1);
         counts.Completion.ShouldBe(1);
         counts.Directory.ShouldBe(0);
@@ -119,12 +161,14 @@ public sealed class CommercePrivateRpcDenialTests(CommerceKeycloakFixture keyclo
     private async Task<PrivateRpcDataAccessWitness.RequestCounts> MeasureDeniedAsync(
         string path,
         StatusCode expected,
+        string expectedCode,
         Func<string, Task> call)
     {
         var traceId = Guid.NewGuid().ToString("N");
         using var measurement = _witness.Arm(traceId, path);
         var exception = await Should.ThrowAsync<RpcException>(() => call(traceId)).ConfigureAwait(true);
         exception.StatusCode.ShouldBe(expected);
+        CommerceRpc.ReadErrorCode(exception.StatusCode, exception.Trailers).ShouldBe(expectedCode);
         return await measurement.WaitAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
     }
 
