@@ -336,13 +336,58 @@ function writeInput(fixture, key, value) {
   fs.writeFileSync(file, typeof value === "string" ? value : `${JSON.stringify(value, null, 2)}\n`);
 }
 
+function resolveWorkflowPath(entry, { repo, runner }) {
+  const resolved = String(entry)
+    .trim()
+    .replace(/\$\{\{\s*github\.workspace\s*\}\}/gu, repo)
+    .replace(/\$\{\{\s*runner\.temp\s*\}\}/gu, runner)
+    .replace(/\$\{\{\s*github\.sha\s*\}\}/gu, checkoutSha);
+  return path.isAbsolute(resolved) ? resolved : path.resolve(repo, resolved);
+}
+
+function configuredRawPaths(workflow, roots) {
+  return {
+    all: resolveWorkflowPath(
+      workflowStep(workflow, "Record all Keycloak image vulnerabilities").with.output,
+      roots,
+    ),
+    fixable: resolveWorkflowPath(
+      workflowStep(workflow, "Record fixable Keycloak image vulnerabilities").with.output,
+      roots,
+    ),
+    gate: resolveWorkflowPath(
+      workflowStep(workflow, "Gate fixable Keycloak image vulnerabilities").with.output,
+      roots,
+    ),
+  };
+}
+
+function configuredEvidencePaths(workflow, roots) {
+  const entries = String(workflowStep(workflow, "Upload Keycloak image scan evidence").with.path)
+    .split("\n")
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => resolveWorkflowPath(entry, roots));
+  assert.equal(entries.length, 5, "dedicated upload must configure exactly five paths");
+  return {
+    provenance: entries[0],
+    all: entries[1],
+    fixable: entries[2],
+    gate: entries[3],
+    summary: entries[4],
+  };
+}
+
 function makeFixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "teck-keycloak-scan-k6-"));
   const repo = path.join(root, "checkout");
   const runner = path.join(root, "runner");
-  const rawDirectory = path.join(runner, "teck-keycloak-trivy");
-  const evidenceDirectory = path.join(runner, "teck-keycloak-evidence");
-  fs.mkdirSync(path.join(repo, ".artifacts", "security"), { recursive: true });
+  const workflow = readWorkflow();
+  const rawPaths = configuredRawPaths(workflow, { repo, runner });
+  const evidencePaths = configuredEvidencePaths(workflow, { repo, runner });
+  const rawDirectory = path.dirname(rawPaths.all);
+  const evidenceDirectory = path.dirname(evidencePaths.all);
+  fs.mkdirSync(path.dirname(evidencePaths.provenance), { recursive: true });
   fs.mkdirSync(rawDirectory, { recursive: true, mode: 0o700 });
   fs.mkdirSync(evidenceDirectory, { recursive: true, mode: 0o700 });
   const stepSummary = path.join(runner, "step-summary.md");
@@ -353,11 +398,12 @@ function makeFixture() {
     rawDirectory,
     evidenceDirectory,
     stepSummary,
+    configured: { raw: rawPaths, evidence: evidencePaths },
     files: {
-      all: path.join(rawDirectory, "all.json"),
-      fixable: path.join(rawDirectory, "fixable.json"),
-      gate: path.join(rawDirectory, "gate.sarif"),
-      provenance: path.join(repo, ".artifacts", "security", "keycloak-image-provenance.json"),
+      all: rawPaths.all,
+      fixable: rawPaths.fixable,
+      gate: rawPaths.gate,
+      provenance: evidencePaths.provenance,
     },
   };
 }
@@ -1853,6 +1899,26 @@ test("K6 upload boundaries contain only the safe five files and never the raw re
       .map((entry) => entry.trim())
       .filter(Boolean);
     assert.equal(dedicatedEntries.length, 5, "dedicated upload must list exactly five paths");
+    assert.deepEqual(
+      [result.fixture.files.all, result.fixture.files.fixable, result.fixture.files.gate],
+      [
+        result.fixture.configured.raw.all,
+        result.fixture.configured.raw.fixable,
+        result.fixture.configured.raw.gate,
+      ],
+      "the CLI inputs must be the three workflow-configured Trivy output paths",
+    );
+    assert.deepEqual(
+      [
+        result.fixture.files.provenance,
+        path.join(result.fixture.evidenceDirectory, "all-vulnerabilities.json"),
+        path.join(result.fixture.evidenceDirectory, "fixable-vulnerabilities.json"),
+        path.join(result.fixture.evidenceDirectory, "gate-evidence.json"),
+        path.join(result.fixture.evidenceDirectory, "summary.md"),
+      ],
+      Object.values(result.fixture.configured.evidence),
+      "the dedicated upload must use the five workflow-configured safe paths",
+    );
     const workspace = "$" + "{{ github.workspace }}";
     const runnerTemp = "$" + "{{ runner.temp }}";
     assert.deepEqual(dedicatedEntries, [

@@ -16,8 +16,10 @@ namespace Teck.Cloud.Commerce.Orders.Host.Http;
 /// <summary>Resolves the confirmed customer license envelope for one active order.</summary>
 /// <remarks>
 /// The initial lookup may be resolved by exactly one scoped order reread when Licensing reports
-/// NOT_FOUND. Scoped FORBIDDEN remains an ordinary forbidden result; every other non-OK,
-/// malformed, trailered-success or missing result fails closed as dependency-unavailable.
+/// NOT_FOUND. A scoped FORBIDDEN from the initial lookup or the Orders reread remains an ordinary
+/// forbidden result; after a successful reread, any confirmation failure makes the whole response
+/// dependency-unavailable. Every other non-OK, malformed, trailered-success or missing result
+/// fails closed as dependency-unavailable.
 /// </remarks>
 public sealed class CommerceLicenseResolver
 {
@@ -260,11 +262,7 @@ public sealed class CommerceLicenseResolver
 
         var confirmation = await LookupAsync(tenant, latest, desired.Value, cancellationToken).ConfigureAwait(false);
         return confirmation.IsError
-            ? confirmation.FirstError.Code switch
-            {
-                CommerceErrorCodes.Forbidden => ScopedForbidden(),
-                _ => DependencyUnavailable(),
-            }
+            ? DependencyUnavailable()
             : new ResolvedOrder(latest, confirmation.Value);
     }
 
