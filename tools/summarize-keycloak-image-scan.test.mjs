@@ -1938,10 +1938,7 @@ test("K6 upload boundaries contain only the safe five files and never the raw re
     assert.equal(reporter.id, "keycloak_report");
     const dedicatedCondition = String(dedicated.if);
     assert.match(dedicatedCondition, /always\(\)/u);
-    assert.match(
-      dedicatedCondition,
-      /steps\.keycloak-image\.outputs\.affected\s*==\s*'true'/u,
-    );
+    assert.match(dedicatedCondition, /steps\.keycloak-image\.outputs\.affected\s*==\s*'true'/u);
     assert.match(dedicatedCondition, /steps\.keycloak_report\.outcome\s*==\s*'success'/u);
     assert.match(
       dedicatedCondition,
@@ -2096,9 +2093,7 @@ test("K6 upload boundaries contain only the safe five files and never the raw re
         includeHidden: false,
       },
     );
-    assert.deepEqual(runnerGlobSelection, [
-      path.join(runnerTestResults, "runner-temp.txt"),
-    ]);
+    assert.deepEqual(runnerGlobSelection, [path.join(runnerTestResults, "runner-temp.txt")]);
     assertSafeOutputs(result);
   } finally {
     cleanup(result);
@@ -2211,17 +2206,17 @@ test("K6 validated blocker evidence survives a supporting projection failure", (
   const gateStep = workflowStep(workflow, "Gate fixable Keycloak image vulnerabilities");
   assert.equal(gateStep.with["exit-code"], "1");
   assert.equal(gateStep.with["ignore-unfixed"], true);
-  assert.equal(gateStep.with["severity"], "HIGH,CRITICAL");
+  assert.equal(gateStep.with.severity, "HIGH,CRITICAL");
   assert.equal(gateStep.with["vuln-type"], "os,library");
-  assert.equal(gateStep.with["format"], "sarif");
+  assert.equal(gateStep.with.format, "sarif");
   assert.equal(gateStep.with["limit-severities-for-sarif"], true);
   for (const scan of [
     workflowStep(workflow, "Record all Keycloak image vulnerabilities"),
     workflowStep(workflow, "Record fixable Keycloak image vulnerabilities"),
   ]) {
     assert.equal(scan.with["exit-code"], "0");
-    assert.equal(scan.with["format"], "json");
-    assert.equal(scan.with["severity"], "HIGH,CRITICAL");
+    assert.equal(scan.with.format, "json");
+    assert.equal(scan.with.severity, "HIGH,CRITICAL");
     assert.equal(scan.with["vuln-type"], "os,library");
   }
 });
