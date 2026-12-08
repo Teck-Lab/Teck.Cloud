@@ -49,6 +49,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     private readonly HttpClient _http = new(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
     private readonly Dictionary<string, string> _usernames = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _stackGate = new(1, 1);
+    private DateTimeOffset _adminTokenRefreshedAt;
     private CommerceStack? _stack;
 
     /// <summary>Initializes a new instance of the <see cref="CommerceKeycloakFixture"/> class from the built theme image.</summary>
@@ -609,7 +610,14 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
             },
             cancellationToken).ConfigureAwait(false);
         _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", admin.RootElement.GetProperty("access_token").GetString());
+        _adminTokenRefreshedAt = DateTimeOffset.UtcNow;
     }
+
+    private Task EnsureAdminTokenAsync(CancellationToken cancellationToken) =>
+        _adminTokenRefreshedAt != default
+        && DateTimeOffset.UtcNow - _adminTokenRefreshedAt < TimeSpan.FromMinutes(4)
+            ? Task.CompletedTask
+            : AuthenticateAdminAsync(cancellationToken);
 
     private async Task CreateRealmRolesAsync(CancellationToken cancellationToken)
     {
@@ -1099,6 +1107,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
 
     private async Task<JsonDocument> GetSecondRealmAsync(string path, CancellationToken cancellationToken)
     {
+        await EnsureAdminTokenAsync(cancellationToken).ConfigureAwait(false);
         using var response = await _http.GetAsync(SecondRealmAdminUri(path), cancellationToken).ConfigureAwait(false);
         _ = response.EnsureSuccessStatusCode();
         var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
@@ -1108,6 +1117,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
 
     private async Task<JsonDocument> PostAdminAsync(Uri uri, JsonNode? body, CancellationToken cancellationToken)
     {
+        await EnsureAdminTokenAsync(cancellationToken).ConfigureAwait(false);
         using var request = new HttpRequestMessage(HttpMethod.Post, uri);
         if (body is not null)
         {
@@ -1127,6 +1137,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
 
     private async Task<JsonDocument> GetAsync(string path, CancellationToken cancellationToken)
     {
+        await EnsureAdminTokenAsync(cancellationToken).ConfigureAwait(false);
         using var response = await _http.GetAsync(AdminUri(path), cancellationToken).ConfigureAwait(false);
         _ = response.EnsureSuccessStatusCode();
         var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);

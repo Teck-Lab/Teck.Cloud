@@ -168,7 +168,10 @@ public sealed class CommercePrivateRpcDenialTests(CommerceKeycloakFixture keyclo
         using var measurement = _witness.Arm(traceId, path);
         var exception = await Should.ThrowAsync<RpcException>(() => call(traceId)).ConfigureAwait(true);
         exception.StatusCode.ShouldBe(expected);
-        CommerceRpc.ReadErrorCode(exception.StatusCode, exception.Trailers).ShouldBe(expectedCode);
+        var actualCode = CommerceRpc.ReadErrorCode(exception.StatusCode, exception.Trailers);
+        actualCode.ShouldBe(
+            expectedCode,
+            $"path={path}; status={exception.StatusCode}; trailers={string.Join('|', exception.Trailers.Select(static trailer => $"{trailer.Key}={trailer.Value}"))}; detail={exception.Status.Detail}");
         return await measurement.WaitAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
     }
 

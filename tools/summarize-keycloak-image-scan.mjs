@@ -41,6 +41,8 @@ const RUN_ID_PATTERN = /^[0-9]+$/;
 const MAX_RENDERED_CODE_POINTS = 128;
 const MAX_RENDERED_ROWS = 100;
 
+let evidenceCleanupFailed = false;
+
 const ESCAPED_CODE_POINTS = new Map([
   [0x26, "&#38;"],
   [0x3c, "&#60;"],
@@ -118,11 +120,12 @@ function isRealDirectory(directory) {
 }
 
 function discardEvidence(filePath) {
-  if (!filePath) return false;
+  if (!filePath) return true;
   try {
     rmSync(filePath, { recursive: true, force: true });
     return true;
   } catch {
+    evidenceCleanupFailed = true;
     return false;
   }
 }
@@ -830,7 +833,8 @@ function run() {
   // projections are never retained, so the dedicated artifact contains only
   // validated safe files and the staged summary explicitly records the
   // incomplete evidence set.
-  const blockingEvidence = primary.kind === "blocking" && gatePersisted && summaryStaged;
+  const blockingEvidence =
+    primary.kind === "blocking" && gatePersisted && summaryStaged && !evidenceCleanupFailed;
   if (
     environment.githubOutput &&
     !writeStepOutput(

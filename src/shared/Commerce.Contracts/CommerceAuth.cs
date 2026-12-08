@@ -810,19 +810,23 @@ public static class CommerceAuth
             {
                 OnChallenge = context =>
                 {
-                    AppendPrivateRpcDenialTrailer(context.HttpContext, CommerceErrorCodes.Unauthenticated);
+                    if (AppendPrivateRpcDenialTrailer(context.HttpContext, CommerceErrorCodes.Unauthenticated))
+                    {
+                        context.HandleResponse();
+                    }
+
                     return Task.CompletedTask;
                 },
                 OnForbidden = context =>
                 {
-                    AppendPrivateRpcDenialTrailer(context.HttpContext, CommerceErrorCodes.Forbidden);
+                    _ = AppendPrivateRpcDenialTrailer(context.HttpContext, CommerceErrorCodes.Forbidden);
                     return Task.CompletedTask;
                 },
             };
         });
     }
 
-    private static void AppendPrivateRpcDenialTrailer(HttpContext context, string code)
+    private static bool AppendPrivateRpcDenialTrailer(HttpContext context, string code)
     {
         var path = context.Request.Path.Value;
         if (path is null
@@ -830,10 +834,20 @@ public static class CommerceAuth
                 && !path.Contains("teck.cloud.commerce.licensing.v2", StringComparison.Ordinal))
             || !context.Response.SupportsTrailers())
         {
-            return;
+            return false;
         }
 
+        // A private RPC auth denial must be a gRPC error response; an HTTP 401/403
+        // is mapped by the client without exposing the stable commerce trailer.
+        context.Response.StatusCode = StatusCodes.Status200OK;
+        context.Response.ContentType = "application/grpc";
+        var grpcStatus = string.Equals(code, CommerceErrorCodes.Unauthenticated, StringComparison.Ordinal)
+            ? "16"
+            : "7";
+        context.Response.AppendTrailer("grpc-status", grpcStatus);
+        context.Response.AppendTrailer("grpc-message", string.Empty);
         context.Response.AppendTrailer(CommerceRpc.ErrorTrailer, code);
+        return true;
     }
 
     private static void EnforceEdgeIngressValidation(

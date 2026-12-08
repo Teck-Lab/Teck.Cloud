@@ -468,7 +468,8 @@ function executeCase(options = {}) {
   const evidence = {};
   for (const name of outputNames) {
     const file = path.join(fixture.evidenceDirectory, name);
-    evidence[name] = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined;
+    evidence[name] =
+      fs.existsSync(file) && fs.statSync(file).isFile() ? fs.readFileSync(file, "utf8") : undefined;
   }
   const stepSummary = fs.existsSync(fixture.stepSummary)
     ? fs.readFileSync(fixture.stepSummary, "utf8")
@@ -2374,5 +2375,31 @@ test("K6 dedicated upload conditions select only current validated evidence", ()
     assert.equal(dedicated.with["if-no-files-found"], "error");
   } finally {
     fs.rmSync(unaffected.root, { recursive: true, force: true });
+  }
+});
+
+test("K6 cleanup failure suppresses the dedicated upload", () => {
+  const result = executeCase({
+    gateOutcome: "failure",
+    gate: sarifReport({ results: [packageResult("CVE-2026-7401")] }),
+    beforeRun: (fixture) => {
+      const destination = path.join(fixture.evidenceDirectory, "all-vulnerabilities.json");
+      fs.mkdirSync(destination, { recursive: true });
+      fs.writeFileSync(path.join(destination, "stale-marker"), marker);
+      fs.chmodSync(destination, 0o500);
+    },
+  });
+  try {
+    const destination = path.join(result.fixture.evidenceDirectory, "all-vulnerabilities.json");
+    fs.chmodSync(destination, 0o700);
+    assert.equal(result.status, 1);
+    assert.equal(result.outputs.blocking_evidence, "false");
+    assert.ok(fs.existsSync(path.join(destination, "stale-marker")));
+    assert.ok(!result.stdout.includes(marker));
+    assert.ok(!result.stderr.includes(marker));
+    assert.ok(!result.summary.includes(marker));
+  } finally {
+    fs.chmodSync(path.join(result.fixture.evidenceDirectory, "all-vulnerabilities.json"), 0o700);
+    cleanup(result);
   }
 });
