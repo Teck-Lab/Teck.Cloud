@@ -41,7 +41,6 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         OmitInvoicePayments: false,
         SplitInvoicePayments: false,
         HideSubscriptionSearch: false,
-        IncompleteSubscriptionSessionList: false,
         InvoicePaymentAmountMinor: null);
 
     private readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web);
@@ -56,11 +55,16 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     private readonly HashSet<string> _stalledSessionScanCursors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _stalledSessionScanServes = new(StringComparer.Ordinal);
     private readonly List<string> _sessionScanStartingAfterRequests = [];
+    private readonly List<string> _filteredSessionScanStartingAfterRequests = [];
+    private readonly List<string> _subscriptionSearchPages = [];
+    private readonly List<SeededSubscription> _seededSubscriptions = [];
     private readonly Dictionary<string, List<Dictionary<string, string>>> _createForms = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _paymentIntentReads = new(StringComparer.Ordinal);
     private readonly Lock _sync = new();
     private readonly DateTimeOffset _sessionExpiresAt = DateTimeOffset.UtcNow.AddHours(24);
     private WebApplication? _app;
+
+    private string _effectiveAccountId = AccountId;
 
     /// <summary>Gets the provider API base URL.</summary>
     public Uri BaseUrl { get; private set; } = null!;
@@ -73,6 +77,17 @@ public sealed class StripeProviderFixture : IAsyncLifetime
 
     /// <summary>Gets a fixed base instant for provider timestamps.</summary>
     public DateTimeOffset Now { get; } = DateTimeOffset.Parse("2026-11-27T18:00:00Z", CultureInfo.InvariantCulture);
+
+    /// <summary>Overrides the account identifier that the key resolves to.</summary>
+    /// <param name="accountId">The effective account identifier.</param>
+    public void SetEffectiveAccountId(string accountId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(accountId);
+        lock (_sync)
+        {
+            _effectiveAccountId = accountId;
+        }
+    }
 
     /// <inheritdoc/>
     public async ValueTask InitializeAsync()
@@ -87,7 +102,12 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         _ = _app.MapGet("/v1/checkout/sessions/{id}/line_items", (string id) => SessionLineItemsPayload(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
         _ = _app.MapGet("/v1/checkout/sessions", (HttpRequest request) => Results.Content(SessionListJson(request.Query), "application/json"));
         _ = _app.MapGet("/v1/subscriptions/{id}", (string id) => SubscriptionJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
-        _ = _app.MapGet("/v1/subscriptions/search", (HttpRequest request) => Results.Content(SubscriptionSearchJson(request.Query["query"].ToString()), "application/json"));
+        _ = _app.MapGet("/v1/subscriptions/search", (HttpRequest request) => Results.Content(
+            SubscriptionSearchJson(
+                request.Query["query"].ToString(),
+                request.Query["page"].ToString(),
+                request.Query["limit"].ToString()),
+            "application/json"));
         _ = _app.MapGet("/v1/invoices/{id}", (string id) => InvoiceJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
         _ = _app.MapGet("/v1/invoices", (HttpRequest request) => Results.Content(InvoiceListJson(request.Query["subscription"].ToString()), "application/json"));
         _ = _app.MapGet(
@@ -100,6 +120,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         _ = _app.MapGet("/v1/charges/{id}", (string id) => ChargeJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
         _ = _app.MapGet("/v1/payment_intents/{id}", (string id) => PaymentIntentJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
         _ = _app.MapGet("/v1/disputes", (HttpRequest request) => Results.Content(DisputeListJson(request.Query["charge"].ToString()), "application/json"));
+        _ = _app.MapGet("/v1/account", () => Results.Content(AccountJson(), "application/json"));
         _ = _app.MapGet("/v1/customers/{id}", (string id) => Results.Content(CustomerJson(id), "application/json"));
         _ = _app.MapGet("/v1/refunds", (HttpRequest request) => Results.Content(RefundListJson(request.Query["charge"].ToString()), "application/json"));
         await _app.StartAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
@@ -221,10 +242,91 @@ public sealed class StripeProviderFixture : IAsyncLifetime
                     orderKey,
                     id,
                     sessionCreated.ToUnixTimeSeconds(),
-                    NoiseSessionJson(id, sessionCreated)));
+                    NoiseSessionJson(id, sessionCreated),
+                    SubscriptionId: null));
             }
 
             return ids;
+        }
+    }
+
+    /// <summary>Seeds binding-rejected subscriptions ahead of the real one so search must paginate.</summary>
+    /// <param name="orderId">The order whose metadata the decoys claim.</param>
+    /// <param name="count">The number of decoy subscriptions to seed.</param>
+    /// <returns>The seeded subscription identifiers in search order.</returns>
+    public IReadOnlyList<string> SeedSubscriptionSearchNoise(Guid orderId, int count)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        lock (_sync)
+        {
+            var state = _byOrder[orderId.ToString("D")];
+            var ids = new List<string>(count);
+            for (var index = 0; index < count; index++)
+            {
+                var id = "sub_search_noise_" + orderId.ToString("N") + "_" +
+                         index.ToString("D6", CultureInfo.InvariantCulture);
+                ids.Add(id);
+                _seededSubscriptions.Add(new SeededSubscription(
+                    orderId.ToString("D"),
+                    SearchNoiseSubscriptionJson(state, id)));
+            }
+
+            return ids;
+        }
+    }
+
+    /// <summary>Seeds sessions on the order's subscription that must be paged through before the real session.</summary>
+    /// <param name="orderId">The order whose subscription owns the seeded pages.</param>
+    /// <param name="count">The number of non-matching subscription sessions to seed.</param>
+    /// <param name="firstCreated">The first seeded creation instant; each subsequent session is one second later.</param>
+    /// <returns>The seeded session identifiers in creation order.</returns>
+    public IReadOnlyList<string> SeedSubscriptionSessionPageNoise(
+        Guid orderId,
+        int count,
+        DateTimeOffset? firstCreated = null)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        lock (_sync)
+        {
+            var orderKey = orderId.ToString("D");
+            var state = _byOrder[orderKey];
+            var created = firstCreated ?? DateTimeOffset.UtcNow.AddHours(-2);
+            var ids = new List<string>(count);
+            for (var index = 0; index < count; index++)
+            {
+                var id = "cs_filtered_noise_" + orderId.ToString("N") + "_" +
+                         index.ToString("D6", CultureInfo.InvariantCulture);
+                var sessionCreated = created.AddSeconds(index);
+                ids.Add(id);
+                _seededSessions.Add(new SeededSession(
+                    orderKey,
+                    id,
+                    sessionCreated.ToUnixTimeSeconds(),
+                    FilteredNoiseSessionJson(state, id, sessionCreated),
+                    state.SubscriptionId));
+            }
+
+            return ids;
+        }
+    }
+
+    /// <summary>Gets the subscription-search page tokens requested so far.</summary>
+    /// <returns>The requested page tokens in request order, empty for a first page.</returns>
+    public IReadOnlyList<string> SubscriptionSearchPages()
+    {
+        lock (_sync)
+        {
+            return [.. _subscriptionSearchPages];
+        }
+    }
+
+    /// <summary>Gets the filtered session-list cursors requested so far.</summary>
+    /// <returns>The requested starting-after cursor identifiers in request order.</returns>
+    public IReadOnlyList<string> FilteredSessionScanCursors()
+    {
+        lock (_sync)
+        {
+            return [.. _filteredSessionScanStartingAfterRequests];
         }
     }
 
@@ -286,7 +388,8 @@ public sealed class StripeProviderFixture : IAsyncLifetime
                 orderId.ToString("D"),
                 id,
                 created.ToUnixTimeSeconds(),
-                AliasSessionJson(state, id, created)));
+                AliasSessionJson(state, id, created),
+                state.SubscriptionId));
         }
     }
 
@@ -298,6 +401,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         {
             var orderKey = orderId.ToString("D");
             _ = _seededSessions.RemoveAll(session => string.Equals(session.OrderKey, orderKey, StringComparison.Ordinal));
+            _ = _seededSubscriptions.RemoveAll(subscription => string.Equals(subscription.OrderKey, orderKey, StringComparison.Ordinal));
         }
     }
 
@@ -484,17 +588,6 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         }
     }
 
-    /// <summary>Makes the subscription-filtered session list report more pages after its single visible session.</summary>
-    /// <param name="orderId">The order identifier.</param>
-    /// <param name="incomplete">Whether the filtered session list stays partial.</param>
-    public void SetSubscriptionSessionListIncomplete(Guid orderId, bool incomplete = true)
-    {
-        lock (_sync)
-        {
-            UpdateControls(orderId, controls => controls with { IncompleteSubscriptionSessionList = incomplete });
-        }
-    }
-
     /// <summary>Gets the last checkout-session create form for an order.</summary>
     /// <param name="orderId">The order identifier.</param>
     /// <returns>The last submitted form fields; empty when none was recorded.</returns>
@@ -581,6 +674,33 @@ public sealed class StripeProviderFixture : IAsyncLifetime
             ["data"] = new JsonObject
             {
                 ["object"] = JsonNode.Parse(data ?? throw new InvalidOperationException("The provider object is missing.")),
+            },
+        };
+        return root.ToJsonString(_json);
+    }
+
+    /// <summary>Builds a signed-payload checkout session that claims payment while authoritative state stays unpaid.</summary>
+    /// <param name="eventId">The provider event identifier.</param>
+    /// <param name="type">The provider event type.</param>
+    /// <param name="orderId">The order identifier.</param>
+    /// <returns>The raw JSON body.</returns>
+    public string PaidCheckoutSessionWebhookPayload(string eventId, string type, Guid orderId)
+    {
+        var state = State(orderId);
+        var paid = state with { Paid = true, PeriodEnd = Now.AddMonths(1) };
+        var root = new JsonObject
+        {
+            ["id"] = eventId,
+            ["object"] = "event",
+            ["api_version"] = "2025-10-29.clover",
+            ["created"] = Now.ToUnixTimeSeconds(),
+            ["livemode"] = false,
+            ["type"] = type,
+            ["account"] = AccountId,
+            ["request"] = null,
+            ["data"] = new JsonObject
+            {
+                ["object"] = JsonNode.Parse(SessionJson(paid)),
             },
         };
         return root.ToJsonString(_json);
@@ -759,6 +879,19 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         }
 
         return prices;
+    }
+
+    private string AccountJson()
+    {
+        lock (_sync)
+        {
+            return new JsonObject
+            {
+                ["id"] = _effectiveAccountId,
+                ["object"] = "account",
+                ["livemode"] = false,
+            }.ToJsonString(_json);
+        }
     }
 
     private static string CustomerJson(string id) => new JsonObject
@@ -969,6 +1102,56 @@ public sealed class StripeProviderFixture : IAsyncLifetime
             ["data"] = data,
         }.ToJsonString(_json);
     }
+
+    private string SearchNoiseSubscriptionJson(ProviderState state, string id) => new JsonObject
+    {
+        ["id"] = id,
+        ["object"] = "subscription",
+        ["status"] = "active",
+        ["customer"] = state.CustomerId,
+        ["current_period_start"] = Now.ToUnixTimeSeconds(),
+        ["current_period_end"] = Now.AddMonths(1).ToUnixTimeSeconds(),
+        ["latest_invoice"] = null,
+        ["currency"] = "usd",
+        ["livemode"] = false,
+        ["metadata"] = new JsonObject
+        {
+            ["orderId"] = state.OrderId.ToString("D"),
+            ["tenantId"] = Guid.NewGuid().ToString("D"),
+            ["subscriptionId"] = Guid.NewGuid().ToString("D"),
+        },
+        ["items"] = new JsonObject
+        {
+            ["object"] = "list",
+            ["has_more"] = false,
+            ["data"] = SubscriptionItemsNode(state, Now.ToUnixTimeSeconds(), Now.AddMonths(1).ToUnixTimeSeconds()),
+        },
+    }.ToJsonString(_json);
+
+    private string FilteredNoiseSessionJson(ProviderState state, string id, DateTimeOffset created) => new JsonObject
+    {
+        ["id"] = id,
+        ["object"] = "checkout.session",
+        ["mode"] = "subscription",
+        ["status"] = "open",
+        ["payment_status"] = "unpaid",
+        ["amount_total"] = state.AmountMinor,
+        ["currency"] = "usd",
+        ["client_reference_id"] = Guid.NewGuid().ToString("D"),
+        ["customer"] = state.CustomerId,
+        ["subscription"] = state.SubscriptionId,
+        ["invoice"] = null,
+        ["url"] = "https://checkout.stripe.test/c/pay/" + id,
+        ["expires_at"] = created.AddHours(24).ToUnixTimeSeconds(),
+        ["created"] = created.ToUnixTimeSeconds(),
+        ["livemode"] = false,
+        ["metadata"] = new JsonObject
+        {
+            ["orderId"] = Guid.NewGuid().ToString("D"),
+            ["tenantId"] = Guid.NewGuid().ToString("D"),
+            ["subscriptionId"] = Guid.NewGuid().ToString("D"),
+        },
+    }.ToJsonString(_json);
 
     private string NoiseSessionJson(string id, DateTimeOffset created) => new JsonObject
     {
@@ -1211,12 +1394,23 @@ public sealed class StripeProviderFixture : IAsyncLifetime
                     entries.Add((seeded.Id, seeded.Created, seeded.Json));
                 }
             }
-            else if (filteredState is not null && _bySession.ContainsKey(filteredState.SessionId))
+            else if (filteredState is not null)
             {
-                entries.Add((
-                    filteredState.SessionId,
-                    SessionCreatedAt(filteredState).ToUnixTimeSeconds(),
-                    SessionJson(filteredState)));
+                if (_bySession.ContainsKey(filteredState.SessionId))
+                {
+                    entries.Add((
+                        filteredState.SessionId,
+                        SessionCreatedAt(filteredState).ToUnixTimeSeconds(),
+                        SessionJson(filteredState)));
+                }
+
+                foreach (var seeded in _seededSessions)
+                {
+                    if (string.Equals(seeded.SubscriptionId, subscriptionId, StringComparison.Ordinal))
+                    {
+                        entries.Add((seeded.Id, seeded.Created, seeded.Json));
+                    }
+                }
             }
 
             var ordered = entries
@@ -1230,9 +1424,16 @@ public sealed class StripeProviderFixture : IAsyncLifetime
                 ? -1
                 : ordered.FindIndex(entry => string.Equals(entry.Id, startingAfter, StringComparison.Ordinal));
             var startIndex = cursorIndex >= 0 ? cursorIndex + 1 : 0;
-            if (string.IsNullOrWhiteSpace(subscriptionId) && cursorIndex >= 0)
+            if (cursorIndex >= 0)
             {
-                _sessionScanStartingAfterRequests.Add(startingAfter);
+                if (string.IsNullOrWhiteSpace(subscriptionId))
+                {
+                    _sessionScanStartingAfterRequests.Add(startingAfter);
+                }
+                else
+                {
+                    _filteredSessionScanStartingAfterRequests.Add(startingAfter);
+                }
             }
 
             List<(string Id, long Created, string Json)> page;
@@ -1251,11 +1452,6 @@ public sealed class StripeProviderFixture : IAsyncLifetime
             {
                 page = [.. ordered.Skip(startIndex).Take(limit)];
                 hasMore = startIndex + page.Count < ordered.Count;
-            }
-
-            if (filteredState is not null && Controls(filteredState.OrderId).IncompleteSubscriptionSessionList)
-            {
-                hasMore = true;
             }
 
             var data = new JsonArray();
@@ -1293,24 +1489,64 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     private DateTimeOffset SessionCreatedAt(ProviderState state) =>
         Controls(state.OrderId).SessionCreatedAt ?? state.CreatedAt;
 
-    private string SubscriptionSearchJson(string query)
+    private string SubscriptionSearchJson(string query, string pageValue, string limitValue)
     {
         lock (_sync)
         {
-            var orderId = _byOrder.Keys.FirstOrDefault(key =>
-                query.Contains(key, StringComparison.Ordinal) && !Controls(_byOrder[key].OrderId).HideSubscriptionSearch);
-            var data = orderId is not null && SubscriptionJson(_byOrder[orderId].SubscriptionId) is { } subscription
-                ? new JsonArray(JsonNode.Parse(subscription))
+            var orderKey = _byOrder.Keys.FirstOrDefault(key => query.Contains(key, StringComparison.Ordinal));
+            var hidden = orderKey is not null && Controls(_byOrder[orderKey].OrderId).HideSubscriptionSearch;
+            var ordered = orderKey is not null && !hidden
+                ? BuildSearchResults(orderKey)
                 : [];
+            var page = string.IsNullOrWhiteSpace(pageValue) ? null : pageValue;
+            _subscriptionSearchPages.Add(page ?? string.Empty);
+            var limit = QueryLimit(limitValue);
+            var start = ParseSearchPage(page, ordered.Count);
+            var data = new JsonArray();
+            for (var index = start; index < ordered.Count && data.Count < limit; index++)
+            {
+                data.Add(JsonNode.Parse(ordered[index]));
+            }
+
+            var hasMore = start + data.Count < ordered.Count;
             return new JsonObject
             {
                 ["object"] = "search_result",
                 ["url"] = "/v1/subscriptions/search",
-                ["has_more"] = false,
+                ["has_more"] = hasMore,
+                ["next_page"] = hasMore ? (start + data.Count).ToString(CultureInfo.InvariantCulture) : null,
                 ["data"] = data,
             }.ToJsonString(_json);
         }
     }
+
+    private List<string> BuildSearchResults(string orderKey)
+    {
+        var state = _byOrder[orderKey];
+        var results = new List<string>();
+        results.AddRange(_seededSubscriptions
+            .Where(candidate => string.Equals(candidate.OrderKey, orderKey, StringComparison.Ordinal))
+            .Select(static candidate => candidate.Json));
+        if (SubscriptionJson(state.SubscriptionId) is { } subscription)
+        {
+            results.Add(subscription);
+        }
+
+        return results;
+    }
+
+    private static int QueryLimit(string value) =>
+        int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var limit) && limit > 0
+            ? Math.Min(limit, 100)
+            : 10;
+
+    private static int ParseSearchPage(string? page, int count) =>
+        page is not null &&
+        int.TryParse(page, NumberStyles.Integer, CultureInfo.InvariantCulture, out var start) &&
+        start >= 0 &&
+        start <= count
+            ? start
+            : 0;
 
     private string? ChargeJson(string id)
     {
@@ -1523,10 +1759,11 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         bool OmitInvoicePayments,
         bool SplitInvoicePayments,
         bool HideSubscriptionSearch,
-        bool IncompleteSubscriptionSessionList,
         long? InvoicePaymentAmountMinor);
 
-    private sealed record SeededSession(string OrderKey, string Id, long Created, string Json);
+    private sealed record SeededSession(string OrderKey, string Id, long Created, string Json, string? SubscriptionId);
+
+    private sealed record SeededSubscription(string OrderKey, string Json);
 
     private sealed record RenewalInvoice(
         Guid OrderId,

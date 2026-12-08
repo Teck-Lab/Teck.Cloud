@@ -2,8 +2,10 @@
 using System.Globalization;
 using System.Text;
 using Npgsql;
+using NpgsqlTypes;
 using RabbitMQ.Client;
 using Teck.Cloud.Commerce.Contracts;
+using Wolverine;
 using Wolverine.Runtime.Serialization;
 
 namespace Commerce.IntegrationTests.Infrastructure;
@@ -169,6 +171,40 @@ internal sealed class CommerceMessageCapture
         return envelopes;
     }
 
+    /// <summary>Reads one captured outbox row by identity, retaining its exact message type and body bytes.</summary>
+    /// <param name="orders">True for the Orders message schema; false for Licensing.</param>
+    /// <param name="envelopeId">The persisted envelope identity.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>The retained identity, message type and body bytes, or null when nothing was captured.</returns>
+    internal async Task<(Guid Id, string MessageType, byte[] Body)?> ReadCapturedOutboxAsync(
+        bool orders,
+        Guid envelopeId,
+        CancellationToken cancellationToken)
+    {
+        var (connectionString, schema) = orders
+            ? (Connection: _ordersConnection, Schema: OrdersSchema)
+            : (Connection: _licensingConnection, Schema: LicensingSchema);
+        var connection = new NpgsqlConnection(connectionString);
+        await using var connectionLifetime = connection.ConfigureAwait(false);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        await using var commandLifetime = command.ConfigureAwait(false);
+#pragma warning disable CA2100 // Identifiers are generated test constants; only the envelope id is parameterized.
+        command.CommandText = $"SELECT message_type, body FROM {schema}.{CaptureTable} WHERE id = @id";
+#pragma warning restore CA2100
+        _ = command.Parameters.AddWithValue("id", envelopeId);
+        var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await using var readerLifetime = reader.ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var messageType = reader.GetString(0);
+        var body = await reader.GetFieldValueAsync<byte[]>(1, cancellationToken).ConfigureAwait(false);
+        return (envelopeId, messageType, body);
+    }
+
     /// <summary>Replays the exact baseline broker bytes and properties.</summary>
     /// <param name="message">The captured broker envelope.</param>
     /// <param name="cancellationToken">Operation cancellation.</param>
@@ -216,6 +252,49 @@ internal sealed class CommerceMessageCapture
             envelope.Envelope.Data ?? throw new InvalidOperationException("The outbox envelope has no serialized payload."),
             headers,
             cancellationToken);
+    }
+
+    /// <summary>Stages an unchanged captured envelope as an unowned pending row in the real service outbox.</summary>
+    /// <param name="orders">True for the Orders outbox; false for Licensing.</param>
+    /// <param name="envelope">The decoded persisted envelope that fixes identity, destination and delivery metadata.</param>
+    /// <param name="body">The exact persisted envelope bytes.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>The staging task.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The captured envelope has no destination or message type, or the row was not inserted exactly once.
+    /// </exception>
+    internal async Task StageOutboxAsync(
+        bool orders,
+        Envelope envelope,
+        byte[] body,
+        CancellationToken cancellationToken)
+    {
+        var (connectionString, schema) = orders
+            ? (Connection: _ordersConnection, Schema: OrdersSchema)
+            : (Connection: _licensingConnection, Schema: LicensingSchema);
+        var destination = envelope.Destination
+            ?? throw new InvalidOperationException("The persisted envelope has no destination.");
+        var messageType = envelope.MessageType
+            ?? throw new InvalidOperationException("The persisted envelope has no message type.");
+        var connection = new NpgsqlConnection(connectionString);
+        await using var connectionLifetime = connection.ConfigureAwait(false);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        await using var commandLifetime = command.ConfigureAwait(false);
+#pragma warning disable CA2100 // The schema is a fixed test constant; every value is parameterized.
+        command.CommandText = $"INSERT INTO {schema}.wolverine_outgoing_envelopes (body, id, owner_id, destination, deliver_by, attempts, message_type) VALUES (@body, @id, 0, @destination, @deliverBy, @attempts, @messageType)";
+#pragma warning restore CA2100
+        _ = command.Parameters.Add(new NpgsqlParameter(nameof(body), NpgsqlDbType.Bytea) { Value = body });
+        _ = command.Parameters.Add(new NpgsqlParameter("id", NpgsqlDbType.Uuid) { Value = envelope.Id });
+        _ = command.Parameters.Add(new NpgsqlParameter("destination", NpgsqlDbType.Text) { Value = destination.ToString() });
+        _ = command.Parameters.Add(new NpgsqlParameter("deliverBy", NpgsqlDbType.TimestampTz) { Value = (object?)envelope.DeliverBy ?? DBNull.Value });
+        _ = command.Parameters.Add(new NpgsqlParameter("attempts", NpgsqlDbType.Integer) { Value = envelope.Attempts });
+        _ = command.Parameters.Add(new NpgsqlParameter("messageType", NpgsqlDbType.Text) { Value = messageType });
+        var inserted = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        if (inserted != 1)
+        {
+            throw new InvalidOperationException("The unchanged captured outbox row was not staged exactly once.");
+        }
     }
 
     /// <summary>Deletes this test's capture queues and temporary outbox mirror objects.</summary>

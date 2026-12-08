@@ -135,6 +135,16 @@ function writeJson(filePath, value) {
   }
 }
 
+function writeStepOutput(filePath, name, value) {
+  if (!filePath) return false;
+  try {
+    appendFileSync(filePath, `${name}=${value}\n`, { encoding: "utf8" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function reportSafe(message) {
   process.stderr.write(`::error::${message}\n`);
 }
@@ -640,7 +650,7 @@ function buildSummary(context) {
   if ((supportingError || gateWriteError) && primary.kind === "blocking") {
     lines.push("");
     lines.push(
-      "**Reporting error**: supporting or gate evidence was unavailable or invalid; this is not a complete clean scan claim.",
+      "**Reporting error**: supporting or gate evidence was unavailable or invalid; the evidence artifact is incomplete, so this is not a complete scan record.",
     );
   }
   if (stagingError) {
@@ -657,6 +667,7 @@ function readEnvironment() {
     cwd: process.cwd(),
     runnerTemp: process.env.RUNNER_TEMP || null,
     githubStepSummary: process.env.GITHUB_STEP_SUMMARY || null,
+    githubOutput: process.env.GITHUB_OUTPUT || null,
     githubSha: process.env.GITHUB_SHA ?? "",
     githubRunId: process.env.GITHUB_RUN_ID ?? "",
     githubRunAttempt: process.env.GITHUB_RUN_ATTEMPT ?? "",
@@ -775,6 +786,7 @@ function run() {
   // Publish the staged evidence summary only after the job summary succeeds.
   // Otherwise a reporting failure could leave a clean summary behind for the
   // artifact upload to publish without a validated report.
+  let summaryStaged = false;
   if (!appendJobSummary(environment.githubStepSummary, summaryText)) {
     reportSafe("Keycloak image scan summary could not be appended to the job summary.");
     failed = true;
@@ -785,6 +797,25 @@ function run() {
       reportSafe("Keycloak image scan diagnostic summary could not be appended.");
     }
     failed = true;
+  } else {
+    summaryStaged = true;
+  }
+
+  // A validated native blocker must remain publishable even when a supporting
+  // projection made this reporting step fail. The upload condition accepts this
+  // marker in addition to a successful reporting step; invalid projections are
+  // never written, so the dedicated artifact contains only validated safe files
+  // and the staged summary explicitly records the incomplete evidence set.
+  const blockingEvidence = primary.kind === "blocking" && gatePersisted && summaryStaged;
+  if (
+    environment.githubOutput &&
+    !writeStepOutput(
+      environment.githubOutput,
+      "blocking_evidence",
+      blockingEvidence ? "true" : "false",
+    )
+  ) {
+    reportSafe("Keycloak image scan upload eligibility could not be recorded.");
   }
 
   return failed ? 1 : 0;

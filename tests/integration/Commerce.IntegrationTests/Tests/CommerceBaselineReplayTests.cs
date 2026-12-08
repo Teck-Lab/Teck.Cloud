@@ -3,7 +3,6 @@ using Commerce.IntegrationTests.Infrastructure;
 using SharedKernel.Core.MultiTenancy;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
-using Wolverine.Runtime.Serialization;
 using Wolverine.Util;
 using Xunit;
 
@@ -14,16 +13,16 @@ namespace Commerce.IntegrationTests.Tests;
 [Collection(CommerceIntegrationSuite.Name)]
 public sealed class CommerceBaselineReplayTests(CommerceKeycloakFixture keycloak)
 {
-    private const string OrdersSchema = "orders_messaging";
     private const string LicensingSchema = "licensing_messages";
 
     /// <summary>
-    /// Replays the exact desired broker bytes and the exact persisted state outbox body captured from
-    /// producer a17e774. Unchanged IDs and bytes must produce one durable order/license effect.
+    /// Replays the exact desired broker bytes and stages the exact persisted state outbox body captured from
+    /// producer a17e774 as an unchanged pending row. Restarting the candidate producer must recover that row
+    /// with its original identity and bytes and commit one durable order effect.
     /// </summary>
-    /// <returns>The baseline replay assertion task.</returns>
+    /// <returns>The baseline recovery assertion task.</returns>
     [Fact]
-    public async Task LegacyDesiredBrokerAndPersistedStateOutboxReplayConsumeOnce()
+    public async Task LegacyDesiredBrokerAndPersistedStateOutboxRecoverAcrossRestartConsumeOnce()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var baseline = LegacyV1Baseline.Load();
@@ -78,12 +77,13 @@ public sealed class CommerceBaselineReplayTests(CommerceKeycloakFixture keycloak
                 (long)baseline.DesiredRevision).ConfigureAwait(true);
             source.ShouldBe(baseline.DesiredMessageId.ToString("D"));
 
-            var outboxEnvelope = EnvelopeSerializer.Deserialize(baseline.StateOutboxBody);
-            outboxEnvelope.Id.ShouldBe(baseline.StateBroker.EnvelopeId);
+            var outboxEnvelope = baseline.StateOutbox;
             outboxEnvelope.MessageType.ShouldBe(typeof(LicenseStateEvent).ToMessageTypeName());
             outboxEnvelope.ContentType.ShouldBe("application/json");
-            outboxEnvelope.Data.ShouldNotBeNull().AsSpan().SequenceEqual(baseline.StateBroker.Body).ShouldBeTrue(
-                "The persisted outbox payload must be the captured state payload byte-for-byte.");
+            outboxEnvelope.TenantId.ShouldBe(baseline.TenantId.ToString("D"));
+            var destination = outboxEnvelope.Destination
+                ?? throw new InvalidOperationException("The persisted state outbox envelope has no destination.");
+            destination.ShouldBe(new Uri("rabbitmq://exchange/" + baseline.StateBroker.Exchange));
 
             await stack.StartOrdersAsync(cancellationToken).ConfigureAwait(true);
             await BoundedWait.UntilAsync(
@@ -93,32 +93,97 @@ public sealed class CommerceBaselineReplayTests(CommerceKeycloakFixture keycloak
                     probe,
                     baseline.OrderId).ConfigureAwait(true) == baseline.DesiredRevision,
                 TimeSpan.FromSeconds(60),
-                "The candidate state did not settle before the captured state replay.",
+                "The candidate state did not settle before the captured state recovery.",
                 cancellationToken).ConfigureAwait(true);
-            await capture.ReplayOutboxAsync(
-                new PersistedOutboxEnvelope(outboxEnvelope.Id, outboxEnvelope.MessageType ?? throw new InvalidOperationException("No state message type."), outboxEnvelope),
-                baseline.TenantId,
-                baseline.StateBroker.Exchange,
-                cancellationToken).ConfigureAwait(true);
-            await WaitInboxAsync(
+            var licenseRevisionBeforeRecovery = await Db.ScalarAsync(
                 stack.Postgres.Orders.ConnectionString,
-                OrdersSchema,
-                baseline.StateBroker.EnvelopeId,
-                cancellationToken).ConfigureAwait(true);
+                "SELECT \"LicenseRevision\" FROM orders.\"Orders\" WHERE \"Id\" = $1",
+                cancellationToken,
+                baseline.OrderId).ConfigureAwait(true);
+            licenseRevisionBeforeRecovery.ShouldBe(
+                1,
+                "The candidate state must land at license revision 1 so recovering the captured revision 2 is a distinct durable effect.");
+            var revisionBeforeRecovery = await Db.ScalarAsync(
+                stack.Postgres.Orders.ConnectionString,
+                "SELECT \"Revision\" FROM orders.\"Orders\" WHERE \"Id\" = $1",
+                cancellationToken,
+                baseline.OrderId).ConfigureAwait(true);
+
             await BoundedWait.UntilAsync(
                 async probe => await Db.ScalarAsync(
-                    stack.Postgres.Orders.ConnectionString,
-                    "SELECT \"AppliedDesiredRevision\" FROM orders.\"Orders\" WHERE \"Id\" = $1",
+                    stack.Postgres.Licensing.ConnectionString,
+                    "SELECT count(*) FROM licensing_messages.wolverine_outgoing_envelopes",
+                    probe).ConfigureAwait(true) == 0,
+                TimeSpan.FromSeconds(30),
+                "The candidate state row was not fully sent before staging the captured row.",
+                cancellationToken).ConfigureAwait(true);
+
+            await stack.Licensing.StopAsync(cancellationToken).ConfigureAwait(true);
+            await capture.StageOutboxAsync(orders: false, outboxEnvelope, baseline.StateOutboxBody, cancellationToken).ConfigureAwait(true);
+            var pendingRow = await Db.ScalarAsync(
+                stack.Postgres.Licensing.ConnectionString,
+                "SELECT count(*) FROM licensing_messages.wolverine_outgoing_envelopes WHERE id = $1 AND owner_id = 0 AND message_type = $2 AND destination = $3 AND attempts = $4 AND deliver_by IS NULL AND body = $5",
+                cancellationToken,
+                baseline.StateBroker.EnvelopeId,
+                baseline.StateBroker.MessageType,
+                destination.ToString(),
+                outboxEnvelope.Attempts,
+                baseline.StateOutboxBody).ConfigureAwait(true);
+            pendingRow.ShouldBe(1, "The unchanged captured state row must be pending in the real outbox before restart.");
+            var (retainedBeforeId, retainedBeforeType, retainedBeforeBody) =
+                await capture.ReadCapturedOutboxAsync(orders: false, baseline.StateBroker.EnvelopeId, cancellationToken).ConfigureAwait(true)
+                ?? throw new InvalidOperationException("The capture mirror did not retain the staged state outbox row.");
+            retainedBeforeId.ShouldBe(baseline.StateBroker.EnvelopeId);
+            retainedBeforeType.ShouldBe(baseline.StateBroker.MessageType);
+            retainedBeforeBody.AsSpan().SequenceEqual(baseline.StateOutboxBody).ShouldBeTrue(
+                "The capture mirror must retain the exact persisted state outbox bytes before recovery.");
+
+            await stack.Licensing.StartAsync(cancellationToken).ConfigureAwait(true);
+            await BoundedWait.UntilAsync(
+                async probe => await Db.ScalarAsync(
+                    stack.Postgres.Licensing.ConnectionString,
+                    "SELECT count(*) FROM licensing_messages.wolverine_outgoing_envelopes WHERE id = $1",
                     probe,
-                    baseline.OrderId).ConfigureAwait(true) == baseline.DesiredRevision
+                    baseline.StateBroker.EnvelopeId).ConfigureAwait(true) == 0
+                    && await Db.ScalarAsync(
+                        stack.Postgres.Orders.ConnectionString,
+                        "SELECT count(*) FROM orders_messaging.wolverine_incoming_envelopes WHERE id = $1 AND status = 'Handled'",
+                        probe,
+                        baseline.StateBroker.EnvelopeId).ConfigureAwait(true) == 1
                     && await Db.ScalarAsync(
                         stack.Postgres.Orders.ConnectionString,
                         "SELECT \"LicenseRevision\" FROM orders.\"Orders\" WHERE \"Id\" = $1",
                         probe,
                         baseline.OrderId).ConfigureAwait(true) == 2,
-                TimeSpan.FromSeconds(60),
-                "The captured state outbox body did not apply its desired generation.",
+                TimeSpan.FromSeconds(90),
+                "The restarted candidate did not recover the pending state outbox row into one durable order effect.",
                 cancellationToken).ConfigureAwait(true);
+            var (retainedAfterId, retainedAfterType, retainedAfterBody) =
+                await capture.ReadCapturedOutboxAsync(orders: false, baseline.StateBroker.EnvelopeId, cancellationToken).ConfigureAwait(true)
+                ?? throw new InvalidOperationException("The capture mirror lost the recovered state outbox row.");
+            retainedAfterId.ShouldBe(baseline.StateBroker.EnvelopeId);
+            retainedAfterType.ShouldBe(baseline.StateBroker.MessageType);
+            retainedAfterBody.AsSpan().SequenceEqual(baseline.StateOutboxBody).ShouldBeTrue(
+                "Recovery must not rewrite the captured outbox identity or bytes.");
+            var recoveredBroker = await WaitForCapturedBrokerAsync(
+                capture,
+                capture.StateQueue,
+                CommerceMessaging.LicenseState,
+                baseline.StateBroker.EnvelopeId,
+                cancellationToken).ConfigureAwait(true);
+            recoveredBroker.MessageType.ShouldBe(baseline.StateBroker.MessageType);
+            recoveredBroker.ContentType.ShouldBe(baseline.StateBroker.ContentType);
+            recoveredBroker.TenantId.ShouldBe(baseline.StateBroker.TenantId);
+            recoveredBroker.Body.AsSpan().SequenceEqual(baseline.StateBroker.Body).ShouldBeTrue(
+                "The recovered broker delivery must retain the captured state envelope bytes exactly.");
+            var revisionAfterRecovery = await Db.ScalarAsync(
+                stack.Postgres.Orders.ConnectionString,
+                "SELECT \"Revision\" FROM orders.\"Orders\" WHERE \"Id\" = $1",
+                cancellationToken,
+                baseline.OrderId).ConfigureAwait(true);
+            revisionAfterRecovery.ShouldBe(
+                revisionBeforeRecovery + 1,
+                "The recovered state row must produce exactly one new order revision.");
 
             var state = await Db.TextAsync(
                 stack.Postgres.Orders.ConnectionString,
@@ -126,29 +191,32 @@ public sealed class CommerceBaselineReplayTests(CommerceKeycloakFixture keycloak
                 cancellationToken,
                 baseline.OrderId).ConfigureAwait(true);
             state.ShouldBe("2|2|K1|2036-12-31 00:00:00+00");
-            var revisionAfterFirst = await Db.ScalarAsync(
+            var snapshotBeforeDuplicate = await Db.TextAsync(
                 stack.Postgres.Orders.ConnectionString,
-                "SELECT \"Revision\" FROM orders.\"Orders\" WHERE \"Id\" = $1",
+                "SELECT concat_ws('|', \"Revision\"::text, \"AppliedDesiredRevision\"::text, \"LicenseState\"::text, \"LicenseRevision\"::text, \"LicenseKeyId\", \"LicenseExpiresAt\"::text) FROM orders.\"Orders\" WHERE \"Id\" = $1",
                 cancellationToken,
                 baseline.OrderId).ConfigureAwait(true);
+            snapshotBeforeDuplicate.ShouldNotBeNullOrWhiteSpace();
 
-            await capture.ReplayOutboxAsync(
-                new PersistedOutboxEnvelope(outboxEnvelope.Id, outboxEnvelope.MessageType ?? throw new InvalidOperationException("No state message type."), outboxEnvelope),
-                baseline.TenantId,
-                baseline.StateBroker.Exchange,
-                cancellationToken).ConfigureAwait(true);
-            await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(true);
-            var revisionAfterDuplicate = await Db.ScalarAsync(
+            var duplicates = DuplicateCount(stack.OrdersLogs.AllMessages(), baseline.StateBroker.EnvelopeId);
+            await capture.ReplayBrokerAsync(baseline.StateBroker.ToCaptured(), cancellationToken).ConfigureAwait(true);
+            await WaitForDuplicateAsync(stack.OrdersLogs, baseline.StateBroker.EnvelopeId, duplicates + 1, cancellationToken).ConfigureAwait(true);
+            var snapshotAfterDuplicate = await Db.TextAsync(
                 stack.Postgres.Orders.ConnectionString,
-                "SELECT \"Revision\" FROM orders.\"Orders\" WHERE \"Id\" = $1",
+                "SELECT concat_ws('|', \"Revision\"::text, \"AppliedDesiredRevision\"::text, \"LicenseState\"::text, \"LicenseRevision\"::text, \"LicenseKeyId\", \"LicenseExpiresAt\"::text) FROM orders.\"Orders\" WHERE \"Id\" = $1",
                 cancellationToken,
                 baseline.OrderId).ConfigureAwait(true);
-            revisionAfterDuplicate.ShouldBe(revisionAfterFirst);
+            snapshotAfterDuplicate.ShouldBe(snapshotBeforeDuplicate);
             (await Db.ScalarAsync(
                 stack.Postgres.Orders.ConnectionString,
-                "SELECT count(*) FROM orders_messaging.wolverine_incoming_envelopes WHERE id = $1",
+                "SELECT count(*) FROM orders_messaging.wolverine_incoming_envelopes WHERE id = $1 AND status = 'Handled'",
                 cancellationToken,
                 baseline.StateBroker.EnvelopeId).ConfigureAwait(true)).ShouldBe(1);
+            (await Db.ScalarAsync(
+                stack.Postgres.Licensing.ConnectionString,
+                "SELECT count(*) FROM licensing_messages.wolverine_outgoing_envelopes WHERE id = $1",
+                cancellationToken,
+                baseline.StateBroker.EnvelopeId).ConfigureAwait(true)).ShouldBe(0);
             (await Db.ScalarAsync(
                 stack.Postgres.Licensing.ConnectionString,
                 "SELECT count(*) FROM licensing.license_grants WHERE tenant_id = $1 AND order_id = $2 AND subscription_id = $3 AND desired_revision = $4 AND is_deleted = false",
@@ -163,6 +231,11 @@ public sealed class CommerceBaselineReplayTests(CommerceKeycloakFixture keycloak
             if (!stack.Orders.IsRunning)
             {
                 await stack.Orders.StartAsync(CancellationToken.None).ConfigureAwait(true);
+            }
+
+            if (!stack.Licensing.IsRunning)
+            {
+                await stack.Licensing.StartAsync(CancellationToken.None).ConfigureAwait(true);
             }
 
             await capture.DisposeAsync().ConfigureAwait(true);
@@ -193,6 +266,28 @@ public sealed class CommerceBaselineReplayTests(CommerceKeycloakFixture keycloak
             baseline.DesiredNotAfter).ConfigureAwait(true);
     }
 
+    private static async Task<CapturedBrokerMessage> WaitForCapturedBrokerAsync(
+        CommerceMessageCapture capture,
+        string queue,
+        string exchange,
+        Guid envelopeId,
+        CancellationToken cancellationToken)
+    {
+        var drained = new List<CapturedBrokerMessage>();
+        CapturedBrokerMessage? observed = null;
+        await BoundedWait.UntilAsync(
+            async probe =>
+            {
+                drained.AddRange(await capture.DrainBrokerAsync(queue, exchange, probe).ConfigureAwait(false));
+                observed = drained.FirstOrDefault(message => message.EnvelopeId == envelopeId);
+                return observed is not null;
+            },
+            TimeSpan.FromSeconds(30),
+            $"The candidate did not publish the recovered envelope {envelopeId}.",
+            cancellationToken).ConfigureAwait(true);
+        return observed ?? throw new InvalidOperationException($"The recovered envelope {envelopeId} was not captured.");
+    }
+
     private static Task WaitInboxAsync(
         string connectionString,
         string schema,
@@ -201,12 +296,29 @@ public sealed class CommerceBaselineReplayTests(CommerceKeycloakFixture keycloak
         BoundedWait.UntilAsync(
             async probe => await Db.ScalarAsync(
                 connectionString,
-                $"SELECT count(*) FROM {schema}.wolverine_incoming_envelopes WHERE id = $1",
+                $"SELECT count(*) FROM {schema}.wolverine_incoming_envelopes WHERE id = $1 AND status = 'Handled'",
                 probe,
                 envelopeId).ConfigureAwait(true) == 1,
             TimeSpan.FromSeconds(60),
             "The captured envelope was not consumed by the candidate.",
             cancellationToken);
+
+    private static Task WaitForDuplicateAsync(
+        HostLogCapture logs,
+        Guid envelopeId,
+        int expected,
+        CancellationToken cancellationToken) =>
+        BoundedWait.UntilAsync(
+            _ => Task.FromResult(DuplicateCount(logs.AllMessages(), envelopeId) >= expected),
+            TimeSpan.FromSeconds(30),
+            $"The inbox did not discard the replayed duplicate envelope {envelopeId}.",
+            cancellationToken);
+
+    private static int DuplicateCount(IReadOnlyList<string> messages, Guid envelopeId)
+    {
+        var marker = "Discarding a duplicate delivery of envelope " + envelopeId.ToString("D");
+        return messages.Count(message => message.Contains(marker, StringComparison.OrdinalIgnoreCase));
+    }
 
     private sealed class FixtureAndCapturedTenantDirectory(Guid capturedTenant, Guid fixtureTenant) : ITenantDirectory
     {

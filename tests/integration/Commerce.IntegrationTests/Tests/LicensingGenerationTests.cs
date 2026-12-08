@@ -1,8 +1,11 @@
 using System.Net;
 using Commerce.IntegrationTests.Infrastructure;
 using Grpc.Core;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
@@ -10,6 +13,7 @@ using Wolverine;
 using Xunit;
 using LicenseV2 = Teck.Cloud.Commerce.Licensing.V2;
 using LicensingHostApi = Teck.Cloud.Commerce.Licensing.Host.LicensingHost;
+using OrdersV2 = Teck.Cloud.Commerce.Orders.V2;
 
 namespace Commerce.IntegrationTests.Tests;
 
@@ -60,6 +64,7 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
         await AssertWrongBindingIsScopedMissAsync(stack, checkout, nextGeneration, cancellationToken).ConfigureAwait(true);
     }
 
+#pragma warning disable MA0051 // The ordered outage, clean, negative and contradictory replies read as acceptance proofs.
     /// <summary>Stopping Orders fails both licensing RPCs closed and the committed grant survives the restart.</summary>
     /// <returns>The outage assertion task.</returns>
     [Fact]
@@ -111,7 +116,7 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
         await stack.StopOrdersAsync(cancellationToken).ConfigureAwait(true);
         try
         {
-            await AssertOutageAsync(client, getRequest, verifyRequest, headers, cancellationToken).ConfigureAwait(true);
+            await AssertBothLicensingRpcsUnavailableAsync(client, getRequest, verifyRequest, headers, cancellationToken).ConfigureAwait(true);
         }
         finally
         {
@@ -119,9 +124,108 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
             await stack.StartOrdersAsync(cleanup.Token).ConfigureAwait(true);
         }
 
-        await WaitOrdersEntitlementReadyAsync(client, getRequest, headers, document, cancellationToken).ConfigureAwait(true);
+        await WaitOrdersEntitlementReadyAsync(
+            client,
+            getRequest,
+            headers,
+            document,
+            "Orders did not resume serving licensing entitlement checks after restart.",
+            cancellationToken).ConfigureAwait(true);
         await AssertActiveGrantAsync(client, getRequest, verifyRequest, headers, document, revision, cancellationToken).ConfigureAwait(true);
     }
+
+    /// <summary>A trailered OK Orders reply cannot satisfy either licensing RPC.</summary>
+    /// <returns>The contradictory-success assertion task.</returns>
+    [Fact]
+    public async Task ContradictoryOrdersSuccessFailsBothLicensingRpcsClosed()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var customerToken = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffFull, cancellationToken).ConfigureAwait(true);
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        using var admin = new CommerceHttp(stack.AdminGatewayAddress);
+        var checkout = await CommerceFlow.ActivateAsync(
+            stack,
+            customer,
+            admin,
+            keycloak.CustomerA,
+            customerToken,
+            staffToken,
+            "shared",
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var generation = await CommerceFlow.DesiredRevisionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        generation.ShouldBeGreaterThan(0u);
+
+        var workloadToken = await CommerceFlow.WorkloadTokenAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        using var channel = CommerceFlow.LicensingChannel(stack);
+        var client = new LicenseV2.Licensing.LicensingClient(channel);
+        var getRequest = new LicenseV2.GetCurrentLicenseRequest
+        {
+            TenantId = keycloak.CustomerA.TenantId.ToString("D"),
+            OrderId = checkout.OrderId.ToString("D"),
+            SubscriptionId = checkout.SubscriptionId.ToString("D"),
+            DesiredRevision = generation,
+        };
+        var headers = CommerceFlow.BindingHeaders(workloadToken, keycloak.CustomerA.TenantId, checkout.OrderId, checkout.SubscriptionId, generation);
+        var active = await client.GetCurrentLicenseAsync(getRequest, headers, cancellationToken: cancellationToken).ConfigureAwait(true);
+        var document = active.License.Document;
+        document.ShouldNotBeNullOrWhiteSpace();
+        var revision = active.License.Revision;
+        revision.ShouldBeGreaterThan(0u);
+        var verifyRequest = new LicenseV2.VerifyLicenseRequest
+        {
+            Document = document,
+            ExpectedTenantId = keycloak.CustomerA.TenantId.ToString("D"),
+            ExpectedSubscriptionId = checkout.SubscriptionId.ToString("D"),
+        };
+        await AssertActiveGrantAsync(client, getRequest, verifyRequest, headers, document, revision, cancellationToken).ConfigureAwait(true);
+
+        await stack.StopOrdersAsync(cancellationToken).ConfigureAwait(true);
+        try
+        {
+            await using var orders = await ScriptedOrdersServer.StartAsync(stack.OrdersAddress, cancellationToken).ConfigureAwait(true);
+
+            // Clean replies prove the scripted upstream is reachable and that the real Licensing
+            // handlers still project both legitimate positive and negative outcomes.
+            orders.Respond(eligible: true, errorTrailer: null);
+            await WaitOrdersEntitlementReadyAsync(
+                client,
+                getRequest,
+                headers,
+                document,
+                "The scripted Orders listener did not serve a canonical eligibility reply.",
+                cancellationToken).ConfigureAwait(true);
+            await AssertActiveGrantAsync(client, getRequest, verifyRequest, headers, document, revision, cancellationToken).ConfigureAwait(true);
+
+            orders.Respond(eligible: false, errorTrailer: null);
+            await AssertNotEntitledAsync(client, getRequest, verifyRequest, headers, cancellationToken).ConfigureAwait(true);
+
+            // The protobuf payload remains otherwise positive; only the OK-plus-code metadata is
+            // contradictory. Both RPCs must fail closed and the scripted listener must have served
+            // each attempt, so the assertion cannot pass on a transport failure.
+            orders.Respond(eligible: true, errorTrailer: CommerceErrorCodes.Forbidden);
+            var checksBefore = orders.Checks;
+            await AssertBothLicensingRpcsUnavailableAsync(client, getRequest, verifyRequest, headers, cancellationToken).ConfigureAwait(true);
+            orders.Checks.ShouldBe(checksBefore + 2, "the contradictory Orders replies must have reached the licensing handlers");
+        }
+        finally
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await stack.StartOrdersAsync(cleanup.Token).ConfigureAwait(true);
+        }
+
+        await WaitOrdersEntitlementReadyAsync(
+            client,
+            getRequest,
+            headers,
+            document,
+            "Orders did not resume serving licensing entitlement checks after restart.",
+            cancellationToken).ConfigureAwait(true);
+        await AssertActiveGrantAsync(client, getRequest, verifyRequest, headers, document, revision, cancellationToken).ConfigureAwait(true);
+    }
+#pragma warning restore MA0051
 
     /// <summary>The Orders workload hop rejects cleartext under the independent Commerce HTTPS transport.</summary>
     [Fact]
@@ -336,7 +440,7 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
         effective.KeyId.ShouldNotBeNullOrWhiteSpace();
     }
 
-    private static async Task AssertOutageAsync(
+    private static async Task AssertBothLicensingRpcsUnavailableAsync(
         LicenseV2.Licensing.LicensingClient client,
         LicenseV2.GetCurrentLicenseRequest getRequest,
         LicenseV2.VerifyLicenseRequest verifyRequest,
@@ -355,9 +459,27 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
     {
         failure.StatusCode.ShouldBe(StatusCode.Unavailable);
         var trailers = failure.Trailers.Where(entry => !entry.IsBinary).ToArray();
-        trailers.Length.ShouldBe(1, "the outage response must carry exactly one nonbinary trailer");
+        trailers.Length.ShouldBe(1, "the unavailable response must carry exactly one nonbinary trailer");
         trailers[0].Key.ShouldBe(CommerceRpc.ErrorTrailer);
         trailers[0].Value.ShouldBe(CommerceErrorCodes.DependencyUnavailable);
+    }
+
+    private static async Task AssertNotEntitledAsync(
+        LicenseV2.Licensing.LicensingClient client,
+        LicenseV2.GetCurrentLicenseRequest getRequest,
+        LicenseV2.VerifyLicenseRequest verifyRequest,
+        Metadata headers,
+        CancellationToken cancellationToken)
+    {
+        var miss = await Should.ThrowAsync<RpcException>(
+            async () => await client.GetCurrentLicenseAsync(getRequest, headers, cancellationToken: cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+        miss.StatusCode.ShouldBe(StatusCode.NotFound);
+        var trailers = miss.Trailers.Where(entry => string.Equals(entry.Key, CommerceRpc.ErrorTrailer, StringComparison.Ordinal)).ToArray();
+        trailers.Length.ShouldBe(1);
+        trailers[0].Value.ShouldBe(CommerceErrorCodes.NotFound);
+        var verified = await client.VerifyLicenseAsync(verifyRequest, headers, cancellationToken: cancellationToken).ConfigureAwait(false);
+        verified.Valid.ShouldBeFalse();
+        verified.Rejection.ShouldBe(LicenseV2.RejectionCode.Revoked);
     }
 
     private static Task WaitOrdersEntitlementReadyAsync(
@@ -365,6 +487,7 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
         LicenseV2.GetCurrentLicenseRequest getRequest,
         Metadata headers,
         string document,
+        string because,
         CancellationToken cancellationToken) =>
         BoundedWait.UntilAsync(
             async token =>
@@ -380,7 +503,7 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
                 }
             },
             TimeSpan.FromMinutes(2),
-            "Orders did not resume serving licensing entitlement checks after restart.",
+            because,
             cancellationToken);
 
     private async Task<(string Document, uint Revision)> ReadFirstGenerationAsync(
@@ -664,6 +787,116 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
             cancellationToken).ConfigureAwait(true);
         verified.Valid.ShouldBeTrue();
         verified.Claims.Revision.ShouldBe(snapshot.Revision);
+    }
+
+    /// <summary>Scripts Orders v2 replies on the address the real Orders host normally owns.</summary>
+    /// <remarks>
+    /// This fixture replaces the upstream Orders process only to script wire-level replies. It does
+    /// not emulate or replace the production authorization boundary, which remains covered by the
+    /// private RPC denial suites.
+    /// </remarks>
+    private sealed class ScriptedOrdersServer : IAsyncDisposable
+    {
+        private readonly WebApplication _application;
+        private readonly ScriptedOrdersState _state;
+
+        private ScriptedOrdersServer(WebApplication application, ScriptedOrdersState state)
+        {
+            _application = application;
+            _state = state;
+        }
+
+        internal int Checks => _state.Checks;
+
+        /// <inheritdoc/>
+        public async ValueTask DisposeAsync()
+        {
+            await _application.StopAsync(CancellationToken.None).ConfigureAwait(false);
+            await _application.DisposeAsync().ConfigureAwait(false);
+        }
+
+        internal static async Task<ScriptedOrdersServer> StartAsync(Uri address, CancellationToken cancellationToken)
+        {
+            var state = new ScriptedOrdersState();
+            var builder = WebApplication.CreateSlimBuilder();
+            _ = builder.WebHost.ConfigureKestrel(options =>
+                options.Listen(IPAddress.Loopback, address.Port, listen => listen.Protocols = HttpProtocols.Http2));
+            _ = builder.Services.AddGrpc();
+            _ = builder.Services.AddSingleton(state);
+            var application = builder.Build();
+            _ = application.MapGrpcService<ScriptedOrdersService>();
+            try
+            {
+                await application.StartAsync(cancellationToken).ConfigureAwait(false);
+                return new ScriptedOrdersServer(application, state);
+            }
+            catch
+            {
+                await application.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        internal void Respond(bool eligible, string? errorTrailer) => _state.Respond(eligible, errorTrailer);
+    }
+
+    /// <summary>The latest reply the scripted Orders service returns and how many checks it served.</summary>
+    private sealed class ScriptedOrdersState
+    {
+        private readonly Lock _gate = new();
+        private bool _eligible;
+        private string? _errorTrailer;
+        private int _checks;
+
+        internal int Checks
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _checks;
+                }
+            }
+        }
+
+        internal void Respond(bool eligible, string? errorTrailer)
+        {
+            lock (_gate)
+            {
+                _eligible = eligible;
+                _errorTrailer = errorTrailer;
+            }
+        }
+
+        internal (bool Eligible, string? ErrorTrailer) Next()
+        {
+            lock (_gate)
+            {
+                _checks++;
+                return (_eligible, _errorTrailer);
+            }
+        }
+    }
+
+    /// <summary>Returns the currently scripted Orders eligibility and optional contradictory trailer.</summary>
+    /// <param name="state">The scripted reply state.</param>
+    private sealed class ScriptedOrdersService(ScriptedOrdersState state) : OrdersV2.Orders.OrdersBase
+    {
+        /// <inheritdoc/>
+        public override Task<OrdersV2.CheckCurrentEntitlementResponse> CheckCurrentEntitlement(
+            OrdersV2.CheckCurrentEntitlementRequest request,
+            ServerCallContext context)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            ArgumentNullException.ThrowIfNull(context);
+            var (eligible, errorTrailer) = state.Next();
+            if (errorTrailer is not null)
+            {
+                context.ResponseTrailers.Add(CommerceRpc.ErrorTrailer, errorTrailer);
+            }
+
+            return Task.FromResult(new OrdersV2.CheckCurrentEntitlementResponse { Eligible = eligible });
+        }
     }
 
     private sealed record CurrentGrantSnapshot(string Document, uint Revision, long TotalGrants);

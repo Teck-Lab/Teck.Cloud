@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Shouldly;
+using Wolverine;
+using Wolverine.Runtime.Serialization;
 
 namespace Commerce.IntegrationTests.Infrastructure;
 
@@ -12,6 +14,7 @@ namespace Commerce.IntegrationTests.Infrastructure;
 /// <param name="DesiredBroker">The real desired broker envelope.</param>
 /// <param name="StateBroker">The real state broker envelope.</param>
 /// <param name="StateOutboxBody">The exact persisted state outbox envelope body.</param>
+/// <param name="StateOutbox">The decoded persisted state outbox envelope identity and payload.</param>
 /// <param name="TenantId">The captured tenant binding.</param>
 /// <param name="OrderId">The captured order binding.</param>
 /// <param name="SubscriptionId">The captured subscription binding.</param>
@@ -24,6 +27,7 @@ internal sealed record LegacyV1Baseline(
     LegacyBrokerEnvelope DesiredBroker,
     LegacyBrokerEnvelope StateBroker,
     byte[] StateOutboxBody,
+    Envelope StateOutbox,
     Guid TenantId,
     Guid OrderId,
     Guid SubscriptionId,
@@ -44,6 +48,13 @@ internal sealed record LegacyV1Baseline(
         var state = LegacyBrokerEnvelope.Parse(root.GetProperty("stateBroker"));
         var desiredPayload = JsonNode.Parse(desired.Body)!.AsObject();
         var statePayload = JsonNode.Parse(state.Body)!.AsObject();
+        var stateOutboxBody = Convert.FromBase64String(root.GetProperty("stateOutboxBodyBase64").GetString()!);
+        var stateOutbox = EnvelopeSerializer.Deserialize(stateOutboxBody);
+        stateOutbox.Id.ShouldBe(state.EnvelopeId);
+        stateOutbox.MessageType.ShouldBe(state.MessageType);
+        stateOutbox.ContentType.ShouldBe(state.ContentType);
+        stateOutbox.Data.ShouldNotBeNull().AsSpan().SequenceEqual(state.Body).ShouldBeTrue(
+            "The persisted state outbox payload must be the captured state payload byte-for-byte.");
         var capturedAt = DateTimeOffset.Parse(
             root.GetProperty("capturedAtUtc").GetString()!,
             System.Globalization.CultureInfo.InvariantCulture);
@@ -52,7 +63,8 @@ internal sealed record LegacyV1Baseline(
             capturedAt,
             desired,
             state,
-            Convert.FromBase64String(root.GetProperty("stateOutboxBodyBase64").GetString()!),
+            stateOutboxBody,
+            stateOutbox,
             Guid.Parse(desiredPayload["tenantId"]!.GetValue<string>()),
             Guid.Parse(desiredPayload["orderId"]!.GetValue<string>()),
             Guid.Parse(desiredPayload["subscriptionId"]!.GetValue<string>()),

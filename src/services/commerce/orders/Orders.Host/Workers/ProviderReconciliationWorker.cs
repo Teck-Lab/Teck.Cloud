@@ -25,6 +25,15 @@ public sealed partial class ProviderReconciliationWorker(
 {
     private int RetrySeconds => Math.Max(1, options.Value.RetrySeconds);
 
+    /// <summary>
+    /// Gets the create-retention boundary capped at the adapter's fixed
+    /// same-key retention. A longer configured value can never keep the worker
+    /// on the create path after the adapter has switched to lookup-only
+    /// recovery and would drop its persisted discovery checkpoint.
+    /// </summary>
+    private int AmbiguityHours =>
+        Math.Clamp(options.Value.AmbiguityHours, 1, Order.DefaultCheckoutAmbiguityHours);
+
     /// <inheritdoc/>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -311,7 +320,7 @@ public sealed partial class ProviderReconciliationWorker(
 
         var firstAttemptAt = FirstAttemptAt(facts);
         if (facts.CheckoutCreateAttempts > 0
-            && now > firstAttemptAt.AddHours(Math.Max(1, options.Value.AmbiguityHours)))
+            && now > firstAttemptAt.AddHours(AmbiguityHours))
         {
             await RecoverCheckoutAsync(claim, facts, bus, billing, orders, receipts, now, cancellationToken).ConfigureAwait(false);
             return;
@@ -414,7 +423,7 @@ public sealed partial class ProviderReconciliationWorker(
                 lines)
             {
                 Recovery = true,
-                AmbiguityHours = Math.Max(1, options.Value.AmbiguityHours),
+                AmbiguityHours = this.AmbiguityHours,
             },
             cancellationToken).ConfigureAwait(false);
         return !began.IsError && began.Value;
@@ -545,7 +554,7 @@ public sealed partial class ProviderReconciliationWorker(
                 claim.LeaseToken,
                 verification.Lines)
             {
-                AmbiguityHours = Math.Max(1, options.Value.AmbiguityHours),
+                AmbiguityHours = this.AmbiguityHours,
             },
             cancellationToken).ConfigureAwait(false);
         if (began.IsError || !began.Value)
@@ -558,7 +567,7 @@ public sealed partial class ProviderReconciliationWorker(
         // expires, lookup-only recovery takes over.
         var firstAttemptAt = firstAttempt ? now : FirstAttemptAt(facts);
         var withinRetention = firstAttempt ||
-            now - firstAttemptAt <= TimeSpan.FromHours(Math.Max(1, options.Value.AmbiguityHours));
+            now - firstAttemptAt <= TimeSpan.FromHours(AmbiguityHours);
         var order = BuildOrder(facts, verification.Lines) with { AttemptedAt = firstAttemptAt };
         BillingCheckout checkout;
         try

@@ -6,7 +6,7 @@ using OrdersV2 = Teck.Cloud.Commerce.Orders.V2;
 
 namespace Teck.Cloud.Commerce.Licensing.Infrastructure.Clients;
 
-/// <summary>Scoped internal Orders v2 call; every non-OK result fails closed as unavailable.</summary>
+/// <summary>Scoped internal Orders v2 call; every non-canonical result fails closed as unavailable.</summary>
 /// <param name="client">The managed Orders gRPC client with workload credentials.</param>
 /// <param name="clock">The application clock for bounded deadlines.</param>
 public sealed class OrdersEntitlementClient(OrdersV2.Orders.OrdersClient client, TimeProvider clock) : IOrdersEntitlementClient
@@ -36,7 +36,7 @@ public sealed class OrdersEntitlementClient(OrdersV2.Orders.OrdersClient client,
 
         try
         {
-            var response = await client.CheckCurrentEntitlementAsync(
+            var call = client.CheckCurrentEntitlementAsync(
                 new OrdersV2.CheckCurrentEntitlementRequest
                 {
                     TenantId = tenantId,
@@ -46,8 +46,19 @@ public sealed class OrdersEntitlementClient(OrdersV2.Orders.OrdersClient client,
                 },
                 headers,
                 clock.GetUtcNow().Add(Deadline).UtcDateTime,
-                cancellationToken).ConfigureAwait(false);
-            return response.Eligible ? EntitlementCheckStatus.Eligible : EntitlementCheckStatus.NotEligible;
+                cancellationToken);
+            var response = await call.ResponseAsync.ConfigureAwait(false);
+
+            // A clean OK with no commerce error trailer is the only canonical success. A trace or
+            // other unrelated trailer is ignored; a stable code on OK is contradictory metadata and
+            // fails closed before the protobuf eligible value can become a positive Licensing result.
+            var contradictory = CommerceRpc.ReadErrorCode(call.GetStatus().StatusCode, call.GetTrailers()) is not null;
+            return (contradictory, response.Eligible) switch
+            {
+                (true, _) => EntitlementCheckStatus.Unavailable,
+                (false, true) => EntitlementCheckStatus.Eligible,
+                (false, false) => EntitlementCheckStatus.NotEligible,
+            };
         }
         catch (RpcException)
         {

@@ -886,6 +886,74 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             jobId).ConfigureAwait(true)).ShouldBe(1);
     }
 
+    /// <summary>A claimed snapshot for another account, mode or account-less evidence never mutates payment state.</summary>
+    /// <returns>The account-and-mode binding assertion task.</returns>
+    [Fact]
+    public async Task MismatchedProviderAccountOrModeNeverMutatesPaymentState()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        await using var dataSource = NpgsqlDataSource.Create(connectionString);
+        var order = await ProviderReconciliationLeaseTestHelpers.SettleOrderAsync(keycloak, stack, cancellationToken).ConfigureAwait(true);
+        await AwaitNoPendingVerificationAsync(stack, order.OrderId, cancellationToken).ConfigureAwait(true);
+        var jobId = await EnsurePendingVerificationJobAsync(stack, order.TenantId, order.OrderId, cancellationToken).ConfigureAwait(true);
+        var receiptId = await InsertReceivedReceiptAsync(stack, order.TenantId, order.OrderId, cancellationToken).ConfigureAwait(true);
+        var leaseToken = Guid.NewGuid();
+        (await ForgeJobLeaseAsync(stack, jobId, leaseToken, cancellationToken).ConfigureAwait(true)).ShouldBe(1);
+        var observed = await Db.TimestampAsync(
+            connectionString,
+            """SELECT "PaymentObservedAt" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            order.OrderId).ConfigureAwait(true);
+        _ = observed.ShouldNotBeNull();
+        var before = await ProviderReconciliationLeaseTestHelpers.OrderSnapshotAsync(dataSource, order.OrderId, cancellationToken).ConfigureAwait(true);
+        var provider = stack.Stripe.State(order.OrderId);
+        var valid = new BillingReconciliation(
+            BillingEvidenceStatus.Paid,
+            BillingProviderMode.Test,
+            StripeProviderFixture.AccountId,
+            provider.SessionId,
+            provider.SubscriptionId,
+            InvoiceId: null,
+            ChargeId: null,
+            PaymentIntentId: null,
+            PaidPeriodStart: null,
+            PaidPeriodEnd: observed.Value.AddMonths(2),
+            AmountPaidMinor: null,
+            Currency: null,
+            VerifiedAtUtc: observed.Value.AddMinutes(1),
+            FailureCode: null);
+
+        foreach (var rejected in new[]
+                 {
+                     valid with { AccountId = "acct_other_fixture" },
+                     valid with { AccountId = null },
+                     valid with { Mode = BillingProviderMode.Live },
+                 })
+        {
+            var applied = await ProviderReconciliationLeaseTestHelpers.InvokeOrdersAsync(
+                stack,
+                order.TenantId,
+                new ApplyPaymentSnapshotCommand(order.TenantId, order.OrderId, jobId, leaseToken, rejected) { RetrySeconds = 300 },
+                cancellationToken).ConfigureAwait(true);
+            applied.IsError.ShouldBeFalse();
+            applied.Value.ShouldBeFalse();
+            (await ProviderReconciliationLeaseTestHelpers.OrderSnapshotAsync(dataSource, order.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(before);
+        }
+
+        (await Db.TextAsync(
+            connectionString,
+            """SELECT "ProviderAccountId" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            order.OrderId).ConfigureAwait(true)).ShouldBe(StripeProviderFixture.AccountId);
+        (await Db.ScalarAsync(
+            connectionString,
+            """SELECT count(*) FROM orders."ProviderEventReceipts" WHERE "Id" = $1 AND "Status" = 1 AND "ProcessedAt" IS NULL""",
+            cancellationToken,
+            receiptId).ConfigureAwait(true)).ShouldBe(1);
+    }
+
     /// <summary>An upgraded legacy binding without expiry is backfilled once and refreshed in place.</summary>
     /// <returns>The upgrade replay assertion task.</returns>
     [Fact]
@@ -1298,7 +1366,6 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             var targetCreated = DateTimeOffset.UtcNow;
             stack.Stripe.SetSessionCreated(checkout.OrderId, targetCreated);
             _ = stack.Stripe.SeedSessionPageNoise(checkout.OrderId, 1200, targetCreated.AddMinutes(-30));
-            stack.Stripe.SetSubscriptionSessionListIncomplete(checkout.OrderId);
             await ExpireCheckoutAndRequeueCreateAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
 
             await BoundedWait.UntilAsync(
@@ -1341,12 +1408,13 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                 checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
             stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
             stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
-            stack.Stripe.SessionScanCursors().Contains(persistedCursor, StringComparer.Ordinal).ShouldBeFalse();
+            stack.Stripe.SessionScanCursors()
+                .Contains(persistedCursor["window:".Length..], StringComparer.Ordinal)
+                .ShouldBeFalse();
 
             // Hiding search and completing the filtered list leaves lookup-only
             // scan recovery as the only path into the bound session.
             stack.Stripe.SetSubscriptionSearchHidden(checkout.OrderId);
-            stack.Stripe.SetSubscriptionSessionListIncomplete(checkout.OrderId, incomplete: false);
             await stack.RestartOrdersAsync(cancellationToken).ConfigureAwait(true);
             _ = await ExecuteAsync(
                 stack,
@@ -1369,7 +1437,9 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             // The restarted attempt requested the persisted cursor, and the
             // candidate was outside the remaining noise pages, so binding proves
             // the persisted candidate was used rather than rediscovered.
-            stack.Stripe.SessionScanCursors().Contains(persistedCursor, StringComparer.Ordinal).ShouldBeTrue();
+            stack.Stripe.SessionScanCursors()
+                .Contains(persistedCursor["window:".Length..], StringComparer.Ordinal)
+                .ShouldBeTrue();
             stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
             stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
             (await Db.ScalarAsync(
@@ -1405,7 +1475,6 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         }
         finally
         {
-            stack.Stripe.SetSubscriptionSessionListIncomplete(checkout.OrderId, incomplete: false);
             stack.Stripe.ClearSeededSessions(checkout.OrderId);
         }
     }
@@ -1432,7 +1501,6 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         var noise = stack.Stripe.SeedSessionPageNoise(checkout.OrderId, 1200, targetCreated.AddSeconds(1));
         var now = DateTimeOffset.UtcNow;
         var window = (Start: now.AddHours(-26), End: targetCreated.AddMinutes(21));
-        stack.Stripe.SetSubscriptionSessionListIncomplete(checkout.OrderId);
         try
         {
             await ExpireCheckoutAndRequeueCreateAsync(stack, checkout.OrderId, cancellationToken, window).ConfigureAwait(true);
@@ -1454,7 +1522,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                 """SELECT "CheckoutRecoveryCursor" FROM orders."Orders" WHERE "Id" = $1""",
                 cancellationToken,
                 checkout.OrderId).ConfigureAwait(true);
-            persistedCursor.ShouldBe(noise[200]);
+            persistedCursor.ShouldBe("window:" + noise[200]);
             (await Db.ScalarAsync(
                 connectionString,
                 """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 AND "CheckoutProviderSessionId" IS NULL""",
@@ -1464,7 +1532,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                 connectionString,
                 """SELECT "CheckoutRecoverySessionId" FROM orders."Orders" WHERE "Id" = $1""",
                 cancellationToken,
-                checkout.OrderId).ConfigureAwait(true)).ShouldBeNull();
+                checkout.OrderId).ConfigureAwait(true)).ShouldBe(boundSession);
             (await Db.TextAsync(
                 connectionString,
                 """SELECT "CheckoutRecoverySubscriptionId" FROM orders."Orders" WHERE "Id" = $1""",
@@ -1476,7 +1544,6 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             // Completing the filtered list and hiding search leaves the
             // restarted fixed-window scan as the only path into the session.
             stack.Stripe.SetSubscriptionSearchHidden(checkout.OrderId);
-            stack.Stripe.SetSubscriptionSessionListIncomplete(checkout.OrderId, incomplete: false);
             await stack.RestartOrdersAsync(cancellationToken).ConfigureAwait(true);
             _ = await ExecuteAsync(
                 stack,
@@ -1498,7 +1565,10 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
 
             // The restarted attempt requested the persisted cursor and reached
             // the session beyond the budget without another provider create.
-            stack.Stripe.SessionScanCursors().Contains(persistedCursor, StringComparer.Ordinal).ShouldBeTrue();
+            _ = persistedCursor.ShouldNotBeNull();
+            stack.Stripe.SessionScanCursors()
+                .Contains(persistedCursor["window:".Length..], StringComparer.Ordinal)
+                .ShouldBeTrue();
             stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
             stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
             (await Db.ScalarAsync(
@@ -1530,7 +1600,6 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         }
         finally
         {
-            stack.Stripe.SetSubscriptionSessionListIncomplete(checkout.OrderId, incomplete: false);
             stack.Stripe.SetSubscriptionSearchHidden(checkout.OrderId, hidden: false);
             stack.Stripe.ClearSeededSessions(checkout.OrderId);
         }
@@ -1551,9 +1620,13 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         var subscriptionId = stack.Stripe.State(checkout.OrderId).SubscriptionId;
 
         // A fixed window owned only by this order keeps the verifying scan
-        // independent of sessions left by other integration tests.
+        // independent of sessions left by other integration tests. The real
+        // session is older than more filtered pages than one bounded claim
+        // consumes, so the checkpoint must resume the provider pages rather
+        // than a manually toggled partial flag.
         var windowStart = DateTimeOffset.UtcNow.AddDays(-10);
         stack.Stripe.SetSessionCreated(checkout.OrderId, windowStart.AddMinutes(5));
+        _ = stack.Stripe.SeedSubscriptionSessionPageNoise(checkout.OrderId, 120, windowStart.AddMinutes(10));
         var recovery = new CheckoutRecoveryState(
             windowStart,
             windowStart.AddHours(2),
@@ -1577,7 +1650,6 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             CheckoutRecovery = recovery,
         };
 
-        stack.Stripe.SetSubscriptionSessionListIncomplete(checkout.OrderId);
         try
         {
             var incomplete = await billing.RecoverAsync(billingOrder, cancellationToken).ConfigureAwait(true);
@@ -1585,25 +1657,97 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             incomplete.FailureCode.ShouldBe(BillingFailureCodes.CheckoutRecoveryIncomplete);
             incomplete.ProviderSessionId.ShouldBeNull();
             _ = incomplete.Recovery.ShouldNotBeNull();
-            incomplete.Recovery.Cursor.ShouldBeNull();
-            incomplete.Recovery.CandidateSessionId.ShouldBe(boundSession);
+            incomplete.Recovery.Cursor.ShouldNotBeNull().ShouldStartWith("filtered:");
+            incomplete.Recovery.CandidateSessionId.ShouldBeNull();
             incomplete.Recovery.CandidateSubscriptionId.ShouldBe(subscriptionId);
 
-            // The same checkpoint completes only after the provider stops
-            // reporting more filtered pages.
-            stack.Stripe.SetSubscriptionSessionListIncomplete(checkout.OrderId, incomplete: false);
+            // The same checkpoint resumes the actual provider page cursor and
+            // completes without a manual state change.
+            var filteredCursor = incomplete.Recovery.Cursor["filtered:".Length..];
             var recovered = await billing.RecoverAsync(
                 billingOrder with { CheckoutRecovery = incomplete.Recovery },
                 cancellationToken).ConfigureAwait(true);
             recovered.Status.ShouldBe(BillingCheckoutStatus.Created);
             recovered.ProviderSessionId.ShouldBe(boundSession);
             recovered.FailureCode.ShouldBeNull();
+            stack.Stripe.FilteredSessionScanCursors().ShouldContain(filteredCursor, StringComparer.Ordinal);
             stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
             stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
         }
         finally
         {
-            stack.Stripe.SetSubscriptionSessionListIncomplete(checkout.OrderId, incomplete: false);
+            stack.Stripe.ClearSeededSessions(checkout.OrderId);
+        }
+    }
+
+    /// <summary>Search and filtered discovery both resume their real provider pages across worker restarts.</summary>
+    /// <returns>The persisted discovery checkpoint assertion task.</returns>
+    [Fact]
+    public async Task SearchAndFilteredDiscoveryResumePersistedProviderPagesAcrossRestart()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        var boundSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        var subscriptionId = stack.Stripe.State(checkout.OrderId).SubscriptionId;
+
+        // The real subscription is behind more search pages than one bounded
+        // claim consumes, and the real session is behind more filtered pages
+        // than the remaining discovery budget. Both checkpoints must come from
+        // provider page cursors derived from actual response data.
+        var windowStart = DateTimeOffset.UtcNow.AddDays(-12);
+        stack.Stripe.SetSessionCreated(checkout.OrderId, windowStart.AddMinutes(5));
+        _ = stack.Stripe.SeedSubscriptionSearchNoise(checkout.OrderId, 120);
+        _ = stack.Stripe.SeedSubscriptionSessionPageNoise(checkout.OrderId, 120, windowStart.AddMinutes(10));
+        var window = (Start: windowStart.AddHours(-24), End: windowStart.AddHours(2));
+        try
+        {
+            await ExpireCheckoutAndRequeueCreateAsync(stack, checkout.OrderId, cancellationToken, window).ConfigureAwait(true);
+            var searchCursor = await WaitForRecoveryCursorAsync(
+                stack,
+                checkout.OrderId,
+                "search:",
+                "The search discovery did not persist a provider page cursor.",
+                cancellationToken).ConfigureAwait(true);
+            (await Db.TextAsync(
+                connectionString,
+                """SELECT "CheckoutRecoverySubscriptionId" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBeNull();
+
+            await stack.RestartOrdersAsync(cancellationToken).ConfigureAwait(true);
+            _ = await NudgeCheckoutJobAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+            var filteredCursor = await WaitForRecoveryCursorAsync(
+                stack,
+                checkout.OrderId,
+                "filtered:",
+                "The filtered-session discovery did not persist a provider page cursor.",
+                cancellationToken).ConfigureAwait(true);
+            stack.Stripe.SubscriptionSearchPages().ShouldContain(searchCursor["search:".Length..], StringComparer.Ordinal);
+            (await Db.TextAsync(
+                connectionString,
+                """SELECT "CheckoutRecoverySubscriptionId" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBe(subscriptionId);
+
+            await stack.RestartOrdersAsync(cancellationToken).ConfigureAwait(true);
+            _ = await NudgeCheckoutJobAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+            await AssertCheckoutBoundAsync(stack, checkout.OrderId, boundSession, cancellationToken).ConfigureAwait(true);
+            stack.Stripe.FilteredSessionScanCursors().ShouldContain(filteredCursor["filtered:".Length..], StringComparer.Ordinal);
+            (await Db.TextAsync(
+                connectionString,
+                """SELECT "CheckoutRecoveryCursor" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBeNull();
+            stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+            stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
+        }
+        finally
+        {
+            stack.Stripe.ClearSeededSessions(checkout.OrderId);
         }
     }
 
@@ -1661,7 +1805,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             stalled.FailureCode.ShouldBe(BillingFailureCodes.CheckoutRecoveryIncomplete);
             stalled.ProviderSessionId.ShouldBeNull();
             _ = stalled.Recovery.ShouldNotBeNull();
-            stalled.Recovery.Cursor.ShouldBe(cursorSessionId);
+            stalled.Recovery.Cursor.ShouldBe("window:" + cursorSessionId);
             stalled.Recovery.CandidateSessionId.ShouldBe(boundSession);
             stack.Stripe.SessionScanStallCount(cursorSessionId).ShouldBe(1);
 
@@ -2111,6 +2255,30 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                 CultureInfo.InvariantCulture,
                 $"The checkout job did not record {expectedStatus}/{expectedCategory}."),
             cancellationToken);
+
+    private static async Task<string> WaitForRecoveryCursorAsync(
+        CommerceStack stack,
+        Guid orderId,
+        string prefix,
+        string because,
+        CancellationToken cancellationToken)
+    {
+        string? cursor = null;
+        await BoundedWait.UntilAsync(
+            async probe =>
+            {
+                cursor = await Db.TextAsync(
+                    stack.Postgres.Orders.ConnectionString,
+                    """SELECT "CheckoutRecoveryCursor" FROM orders."Orders" WHERE "Id" = $1""",
+                    probe,
+                    orderId).ConfigureAwait(true);
+                return cursor?.StartsWith(prefix, StringComparison.Ordinal) == true;
+            },
+            TimeSpan.FromSeconds(180),
+            because,
+            cancellationToken).ConfigureAwait(true);
+        return cursor!;
+    }
 
     private static Task<long> NudgeCheckoutJobAsync(
         CommerceStack stack,

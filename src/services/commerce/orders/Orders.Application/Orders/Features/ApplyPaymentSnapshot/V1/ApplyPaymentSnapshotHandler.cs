@@ -45,12 +45,27 @@ public static class ApplyPaymentSnapshotHandler
     }
 
     private static bool BindsStoredFacts(Order order, BillingReconciliation snapshot) =>
-        (order.ProviderSubscriptionId is not { } boundSubscription
+        BindsMode(order.CheckoutProviderMode, snapshot.Mode)
+        && BindsMode(order.ProviderMode, snapshot.Mode)
+        && BindsAccount(order.ProviderAccountId, snapshot.AccountId)
+        && (order.ProviderSubscriptionId is not { } boundSubscription
             || snapshot.ProviderSubscriptionId is not { } providerSubscription
             || string.Equals(boundSubscription, providerSubscription, StringComparison.Ordinal))
         && (order.CheckoutProviderSessionId is not { } boundSession
             || snapshot.ProviderSessionId is not { } providerSession
             || string.Equals(boundSession, providerSession, StringComparison.Ordinal));
+
+    private static bool BindsMode(string? storedMode, BillingProviderMode observedMode) =>
+        storedMode is null ||
+        string.Equals(
+            storedMode,
+            observedMode == BillingProviderMode.Live ? "live" : "test",
+            StringComparison.Ordinal);
+
+    private static bool BindsAccount(string? storedAccountId, string? observedAccountId) =>
+        !string.IsNullOrWhiteSpace(observedAccountId) &&
+        (storedAccountId is null ||
+         string.Equals(storedAccountId, observedAccountId, StringComparison.Ordinal));
 
     private static bool IsVerifiablePending(ApplyPaymentSnapshotCommand command, Order order) =>
         string.IsNullOrWhiteSpace(command.Snapshot.FailureCode)

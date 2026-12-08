@@ -391,6 +391,7 @@ function makeFixture() {
   fs.mkdirSync(rawDirectory, { recursive: true, mode: 0o700 });
   fs.mkdirSync(evidenceDirectory, { recursive: true, mode: 0o700 });
   const stepSummary = path.join(runner, "step-summary.md");
+  const stepOutput = path.join(runner, "step-output");
   return {
     root,
     repo,
@@ -398,6 +399,7 @@ function makeFixture() {
     rawDirectory,
     evidenceDirectory,
     stepSummary,
+    stepOutput,
     configured: { raw: rawPaths, evidence: evidencePaths },
     files: {
       all: rawPaths.all,
@@ -438,6 +440,7 @@ function executeCase(options = {}) {
     ...process.env,
     RUNNER_TEMP: fixture.runner,
     GITHUB_STEP_SUMMARY: fixture.stepSummary,
+    GITHUB_OUTPUT: fixture.stepOutput,
     GITHUB_SHA: checkoutSha,
     GITHUB_RUN_ID: runId,
     GITHUB_RUN_ATTEMPT: runAttempt,
@@ -470,6 +473,14 @@ function executeCase(options = {}) {
   const stepSummary = fs.existsSync(fixture.stepSummary)
     ? fs.readFileSync(fixture.stepSummary, "utf8")
     : undefined;
+  const stepOutput = fs.existsSync(fixture.stepOutput)
+    ? fs.readFileSync(fixture.stepOutput, "utf8")
+    : undefined;
+  const outputs = {};
+  for (const line of (stepOutput ?? "").split("\n")) {
+    const separator = line.indexOf("=");
+    if (separator > 0) outputs[line.slice(0, separator)] = line.slice(separator + 1);
+  }
 
   const snapshotAfter = snapshotFiles(fixture.rawDirectory);
   const sameFileSet =
@@ -491,6 +502,8 @@ function executeCase(options = {}) {
     evidence,
     summary: evidence["summary.md"],
     stepSummary,
+    stepOutput,
+    outputs,
     rawInputsUnchanged,
     provenanceUnchanged,
     parsed(name) {
@@ -509,6 +522,7 @@ function assertSafeOutputs(result) {
     stderr: result.stderr,
     summary: result.summary,
     stepSummary: result.stepSummary,
+    stepOutput: result.stepOutput,
     ...result.evidence,
   };
   for (const [label, content] of Object.entries(outputs)) {
@@ -647,40 +661,61 @@ function walkFiles(directory, relative = "") {
   return files;
 }
 
+function isWithinRoot(root, absolute) {
+  const relative = path.relative(root, absolute);
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
 function selectUploadFiles(step, { repo, runner, includeHidden }) {
   const rawPaths = step?.with?.path;
   const entries = (Array.isArray(rawPaths) ? rawPaths : String(rawPaths ?? "").split("\n"))
     .map((entry) => entry.trim())
     .filter(Boolean);
+  const roots = [
+    { root: repo, repoRelative: true },
+    { root: runner, repoRelative: false },
+  ];
   const represented = [];
   for (const entry of entries) {
     const resolved = entry
       .replace(/\$\{\{\s*github\.workspace\s*\}\}/gu, repo)
       .replace(/\$\{\{\s*runner\.temp\s*\}\}/gu, runner)
       .replace(/\$\{\{\s*github\.sha\s*\}\}/gu, checkoutSha);
+    const absolute = path.isAbsolute(resolved) ? resolved : path.resolve(repo, resolved);
+    const owner = roots.find((candidate) => isWithinRoot(candidate.root, absolute));
     if (resolved.includes("*") || resolved.includes("?")) {
+      if (!owner) continue;
+      const relativePattern = path.relative(owner.root, absolute).split(path.sep).join("/");
       const pattern = globToRegExp(
-        resolved.startsWith("/") ? path.relative(repo, resolved) : resolved,
+        resolved.endsWith("/") ? `${relativePattern}/` : relativePattern,
       );
-      for (const relative of walkFiles(repo)) {
-        if (includeHidden || !relative.split("/").some((segment) => segment.startsWith("."))) {
-          if (pattern.test(relative)) represented.push(relative);
+      for (const relative of walkFiles(owner.root)) {
+        if (
+          (includeHidden || !relative.split("/").some((segment) => segment.startsWith("."))) &&
+          pattern.test(relative)
+        ) {
+          represented.push(owner.repoRelative ? relative : path.join(owner.root, relative));
         }
       }
       continue;
     }
-    const absolute = path.isAbsolute(resolved) ? resolved : path.resolve(repo, resolved);
     if (!fs.existsSync(absolute)) continue;
     if (fs.statSync(absolute).isDirectory()) {
       for (const relative of walkFiles(absolute)) {
-        const repoRelative = path.relative(repo, path.join(absolute, relative));
-        if (includeHidden || !repoRelative.split("/").some((segment) => segment.startsWith("."))) {
-          represented.push(repoRelative);
+        const file = path.join(absolute, relative);
+        const hiddenRelative = owner
+          ? path.relative(owner.root, file).split(path.sep).join("/")
+          : relative;
+        if (
+          !includeHidden &&
+          hiddenRelative.split("/").some((segment) => segment.startsWith("."))
+        ) {
+          continue;
         }
+        represented.push(isWithinRoot(repo, file) ? path.relative(repo, file) : file);
       }
     } else {
-      const repoRelative = path.relative(repo, absolute);
-      represented.push(repoRelative.startsWith("..") ? absolute : repoRelative);
+      represented.push(isWithinRoot(repo, absolute) ? path.relative(repo, absolute) : absolute);
     }
   }
   return [...new Set(represented)].sort();
@@ -731,6 +766,7 @@ test("K6 clean scan exports exact allowlisted projections and a safe summary", (
     assert.ok(summary.includes("Passed: no blocking findings"));
     assert.equal(dataRows(summary).length, 0);
     assert.equal(result.stepSummary, summary, "step summary must contain the same text");
+    assert.equal(result.outputs.blocking_evidence, "false");
     assertSafeOutputs(result);
 
     const all = result.parsed("all-vulnerabilities.json");
@@ -857,6 +893,7 @@ test("K6 blocking scan renders sorted escaped bounded rows and counts other find
   });
   try {
     assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.outputs.blocking_evidence, "true");
     const summary = result.summary;
     assert.ok(summary.includes("Blocking findings reported"));
     assertNoCleanClaim(summary);
@@ -1123,6 +1160,7 @@ test("K6 malformed or mismatched gate SARIF fails closed with static reasons", (
     try {
       assert.equal(result.status, 1, `${entry.label}: ${result.stderr}`);
       assertErrorSummary(result, stepLabels[4], entry.reason);
+      assert.equal(result.outputs.blocking_evidence, "false", entry.label);
       assert.equal(result.evidence["gate-evidence.json"], undefined, entry.label);
       assert.equal(dataRows(result.summary).length, 0, entry.label);
       assertNoBlockingClaim(result.summary);
@@ -1179,6 +1217,7 @@ test("K6 gate outcomes and reports must agree before any gate projection", () =>
     try {
       assert.equal(result.status, 1, entry.label);
       assertErrorSummary(result, stepLabels[4], entry.reason);
+      assert.equal(result.outputs.blocking_evidence, "false", entry.label);
       assert.equal(result.evidence["gate-evidence.json"], undefined, entry.label);
       assert.equal(dataRows(result.summary).length, 0, entry.label);
       assertNoBlockingClaim(result.summary);
@@ -1508,7 +1547,9 @@ test("K6 supporting JSON projections bind the image and allow only documented st
   });
   try {
     assert.equal(bothBad.status, 1);
+    assert.equal(bothBad.outputs.blocking_evidence, "true");
     assert.match(bothBad.summary, /(?:Scanner or report error|Reporting error)/u);
+    assert.match(bothBad.summary, /incomplete/iu);
     assert.equal(bothBad.evidence["all-vulnerabilities.json"], undefined);
     assert.equal(bothBad.evidence["fixable-vulnerabilities.json"], undefined);
     assert.ok(
@@ -1734,6 +1775,7 @@ test("K6 earlier outcomes take precedence and every write failure is a reporting
   });
   try {
     assert.equal(firstFailure.status, 1);
+    assert.equal(firstFailure.outputs.blocking_evidence, "false");
     assertErrorSummary(
       firstFailure,
       stepLabels[1],
@@ -1759,6 +1801,7 @@ test("K6 earlier outcomes take precedence and every write failure is a reporting
   });
   try {
     assert.equal(recheckFailure.status, 1);
+    assert.equal(recheckFailure.outputs.blocking_evidence, "false");
     assertErrorSummary(
       recheckFailure,
       stepLabels[3],
@@ -1882,6 +1925,7 @@ test("K6 upload boundaries contain only the safe five files and never the raw re
   const result = executeCase({ gate: sarifReport({ results: [] }) });
   try {
     assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.outputs.blocking_evidence, "false");
     const workflow = readWorkflow();
     const dedicated = workflowStep(workflow, "Upload Keycloak image scan evidence");
     const broad = workflowStep(workflow, "Upload verification evidence");
@@ -1892,7 +1936,17 @@ test("K6 upload boundaries contain only the safe five files and never the raw re
 
     const reporter = workflowStep(workflow, "Summarize Keycloak image scan");
     assert.equal(reporter.id, "keycloak_report");
-    assert.match(String(dedicated.if), /steps\.keycloak_report\.outcome\s*==\s*'success'/u);
+    const dedicatedCondition = String(dedicated.if);
+    assert.match(dedicatedCondition, /always\(\)/u);
+    assert.match(
+      dedicatedCondition,
+      /steps\.keycloak-image\.outputs\.affected\s*==\s*'true'/u,
+    );
+    assert.match(dedicatedCondition, /steps\.keycloak_report\.outcome\s*==\s*'success'/u);
+    assert.match(
+      dedicatedCondition,
+      /steps\.keycloak_report\.outputs\.blocking_evidence\s*==\s*'true'/u,
+    );
 
     const dedicatedEntries = String(dedicated.with.path)
       .split("\n")
@@ -1980,21 +2034,45 @@ test("K6 upload boundaries contain only the safe five files and never the raw re
       path.join(result.fixture.repo, "playwright-report", "index.html"),
       "<html>ordinary report</html>",
     );
+    const broadEntries = String(broad.with.path)
+      .split("\n")
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    assert.deepEqual(broadEntries, [".artifacts/", "**/TestResults/", "**/playwright-report/"]);
+    assert.equal(broad.with["if-no-files-found"], "ignore");
+    assert.equal(broad.with["retention-days"], 7);
+    assert.ok(
+      broadEntries.every(
+        (entry) => !entry.includes("runner.temp") && !entry.includes("teck-keycloak"),
+      ),
+      "broad upload must stay workspace-only and cannot reach runner-temp evidence",
+    );
+
+    // Runner-temp fixtures exercise the other root the broad patterns must not
+    // walk. They carry the marker so a wrongly rooted glob fails loudly.
+    const runnerTestResults = path.join(result.fixture.runner, "TestResults");
+    fs.mkdirSync(runnerTestResults, { recursive: true });
+    fs.writeFileSync(path.join(runnerTestResults, "runner-temp.txt"), marker);
+    const runnerPlaywright = path.join(result.fixture.runner, "playwright-report");
+    fs.mkdirSync(runnerPlaywright, { recursive: true });
+    fs.writeFileSync(path.join(runnerPlaywright, "runner-temp.html"), marker);
+    const runnerArtifacts = path.join(result.fixture.runner, ".artifacts", "security");
+    fs.mkdirSync(runnerArtifacts, { recursive: true });
+    fs.writeFileSync(path.join(runnerArtifacts, "keycloak-image-provenance.json"), marker);
+
     const broadIncludeHidden = broad.with?.["include-hidden-files"] === true;
     const broadFiles = selectUploadFiles(broad, {
       repo: result.fixture.repo,
       runner: result.fixture.runner,
       includeHidden: broadIncludeHidden,
     });
-    assert.ok(
-      broadFiles.includes("TestResults/result.txt"),
-      "broad upload should select test results",
-    );
-    assert.ok(
-      broadFiles.includes("playwright-report/index.html"),
-      "broad upload should select Playwright reports",
+    assert.deepEqual(
+      broadFiles,
+      ["TestResults/result.txt", "playwright-report/index.html"],
+      "broad upload must select only its workspace patterns",
     );
     for (const file of broadFiles) {
+      assert.ok(!path.isAbsolute(file), `broad upload selected outside the workspace: ${file}`);
       assert.ok(
         !rawNames.includes(path.basename(file)),
         `broad upload selected raw report ${file}`,
@@ -2007,8 +2085,143 @@ test("K6 upload boundaries contain only the safe five files and never the raw re
       const content = fs.readFileSync(path.join(result.fixture.repo, file), "utf8");
       assert.ok(!content.includes(marker), `broad upload leaked marker from ${file}`);
     }
+
+    // The matcher must see runner-temp globs if one is ever configured, so the
+    // exact broad allowlist above is not passing merely because it cannot look.
+    const runnerGlobSelection = selectUploadFiles(
+      { with: { path: "$" + "{{ runner.temp }}/**/TestResults/" } },
+      {
+        repo: result.fixture.repo,
+        runner: result.fixture.runner,
+        includeHidden: false,
+      },
+    );
+    assert.deepEqual(runnerGlobSelection, [
+      path.join(runnerTestResults, "runner-temp.txt"),
+    ]);
     assertSafeOutputs(result);
   } finally {
     cleanup(result);
+  }
+});
+
+test("K6 validated blocker evidence survives a supporting projection failure", () => {
+  const blockedRow = packageResult("CVE-2026-7201", {
+    packageName: "openssl-libs",
+    installed: "3.0.7-27.el9",
+    fixed: "3.0.7-28.el9",
+  });
+  const cases = [
+    {
+      label: "one invalid supporting projection",
+      all: { ...supportingReport(), Results: null },
+      fixable: supportingReport({ vulnerabilities: [] }),
+      projections: ["fixable-vulnerabilities.json"],
+    },
+    {
+      label: "both supporting projections invalid",
+      all: { ...supportingReport(), Results: null },
+      fixable: { ...supportingReport(), ArtifactName: otherImages[0] },
+      projections: [],
+    },
+  ];
+  const workflow = readWorkflow();
+  const dedicated = workflowStep(workflow, "Upload Keycloak image scan evidence");
+  const dedicatedEntries = String(dedicated.with.path)
+    .split("\n")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  assert.equal(dedicatedEntries.length, 5, "dedicated upload must list exactly five paths");
+
+  for (const entry of cases) {
+    const result = executeCase({
+      all: entry.all,
+      fixable: entry.fixable,
+      gateOutcome: "failure",
+      gate: sarifReport({ results: [blockedRow] }),
+    });
+    try {
+      assert.equal(result.status, 1, `${entry.label}: reporter failure must be preserved`);
+      assert.equal(result.outputs.blocking_evidence, "true", entry.label);
+      assert.match(result.summary, /Blocking findings reported/u);
+      assert.match(result.summary, /Reporting error/u);
+      assert.match(result.summary, /incomplete/iu);
+      assert.equal(dataRows(result.summary).length, 1, entry.label);
+      assertNoCleanClaim(result.summary);
+
+      const evidenceDirectory = result.fixture.evidenceDirectory;
+      const evidenceNames = fs.readdirSync(evidenceDirectory).sort();
+      assert.deepEqual(
+        evidenceNames,
+        [...entry.projections, "gate-evidence.json", "summary.md"].sort(),
+        `${entry.label}: invalid projections must not be staged`,
+      );
+      assert.ok(!evidenceNames.includes("all-vulnerabilities.json"));
+      assert.deepEqual(Object.keys(result.parsed("gate-evidence.json")).sort(), [
+        "gateOutcome",
+        "imageId",
+        "imageRef",
+        "otherFindingCount",
+        "vulnerabilities",
+      ]);
+
+      const selected = selectUploadFiles(dedicated, {
+        repo: result.fixture.repo,
+        runner: result.fixture.runner,
+        includeHidden: true,
+      });
+      const expected = [
+        path.relative(result.fixture.repo, result.fixture.files.provenance),
+        ...entry.projections.map((name) => path.join(evidenceDirectory, name)),
+        path.join(evidenceDirectory, "gate-evidence.json"),
+        path.join(evidenceDirectory, "summary.md"),
+      ].sort();
+      assert.deepEqual(selected, expected, `${entry.label}: upload selection`);
+      assert.ok(
+        !selected.some((file) => path.basename(file) === "all-vulnerabilities.json"),
+        `${entry.label}: invalid projection must be omitted`,
+      );
+      for (const file of selected) {
+        const absolute = path.isAbsolute(file) ? file : path.join(result.fixture.repo, file);
+        assert.ok(!rawNames.includes(path.basename(file)), `${file} is a raw report`);
+        assert.ok(!file.includes("teck-keycloak-trivy"), `${file} is runner-local raw data`);
+        assert.ok(
+          !fs.readFileSync(absolute, "utf8").includes(marker),
+          `${file} leaked a synthetic marker`,
+        );
+      }
+      for (const name of rawNames) {
+        assert.ok(
+          fs.existsSync(path.join(result.fixture.rawDirectory, name)),
+          `${name} must remain runner-local`,
+        );
+      }
+      const summaryRelative = path.relative(
+        result.fixture.repo,
+        path.join(evidenceDirectory, "summary.md"),
+      );
+      assert.ok(summaryRelative.startsWith(".."), "summary must stay runner-local");
+      assertSafeOutputs(result);
+    } finally {
+      cleanup(result);
+    }
+  }
+
+  // The native gate and both raw scans keep their exact enforcement settings.
+  const gateStep = workflowStep(workflow, "Gate fixable Keycloak image vulnerabilities");
+  assert.equal(gateStep.with["exit-code"], "1");
+  assert.equal(gateStep.with["ignore-unfixed"], true);
+  assert.equal(gateStep.with["severity"], "HIGH,CRITICAL");
+  assert.equal(gateStep.with["vuln-type"], "os,library");
+  assert.equal(gateStep.with["format"], "sarif");
+  assert.equal(gateStep.with["limit-severities-for-sarif"], true);
+  for (const scan of [
+    workflowStep(workflow, "Record all Keycloak image vulnerabilities"),
+    workflowStep(workflow, "Record fixable Keycloak image vulnerabilities"),
+  ]) {
+    assert.equal(scan.with["exit-code"], "0");
+    assert.equal(scan.with["format"], "json");
+    assert.equal(scan.with["severity"], "HIGH,CRITICAL");
+    assert.equal(scan.with["vuln-type"], "os,library");
   }
 });

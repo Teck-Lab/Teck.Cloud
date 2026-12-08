@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text.Json.Nodes;
 using Commerce.IntegrationTests.Infrastructure;
 using Shouldly;
@@ -36,6 +37,69 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         var active = await ApproveAndActivateAsync(actor, checkout, tier, cancellationToken).ConfigureAwait(true);
         await AssertActiveLicenseAsync(actor, active, checkout, paidThrough, tier, replicaAddOn, cancellationToken).ConfigureAwait(true);
         await AssertReadyPlacementAsync(actor, checkout, tier, cancellationToken).ConfigureAwait(true);
+    }
+
+    /// <summary>A signed paid notification alone never substitutes for the authoritative unpaid read on either tier.</summary>
+    /// <param name="tier">The selected tier.</param>
+    /// <param name="replicaAddOn">Whether the dedicated replica add-on is selected.</param>
+    /// <param name="expectedTotal">The immutable server price in minor units.</param>
+    /// <returns>The notification-versus-authority assertion task.</returns>
+    [Theory]
+    [InlineData("shared", false, 1000L)]
+    [InlineData("dedicated", true, 3500L)]
+    public async Task PaidNotificationAloneNeverActivatesEitherTier(
+        string tier,
+        bool replicaAddOn,
+        long expectedTotal)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var account = string.Equals(tier, "shared", StringComparison.Ordinal) ? keycloak.CustomerA : keycloak.CustomerB;
+        var customerToken = (await keycloak.CustomerTokenAsync(account, cancellationToken).ConfigureAwait(true)).AccessToken;
+        var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffFull, cancellationToken).ConfigureAwait(true);
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        using var admin = new CommerceHttp(stack.AdminGatewayAddress);
+        var actor = new LifecycleActor(stack, customer, admin, account, customerToken, staffToken);
+        var checkout = await CreatePendingOrderAsync(actor, tier, replicaAddOn, expectedTotal, cancellationToken).ConfigureAwait(true);
+
+        // The notification payload claims a completed paid session while the
+        // provider's authoritative session, invoice and charge all stay unpaid.
+        var eventId = "evt_paid_notification_" + Guid.NewGuid().ToString("N");
+        var payload = stack.Stripe.PaidCheckoutSessionWebhookPayload(eventId, "checkout.session.completed", checkout.OrderId);
+        var signature = stack.Stripe.SignatureHeader(payload, DateTimeOffset.UtcNow);
+        using var webhook = new CommerceHttp(stack.OrdersHttpAddress);
+        var response = await webhook.PostRawAsync(
+            CommerceFlow.WebhookPath,
+            payload,
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["Stripe-Signature"] = signature },
+            cancellationToken).ConfigureAwait(true);
+        response.Status.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.Accepted, HttpStatusCode.NoContent);
+        await CommerceFlow.WaitReceiptCompletedAsync(stack, eventId, cancellationToken).ConfigureAwait(true);
+
+        (await Db.ScalarAsync(
+            actor.Stack.Postgres.Orders.ConnectionString,
+            "SELECT \"PaymentStatus\" FROM orders.\"Orders\" WHERE \"Id\" = $1",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
+        (await Db.TimestampAsync(
+            actor.Stack.Postgres.Orders.ConnectionString,
+            "SELECT \"PaidThrough\" FROM orders.\"Orders\" WHERE \"Id\" = $1",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBeNull();
+        var unpaid = await CommerceFlow.CustomerOrderAsync(actor.Customer, actor.CustomerToken, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        string.Equals((string?)unpaid["status"], "pendingPayment", StringComparison.Ordinal).ShouldBeTrue(unpaid.ToJsonString());
+        unpaid["license"].ShouldBeNull();
+        (await ActiveGrantCountAsync(actor.Stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(0);
+
+        // The same order does move to paid once the authoritative provider read
+        // changes, proving the assertion above discriminates notification claims
+        // from server-side evidence rather than blocking all paid transitions.
+        var paidThrough = stack.Stripe.Now.AddMonths(1);
+        await MarkOrderPaidAsync(actor, checkout, paidThrough, cancellationToken).ConfigureAwait(true);
+        var paid = await CommerceFlow.CustomerOrderAsync(actor.Customer, actor.CustomerToken, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        string.Equals((string?)paid["status"], "pendingApproval", StringComparison.Ordinal).ShouldBeTrue(paid.ToJsonString());
+        paid["license"].ShouldBeNull();
+        (await ActiveGrantCountAsync(actor.Stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(0);
     }
 
     private static async Task<Checkout> CreatePendingOrderAsync(

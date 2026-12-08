@@ -181,6 +181,59 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
         (await PaymentStatusAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(1);
     }
 
+    /// <summary>The effective account must match the configured account before any evidence is authoritative.</summary>
+    /// <returns>The effective-account assertion task.</returns>
+    [Fact]
+    public async Task EffectiveAccountMismatchFailsClosed()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customer,
+            token,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var tenant = keycloak.CustomerA.TenantId.ToString("D");
+        await using var dataSource = NpgsqlDataSource.Create(stack.Postgres.Orders.ConnectionString);
+        var facts = await new OrderWorkStore(dataSource).LoadAsync(tenant, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        _ = facts.ShouldNotBeNull();
+        var billingOrder = new BillingOrder(
+            Guid.Parse(facts.TenantId),
+            facts.OrderId,
+            facts.SubscriptionId,
+            facts.OfferId,
+            facts.Tier == (int)Teck.Cloud.Commerce.Orders.Domain.Common.Tier.Dedicated ? "dedicated" : "shared",
+            PriceSnapshot.Decode(facts.VerifiedPriceSnapshot),
+            facts.SessionId,
+            facts.ProviderSubscriptionId,
+            facts.CheckoutRequestedAt,
+            facts.ProviderInvoiceId,
+            facts.PaidThrough)
+        {
+            AttemptedAt = facts.LastCheckoutAttemptAt,
+        };
+        var scope = stack.Orders.Application.Services.CreateAsyncScope();
+        await using var scopeLifetime = scope.ConfigureAwait(true);
+        var billing = scope.ServiceProvider.GetRequiredService<ICommerceBilling>();
+        stack.Stripe.SetEffectiveAccountId("acct_other_fixture");
+        try
+        {
+            var reconciliation = await billing.ReconcileAsync(billingOrder, cancellationToken).ConfigureAwait(true);
+            reconciliation.Status.ShouldBe(BillingEvidenceStatus.Unavailable);
+            reconciliation.FailureCode.ShouldBe(BillingFailureCodes.BindingMismatch);
+            reconciliation.AccountId.ShouldBeNull();
+            (await PaymentStatusAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(1);
+        }
+        finally
+        {
+            stack.Stripe.SetEffectiveAccountId(StripeProviderFixture.AccountId);
+        }
+    }
+
     /// <summary>A first provider attempt after a long-pending order still uses same-key create recovery.</summary>
     /// <returns>The durable attempt retention assertion task.</returns>
     [Fact]
