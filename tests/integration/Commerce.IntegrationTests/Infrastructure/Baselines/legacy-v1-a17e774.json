@@ -1,0 +1,41 @@
+{
+  "producerSha": "a17e774cdbbcf962a7391419a91dbbf53128e09c",
+  "producerBranch": "approved legacy producer checkout",
+  "capturedAtUtc": "2026-12-08T19:39:47.8150307\u002B00:00",
+  "desiredBroker": {
+    "exchange": "commerce.license-desired.v1",
+    "envelopeId": "08df5563-0450-c003-b2a9-2827187f0000",
+    "messageType": "Teck.Cloud.Commerce.Contracts.LicenseDesiredEvent",
+    "contentType": "application/json",
+    "tenantId": "eb11a3e2-c372-4eac-b68f-7a82a04ba5d5",
+    "bodyBase64": "eyJtZXNzYWdlSWQiOiJjMzllYjA0Mi1hMzRiLTQxZDMtYmU1Zi05NDhhNjJjMTQ4YTUiLCJvY2N1cnJlZEF0IjoiMjAyNi0xMi0wOFQxOTozOTo0Ny4yNDIzNjk3KzAwOjAwIiwidGVuYW50SWQiOiJlYjExYTNlMi1jMzcyLTRlYWMtYjY4Zi03YTgyYTA0YmE1ZDUiLCJvcmRlcklkIjoiM2YzMzMyNDEtMmZkOS01OGNiLThkZjAtMDUyNzU4NWFkNmFmIiwic3Vic2NyaXB0aW9uSWQiOiIxNjQ1MzVkOC02ZDBjLTQzM2QtYmNmNy03YmE5MjQ2YWYwNDciLCJyZXZpc2lvbiI6MiwiZW5hYmxlZCI6dHJ1ZSwidGllciI6InNoYXJlZCIsImFkZE9uQ29kZXMiOltdLCJub3RBZnRlciI6IjIwMzYtMTItMzFUMDA6MDA6MDArMDA6MDAifQ==",
+    "headers": {
+      "accepted-content-types": "base64:YXBwbGljYXRpb24vanNvbg==",
+      "conversation-id": "base64:MDhkZjU1NjMtMDQ1MC1jMDAzLWIyYTktMjgyNzE4N2YwMDAw",
+      "reply-uri": "base64:cmFiYml0bXE6Ly9xdWV1ZS93b2x2ZXJpbmUuY29udHJvbC4yMjk0MDYzMDg=",
+      "sent-at": "base64:MjAyNi0xMi0wOCAxOTozOTo0NzoyNDIzOTEgWg==",
+      "source": "base64:T3JkZXJzLkhvc3Q=",
+      "tenant-id": "base64:ZWIxMWEzZTItYzM3Mi00ZWFjLWI2OGYtN2E4MmEwNGJhNWQ1",
+      "wolverine-protocol-version": "base64:MS4w"
+    }
+  },
+  "stateBroker": {
+    "exchange": "commerce.license-state.v1",
+    "envelopeId": "08df5563-0489-2f24-b2a9-2827187f0000",
+    "messageType": "Teck.Cloud.Commerce.Contracts.LicenseStateEvent",
+    "contentType": "application/json",
+    "tenantId": "eb11a3e2-c372-4eac-b68f-7a82a04ba5d5",
+    "bodyBase64": "eyJtZXNzYWdlSWQiOiJhMzRhZTNlZS01NzY3LTQxNTMtOGZiNi1jZmFmZGVmYWNjNTYiLCJvY2N1cnJlZEF0IjoiMjAyNi0xMi0wOFQxOTozOTo0Ny42MDU1NzQrMDA6MDAiLCJ0ZW5hbnRJZCI6ImViMTFhM2UyLWMzNzItNGVhYy1iNjhmLTdhODJhMDRiYTVkNSIsIm9yZGVySWQiOiIzZjMzMzI0MS0yZmQ5LTU4Y2ItOGRmMC0wNTI3NTg1YWQ2YWYiLCJzdWJzY3JpcHRpb25JZCI6IjE2NDUzNWQ4LTZkMGMtNDMzZC1iY2Y3LTdiYTkyNDZhZjA0NyIsInJldmlzaW9uIjoyLCJkZXNpcmVkUmV2aXNpb24iOjIsInN0YXRlIjoiYWN0aXZlIiwibGljZW5zZVJldmlzaW9uIjoyLCJrZXlJZCI6IksxIiwiZXhwaXJlc0F0IjoiMjAzNi0xMi0zMVQwMDowMDowMCswMDowMCJ9",
+    "headers": {
+      "accepted-content-types": "base64:YXBwbGljYXRpb24vanNvbg==",
+      "conversation-id": "base64:MDhkZjU1NjMtMDQ1MC1jMDAzLWIyYTktMjgyNzE4N2YwMDAw",
+      "parent-id": "base64:MDAtOTgzNTc5YjkxMzAxZGZiMDI2NDJjOWJmMmNhMzRkMTItNzY2MGJkMWVkNmM2MzUyZC0wMw==",
+      "reply-uri": "base64:cmFiYml0bXE6Ly9xdWV1ZS93b2x2ZXJpbmUucmVzcG9uc2UuODY3NTQ2NDUtZDI0NS00NzNkLWI0YWEtMTE3MTAxNGJjYmM1",
+      "sent-at": "base64:MjAyNi0xMi0wOCAxOTozOTo0Nzo2MTIyMzggWg==",
+      "source": "base64:T3JkZXJzLkhvc3Q=",
+      "tenant-id": "base64:ZWIxMWEzZTItYzM3Mi00ZWFjLWI2OGYtN2E4MmEwNGJhNWQ1",
+      "wolverine-protocol-version": "base64:MS4w"
+    }
+  },
+  "stateOutboxBodyBase64": "FS\u002BJBGNV30gLAAAABnNvdXJjZQtPcmRlcnMuSG9zdAxtZXNzYWdlLXR5cGUvVGVjay5DbG91ZC5Db21tZXJjZS5Db250cmFjdHMuTGljZW5zZVN0YXRlRXZlbnQJcmVwbHktdXJpSHJhYmJpdG1xOi8vcXVldWUvd29sdmVyaW5lLnJlc3BvbnNlLjg2NzU0NjQ1LWQyNDUtNDczZC1iNGFhLTExNzEwMTRiY2JjNQxjb250ZW50LXR5cGUQYXBwbGljYXRpb24vanNvbg5jb3JyZWxhdGlvbi1pZCQwZmRjZmZhYy0wYzIxLTQ0MjAtYWIxZS1hYTYxMDk0YmNlNTEPY29udmVyc2F0aW9uLWlkJDA4ZGY1NTYzLTA0NTAtYzAwMy1iMmE5LTI4MjcxODdmMDAwMAtkZXN0aW5hdGlvbi1yYWJiaXRtcTovL2V4Y2hhbmdlL2NvbW1lcmNlLmxpY2Vuc2Utc3RhdGUudjEJcGFyZW50LWlkNzAwLTk4MzU3OWI5MTMwMWRmYjAyNjQyYzliZjJjYTM0ZDEyLTc2NjBiZDFlZDZjNjM1MmQtMDMJdGVuYW50LWlkJGViMTFhM2UyLWMzNzItNGVhYy1iNjhmLTdhODJhMDRiYTVkNRZhY2NlcHRlZC1jb250ZW50LXR5cGVzEGFwcGxpY2F0aW9uL2pzb24CaWQkMDhkZjU1NjMtMDQ4OS0yZjI0LWIyYTktMjgyNzE4N2YwMDAwegEAAHsibWVzc2FnZUlkIjoiYTM0YWUzZWUtNTc2Ny00MTUzLThmYjYtY2ZhZmRlZmFjYzU2Iiwib2NjdXJyZWRBdCI6IjIwMjYtMTItMDhUMTk6Mzk6NDcuNjA1NTc0KzAwOjAwIiwidGVuYW50SWQiOiJlYjExYTNlMi1jMzcyLTRlYWMtYjY4Zi03YTgyYTA0YmE1ZDUiLCJvcmRlcklkIjoiM2YzMzMyNDEtMmZkOS01OGNiLThkZjAtMDUyNzU4NWFkNmFmIiwic3Vic2NyaXB0aW9uSWQiOiIxNjQ1MzVkOC02ZDBjLTQzM2QtYmNmNy03YmE5MjQ2YWYwNDciLCJyZXZpc2lvbiI6MiwiZGVzaXJlZFJldmlzaW9uIjoyLCJzdGF0ZSI6ImFjdGl2ZSIsImxpY2Vuc2VSZXZpc2lvbiI6Miwia2V5SWQiOiJLMSIsImV4cGlyZXNBdCI6IjIwMzYtMTItMzFUMDA6MDA6MDArMDA6MDAifQ=="
+}

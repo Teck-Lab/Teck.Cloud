@@ -42,5 +42,6 @@
     <Content Include="../../../src/aspire/Teck.Cloud.AppHost/Identity/**/*" Link="Identity/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../docs/contracts/commerce/v1/*.openapi.yaml" Link="Contracts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../docs/contracts/commerce/v1/edge-topology.json" Link="Contracts/edge-topology.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Infrastructure/Baselines/*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

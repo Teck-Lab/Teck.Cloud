@@ -1,3 +1,4 @@
+#pragma warning disable MA0051
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -25,6 +26,10 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     private const string CustomerLoginClient = "storefront";
     private const string AdminLoginClient = "admin";
     private const string WrongClient = "commerce-wrong-client";
+
+    private const string WrongOrdersClient = "commerce-wrong-orders-client";
+
+    private const string WrongLicensingClient = "commerce-wrong-licensing-client";
     private static readonly string[] CommerceRoles =
     [
         "CommerceOrdersRead",
@@ -36,6 +41,8 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     private readonly string _userPassword = RandomNumberGenerator.GetHexString(48);
     private readonly string _secondRealmOrdersWorkloadSecret = RandomNumberGenerator.GetHexString(48);
     private readonly string _secondRealmLicensingWorkloadSecret = RandomNumberGenerator.GetHexString(48);
+    private readonly string _wrongOrdersClientSecret = RandomNumberGenerator.GetHexString(48);
+    private readonly string _wrongLicensingClientSecret = RandomNumberGenerator.GetHexString(48);
     private readonly KeycloakContainer _container;
     private readonly PostgreSqlContainer _database;
     private readonly INetwork _network = new NetworkBuilder().Build();
@@ -299,6 +306,18 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
             _secondRealmOrdersWorkloadSecret,
             CommerceAuth.LicensingGrpcAudience,
             cancellationToken);
+
+    /// <summary>Mints an Orders-audience token with the entitlement role but the wrong authorized party.</summary>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>A signed primary-realm service-account token.</returns>
+    public Task<string> WrongOrdersWorkloadTokenAsync(CancellationToken cancellationToken = default) =>
+        ClientCredentialsAsync(TokenEndpoint, WrongOrdersClient, _wrongOrdersClientSecret, CommerceAuth.OrdersGrpcAudience, cancellationToken);
+
+    /// <summary>Mints a Licensing-audience token with both roles but the wrong authorized party.</summary>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>A signed primary-realm service-account token.</returns>
+    public Task<string> WrongLicensingWorkloadTokenAsync(CancellationToken cancellationToken = default) =>
+        ClientCredentialsAsync(TokenEndpoint, WrongLicensingClient, _wrongLicensingClientSecret, CommerceAuth.LicensingGrpcAudience, cancellationToken);
 
     /// <summary>Mints an otherwise-valid second-realm Licensing-workload token for the Orders RPC.</summary>
     /// <param name="cancellationToken">Operation cancellation.</param>
@@ -573,6 +592,8 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         await CreateClientAsync(OrdersWorkloadClientId, publicClient: false, directGrants: false, audience: null, cancellationToken, serviceAccounts: true, secret: OrdersWorkloadClientSecret).ConfigureAwait(false);
         await CreateClientAsync(LicensingWorkloadClientId, publicClient: false, directGrants: false, audience: null, cancellationToken, serviceAccounts: true, secret: InternalClientSecret).ConfigureAwait(false);
         await CreateClientAsync(WrongClient, publicClient: false, directGrants: false, audience: null, cancellationToken, serviceAccounts: true, secret: WrongClientSecret).ConfigureAwait(false);
+        await CreateClientAsync(WrongOrdersClient, publicClient: false, directGrants: false, audience: null, cancellationToken, serviceAccounts: true, secret: _wrongOrdersClientSecret).ConfigureAwait(false);
+        await CreateClientAsync(WrongLicensingClient, publicClient: false, directGrants: false, audience: null, cancellationToken, serviceAccounts: true, secret: _wrongLicensingClientSecret).ConfigureAwait(false);
 
         var customerGatewayId = await ClientIdAsync(CustomerEdgeClientId, cancellationToken).ConfigureAwait(false);
         var adminGatewayId = await ClientIdAsync(AdminEdgeClientId, cancellationToken).ConfigureAwait(false);
@@ -582,6 +603,8 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         var ordersWorkloadId = await ClientIdAsync(OrdersWorkloadClientId, cancellationToken).ConfigureAwait(false);
         var licensingWorkloadId = await ClientIdAsync(LicensingWorkloadClientId, cancellationToken).ConfigureAwait(false);
         var wrongId = await ClientIdAsync(WrongClient, cancellationToken).ConfigureAwait(false);
+        var wrongOrdersId = await ClientIdAsync(WrongOrdersClient, cancellationToken).ConfigureAwait(false);
+        var wrongLicensingId = await ClientIdAsync(WrongLicensingClient, cancellationToken).ConfigureAwait(false);
 
         // Both public edges delegate exactly one Orders HTTP audience; each private workload has its own.
         await AddAudienceMapperAsync(customerGatewayId, "orders-http-audience", CommerceAuth.OrdersHttpAudience, cancellationToken).ConfigureAwait(false);
@@ -590,6 +613,8 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         await AddAudienceMapperAsync(licensingWorkloadId, "orders-grpc-audience", CommerceAuth.OrdersGrpcAudience, cancellationToken).ConfigureAwait(false);
         await AddAudienceMapperAsync(wrongId, "orders-grpc-audience", CommerceAuth.OrdersGrpcAudience, cancellationToken).ConfigureAwait(false);
         await AddAudienceMapperAsync(wrongId, "licensing-grpc-audience", CommerceAuth.LicensingGrpcAudience, cancellationToken).ConfigureAwait(false);
+        await AddAudienceMapperAsync(wrongOrdersId, "orders-grpc-audience", CommerceAuth.OrdersGrpcAudience, cancellationToken).ConfigureAwait(false);
+        await AddAudienceMapperAsync(wrongLicensingId, "licensing-grpc-audience", CommerceAuth.LicensingGrpcAudience, cancellationToken).ConfigureAwait(false);
 
         // Delegated tokens keep the caller's realm roles through the edge clients' role scopes.
         await AddRealmRoleScopeAsync(customerGatewayId, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
@@ -641,8 +666,13 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
 
         // The unlisted workload also carries the exact resource roles; only its client identity is refused.
         await AssignServiceAccountClientRoleAsync(clients.Wrong, clients.OrdersGrpc, CommerceAuth.EntitlementCheckPermission, cancellationToken).ConfigureAwait(false);
+        var wrongOrdersId = await ClientIdAsync(WrongOrdersClient, cancellationToken).ConfigureAwait(false);
+        await AssignServiceAccountClientRoleAsync(wrongOrdersId, clients.OrdersGrpc, CommerceAuth.EntitlementCheckPermission, cancellationToken).ConfigureAwait(false);
         await AssignServiceAccountClientRoleAsync(clients.Wrong, clients.LicensingGrpc, CommerceAuth.LicenseReadPermission, cancellationToken).ConfigureAwait(false);
         await AssignServiceAccountClientRoleAsync(clients.Wrong, clients.LicensingGrpc, CommerceAuth.LicenseVerifyPermission, cancellationToken).ConfigureAwait(false);
+        var wrongLicensingId = await ClientIdAsync(WrongLicensingClient, cancellationToken).ConfigureAwait(false);
+        await AssignServiceAccountClientRoleAsync(wrongLicensingId, clients.LicensingGrpc, CommerceAuth.LicenseReadPermission, cancellationToken).ConfigureAwait(false);
+        await AssignServiceAccountClientRoleAsync(wrongLicensingId, clients.LicensingGrpc, CommerceAuth.LicenseVerifyPermission, cancellationToken).ConfigureAwait(false);
         await AssignServiceAccountClientRoleAsync(clients.Wrong, clients.OrdersHttp, CommerceAuth.OrdersReadPermission, cancellationToken).ConfigureAwait(false);
     }
 

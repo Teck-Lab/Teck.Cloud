@@ -1,3 +1,4 @@
+#pragma warning disable RCS1140
 using System.Globalization;
 using System.Text;
 using Npgsql;

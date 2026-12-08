@@ -1,7 +1,9 @@
 using System.Globalization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using SharedKernel.Core.MultiTenancy;
 using AdminGatewayHostApi = Teck.Cloud.Commerce.AdminGateway.Host.AdminGatewayHost;
 using CustomerGatewayHostApi = Teck.Cloud.Commerce.CustomerGateway.Host.CustomerGatewayHost;
 using LicensingHostApi = Teck.Cloud.Commerce.Licensing.Host.LicensingHost;
@@ -17,9 +19,14 @@ internal sealed class CommerceStack : IAsyncDisposable
     private CommerceHost? _customerGatewayHost;
     private CommerceHost? _adminGatewayHost;
 
-    private CommerceStack(CommerceKeycloakFixture keycloak)
+    private CommerceStack(
+        CommerceKeycloakFixture keycloak,
+        PrivateRpcDataAccessWitness? dataAccessWitness,
+        ITenantDirectory? tenantDirectoryOverride)
     {
         Keycloak = keycloak;
+        DataAccessWitness = dataAccessWitness;
+        TenantDirectoryOverride = tenantDirectoryOverride;
         Postgres = new CommercePostgresFixture();
         Rabbit = new CommerceRabbitMqFixture();
         Redis = new CommerceRedisFixture();
@@ -32,6 +39,10 @@ internal sealed class CommerceStack : IAsyncDisposable
     }
 
     internal CommerceKeycloakFixture Keycloak { get; }
+
+    internal PrivateRpcDataAccessWitness? DataAccessWitness { get; }
+
+    internal ITenantDirectory? TenantDirectoryOverride { get; }
 
     internal CommercePostgresFixture Postgres { get; }
 
@@ -100,7 +111,7 @@ internal sealed class CommerceStack : IAsyncDisposable
     /// <returns>The stack whose <see cref="CommerceTestConfiguration"/> arguments address the same dependencies.</returns>
     internal static async Task<CommerceStack> StartDependenciesAsync(CommerceKeycloakFixture keycloak, CancellationToken cancellationToken)
     {
-        var stack = new CommerceStack(keycloak);
+        var stack = new CommerceStack(keycloak, dataAccessWitness: null, tenantDirectoryOverride: null);
         try
         {
             await stack.InitializeDependenciesAsync(cancellationToken).ConfigureAwait(false);
@@ -113,9 +124,13 @@ internal sealed class CommerceStack : IAsyncDisposable
         }
     }
 
-    internal static async Task<CommerceStack> StartAsync(CommerceKeycloakFixture keycloak, CancellationToken cancellationToken)
+    internal static async Task<CommerceStack> StartAsync(
+        CommerceKeycloakFixture keycloak,
+        CancellationToken cancellationToken,
+        PrivateRpcDataAccessWitness? dataAccessWitness = null,
+        ITenantDirectory? tenantDirectoryOverride = null)
     {
-        var stack = new CommerceStack(keycloak);
+        var stack = new CommerceStack(keycloak, dataAccessWitness, tenantDirectoryOverride);
         await stack.InitializeAsync(cancellationToken).ConfigureAwait(false);
         return stack;
     }
@@ -264,6 +279,16 @@ internal sealed class CommerceStack : IAsyncDisposable
         {
             AttachLogCapture(services, OrdersLogs);
             CommerceStoreReadObserver.AttachOrders(services, OrdersStoreReads);
+            if (DataAccessWitness is not null)
+            {
+                PrivateRpcDataAccessWitness.Attach(services, DataAccessWitness);
+            }
+
+            if (TenantDirectoryOverride is not null)
+            {
+                _ = services.RemoveAll<ITenantDirectory>();
+                _ = services.AddSingleton(TenantDirectoryOverride);
+            }
         });
     }
 
@@ -274,6 +299,16 @@ internal sealed class CommerceStack : IAsyncDisposable
         {
             AttachLogCapture(services, LicensingLogs);
             CommerceStoreReadObserver.AttachLicensing(services, LicensingStoreReads);
+            if (DataAccessWitness is not null)
+            {
+                PrivateRpcDataAccessWitness.Attach(services, DataAccessWitness);
+            }
+
+            if (TenantDirectoryOverride is not null)
+            {
+                _ = services.RemoveAll<ITenantDirectory>();
+                _ = services.AddSingleton(TenantDirectoryOverride);
+            }
         });
     }
 

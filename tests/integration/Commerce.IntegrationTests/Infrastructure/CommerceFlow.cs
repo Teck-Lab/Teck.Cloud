@@ -408,7 +408,8 @@ internal static class CommerceFlow
         Guid tenantId,
         Guid? orderId,
         Guid? subscriptionId,
-        uint? desiredRevision)
+        uint? desiredRevision,
+        string? traceId = null)
     {
         var metadata = new Metadata
         {
@@ -430,6 +431,12 @@ internal static class CommerceFlow
             metadata.Add(CommerceAuth.DesiredRevisionBindingMetadataKey, revision.ToString(CultureInfo.InvariantCulture));
         }
 
+        if (!string.IsNullOrWhiteSpace(traceId))
+        {
+            var spanId = Guid.NewGuid().ToString("N")[..16];
+            metadata.Add("traceparent", "00-" + traceId + "-" + spanId + "-01");
+        }
+
         return metadata;
     }
 
@@ -440,7 +447,8 @@ internal static class CommerceFlow
         Guid orderId,
         Guid subscriptionId,
         uint desiredRevision,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? traceId = null)
     {
         using var channel = OrdersChannel(stack);
         var client = new OrdersService.OrdersClient(channel);
@@ -452,7 +460,7 @@ internal static class CommerceFlow
                 SubscriptionId = subscriptionId.ToString("D"),
                 DesiredRevision = desiredRevision,
             },
-            BindingHeaders(token, tenantId, orderId, subscriptionId, desiredRevision),
+            BindingHeaders(token, tenantId, orderId, subscriptionId, desiredRevision, traceId),
             cancellationToken: cancellationToken).ConfigureAwait(false);
         return response.Eligible;
     }
@@ -481,7 +489,8 @@ internal static class CommerceFlow
         string document,
         Guid tenantId,
         Guid subscriptionId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? traceId = null)
     {
         using var channel = LicensingChannel(stack);
         var client = new LicensingService.LicensingClient(channel);
@@ -492,7 +501,7 @@ internal static class CommerceFlow
                 ExpectedTenantId = tenantId.ToString("D"),
                 ExpectedSubscriptionId = subscriptionId.ToString("D"),
             },
-            BindingHeaders(token, tenantId, orderId: null, subscriptionId, desiredRevision: null),
+            BindingHeaders(token, tenantId, orderId: null, subscriptionId, desiredRevision: null, traceId),
             cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
@@ -515,7 +524,8 @@ internal static class CommerceFlow
         Guid orderId,
         Guid subscriptionId,
         uint desiredRevision,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? traceId = null)
     {
         using var channel = LicensingChannel(stack);
         var client = new LicensingService.LicensingClient(channel);
@@ -527,7 +537,7 @@ internal static class CommerceFlow
                 SubscriptionId = subscriptionId.ToString("D"),
                 DesiredRevision = desiredRevision,
             },
-            BindingHeaders(token, tenantId, orderId, subscriptionId, desiredRevision),
+            BindingHeaders(token, tenantId, orderId, subscriptionId, desiredRevision, traceId),
             cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
