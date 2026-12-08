@@ -86,6 +86,52 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
         stack.Stripe.PaymentIntentReadCount(checkout.OrderId).ShouldBeGreaterThan(0);
     }
 
+    /// <summary>A retry after the first attempt's retention must use lookup-only recovery, not a new POST.</summary>
+    /// <returns>The bounded first-attempt assertion task.</returns>
+    [Fact]
+    public async Task FirstAttemptBeyondRetentionDoesNotPostAgain()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customer,
+            token,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var tenant = keycloak.CustomerA.TenantId.ToString("D");
+        await using var dataSource = NpgsqlDataSource.Create(stack.Postgres.Orders.ConnectionString);
+        var facts = await new OrderWorkStore(dataSource).LoadAsync(tenant, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        _ = facts.ShouldNotBeNull();
+        var now = DateTimeOffset.UtcNow;
+        var billingOrder = new BillingOrder(
+            Guid.Parse(facts.TenantId),
+            facts.OrderId,
+            facts.SubscriptionId,
+            facts.OfferId,
+            facts.Tier == (int)Teck.Cloud.Commerce.Orders.Domain.Common.Tier.Dedicated ? "dedicated" : "shared",
+            PriceSnapshot.Decode(facts.VerifiedPriceSnapshot),
+            CheckoutSessionId: null,
+            ProviderSubscriptionId: null,
+            RequestedAt: now.AddHours(-25),
+            ProviderInvoiceId: facts.ProviderInvoiceId,
+            PaidThrough: facts.PaidThrough)
+        {
+            AttemptedAt = now.AddHours(-25),
+        };
+        var scope = stack.Orders.Application.Services.CreateAsyncScope();
+        await using var scopeLifetime = scope.ConfigureAwait(true);
+        var billing = scope.ServiceProvider.GetRequiredService<ICommerceBilling>();
+
+        var recovered = await billing.CreateAsync(billingOrder, cancellationToken).ConfigureAwait(true);
+
+        recovered.ProviderSessionId.ShouldBe(stack.Stripe.State(checkout.OrderId).SessionId);
+        stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
+    }
+
     /// <summary>A paid invoice-payment amount that was not fully applied to the invoice never proves payment.</summary>
     /// <returns>The invoice allocation assertion task.</returns>
     [Fact]
@@ -156,6 +202,7 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
         var facts = await new OrderWorkStore(dataSource).LoadAsync(tenant, checkout.OrderId, cancellationToken).ConfigureAwait(true);
         _ = facts.ShouldNotBeNull();
         var now = DateTimeOffset.UtcNow;
+        var firstAttemptAt = now;
         var billingOrder = new BillingOrder(
             Guid.Parse(facts.TenantId),
             facts.OrderId,
@@ -169,7 +216,7 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
             ProviderInvoiceId: facts.ProviderInvoiceId,
             PaidThrough: facts.PaidThrough)
         {
-            AttemptedAt = now,
+            AttemptedAt = firstAttemptAt,
         };
         var scope = stack.Orders.Application.Services.CreateAsyncScope();
         await using var scopeLifetime = scope.ConfigureAwait(true);

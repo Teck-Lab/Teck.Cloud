@@ -5,6 +5,7 @@ using Teck.Cloud.Commerce.Orders.Application.Orders.Features.ApplyPaymentSnapsho
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.CheckoutWork.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Settings;
+using Teck.Cloud.Commerce.Orders.Domain.Aggregates.Orders;
 using Teck.Cloud.Commerce.Orders.Domain.Common;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Work;
 using Wolverine;
@@ -133,8 +134,13 @@ public sealed partial class ProviderReconciliationWorker(
                 facts.CheckoutRecoverySessionId,
                 facts.CheckoutRecoverySubscriptionId)
             : null,
-        AttemptedAt = facts.LastCheckoutAttemptAt,
+        AttemptedAt = FirstAttemptAt(facts),
     };
+
+    private static DateTimeOffset FirstAttemptAt(OrderWorkFact facts) =>
+        facts.CheckoutRecoveryWindowStart is { } start
+            ? start.Add(Order.CheckoutAttemptLookback)
+            : facts.LastCheckoutAttemptAt ?? facts.CheckoutRequestedAt;
 
     private static string TierName(int tier) => tier == (int)Tier.Dedicated ? "dedicated" : "shared";
 
@@ -303,9 +309,9 @@ public sealed partial class ProviderReconciliationWorker(
             return;
         }
 
-        var attemptAnchor = facts.LastCheckoutAttemptAt ?? facts.CheckoutRequestedAt;
+        var firstAttemptAt = FirstAttemptAt(facts);
         if (facts.CheckoutCreateAttempts > 0
-            && now > attemptAnchor.AddHours(Math.Max(1, options.Value.AmbiguityHours)))
+            && now > firstAttemptAt.AddHours(Math.Max(1, options.Value.AmbiguityHours)))
         {
             await RecoverCheckoutAsync(claim, facts, bus, billing, orders, receipts, now, cancellationToken).ConfigureAwait(false);
             return;
@@ -547,14 +553,13 @@ public sealed partial class ProviderReconciliationWorker(
             return;
         }
 
-        // The durable attempt just recorded bounds same-key create recovery. Before
-        // idempotency retention expires, recreate with the stable key instead of
-        // falling into lookup-only recovery, which cannot recover a create that
-        // never became visible to the provider.
-        var attemptAnchor = facts.LastCheckoutAttemptAt ?? facts.CheckoutRequestedAt;
+        // The immutable first attempt bounds same-key create recovery. Later
+        // retries must not extend the provider key's retention window; once it
+        // expires, lookup-only recovery takes over.
+        var firstAttemptAt = firstAttempt ? now : FirstAttemptAt(facts);
         var withinRetention = firstAttempt ||
-            now - attemptAnchor <= TimeSpan.FromHours(Math.Max(1, options.Value.AmbiguityHours));
-        var order = BuildOrder(facts, verification.Lines) with { AttemptedAt = now };
+            now - firstAttemptAt <= TimeSpan.FromHours(Math.Max(1, options.Value.AmbiguityHours));
+        var order = BuildOrder(facts, verification.Lines) with { AttemptedAt = firstAttemptAt };
         BillingCheckout checkout;
         try
         {

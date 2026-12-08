@@ -9,6 +9,7 @@ using Shouldly;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Billing;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.ApplyPaymentSnapshot.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
+using Teck.Cloud.Commerce.Orders.Domain.Aggregates.Orders;
 using Teck.Cloud.Commerce.Orders.Domain.Common;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Work;
 using Xunit;
@@ -1090,7 +1091,9 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                 facts.CheckoutRecoverySessionId,
                 facts.CheckoutRecoverySubscriptionId)
             : null,
-        AttemptedAt = facts.LastCheckoutAttemptAt,
+        AttemptedAt = facts.CheckoutRecoveryWindowStart is { } start
+            ? start.Add(Order.CheckoutAttemptLookback)
+            : facts.LastCheckoutAttemptAt,
     };
 
     private static async Task HoldPaymentFenceThroughCommitAsync(
@@ -1427,7 +1430,8 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         var targetCreated = DateTimeOffset.UtcNow.AddHours(-6);
         stack.Stripe.SetSessionCreated(checkout.OrderId, targetCreated);
         var noise = stack.Stripe.SeedSessionPageNoise(checkout.OrderId, 1200, targetCreated.AddSeconds(1));
-        var window = (Start: targetCreated.AddMinutes(-1), End: targetCreated.AddMinutes(21));
+        var now = DateTimeOffset.UtcNow;
+        var window = (Start: now.AddHours(-26), End: targetCreated.AddMinutes(21));
         stack.Stripe.SetSubscriptionSessionListIncomplete(checkout.OrderId);
         try
         {
@@ -1743,6 +1747,8 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
         var boundSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        var now = DateTimeOffset.UtcNow;
+        var window = (Start: now.AddHours(-26), End: now.AddHours(1));
 
         stack.Stripe.SetSubscriptionSearchHidden(checkout.OrderId);
         stack.Stripe.SetSessionAmountMinor(checkout.OrderId, checkout.TotalMinor + 500);
@@ -1752,7 +1758,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                 stack,
                 checkout.OrderId,
                 cancellationToken,
-                preserveAttemptWindow: true).ConfigureAwait(true);
+                window).ConfigureAwait(true);
             await WaitForCheckoutJobAsync(
                 stack,
                 checkout.OrderId,
@@ -1786,6 +1792,8 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
         var boundSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        var now = DateTimeOffset.UtcNow;
+        var window = (Start: now.AddHours(-26), End: now.AddHours(1));
 
         stack.Stripe.SetSubscriptionSearchHidden(checkout.OrderId);
         stack.Stripe.SetSessionPriceId(checkout.OrderId, StripeProviderFixture.SameTotalAlternatePriceId);
@@ -1795,7 +1803,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                 stack,
                 checkout.OrderId,
                 cancellationToken,
-                preserveAttemptWindow: true).ConfigureAwait(true);
+                window).ConfigureAwait(true);
             await WaitForCheckoutJobAsync(
                 stack,
                 checkout.OrderId,
@@ -1829,16 +1837,18 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
         var boundSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        var now = DateTimeOffset.UtcNow;
+        var window = (Start: now.AddHours(-26), End: now.AddHours(1));
 
         stack.Stripe.SetSubscriptionSearchHidden(checkout.OrderId);
-        stack.Stripe.SetSessionCreated(checkout.OrderId, DateTimeOffset.UtcNow.AddDays(-30));
+        stack.Stripe.SetSessionCreated(checkout.OrderId, now.AddDays(-30));
         try
         {
             await ExpireCheckoutAndRequeueCreateAsync(
                 stack,
                 checkout.OrderId,
                 cancellationToken,
-                preserveAttemptWindow: true).ConfigureAwait(true);
+                window).ConfigureAwait(true);
             await WaitForCheckoutJobAsync(
                 stack,
                 checkout.OrderId,
@@ -1919,6 +1929,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         // session. A retry that resumes after the alias must not skip it and bind
         // the later-page session while both still exist.
         var now = DateTimeOffset.UtcNow;
+        var window = (Start: now.AddHours(-26), End: now.AddHours(1));
         stack.Stripe.SetSessionCreated(checkout.OrderId, now.AddMinutes(-30));
         stack.Stripe.SetSubscriptionSearchHidden(checkout.OrderId);
         _ = stack.Stripe.SeedSessionPageNoise(checkout.OrderId, 120, now.AddMinutes(-20));
@@ -1929,7 +1940,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                 stack,
                 checkout.OrderId,
                 cancellationToken,
-                preserveAttemptWindow: true).ConfigureAwait(true);
+                window).ConfigureAwait(true);
             await WaitForCheckoutJobAsync(
                 stack,
                 checkout.OrderId,
@@ -2033,20 +2044,13 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         CommerceStack stack,
         Guid orderId,
         CancellationToken cancellationToken,
-        (DateTimeOffset Start, DateTimeOffset End)? recoveryWindow = null,
-        bool preserveAttemptWindow = false)
+        (DateTimeOffset Start, DateTimeOffset End)? recoveryWindow = null)
     {
-        // A supplied window isolates the worker's provider scan from sessions
-        // created by unrelated scenarios; the default lets the worker fix it.
-        // Preserving the durable window proves the window fixed by the first
-        // create attempt, not one synthesized at recovery time.
-        string? windowColumns = null;
-        if (!preserveAttemptWindow)
-        {
-            windowColumns = recoveryWindow is null
-                ? "        \"CheckoutRecoveryWindowStart\" = NULL,\n        \"CheckoutRecoveryWindowEnd\" = NULL,"
-                : "        \"CheckoutRecoveryWindowStart\" = $2,\n        \"CheckoutRecoveryWindowEnd\" = $3,";
-        }
+        // A supplied window sets both the durable first-attempt anchor and the
+        // provider scan range, isolating the scenario from unrelated sessions.
+        var windowColumns = recoveryWindow is null
+            ? "        \"CheckoutRecoveryWindowStart\" = NULL,\n        \"CheckoutRecoveryWindowEnd\" = NULL,"
+            : "        \"CheckoutRecoveryWindowStart\" = $2,\n        \"CheckoutRecoveryWindowEnd\" = $3,";
 
         var expireSql = string.Join(
             '\n',

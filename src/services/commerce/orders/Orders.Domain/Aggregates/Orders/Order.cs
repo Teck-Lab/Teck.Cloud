@@ -14,7 +14,8 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     /// <summary>The maximum validity of a readiness proof.</summary>
     public static readonly TimeSpan ProofValidity = TimeSpan.FromMinutes(15);
 
-    private static readonly TimeSpan CheckoutAttemptLookback = TimeSpan.FromHours(1);
+    /// <summary>The fixed lookback applied before the first provider create attempt.</summary>
+    public static readonly TimeSpan CheckoutAttemptLookback = TimeSpan.FromHours(1);
 
     private static readonly TimeSpan CheckoutVisibilityGrace = TimeSpan.FromHours(1);
 
@@ -63,6 +64,10 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
 
     /// <summary>Gets when the last provider checkout creation attempt started.</summary>
     public DateTimeOffset? LastCheckoutAttemptAt { get; private set; }
+
+    /// <summary>Gets the immutable first provider checkout creation attempt instant, or null before it.</summary>
+    public DateTimeOffset? FirstCheckoutAttemptAt =>
+        CheckoutRecoveryWindowStart is { } start ? start.Add(CheckoutAttemptLookback) : null;
 
     /// <summary>Gets the immutable verified provider price snapshot, or null before verification.</summary>
     public string? VerifiedPriceSnapshot { get; private set; }
@@ -586,7 +591,8 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     /// <returns>Whether the provider idempotency retention window has elapsed.</returns>
     public bool IsCheckoutAmbiguityExpiredAt(DateTimeOffset now, int ambiguityHours = 24) =>
         CheckoutCreateAttempts > 0
-        && now > (LastCheckoutAttemptAt ?? CheckoutRequestedAt).AddHours(Math.Max(1, ambiguityHours));
+        && now > (FirstCheckoutAttemptAt ?? LastCheckoutAttemptAt ?? CheckoutRequestedAt)
+            .AddHours(Math.Max(1, ambiguityHours));
 
     /// <summary>Starts or verifies a checkout work lease.</summary>
     /// <param name="token">The new lease token.</param>

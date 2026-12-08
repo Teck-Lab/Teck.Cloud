@@ -50,4 +50,28 @@ public sealed class OrderOutcomeIdempotencyTests
         order.Revision.ShouldBe(revision);
         order.UpdatedOn.ShouldBe(updatedAt);
     }
+
+    /// <summary>Retries after the first attempt never extend the provider idempotency retention.</summary>
+    [Fact]
+    public void CheckoutAmbiguityUsesFirstAttemptNotLatestRetry()
+    {
+        var now = DateTimeOffset.Parse("2026-12-08T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+        var order = Order.Create(
+            Guid.NewGuid().ToString("D"),
+            Guid.NewGuid().ToString("D"),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            new BasketSelection("shared", []),
+            Tier.Shared,
+            Money.Create(1_000, "USD").Value,
+            "{}",
+            now);
+
+        order.BeginCheckoutAttempt(now);
+        order.BeginCheckoutAttempt(now.AddHours(23));
+
+        order.IsCheckoutAmbiguityExpiredAt(now.AddHours(23).AddMinutes(59)).ShouldBeFalse();
+        order.IsCheckoutAmbiguityExpiredAt(now.AddHours(25)).ShouldBeTrue();
+        order.FirstCheckoutAttemptAt.ShouldBe(now);
+    }
 }
