@@ -1798,6 +1798,9 @@ test("K6 earlier outcomes take precedence and every write failure is a reporting
     env: { KEYCLOAK_RECHECK_OUTCOME: "failure" },
     gateOutcome: "failure",
     gate: sarifReport({ results: [packageResult("CVE-2026-7002")] }),
+    beforeRun: (fixture) => {
+      fs.writeFileSync(path.join(fixture.evidenceDirectory, "gate-evidence.json"), marker);
+    },
   });
   try {
     assert.equal(recheckFailure.status, 1);
@@ -1813,41 +1816,55 @@ test("K6 earlier outcomes take precedence and every write failure is a reporting
     assertNoCleanClaim(recheckFailure.summary);
     assert.ok(recheckFailure.evidence["all-vulnerabilities.json"]);
     assert.ok(recheckFailure.evidence["fixable-vulnerabilities.json"]);
-    const gate = recheckFailure.evidence["gate-evidence.json"];
-    if (gate !== undefined) {
-      assert.deepEqual(Object.keys(JSON.parse(gate)), [
-        "imageRef",
-        "imageId",
-        "gateOutcome",
-        "vulnerabilities",
-        "otherFindingCount",
-      ]);
-    }
+    assert.equal(
+      recheckFailure.evidence["gate-evidence.json"],
+      undefined,
+      "an unevaluated gate must not leave a stale projection to upload",
+    );
     assertSafeOutputs(recheckFailure);
   } finally {
     cleanup(recheckFailure);
   }
 
-  for (const [label, existing, expectedResult] of [
-    ["all projection", "all-vulnerabilities.json", /(?:Scanner or report error|Reporting error)/u],
-    [
-      "fixable projection",
-      "fixable-vulnerabilities.json",
-      /(?:Scanner or report error|Reporting error)/u,
-    ],
+  for (const entry of [
+    {
+      label: "all projection",
+      existing: "all-vulnerabilities.json",
+      remaining: ["fixable-vulnerabilities.json", "gate-evidence.json", "summary.md"],
+    },
+    {
+      label: "fixable projection",
+      existing: "fixable-vulnerabilities.json",
+      remaining: ["all-vulnerabilities.json", "gate-evidence.json", "summary.md"],
+    },
   ]) {
     const result = executeCase({
       beforeRun: (fixture) => {
-        fs.writeFileSync(path.join(fixture.evidenceDirectory, existing), "existing evidence");
+        fs.writeFileSync(path.join(fixture.evidenceDirectory, entry.existing), marker);
       },
     });
     try {
-      assert.equal(result.status, 1, label);
-      assert.match(result.summary, expectedResult);
-      assert.equal(
-        fs.readFileSync(path.join(result.fixture.evidenceDirectory, existing), "utf8"),
-        "existing evidence",
+      assert.equal(result.status, 1, entry.label);
+      assert.equal(result.outputs.blocking_evidence, "false", entry.label);
+      assert.match(result.summary, /(?:Scanner or report error|Reporting error)/u);
+      const evidenceNames = fs.readdirSync(result.fixture.evidenceDirectory).sort();
+      assert.deepEqual(evidenceNames, [...entry.remaining].sort(), `${entry.label}: stale file`);
+      const selected = selectUploadFiles(
+        workflowStep(readWorkflow(), "Upload Keycloak image scan evidence"),
+        {
+          repo: result.fixture.repo,
+          runner: result.fixture.runner,
+          includeHidden: true,
+        },
       );
+      assert.ok(
+        !selected.some((file) => path.basename(file) === entry.existing),
+        `${entry.label}: failed destination must not be selectable`,
+      );
+      for (const file of selected) {
+        const absolute = path.isAbsolute(file) ? file : path.join(result.fixture.repo, file);
+        assert.ok(!fs.readFileSync(absolute, "utf8").includes(marker), `${file} leaked a marker`);
+      }
       assertNoCleanClaim(result.summary);
       assertSafeOutputs(result);
     } finally {
@@ -1859,24 +1876,21 @@ test("K6 earlier outcomes take precedence and every write failure is a reporting
     gateOutcome: "failure",
     gate: sarifReport({ results: [packageResult("CVE-2026-7003")] }),
     beforeRun: (fixture) => {
-      fs.writeFileSync(path.join(fixture.evidenceDirectory, "gate-evidence.json"), "existing gate");
+      fs.writeFileSync(path.join(fixture.evidenceDirectory, "gate-evidence.json"), marker);
     },
   });
   try {
     assert.equal(gateWriteFailure.status, 1);
+    assert.equal(gateWriteFailure.outputs.blocking_evidence, "false");
     assert.match(gateWriteFailure.summary, /(?:Scanner or report error|Reporting error)/u);
-    assert.equal(
-      fs.readFileSync(
-        path.join(gateWriteFailure.fixture.evidenceDirectory, "gate-evidence.json"),
-        "utf8",
-      ),
-      "existing gate",
-    );
+    const gateFile = path.join(gateWriteFailure.fixture.evidenceDirectory, "gate-evidence.json");
+    assert.equal(fs.existsSync(gateFile), false, "failed gate evidence must not remain");
     // A parsed native finding may remain visible, but the missing projection and
-    // reporting failure must not turn into a clean claim.
+    // reporting failure must not turn into a clean claim or an upload.
     assertNoCleanClaim(gateWriteFailure.summary);
     assert.ok(gateWriteFailure.evidence["all-vulnerabilities.json"]);
     assert.ok(gateWriteFailure.evidence["fixable-vulnerabilities.json"]);
+    assert.ok(gateWriteFailure.evidence["summary.md"]);
     for (const cells of dataRows(gateWriteFailure.summary)) {
       for (const cell of cells) assertCellSafe(cell);
     }
@@ -1887,30 +1901,36 @@ test("K6 earlier outcomes take precedence and every write failure is a reporting
 
   const summaryWriteFailure = executeCase({
     beforeRun: (fixture) => {
-      fs.writeFileSync(path.join(fixture.evidenceDirectory, "summary.md"), "existing summary");
+      fs.writeFileSync(path.join(fixture.evidenceDirectory, "summary.md"), marker);
     },
   });
   try {
     assert.equal(summaryWriteFailure.status, 1);
-    assert.equal(
-      fs.readFileSync(
-        path.join(summaryWriteFailure.fixture.evidenceDirectory, "summary.md"),
-        "utf8",
-      ),
-      "existing summary",
-    );
+    assert.equal(summaryWriteFailure.outputs.blocking_evidence, "false");
+    const summaryFile = path.join(summaryWriteFailure.fixture.evidenceDirectory, "summary.md");
+    assert.equal(fs.existsSync(summaryFile), false, "failed summary must not remain");
+    assert.equal(summaryWriteFailure.summary, undefined);
     assert.match(summaryWriteFailure.stderr, /summary/iu);
     assert.ok(!summaryWriteFailure.stderr.includes(marker));
+    assertSafeOutputs(summaryWriteFailure);
   } finally {
     cleanup(summaryWriteFailure);
   }
 
   const appendFailure = executeCase({
     env: { GITHUB_STEP_SUMMARY: path.join(os.tmpdir(), "missing-keycloak-k6", "summary.md") },
+    beforeRun: (fixture) => {
+      fs.writeFileSync(path.join(fixture.evidenceDirectory, "summary.md"), marker);
+    },
   });
   try {
     assert.equal(appendFailure.status, 1);
     assert.match(appendFailure.stderr, /summary/iu);
+    assert.equal(
+      fs.existsSync(path.join(appendFailure.fixture.evidenceDirectory, "summary.md")),
+      false,
+      "a summary that was not staged must not remain selectable",
+    );
     assert.ok(
       !appendFailure.summary?.includes("Passed: no blocking findings"),
       "a reporting failure must not stage a clean evidence summary",
@@ -2119,6 +2139,27 @@ test("K6 validated blocker evidence survives a supporting projection failure", (
       fixable: { ...supportingReport(), ArtifactName: otherImages[0] },
       projections: [],
     },
+    {
+      label: "failed exclusive write on the all projection",
+      all: supportingReport(),
+      fixable: supportingReport({ vulnerabilities: [] }),
+      stale: "all-vulnerabilities.json",
+      projections: ["fixable-vulnerabilities.json"],
+    },
+    {
+      label: "invalid all projection discards a stale destination",
+      all: { ...supportingReport(), Results: null },
+      fixable: supportingReport({ vulnerabilities: [] }),
+      stale: "all-vulnerabilities.json",
+      projections: ["fixable-vulnerabilities.json"],
+    },
+    {
+      label: "failed exclusive write on the fixable projection",
+      all: supportingReport(),
+      fixable: supportingReport(),
+      stale: "fixable-vulnerabilities.json",
+      projections: ["all-vulnerabilities.json"],
+    },
   ];
   const workflow = readWorkflow();
   const dedicated = workflowStep(workflow, "Upload Keycloak image scan evidence");
@@ -2134,6 +2175,11 @@ test("K6 validated blocker evidence survives a supporting projection failure", (
       fixable: entry.fixable,
       gateOutcome: "failure",
       gate: sarifReport({ results: [blockedRow] }),
+      beforeRun: (fixture) => {
+        if (entry.stale) {
+          fs.writeFileSync(path.join(fixture.evidenceDirectory, entry.stale), marker);
+        }
+      },
     });
     try {
       assert.equal(result.status, 1, `${entry.label}: reporter failure must be preserved`);
@@ -2151,7 +2197,12 @@ test("K6 validated blocker evidence survives a supporting projection failure", (
         [...entry.projections, "gate-evidence.json", "summary.md"].sort(),
         `${entry.label}: invalid projections must not be staged`,
       );
-      assert.ok(!evidenceNames.includes("all-vulnerabilities.json"));
+      if (entry.stale) {
+        assert.ok(
+          !evidenceNames.includes(entry.stale),
+          `${entry.label}: failed destination must not remain selectable`,
+        );
+      }
       assert.deepEqual(Object.keys(result.parsed("gate-evidence.json")).sort(), [
         "gateOutcome",
         "imageId",
@@ -2173,8 +2224,8 @@ test("K6 validated blocker evidence survives a supporting projection failure", (
       ].sort();
       assert.deepEqual(selected, expected, `${entry.label}: upload selection`);
       assert.ok(
-        !selected.some((file) => path.basename(file) === "all-vulnerabilities.json"),
-        `${entry.label}: invalid projection must be omitted`,
+        !selected.some((file) => path.basename(file) === entry.stale),
+        `${entry.label}: failed destination must not be uploaded`,
       );
       for (const file of selected) {
         const absolute = path.isAbsolute(file) ? file : path.join(result.fixture.repo, file);
@@ -2218,5 +2269,110 @@ test("K6 validated blocker evidence survives a supporting projection failure", (
     assert.equal(scan.with.format, "json");
     assert.equal(scan.with.severity, "HIGH,CRITICAL");
     assert.equal(scan.with["vuln-type"], "os,library");
+  }
+});
+
+test("K6 dedicated upload conditions select only current validated evidence", () => {
+  const workflow = readWorkflow();
+  const dedicated = workflowStep(workflow, "Upload Keycloak image scan evidence");
+  const reporter = workflowStep(workflow, "Summarize Keycloak image scan");
+  const condition = String(dedicated.if).replace(/\s+/gu, " ").trim();
+  assert.equal(
+    condition,
+    "always() && steps.keycloak-image.outputs.affected == 'true' && " +
+      "(steps.keycloak_report.outcome == 'success' || " +
+      "steps.keycloak_report.outputs.blocking_evidence == 'true')",
+    "the dedicated upload requires the selected image and a validated reporter result",
+  );
+  assert.match(String(reporter.if), /steps\.keycloak-image\.outputs\.affected\s*==\s*'true'/u);
+
+  // Reporter success: all four evidence files come from this invocation and a
+  // stray file in the evidence directory is not part of the fixed list.
+  const clean = executeCase({ gate: sarifReport({ results: [] }) });
+  try {
+    assert.equal(clean.status, 0, clean.stderr);
+    assert.equal(clean.outputs.blocking_evidence, "false");
+    const stray = path.join(clean.fixture.evidenceDirectory, "stale-evidence.json");
+    fs.writeFileSync(stray, marker);
+    const selected = selectUploadFiles(dedicated, {
+      repo: clean.fixture.repo,
+      runner: clean.fixture.runner,
+      includeHidden: true,
+    });
+    assert.deepEqual(
+      selected.map((file) => path.basename(file)).sort(),
+      [...outputNames, "keycloak-image-provenance.json"].sort(),
+      "successful reporting selects exactly the five fixed current files",
+    );
+    assert.ok(!selected.includes(stray), "a stray evidence file must not be selected");
+    for (const file of selected) {
+      const absolute = path.isAbsolute(file) ? file : path.join(clean.fixture.repo, file);
+      assert.ok(!fs.readFileSync(absolute, "utf8").includes(marker), `${file} leaked a marker`);
+    }
+  } finally {
+    cleanup(clean);
+  }
+
+  // Reporter failure with validated blockers: the failed exclusive write leaves
+  // no destination behind, so the retained artifact holds only current evidence.
+  const blocked = executeCase({
+    all: supportingReport(),
+    fixable: supportingReport(),
+    gateOutcome: "failure",
+    gate: sarifReport({ results: [packageResult("CVE-2026-7301")] }),
+    beforeRun: (fixture) => {
+      fs.writeFileSync(path.join(fixture.evidenceDirectory, "all-vulnerabilities.json"), marker);
+    },
+  });
+  try {
+    assert.equal(blocked.status, 1);
+    assert.equal(blocked.outputs.blocking_evidence, "true");
+    assert.match(blocked.summary, /Blocking findings reported/u);
+    assert.match(blocked.summary, /Reporting error/u);
+    assert.equal(
+      fs.existsSync(path.join(blocked.fixture.evidenceDirectory, "all-vulnerabilities.json")),
+      false,
+      "the failed destination must be removed",
+    );
+    const selected = selectUploadFiles(dedicated, {
+      repo: blocked.fixture.repo,
+      runner: blocked.fixture.runner,
+      includeHidden: true,
+    });
+    assert.deepEqual(
+      selected.map((file) => path.basename(file)).sort(),
+      [
+        "fixable-vulnerabilities.json",
+        "gate-evidence.json",
+        "keycloak-image-provenance.json",
+        "summary.md",
+      ].sort(),
+      "validated blocker retention must upload only current evidence",
+    );
+    for (const file of selected) {
+      const absolute = path.isAbsolute(file) ? file : path.join(blocked.fixture.repo, file);
+      assert.ok(!fs.readFileSync(absolute, "utf8").includes(marker), `${file} leaked a marker`);
+    }
+  } finally {
+    cleanup(blocked);
+  }
+
+  // An unselected image never creates the runner-local evidence directory, so
+  // the fixed paths select nothing and no stale file can be published.
+  const unaffected = makeFixture();
+  fs.rmSync(unaffected.evidenceDirectory, { recursive: true, force: true });
+  try {
+    assert.deepEqual(
+      selectUploadFiles(dedicated, {
+        repo: unaffected.repo,
+        runner: unaffected.runner,
+        includeHidden: true,
+      }),
+      [],
+      "an unselected image must not select evidence",
+    );
+    assert.equal(dedicated.with["if-no-files-found"], "error");
+  } finally {
+    fs.rmSync(unaffected.root, { recursive: true, force: true });
   }
 });

@@ -1,6 +1,6 @@
 namespace Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 
-/// <summary>Stable internal failure codes returned by the billing adapter.</summary>
+/// <summary>Stable internal billing adapter failure codes and retention bounds.</summary>
 public static class BillingFailureCodes
 {
     /// <summary>Required provider configuration is absent or malformed; checkout stays unavailable.</summary>
@@ -17,6 +17,12 @@ public static class BillingFailureCodes
 
     /// <summary>The provider object does not match the stored order, session or subscription binding.</summary>
     public const string BindingMismatch = "binding_mismatch";
+
+    /// <summary>
+    /// The server key authenticates as a different provider account than the configured one.
+    /// This is account configuration drift, not order binding evidence, so it stays retryable.
+    /// </summary>
+    public const string ProviderAccountMismatch = "provider_account_mismatch";
 
     /// <summary>The provider invoice amount does not match the immutable price snapshot.</summary>
     public const string AmountMismatch = "amount_mismatch";
@@ -41,4 +47,10 @@ public static class BillingFailureCodes
 
     /// <summary>The provider reports an idempotency key conflict; never issue a fresh key.</summary>
     public const string IdempotencyConflict = "idempotency_conflict";
+
+    /// <summary>
+    /// The same-key replay time a checkout create send must still leave before the
+    /// provider idempotency retention deadline, covering request/response latency.
+    /// </summary>
+    public static readonly TimeSpan CreateSafetyMargin = TimeSpan.FromMinutes(5);
 }

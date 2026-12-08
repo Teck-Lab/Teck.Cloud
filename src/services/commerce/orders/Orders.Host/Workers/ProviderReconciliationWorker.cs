@@ -178,6 +178,14 @@ public sealed partial class ProviderReconciliationWorker(
             ? "provider_unavailable"
             : "binding_mismatch";
 
+    /// <summary>
+    /// Gets whether a checkout failure is terminal. An effective-account mismatch
+    /// is configuration drift, not conclusive order evidence, so it is
+    /// deliberately absent here; correcting the account can resume the same
+    /// checkout job and lookup without a new create.
+    /// </summary>
+    /// <param name="failureCode">The checkout failure code.</param>
+    /// <returns>True when the job must stop automatic recovery.</returns>
     private static bool IsTerminalCheckoutFailure(string? failureCode) =>
         string.Equals(failureCode, BillingFailureCodes.InvalidConfiguration, StringComparison.Ordinal)
         || string.Equals(failureCode, BillingFailureCodes.BindingMismatch, StringComparison.Ordinal)
@@ -607,7 +615,8 @@ public sealed partial class ProviderReconciliationWorker(
             now.AddSeconds(RetrySeconds),
             abandon: false,
             receipts,
-            cancellationToken);
+            cancellationToken,
+            recovery: checkout.Recovery);
 
     private async Task ProcessPaymentAsync(
         JobClaim claim,

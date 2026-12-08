@@ -59,6 +59,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     private readonly List<string> _subscriptionSearchPages = [];
     private readonly List<SeededSubscription> _seededSubscriptions = [];
     private readonly Dictionary<string, List<Dictionary<string, string>>> _createForms = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _sessionCreateFailures = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _paymentIntentReads = new(StringComparer.Ordinal);
     private readonly Lock _sync = new();
     private readonly DateTimeOffset _sessionExpiresAt = DateTimeOffset.UtcNow.AddHours(24);
@@ -623,6 +624,19 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         }
     }
 
+    /// <summary>Fails the next checkout-session create request for an order with a transient provider response.</summary>
+    /// <param name="orderId">The order identifier.</param>
+    /// <param name="statusCode">The transient HTTP status to return; defaults to 503.</param>
+    /// <remarks>The request is still recorded before it fails, so tests can bound create sends exactly.</remarks>
+    public void FailNextSessionCreate(Guid orderId, int statusCode = 503)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(statusCode, 500);
+        lock (_sync)
+        {
+            _sessionCreateFailures[orderId.ToString("D")] = statusCode;
+        }
+    }
+
     /// <summary>Counts checkout-session create attempts for an order.</summary>
     /// <param name="orderId">The order identifier.</param>
     /// <returns>The provider create count.</returns>
@@ -937,6 +951,14 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         }
     }
 
+    private bool TryConsumeSessionCreateFailure(Guid orderId, out int statusCode)
+    {
+        lock (_sync)
+        {
+            return _sessionCreateFailures.Remove(orderId.ToString("D"), out statusCode);
+        }
+    }
+
     private void Update(ProviderState state)
     {
         _byOrder[state.OrderId.ToString("D")] = state;
@@ -960,6 +982,11 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         }
 
         RecordCreateForm(orderId, form);
+        if (TryConsumeSessionCreateFailure(orderId, out var failureStatus))
+        {
+            return StripeError("api_error", status: failureStatus);
+        }
+
         var subscriptionMode = string.Equals(form["mode"].ToString(), "subscription", StringComparison.Ordinal);
         if (subscriptionMode && form.Keys.Any(static key => key.StartsWith("payment_intent_data", StringComparison.Ordinal)))
         {

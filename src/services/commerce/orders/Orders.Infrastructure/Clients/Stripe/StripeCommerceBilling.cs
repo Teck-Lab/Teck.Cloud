@@ -69,6 +69,8 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
     private readonly SessionService? _sessions;
 
+    private readonly SessionService? _sessionCreates;
+
     private readonly SessionLineItemService? _sessionLineItems;
 
     private readonly SubscriptionService? _subscriptions;
@@ -103,8 +105,18 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         if (settings is not null)
         {
             var client = new StripeClient(settings.ApiKey, apiBase: settings.ApiBase);
+
+            // Every create send rechecks the durable deadline before it is issued.
+            // The SDK's hidden network retries would replay a transient failure
+            // past that check, so creates use a client without automatic retries
+            // and the adapter's single explicit retry remains the only replay.
+            var createClient = new StripeClient(
+                settings.ApiKey,
+                httpClient: new SystemNetHttpClient(maxNetworkRetries: 0),
+                apiBase: settings.ApiBase);
             _prices = new PriceService(client);
             _sessions = new SessionService(client);
+            _sessionCreates = new SessionService(createClient);
             _sessionLineItems = new SessionLineItemService(client);
             _subscriptions = new SubscriptionService(client);
             _invoices = new InvoiceService(client);
@@ -619,6 +631,9 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         return transient ? BillingFailureCodes.ProviderUnavailable : BillingFailureCodes.ProviderRejected;
     }
 
+    private static bool CanSendCreate(DateTimeOffset now, DateTimeOffset deadline)
+        => now + BillingFailureCodes.CreateSafetyMargin <= deadline;
+
     private static string BuildIdempotencyKey(Guid orderId)
         => $"teck-cloud-commerce-checkout-v1-{orderId:N}";
 
@@ -861,7 +876,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             return effectiveAccount is not null &&
                    string.Equals(effectiveAccount, _accountId, StringComparison.Ordinal)
                 ? new AccountEvidence(AccountId: _accountId, FailureCode: null)
-                : new AccountEvidence(AccountId: null, FailureCode: BillingFailureCodes.BindingMismatch);
+                : new AccountEvidence(AccountId: null, FailureCode: BillingFailureCodes.ProviderAccountMismatch);
         }
         catch (StripeException ex)
         {
@@ -1080,6 +1095,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             _configurationFailure is not null ||
             _checkoutConfigurationFailure is not null ||
             _sessions is null ||
+            _sessionCreates is null ||
             _subscriptions is null)
         {
             return CheckoutFailure(BillingCheckoutStatus.Unavailable, BillingFailureCodes.InvalidConfiguration);
@@ -1098,30 +1114,30 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         // must still use same-key recovery within its own retention window.
         var attemptedAt = order.AttemptedAt
             ?? (order.RequestedAt == default ? now : order.RequestedAt);
-        var withinRetention = allowCreate && now - attemptedAt <= IdempotencyRetention;
+        var createDeadline = attemptedAt + IdempotencyRetention;
 
         return (order.CheckoutSessionId is not null || order.ProviderSubscriptionId is not null, allowCreate) switch
         {
-            (true, _) => await RecoverBoundAsync(order, mode, withinRetention, cancellationToken).ConfigureAwait(false),
-            (false, true) => await CreateOrSearchAsync(order, mode, withinRetention, cancellationToken).ConfigureAwait(false),
-            (false, false) => await SearchAndAdoptAsync(order, mode, cancellationToken).ConfigureAwait(false),
+            (true, _) => await RecoverBoundAsync(order, mode, cancellationToken).ConfigureAwait(false),
+            (false, true) when CanSendCreate(now, createDeadline) =>
+                await CreateCoreAsync(order, mode, createDeadline, cancellationToken).ConfigureAwait(false),
+            _ => await SearchAndAdoptAsync(order, mode, cancellationToken).ConfigureAwait(false),
         };
     }
-
-    private Task<BillingCheckout> CreateOrSearchAsync(
-        BillingOrder order,
-        BillingProviderMode mode,
-        bool withinRetention,
-        CancellationToken cancellationToken)
-        => withinRetention
-            ? CreateCoreAsync(order, mode, cancellationToken)
-            : SearchAndAdoptAsync(order, mode, cancellationToken);
 
     private async Task<BillingCheckout> CreateCoreAsync(
         BillingOrder order,
         BillingProviderMode mode,
+        DateTimeOffset createDeadline,
         CancellationToken cancellationToken)
     {
+        // The durable deadline is checked at every send, not only when the
+        // create path was selected: time may have passed since that selection.
+        if (!CanSendCreate(_timeProvider.GetUtcNow(), createDeadline))
+        {
+            return await SearchAndAdoptAsync(order, mode, cancellationToken).ConfigureAwait(false);
+        }
+
         var options = BuildSessionOptions(order);
         var requestOptions = new RequestOptions { IdempotencyKey = BuildIdempotencyKey(order.OrderId) };
         var attempt = await CreateAttemptAsync(options, requestOptions, cancellationToken).ConfigureAwait(false);
@@ -1133,6 +1149,14 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         if (!attempt.Retryable)
         {
             return CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, attempt.FailureCode);
+        }
+
+        if (!CanSendCreate(_timeProvider.GetUtcNow(), createDeadline))
+        {
+            // The failed send consumed the remaining same-key replay margin.
+            // Never issue the retry past the durable deadline; an ambiguous
+            // first create can only be resolved by lookup.
+            return await SearchAndAdoptAsync(order, mode, cancellationToken).ConfigureAwait(false);
         }
 
         attempt = await CreateAttemptAsync(options, requestOptions, cancellationToken).ConfigureAwait(false);
@@ -1149,7 +1173,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
     {
         try
         {
-            var session = await _sessions!
+            var session = await _sessionCreates!
                 .CreateAsync(options, requestOptions, cancellationToken)
                 .ConfigureAwait(false);
             return new CreateAttempt(session, FailureCode: null, Retryable: false);
@@ -1175,7 +1199,6 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
     private async Task<BillingCheckout> RecoverBoundAsync(
         BillingOrder order,
         BillingProviderMode mode,
-        bool withinRetention,
         CancellationToken cancellationToken)
     {
         var recovery = ResolveRecoveryState(order);
@@ -1234,9 +1257,10 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
                 cancellationToken).ConfigureAwait(false);
         }
 
-        return withinRetention
-            ? await CreateCoreAsync(order, mode, cancellationToken).ConfigureAwait(false)
-            : await SearchAndAdoptAsync(order, mode, cancellationToken).ConfigureAwait(false);
+        // Bound recovery never creates: the bound identifiers were either
+        // handled above or the durable binding is inconsistent, in which case
+        // lookup-only discovery is the only safe path.
+        return await SearchAndAdoptAsync(order, mode, cancellationToken).ConfigureAwait(false);
     }
 #pragma warning restore MA0051
 
@@ -1976,7 +2000,20 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         return candidateSubscriptionId is not null &&
                serverSubscriptionId is not null &&
                !string.Equals(candidateSubscriptionId, serverSubscriptionId, StringComparison.Ordinal)
-            ? CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CheckoutConflict, candidate.Id)
+            ? CheckoutFailure(
+                BillingCheckoutStatus.Unavailable,
+                mode,
+                BillingFailureCodes.CheckoutConflict,
+                candidate.Id,
+                recovery: recovery with
+                {
+                    // The server contradicts the saved candidate subscription.
+                    // Clear every resumable position so the next attempt performs
+                    // fresh discovery instead of trusting stale provider evidence.
+                    Cursor = null,
+                    CandidateSessionId = null,
+                    CandidateSubscriptionId = null,
+                })
             : ClassifyVerifiedSession(candidate, order, mode);
     }
 #pragma warning restore MA0051

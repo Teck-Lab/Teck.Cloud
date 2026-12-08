@@ -1,4 +1,4 @@
-import { appendFileSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const SUMMARY_HEADING = "### Keycloak image scan";
@@ -117,12 +117,25 @@ function isRealDirectory(directory) {
   }
 }
 
+function discardEvidence(filePath) {
+  if (!filePath) return false;
+  try {
+    rmSync(filePath, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function writeExclusiveUtf8(filePath, contents) {
   if (!filePath) return false;
   try {
     writeFileSync(filePath, contents, { encoding: "utf8", flag: "wx", mode: 0o600 });
     return true;
   } catch {
+    // A destination that existed before this invocation, or a partial write,
+    // must not remain selectable by the fixed evidence upload paths.
+    discardEvidence(filePath);
     return false;
   }
 }
@@ -487,7 +500,12 @@ function determinePrimary(provenance, steps, gate) {
 }
 
 function persistProjection(filePath, evidence) {
-  if (evidence.status !== "valid") return true;
+  if (evidence.status !== "valid") {
+    // No validated projection will be written, so any pre-existing file at the
+    // destination is stale and must not remain selectable by the fixed upload paths.
+    discardEvidence(filePath);
+    return true;
+  }
   if (writeJson(filePath, evidence.projection)) return true;
   evidence.status = "unavailable";
   evidence.reason = "safe evidence could not be written";
@@ -763,6 +781,10 @@ function run() {
       buildGateEvidence(gate, steps[4].outcome),
     );
     gateWriteError = !gatePersisted;
+  } else if (evidenceReady) {
+    // No gate projection belongs to this invocation, so any file at the fixed
+    // destination must not remain selectable by the evidence upload paths.
+    discardEvidence(path.join(evidenceDirectory, "gate-evidence.json"));
   }
 
   const primary = determinePrimary(provenance, steps, gate);
@@ -789,6 +811,7 @@ function run() {
   let summaryStaged = false;
   if (!appendJobSummary(environment.githubStepSummary, summaryText)) {
     reportSafe("Keycloak image scan summary could not be appended to the job summary.");
+    discardEvidence(evidenceReady ? path.join(evidenceDirectory, "summary.md") : null);
     failed = true;
   } else if (!stageSummary(evidenceDirectory, summaryText)) {
     reportSafe("Keycloak image scan summary could not be staged.");
@@ -803,9 +826,10 @@ function run() {
 
   // A validated native blocker must remain publishable even when a supporting
   // projection made this reporting step fail. The upload condition accepts this
-  // marker in addition to a successful reporting step; invalid projections are
-  // never written, so the dedicated artifact contains only validated safe files
-  // and the staged summary explicitly records the incomplete evidence set.
+  // marker in addition to a successful reporting step; invalid or unwritable
+  // projections are never retained, so the dedicated artifact contains only
+  // validated safe files and the staged summary explicitly records the
+  // incomplete evidence set.
   const blockingEvidence = primary.kind === "blocking" && gatePersisted && summaryStaged;
   if (
     environment.githubOutput &&

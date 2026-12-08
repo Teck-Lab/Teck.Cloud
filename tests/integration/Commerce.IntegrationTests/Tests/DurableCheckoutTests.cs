@@ -2155,6 +2155,212 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         await AssertRecoveredCheckoutCompletesOnceAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
     }
 
+    /// <summary>A lookup checkpoint produced after worker create selection is persisted and resumes the lookup.</summary>
+    /// <returns>The persisted create-selection checkpoint assertion task.</returns>
+    [Fact]
+    public async Task CreateSelectionLookupCheckpointPersistsAndResumesWithoutCreate()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        var boundSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        var now = DateTimeOffset.UtcNow;
+
+        // The worker still selects the create path (its own 24h window has not
+        // elapsed), but the adapter's first-attempt deadline and safety margin
+        // have. The only valid provider action is a lookup whose search chunk
+        // cannot finish in one claim, producing a resumable checkpoint.
+        var window = (Start: now.AddHours(-24).AddMinutes(-56), End: now.AddHours(1));
+        _ = stack.Stripe.SeedSubscriptionSearchNoise(checkout.OrderId, 120);
+        try
+        {
+            await ExpireCheckoutAndRequeueCreateAsync(stack, checkout.OrderId, cancellationToken, window)
+                .ConfigureAwait(true);
+            await BoundedWait.UntilAsync(
+                async probe => await Db.TextAsync(
+                    connectionString,
+                    """SELECT "CheckoutRecoveryCursor" FROM orders."Orders" WHERE "Id" = $1""",
+                    probe,
+                    checkout.OrderId).ConfigureAwait(true) is { } cursor &&
+                    cursor.StartsWith("search:", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(120),
+                "The create-selection lookup did not persist its provider search checkpoint.",
+                cancellationToken).ConfigureAwait(true);
+            var persistedCursor = await Db.TextAsync(
+                connectionString,
+                """SELECT "CheckoutRecoveryCursor" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true);
+            persistedCursor.ShouldNotBeNull().ShouldStartWith("search:");
+            await WaitForCheckoutJobAsync(
+                stack,
+                checkout.OrderId,
+                (int)ReconciliationStatus.Pending,
+                BillingFailureCodes.CheckoutRecoveryIncomplete,
+                cancellationToken).ConfigureAwait(true);
+
+            (await Db.TextAsync(
+                connectionString,
+                """SELECT "CheckoutRecoverySessionId" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBeNull();
+            (await Db.TextAsync(
+                connectionString,
+                """SELECT "CheckoutRecoverySubscriptionId" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBeNull();
+            await AssertCheckoutUnboundWithoutSecondCreateAsync(stack, checkout.OrderId, cancellationToken)
+                .ConfigureAwait(true);
+
+            // The persisted provider cursor, not a fresh search, resumes the
+            // lookup and binds the original session without a create send.
+            var searchPagesBeforeResume = stack.Stripe.SubscriptionSearchPages().Count;
+            _ = await NudgeCheckoutJobAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+            await AssertCheckoutBoundAsync(stack, checkout.OrderId, boundSession, cancellationToken).ConfigureAwait(true);
+            stack.Stripe.SubscriptionSearchPages()
+                .Skip(searchPagesBeforeResume)
+                .ShouldContain(persistedCursor["search:".Length..], StringComparer.Ordinal);
+            (await Db.TextAsync(
+                connectionString,
+                """SELECT "CheckoutRecoveryCursor" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBeNull();
+            (await Db.ScalarAsync(
+                connectionString,
+                """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 1 AND "Status" = 2""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
+        }
+        finally
+        {
+            stack.Stripe.ClearSeededSessions(checkout.OrderId);
+        }
+    }
+
+    /// <summary>An effective-account mismatch keeps lookup recovery retryable and resumes after account correction.</summary>
+    /// <returns>The configuration-drift recovery assertion task.</returns>
+    [Fact]
+    public async Task EffectiveAccountMismatchKeepsLookupJobRetryableAndRecoversWithoutCreate()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        var boundSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        var now = DateTimeOffset.UtcNow;
+        var window = (Start: now.AddHours(-27), End: now.AddHours(1));
+
+        stack.Stripe.SetEffectiveAccountId("acct_other_fixture");
+        try
+        {
+            await ExpireCheckoutAndRequeueCreateAsync(stack, checkout.OrderId, cancellationToken, window)
+                .ConfigureAwait(true);
+            await WaitForCheckoutJobAsync(
+                stack,
+                checkout.OrderId,
+                (int)ReconciliationStatus.Pending,
+                BillingFailureCodes.ProviderAccountMismatch,
+                cancellationToken).ConfigureAwait(true);
+            await AssertCheckoutUnboundWithoutSecondCreateAsync(stack, checkout.OrderId, cancellationToken)
+                .ConfigureAwait(true);
+
+            // Configuration drift never abandons the job; correcting the account
+            // lets the same lookup recover the already-created session.
+            stack.Stripe.SetEffectiveAccountId(StripeProviderFixture.AccountId);
+            _ = await NudgeCheckoutJobAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+            await AssertCheckoutBoundAsync(stack, checkout.OrderId, boundSession, cancellationToken).ConfigureAwait(true);
+            (await Db.ScalarAsync(
+                connectionString,
+                """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 1 AND "Status" = 2""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
+        }
+        finally
+        {
+            stack.Stripe.SetEffectiveAccountId(StripeProviderFixture.AccountId);
+        }
+    }
+
+    /// <summary>A server subscription mismatch clears every recovery position so a fresh scan cannot trust stale evidence.</summary>
+    /// <returns>The cleared-conflict assertion task.</returns>
+    [Fact]
+    public async Task AttemptWindowSubscriptionMismatchClearsRecoveryAndFreshScanAdoptsSession()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        var boundSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+
+        // The saved candidate subscription is stale. Resuming after the older
+        // noise session completes the window scan without re-seeing the
+        // candidate, so the branch compares a fresh provider read against the
+        // saved subscription value.
+        var windowStart = DateTimeOffset.UtcNow.AddDays(-5);
+        stack.Stripe.SetSessionCreated(checkout.OrderId, windowStart.AddMinutes(5));
+        var noise = stack.Stripe.SeedSessionPageNoise(checkout.OrderId, 1, windowStart.AddMinutes(1));
+        stack.Stripe.MarkPaid(checkout.OrderId, DateTimeOffset.UtcNow.AddMonths(1));
+        var recovery = new CheckoutRecoveryState(
+            windowStart,
+            windowStart.AddHours(2),
+            Cursor: "window:" + noise[0],
+            CandidateSessionId: boundSession,
+            CandidateSubscriptionId: "sub_stale_fixture");
+
+        try
+        {
+            await using var dataSource = NpgsqlDataSource.Create(connectionString);
+            var scope = stack.Orders.Application.Services.CreateAsyncScope();
+            await using var scopeLifetime = scope.ConfigureAwait(true);
+            var billing = scope.ServiceProvider.GetRequiredService<ICommerceBilling>();
+            var facts = await new OrderWorkStore(dataSource).LoadAsync(
+                keycloak.CustomerA.TenantId.ToString("D"),
+                checkout.OrderId,
+                cancellationToken).ConfigureAwait(true);
+            _ = facts.ShouldNotBeNull();
+            var billingOrder = ToBillingOrder(facts) with
+            {
+                CheckoutSessionId = null,
+                ProviderSubscriptionId = null,
+                CheckoutRecovery = recovery,
+            };
+
+            var conflict = await billing.RecoverAsync(billingOrder, cancellationToken).ConfigureAwait(true);
+            conflict.Status.ShouldBe(BillingCheckoutStatus.Unavailable);
+            conflict.FailureCode.ShouldBe(BillingFailureCodes.CheckoutConflict);
+            conflict.ProviderSessionId.ShouldBe(boundSession);
+            _ = conflict.Recovery.ShouldNotBeNull();
+            conflict.Recovery.Cursor.ShouldBeNull();
+            conflict.Recovery.CandidateSessionId.ShouldBeNull();
+            conflict.Recovery.CandidateSubscriptionId.ShouldBeNull();
+            stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
+
+            // With corrected provider data, the cleared checkpoint forces fresh
+            // discovery, which adopts the same session without a create.
+            stack.Stripe.MarkUnpaid(checkout.OrderId);
+            var recovered = await billing.RecoverAsync(
+                billingOrder with { CheckoutRecovery = conflict.Recovery },
+                cancellationToken).ConfigureAwait(true);
+            recovered.Status.ShouldBe(BillingCheckoutStatus.Created);
+            recovered.ProviderSessionId.ShouldBe(boundSession);
+            recovered.FailureCode.ShouldBeNull();
+            stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+            stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
+        }
+        finally
+        {
+            stack.Stripe.MarkUnpaid(checkout.OrderId);
+            stack.Stripe.ClearSeededSessions(checkout.OrderId);
+        }
+    }
+
     private static async Task<string> AwaitBoundProviderSessionAsync(
         CommerceStack stack,
         Guid orderId,

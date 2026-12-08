@@ -1,10 +1,13 @@
 using System.Net;
 using Commerce.IntegrationTests.Infrastructure;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Shouldly;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Billing;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
+using Teck.Cloud.Commerce.Orders.Domain.Aggregates.Orders;
+using Teck.Cloud.Commerce.Orders.Infrastructure.Clients.Stripe;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Work;
 using Xunit;
 
@@ -224,7 +227,7 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
         {
             var reconciliation = await billing.ReconcileAsync(billingOrder, cancellationToken).ConfigureAwait(true);
             reconciliation.Status.ShouldBe(BillingEvidenceStatus.Unavailable);
-            reconciliation.FailureCode.ShouldBe(BillingFailureCodes.BindingMismatch);
+            reconciliation.FailureCode.ShouldBe(BillingFailureCodes.ProviderAccountMismatch);
             reconciliation.AccountId.ShouldBeNull();
             (await PaymentStatusAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(1);
         }
@@ -279,6 +282,118 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
 
         created.ProviderSessionId.ShouldBe(stack.Stripe.State(checkout.OrderId).SessionId);
         stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(2);
+    }
+
+    /// <summary>A create that would fall inside the safety margin is never sent; lookup adopts the existing session.</summary>
+    /// <returns>The deadline-boundary assertion task.</returns>
+    [Fact]
+    public async Task CreateInsideSafetyMarginSendsNoCreateAndLookupAdoptsSession()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customer,
+            token,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var boundSession = stack.Stripe.State(checkout.OrderId).SessionId;
+
+        // Fix the provider creation instant in a past window owned only by this
+        // order so the lookup scan cannot depend on unrelated fixture sessions.
+        var created = DateTimeOffset.UtcNow.AddDays(-20);
+        stack.Stripe.SetSessionCreated(checkout.OrderId, created);
+        var billingOrder = await LoadBillingOrderAsync(stack, keycloak.CustomerA.TenantId, checkout.OrderId, cancellationToken)
+            .ConfigureAwait(true);
+        var now = DateTimeOffset.UtcNow;
+        var clock = new FixedTimeProvider(now);
+        await using var provider = BuildBillingProvider(stack, clock);
+        var billing = provider.GetRequiredService<ICommerceBilling>();
+        var candidate = billingOrder with
+        {
+            CheckoutSessionId = null,
+            ProviderSubscriptionId = null,
+
+            // The send would leave less than the safety margin of same-key
+            // replay time, so it must never be issued.
+            AttemptedAt = now.AddHours(-Order.DefaultCheckoutAmbiguityHours)
+                .Add(BillingFailureCodes.CreateSafetyMargin)
+                .AddSeconds(-1),
+            CheckoutRecovery = new CheckoutRecoveryState(
+                created.AddHours(-1),
+                created.AddHours(1),
+                Cursor: null,
+                CandidateSessionId: null,
+                CandidateSubscriptionId: null),
+        };
+
+        var recovered = await billing.CreateAsync(candidate, cancellationToken).ConfigureAwait(true);
+
+        recovered.Status.ShouldBe(BillingCheckoutStatus.Created);
+        recovered.ProviderSessionId.ShouldBe(boundSession);
+        recovered.FailureCode.ShouldBeNull();
+        stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+        stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
+    }
+
+    /// <summary>A transient first create whose response passes the deadline is resolved by lookup, never by a second create.</summary>
+    /// <returns>The mid-send deadline assertion task.</returns>
+    [Fact]
+    public async Task CreateDeadlineExpiringAfterFirstSendNeverSendsTheRetry()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customer,
+            token,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var boundSession = stack.Stripe.State(checkout.OrderId).SessionId;
+
+        var created = DateTimeOffset.UtcNow.AddDays(-20);
+        stack.Stripe.SetSessionCreated(checkout.OrderId, created);
+        var billingOrder = await LoadBillingOrderAsync(stack, keycloak.CustomerA.TenantId, checkout.OrderId, cancellationToken)
+            .ConfigureAwait(true);
+        var start = DateTimeOffset.UtcNow;
+
+        // Exactly the safety margin remains before the durable deadline, so the
+        // first send is allowed and any later send would not be.
+        var attemptedAt = start.AddHours(-Order.DefaultCheckoutAmbiguityHours)
+            .Add(BillingFailureCodes.CreateSafetyMargin);
+        var afterSend = attemptedAt.AddHours(Order.DefaultCheckoutAmbiguityHours);
+        var clock = new CreateAttemptDeadlineClock(stack.Stripe, checkout.OrderId, start, afterSend);
+        await using var provider = BuildBillingProvider(stack, clock);
+        var billing = provider.GetRequiredService<ICommerceBilling>();
+        var candidate = billingOrder with
+        {
+            CheckoutSessionId = null,
+            ProviderSubscriptionId = null,
+            AttemptedAt = attemptedAt,
+            CheckoutRecovery = new CheckoutRecoveryState(
+                created.AddHours(-1),
+                created.AddHours(1),
+                Cursor: null,
+                CandidateSessionId: null,
+                CandidateSubscriptionId: null),
+        };
+        stack.Stripe.FailNextSessionCreate(checkout.OrderId);
+
+        var recovered = await billing.CreateAsync(candidate, cancellationToken).ConfigureAwait(true);
+
+        recovered.Status.ShouldBe(BillingCheckoutStatus.Created);
+        recovered.ProviderSessionId.ShouldBe(boundSession);
+        recovered.FailureCode.ShouldBeNull();
+
+        // The original flow plus exactly one failed create; the retry was never sent.
+        stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(2);
+        stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
     }
 
     /// <summary>An invoice without inline payments still settles from the explicit payment listing.</summary>
@@ -657,4 +772,71 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
             "SELECT \"ProviderPaymentIntentId\" FROM orders.\"Orders\" WHERE \"Id\" = $1",
             cancellationToken,
             orderId);
+
+#pragma warning disable MA0004 // NpgsqlDataSource is disposed deterministically by await using.
+    private static async Task<BillingOrder> LoadBillingOrderAsync(
+        CommerceStack stack,
+        Guid tenantId,
+        Guid orderId,
+        CancellationToken cancellationToken)
+    {
+        await using var dataSource = NpgsqlDataSource.Create(stack.Postgres.Orders.ConnectionString);
+        var facts = await new OrderWorkStore(dataSource)
+            .LoadAsync(tenantId.ToString("D"), orderId, cancellationToken)
+            .ConfigureAwait(true);
+        _ = facts.ShouldNotBeNull();
+        return new BillingOrder(
+            Guid.Parse(facts.TenantId),
+            facts.OrderId,
+            facts.SubscriptionId,
+            facts.OfferId,
+            facts.Tier == (int)Teck.Cloud.Commerce.Orders.Domain.Common.Tier.Dedicated ? "dedicated" : "shared",
+            PriceSnapshot.Decode(facts.VerifiedPriceSnapshot),
+            facts.SessionId,
+            facts.ProviderSubscriptionId,
+            facts.CheckoutRequestedAt,
+            facts.ProviderInvoiceId,
+            facts.PaidThrough);
+    }
+#pragma warning restore MA0004
+
+    private static ServiceProvider BuildBillingProvider(CommerceStack stack, TimeProvider clock)
+    {
+        // The host composition always uses TimeProvider.System; this provider
+        // exercises the real registration with a controllable clock instead.
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                ["CommerceOrders:Stripe:ApiBaseUrl"] = stack.Stripe.BaseUrl.ToString(),
+                ["CommerceOrders:Stripe:SecretKey"] = stack.Stripe.ApiKey,
+                ["CommerceOrders:Stripe:AccountId"] = StripeProviderFixture.AccountId,
+                ["CommerceOrders:Stripe:Mode"] = "test",
+                ["CommerceOrders:Stripe:CheckoutOrigin"] = "https://checkout.stripe.test",
+                ["CommerceOrders:Stripe:SuccessUrl"] = "https://storefront.test/orders/{orderId}?status=success",
+                ["CommerceOrders:Stripe:CancelUrl"] = "https://storefront.test/orders/{orderId}?status=cancel",
+                ["CommerceOrders:Stripe:PriceIds:" + CommerceTestConfiguration.SharedOfferId] = StripeProviderFixture.SharedPriceId,
+                ["CommerceOrders:Stripe:PriceIds:" + CommerceTestConfiguration.DedicatedOfferId] = StripeProviderFixture.DedicatedPriceId,
+                ["CommerceOrders:Stripe:PriceIds:" + CommerceTestConfiguration.ReplicaAddOnCode] = StripeProviderFixture.ReplicaPriceId,
+            })
+            .Build();
+        var services = new ServiceCollection();
+        _ = services.AddSingleton(clock);
+        _ = services.AddCommerceStripe(configuration);
+        return services.BuildServiceProvider();
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    private sealed class CreateAttemptDeadlineClock(
+        StripeProviderFixture provider,
+        Guid orderId,
+        DateTimeOffset beforeSend,
+        DateTimeOffset afterSend) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow()
+            => provider.SessionCreateAttemptCount(orderId) > 1 ? afterSend : beforeSend;
+    }
 }
