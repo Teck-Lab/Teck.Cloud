@@ -533,7 +533,7 @@ function formatEvidenceStatus(evidence) {
   return `\`${evidence.status}\` (${evidence.reason})`;
 }
 
-function appendBlockingRows(lines, gate, gatePersisted) {
+function appendBlockingRows(lines, gate, gatePersisted, uploadWithheld) {
   const vulnerabilities = gate.vulnerabilities;
   if (vulnerabilities.length === 0) return;
   const sorted = [...vulnerabilities].sort(compareVulnerabilities);
@@ -548,9 +548,12 @@ function appendBlockingRows(lines, gate, gatePersisted) {
       )} | ${renderValue(row.installed)} | ${renderValue(row.fixed)} |`,
     );
   }
-  const destination = gatePersisted
-    ? "Complete normalized rows are in `gate-evidence.json` in the uploaded evidence artifact."
-    : "Complete normalized rows could not be staged safely.";
+  let destination = "Complete normalized rows could not be staged safely.";
+  if (gatePersisted) {
+    destination = uploadWithheld
+      ? "Complete normalized rows are in `gate-evidence.json`, but the evidence upload is withheld."
+      : "Complete normalized rows are in `gate-evidence.json` in the uploaded evidence artifact.";
+  }
   lines.push("");
   lines.push(
     `Displayed ${shown.length} of ${vulnerabilities.length} rows; omitted ${
@@ -559,14 +562,24 @@ function appendBlockingRows(lines, gate, gatePersisted) {
   );
 }
 
-function appendOtherFindings(lines, count, gatePersisted) {
-  const reference = gatePersisted
-    ? "; see `gate-evidence.json` in the uploaded evidence artifact"
-    : "";
+function appendOtherFindings(lines, count, gatePersisted, uploadWithheld) {
+  const reference =
+    gatePersisted && !uploadWithheld
+      ? "; see `gate-evidence.json` in the uploaded evidence artifact"
+      : "";
   lines.push(`Other findings: ${count}${reference}`);
 }
 
-function appendClassification(lines, primary, gate, gateOutcome, reportingErrors, gatePersisted) {
+function appendClassification(
+  lines,
+  primary,
+  gate,
+  gateOutcome,
+  reportingErrors,
+  gatePersisted,
+  stagingError,
+  uploadWithheld,
+) {
   if (primary.kind === "prereq") {
     const label = renderValue(primary.step.label);
     const outcome = renderValue(displayOutcome(primary.step.outcome));
@@ -597,6 +610,14 @@ function appendClassification(lines, primary, gate, gateOutcome, reportingErrors
     return;
   }
   if (primary.kind === "passed") {
+    if (stagingError) {
+      // A summary that could not be staged is not a verdict. Report the
+      // verified native result as diagnostic evidence without a clean headline.
+      lines.push(
+        `**${CLASS_ERROR}**: the native gate reported no blocking findings, but the safe summary could not be staged to \`summary.md\`; the evidence upload is withheld, so this is not a clean or complete verdict.`,
+      );
+      return;
+    }
     if (reportingErrors) {
       lines.push(
         `**${CLASS_ERROR}**: safe supporting or gate evidence was unavailable or invalid; the verified native gate had no blocking findings, but this summary is not a clean claim.`,
@@ -605,13 +626,13 @@ function appendClassification(lines, primary, gate, gateOutcome, reportingErrors
     }
     lines.push(`**${CLASS_PASSED}**`);
     lines.push("");
-    appendOtherFindings(lines, gate.otherFindingCount, gatePersisted);
+    appendOtherFindings(lines, gate.otherFindingCount, gatePersisted, uploadWithheld);
     return;
   }
   lines.push(`**${CLASS_BLOCKING}**`);
-  appendBlockingRows(lines, gate, gatePersisted);
+  appendBlockingRows(lines, gate, gatePersisted, uploadWithheld);
   lines.push("");
-  appendOtherFindings(lines, gate.otherFindingCount, gatePersisted);
+  appendOtherFindings(lines, gate.otherFindingCount, gatePersisted, uploadWithheld);
 }
 
 function buildSummary(context) {
@@ -655,8 +676,18 @@ function buildSummary(context) {
   }
   const supportingError = supportingAll.status !== "valid" || supportingFixable.status !== "valid";
   const reportingErrors = supportingError || gateWriteError;
+  const uploadWithheld = stagingError === true || gateWriteError || evidenceCleanupFailed;
   lines.push("");
-  appendClassification(lines, primary, gate, steps[4].outcome, reportingErrors, gatePersisted);
+  appendClassification(
+    lines,
+    primary,
+    gate,
+    steps[4].outcome,
+    reportingErrors,
+    gatePersisted,
+    stagingError === true,
+    uploadWithheld,
+  );
   lines.push("");
   lines.push("**Supporting evidence**");
   lines.push(`- \`${STEP_ALL}\`: ${formatEvidenceStatus(supportingAll)}`);
@@ -674,7 +705,7 @@ function buildSummary(context) {
       "**Reporting error**: supporting or gate evidence was unavailable or invalid; the evidence artifact is incomplete, so this is not a complete scan record.",
     );
   }
-  if (stagingError) {
+  if (stagingError && primary.kind !== "passed") {
     lines.push("");
     lines.push(
       "**Scanner or report error**: the safe summary could not be staged to `summary.md`; verified findings above remain visible, the evidence upload is withheld, and this is not a clean or complete verdict.",

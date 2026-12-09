@@ -1915,8 +1915,14 @@ test("K6 earlier outcomes take precedence and every write failure is a reporting
     assert.equal(fs.existsSync(summaryFile), false, "failed summary must not remain");
     assert.equal(summaryWriteFailure.summary, undefined);
     assert.ok(
-      summaryWriteFailure.stepSummary.includes("Passed: no blocking findings"),
-      "a staging failure must not hide the real clean-scan classification",
+      !summaryWriteFailure.stepSummary.includes("Passed: no blocking findings"),
+      "a staging failure must not publish a clean headline",
+    );
+    assertNoCleanClaim(summaryWriteFailure.stepSummary);
+    assert.match(
+      summaryWriteFailure.stepSummary,
+      /Scanner or report error\*\*: the native gate reported no blocking findings/iu,
+      "the report-error classification must retain the verified native result as diagnostics",
     );
     assert.equal(
       summaryWriteFailure.stepSummary.match(/could not be staged/gu)?.length,
@@ -1955,6 +1961,15 @@ test("K6 earlier outcomes take precedence and every write failure is a reporting
       stepSummary.match(/could not be staged/gu)?.length,
       1,
       "the staging failure must be reported exactly once",
+    );
+    assert.ok(
+      !stepSummary.includes("in the uploaded evidence artifact"),
+      "a withheld upload must not be described as an uploaded artifact",
+    );
+    assert.match(
+      stepSummary,
+      /Complete normalized rows are in `gate-evidence\.json`, but the evidence upload is withheld/u,
+      "the blocking rows must point at the retained local evidence without claiming an upload",
     );
     assert.ok(
       blockingStagingFailure.evidence["gate-evidence.json"],
