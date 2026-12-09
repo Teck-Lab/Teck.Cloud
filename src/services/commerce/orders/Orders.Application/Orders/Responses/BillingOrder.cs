@@ -38,6 +38,13 @@ public sealed record BillingOrder(
     /// </summary>
     public DateTimeOffset? CreateDeadline { get; init; }
 
+    /// <summary>
+    /// Gets the absolute claim lease deadline. The adapter must not start a
+    /// send at or after it, because the outcome could no longer be recorded
+    /// under the claim that started the attempt.
+    /// </summary>
+    public DateTimeOffset? DispatchDeadline { get; init; }
+
     /// <summary>Gets a value indicating whether the provider vetoed replaying the create; recovery is lookup-only.</summary>
     public bool CreateForbidden { get; init; }
 }

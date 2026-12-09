@@ -642,6 +642,114 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
         stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
     }
 
+    /// <summary>A claim dispatch deadline already in the past blocks the initial send; lookup adopts the session.</summary>
+    /// <returns>The claim-deadline initial-send assertion task.</returns>
+    [Fact]
+    public async Task ClaimDispatchDeadlineBlocksInitialSend()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customer,
+            token,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var boundSession = stack.Stripe.State(checkout.OrderId).SessionId;
+
+        var created = DateTimeOffset.UtcNow.AddDays(-20);
+        stack.Stripe.SetSessionCreated(checkout.OrderId, created);
+        var billingOrder = await LoadBillingOrderAsync(stack, keycloak.CustomerA.TenantId, checkout.OrderId, cancellationToken)
+            .ConfigureAwait(true);
+        var now = DateTimeOffset.UtcNow;
+        var clock = new FixedTimeProvider(now);
+        await using var provider = BuildBillingProvider(stack, clock);
+        var billing = provider.GetRequiredService<ICommerceBilling>();
+        var candidate = billingOrder with
+        {
+            CheckoutSessionId = null,
+            ProviderSubscriptionId = null,
+            AttemptedAt = now,
+
+            // The claim lease has already ended while the durable retention
+            // cutoff is still open, isolating the absolute dispatch deadline.
+            DispatchDeadline = now.AddSeconds(-1),
+            CheckoutRecovery = new CheckoutRecoveryState(
+                created.AddHours(-1),
+                created.AddHours(1),
+                Cursor: null,
+                CandidateSessionId: null,
+                CandidateSubscriptionId: null),
+        };
+
+        var recovered = await billing.CreateAsync(candidate, cancellationToken).ConfigureAwait(true);
+
+        recovered.Status.ShouldBe(BillingCheckoutStatus.Created);
+        recovered.ProviderSessionId.ShouldBe(boundSession);
+        recovered.FailureCode.ShouldBeNull();
+        stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+        stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
+    }
+
+    /// <summary>A claim dispatch deadline that passes after the first send blocks the retry; lookup adopts.</summary>
+    /// <returns>The claim-deadline retry assertion task.</returns>
+    [Fact]
+    public async Task ClaimDispatchDeadlineBlocksRetryAfterFirstSend()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customer,
+            token,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var boundSession = stack.Stripe.State(checkout.OrderId).SessionId;
+
+        var created = DateTimeOffset.UtcNow.AddDays(-20);
+        stack.Stripe.SetSessionCreated(checkout.OrderId, created);
+        var billingOrder = await LoadBillingOrderAsync(stack, keycloak.CustomerA.TenantId, checkout.OrderId, cancellationToken)
+            .ConfigureAwait(true);
+        var now = DateTimeOffset.UtcNow;
+
+        // The first send fits before the claim deadline; once the provider
+        // failure returns, the claim deadline has passed.
+        var clock = new CreateAttemptDeadlineClock(stack.Stripe, checkout.OrderId, now, now.AddMinutes(2));
+        await using var provider = BuildBillingProvider(stack, clock);
+        var billing = provider.GetRequiredService<ICommerceBilling>();
+        var candidate = billingOrder with
+        {
+            CheckoutSessionId = null,
+            ProviderSubscriptionId = null,
+            AttemptedAt = now,
+            DispatchDeadline = now.AddMinutes(1),
+            CheckoutRecovery = new CheckoutRecoveryState(
+                created.AddHours(-1),
+                created.AddHours(1),
+                Cursor: null,
+                CandidateSessionId: null,
+                CandidateSubscriptionId: null),
+        };
+        stack.Stripe.FailNextSessionCreate(checkout.OrderId, statusCode: 503);
+
+        var recovered = await billing.CreateAsync(candidate, cancellationToken).ConfigureAwait(true);
+
+        recovered.Status.ShouldBe(BillingCheckoutStatus.Created);
+        recovered.ProviderSessionId.ShouldBe(boundSession);
+        recovered.FailureCode.ShouldBeNull();
+        recovered.ReplayForbidden.ShouldBeFalse();
+
+        // The original flow plus exactly one failed create; the retry was never sent.
+        stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(2);
+        stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+    }
+
     /// <summary>An invoice without inline payments still settles from the explicit payment listing.</summary>
     /// <returns>The omitted-payments settlement assertion task.</returns>
     [Fact]

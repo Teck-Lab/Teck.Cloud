@@ -15,22 +15,21 @@ public sealed class AddCheckoutCreateDeadlineAndLookupOnly : Migration
         "ALTER TABLE orders.\"Orders\" ADD COLUMN IF NOT EXISTS \"CheckoutCreateDeadline\" timestamp with time zone NULL;",
         "ALTER TABLE orders.\"Orders\" ADD COLUMN IF NOT EXISTS \"CheckoutLookupOnlyAt\" timestamp with time zone NULL;",
 
-        // Conservative upgrade rule: recovery evidence (a resumable cursor, a
-        // verified candidate, or a conclusive ambiguity error) means a provider
-        // create may already have escaped, so the predecessor state closes the
-        // create path permanently.
+        // Fail closed: a predecessor attempt without a session binding cannot
+        // prove that its create never escaped, even when it recorded no
+        // recovery cursor, candidate or ambiguity error. Every unresolved
+        // attempt becomes lookup-only permanently; only provider lookup may
+        // resolve it after the upgrade.
         "UPDATE orders.\"Orders\"\n" +
         "SET \"CheckoutLookupOnlyAt\" = COALESCE(\"CheckoutRecoveryWindowStart\" + interval '1 hour', \"LastCheckoutAttemptAt\", \"CheckoutRequestedAt\")\n" +
-        "WHERE \"CheckoutLookupOnlyAt\" IS NULL AND \"CheckoutProviderSessionId\" IS NULL AND \"CheckoutCreateAttempts\" > 0\n" +
-        "  AND (\"CheckoutRecoveryCursor\" IS NOT NULL OR \"CheckoutRecoverySessionId\" IS NOT NULL\n" +
-        "       OR \"CheckoutRecoverySubscriptionId\" IS NOT NULL\n" +
-        "       OR \"CheckoutLastErrorCategory\" IN ('checkout_recovery_incomplete','checkout_conflict','checkout_not_found'));",
+        "WHERE \"CheckoutLookupOnlyAt\" IS NULL AND \"CheckoutProviderSessionId\" IS NULL AND \"CheckoutCreateAttempts\" > 0;",
 
-        // The legacy cutoff is unknown, so use the old 24h maximum measured
-        // from the first durable attempt. A shorter current setting must never
-        // close a predecessor window earlier than its own contract did.
+        // An unknown historical cutoff means replay eligibility cannot be
+        // established, so the create path stays closed. The earliest supported
+        // bound is recorded as the cutoff; it is never extended to the old 24h
+        // maximum, which could reopen a predecessor's already-closed window.
         "UPDATE orders.\"Orders\"\n" +
-        "SET \"CheckoutCreateDeadline\" = COALESCE(\"CheckoutRecoveryWindowStart\" + interval '1 hour', \"LastCheckoutAttemptAt\", \"CheckoutRequestedAt\") + interval '24 hours'\n" +
+        "SET \"CheckoutCreateDeadline\" = COALESCE(\"CheckoutRecoveryWindowStart\" + interval '1 hour', \"LastCheckoutAttemptAt\", \"CheckoutRequestedAt\") + interval '1 hour'\n" +
         "WHERE \"CheckoutCreateDeadline\" IS NULL AND \"CheckoutCreateAttempts\" > 0;",
     ];
 

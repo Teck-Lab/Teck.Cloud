@@ -237,11 +237,13 @@ public sealed partial class ProviderReconciliationWorker(
             : null,
         AttemptedAt = FirstAttemptAt(facts),
 
-        // A cutoff fixed by the durable first attempt wins over the current
-        // configuration; a legacy row without one keeps the predecessor
-        // schema's fixed 24h maximum rather than a shorter current setting.
-        CreateDeadline = facts.CheckoutCreateDeadline ?? FirstAttemptAt(facts).AddHours(Order.DefaultCheckoutAmbiguityHours),
-        CreateForbidden = facts.CheckoutCreateForbiddenAt is not null || facts.CheckoutLookupOnlyAt is not null,
+        // A cutoff fixed by the durable first attempt is the only create
+        // boundary. A legacy row without one cannot prove replay eligibility,
+        // so it stays closed instead of inheriting a later configuration.
+        CreateDeadline = facts.CheckoutCreateDeadline,
+        CreateForbidden = facts.CheckoutCreateForbiddenAt is not null
+            || facts.CheckoutLookupOnlyAt is not null
+            || (facts.CheckoutCreateAttempts > 0 && facts.CheckoutCreateDeadline is null),
     };
 
     private async Task ScanAsync(CancellationToken cancellationToken)
@@ -332,19 +334,24 @@ public sealed partial class ProviderReconciliationWorker(
             return;
         }
 
-        var firstAttemptAt = FirstAttemptAt(facts);
-        var createDeadline = facts.CheckoutCreateDeadline ?? firstAttemptAt.AddHours(Order.DefaultCheckoutAmbiguityHours);
         var checkoutLeaseExpired = facts.CheckoutLeaseToken is not null
             && (facts.CheckoutLeaseUntil is null || facts.CheckoutLeaseUntil <= now);
         var recoveryEvidence = facts.CheckoutRecoveryCursor is not null
             || facts.CheckoutRecoverySessionId is not null
             || facts.CheckoutRecoverySubscriptionId is not null;
+
+        // A predecessor row without a durable cutoff cannot establish replay
+        // eligibility: an unknown historical cutoff means create stays closed
+        // and only lookup may resolve the attempt.
+        var cutoffUnknown = facts.CheckoutCreateDeadline is null;
+        var cutoffExpired = facts.CheckoutCreateDeadline is { } deadline && now > deadline;
         if (facts.CheckoutCreateAttempts > 0
             && (facts.CheckoutCreateForbiddenAt is not null
                 || facts.CheckoutLookupOnlyAt is not null
                 || recoveryEvidence
                 || checkoutLeaseExpired
-                || now > createDeadline))
+                || cutoffUnknown
+                || cutoffExpired))
         {
             await RecoverCheckoutAsync(claim, facts, bus, billing, orders, receipts, now, cancellationToken).ConfigureAwait(false);
             return;
@@ -596,6 +603,10 @@ public sealed partial class ProviderReconciliationWorker(
         {
             AttemptedAt = firstAttemptAt,
             CreateDeadline = createDeadline,
+
+            // The claim lease is the absolute send deadline: a send started at
+            // or after it could outlive the durable attempt fence.
+            DispatchDeadline = claim.LeaseUntil,
         };
         BillingCheckout checkout;
         try
@@ -636,15 +647,32 @@ public sealed partial class ProviderReconciliationWorker(
             // provider request can have escaped. Record the distinction so the
             // expired order lease is released for a later create instead of
             // being mistaken for an ambiguous send that forces lookup-only.
-            await FailAsync(
-                bus,
-                claim,
-                BillingFailureCodes.CreateNotDispatched,
-                now.AddSeconds(RetrySeconds),
-                abandon: false,
-                receipts,
-                cancellationToken,
-                undispatched: true).ConfigureAwait(false);
+            // This known outcome must persist through host shutdown, so its
+            // cleanup is bounded and independent of the worker stopping token.
+            // A failed cleanup leaves the expired order lease as the
+            // conservative next-claim signal.
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            try
+            {
+                await FailAsync(
+                    bus,
+                    claim,
+                    BillingFailureCodes.CreateNotDispatched,
+                    now.AddSeconds(RetrySeconds),
+                    abandon: false,
+                    receipts,
+                    cleanup.Token,
+                    undispatched: true).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException exception)
+            {
+                LogWorkFailed(logger, exception);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                LogWorkFailed(logger, exception);
+            }
+
             return;
         }
 
@@ -682,7 +710,10 @@ public sealed partial class ProviderReconciliationWorker(
     private DateTimeOffset EffectiveCreateDeadline(bool firstAttempt, DateTimeOffset now, OrderWorkFact facts) =>
         firstAttempt
             ? now.AddHours(AmbiguityHours)
-            : facts.CheckoutCreateDeadline ?? FirstAttemptAt(facts).AddHours(Order.DefaultCheckoutAmbiguityHours);
+
+            // A later attempt with no durable cutoff cannot prove replay
+            // eligibility, so the closed bound forces lookup-only recovery.
+            : facts.CheckoutCreateDeadline ?? DateTimeOffset.MinValue;
 
     private Task FailCheckoutAsync(
         JobClaim claim,

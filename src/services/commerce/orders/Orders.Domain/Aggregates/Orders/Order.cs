@@ -634,19 +634,17 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
 
     /// <summary>Gets whether automatic checkout creation must stop after an ambiguous provider create.</summary>
     /// <param name="now">The current UTC instant.</param>
-    /// <returns>Whether the provider idempotency retention window has elapsed.</returns>
+    /// <returns>Whether the provider idempotency retention window has elapsed or cannot be established.</returns>
     /// <remarks>
-    /// A row without a persisted cutoff always uses
-    /// <see cref="DefaultCheckoutAmbiguityHours"/> (the old maximum), never the
-    /// current setting, so a shorter configuration can never close a legacy
-    /// window earlier than the predecessor schema did.
+    /// A row without a persisted cutoff predates the durable cutoff. Its
+    /// historical replay eligibility cannot be established, so the create path
+    /// stays closed and only lookup may resolve the attempt; an unknown cutoff
+    /// is never extended by the current configuration.
     /// </remarks>
     public bool IsCheckoutAmbiguityExpiredAt(DateTimeOffset now)
     {
         return CheckoutCreateAttempts > 0
-            && now > (CheckoutCreateDeadline
-                ?? (FirstCheckoutAttemptAt ?? LastCheckoutAttemptAt ?? CheckoutRequestedAt)
-                    .AddHours(DefaultCheckoutAmbiguityHours));
+            && (CheckoutCreateDeadline is not { } deadline || now > deadline);
     }
 
     /// <summary>Starts or verifies a checkout work lease.</summary>

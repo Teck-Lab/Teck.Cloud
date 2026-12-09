@@ -1,4 +1,5 @@
 using ErrorOr;
+using Microsoft.EntityFrameworkCore;
 using SharedKernel.Core.Database;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Billing;
 using Teck.Cloud.Commerce.Orders.Domain.Aggregates.Orders;
@@ -337,11 +338,20 @@ public static class CheckoutWorkHandler
 
         // A create canceled before dispatch leaves an expired checkout lease
         // whose token is the fence for this order: only the claim that began
-        // the attempt may clear it. A successor's TryBeginCheckoutLease
-        // overwrites only after expiry, after which this token check no-ops.
-        // The expired job and its receipts stay untouched; its next claim
-        // resolves the interrupted attempt.
-        order.ReleaseCheckoutLease(command.LeaseToken, command.Category, now);
-        _ = await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        // the attempt may clear it. The token is a database concurrency
+        // condition, so a successor's lease is never overwritten here; the
+        // successor owns it and this stale cleanup no-ops. The expired job and
+        // its receipts stay untouched; its next claim resolves the interrupted
+        // attempt.
+        try
+        {
+            order.ReleaseCheckoutLease(command.LeaseToken, command.Category, now);
+            _ = await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // The successor's checkout lease won the fence; this attempt must
+            // not release or record anything against the order.
+        }
     }
 }

@@ -650,6 +650,19 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
     private static bool CanSendCreate(DateTimeOffset now, DateTimeOffset deadline)
         => now + BillingFailureCodes.CreateSafetyMargin <= deadline;
 
+    private static bool CanDispatch(DateTimeOffset now, DateTimeOffset? deadline)
+        => deadline is not { } absolute || now < absolute;
+
+    private static bool CanCreate(BillingOrder order, DateTimeOffset now, DateTimeOffset createDeadline)
+    {
+        // The absolute claim deadline gates the first send in addition to the
+        // durable retention cutoff: a send at or after it could outlive the
+        // claim that can record its outcome.
+        return !order.CreateForbidden
+            && CanSendCreate(now, createDeadline)
+            && CanDispatch(now, order.DispatchDeadline);
+    }
+
     private static string BuildIdempotencyKey(Guid orderId)
         => $"teck-cloud-commerce-checkout-v1-{orderId:N}";
 
@@ -1155,7 +1168,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         return (order.CheckoutSessionId is not null || order.ProviderSubscriptionId is not null, allowCreate) switch
         {
             (true, _) => await RecoverBoundAsync(order, mode, cancellationToken).ConfigureAwait(false),
-            (false, true) when !order.CreateForbidden && CanSendCreate(now, createDeadline) =>
+            (false, true) when CanCreate(order, now, createDeadline) =>
                 await CreateCoreAsync(order, mode, createDeadline, cancellationToken).ConfigureAwait(false),
             _ => await SearchAndAdoptAsync(order, mode, cancellationToken).ConfigureAwait(false),
         };
@@ -1167,9 +1180,11 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         DateTimeOffset createDeadline,
         CancellationToken cancellationToken)
     {
-        // The durable deadline is checked at every send, not only when the
-        // create path was selected: time may have passed since that selection.
-        if (!CanSendCreate(_timeProvider.GetUtcNow(), createDeadline))
+        // The durable deadline and the absolute claim deadline are checked at
+        // every send, not only when the create path was selected: time may have
+        // passed since that selection.
+        var now = _timeProvider.GetUtcNow();
+        if (!CanSendCreate(now, createDeadline) || !CanDispatch(now, order.DispatchDeadline))
         {
             return await SearchAndAdoptAsync(order, mode, cancellationToken).ConfigureAwait(false);
         }
@@ -1191,10 +1206,11 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
                 replayForbidden: attempt.ReplayForbidden);
         }
 
-        if (!CanSendCreate(_timeProvider.GetUtcNow(), createDeadline))
+        var retryNow = _timeProvider.GetUtcNow();
+        if (!CanSendCreate(retryNow, createDeadline) || !CanDispatch(retryNow, order.DispatchDeadline))
         {
-            // The failed send consumed the remaining same-key replay margin.
-            // Never issue the retry past the durable deadline; an ambiguous
+            // The failed send consumed the remaining same-key replay margin or
+            // the claim deadline passed. Never issue the retry; an ambiguous
             // first create can only be resolved by lookup.
             return await SearchAndAdoptAsync(order, mode, cancellationToken).ConfigureAwait(false);
         }

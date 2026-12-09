@@ -20,6 +20,11 @@ public sealed class OrderConfiguration : IWriteModelConfiguration<Order>
         _ = builder.Property(order => order.AddOnCodesCsv).HasMaxLength(1024).IsRequired();
         _ = builder.Property(order => order.Currency).HasMaxLength(3).IsRequired();
         _ = builder.Property(order => order.Revision).IsConcurrencyToken();
+
+        // The checkout lease token is the database fence for a stale cleanup:
+        // every order update carries the loaded token, so a successor's lease
+        // is never overwritten by a claim that no longer owns it.
+        _ = builder.Property(order => order.CheckoutLeaseToken).IsConcurrencyToken();
         _ = builder.Property(order => order.SortKey).HasMaxLength(36).IsRequired();
         _ = builder.Property(order => order.ProviderIdempotencyKey).HasMaxLength(128).IsRequired();
         _ = builder.Property(order => order.CheckoutProviderSessionId).HasMaxLength(256);
