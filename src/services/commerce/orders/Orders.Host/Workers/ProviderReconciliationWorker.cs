@@ -213,7 +213,7 @@ public sealed partial class ProviderReconciliationWorker(
             : (token, await orders.LoadAsync(claim.TenantId, claim.OrderId, cancellationToken).ConfigureAwait(false));
     }
 
-    private BillingOrder BuildOrder(OrderWorkFact facts, IReadOnlyList<BillingVerifiedPriceLine> lines) => new(
+    private static BillingOrder BuildOrder(OrderWorkFact facts, IReadOnlyList<BillingVerifiedPriceLine> lines) => new(
         Guid.Parse(facts.TenantId),
         facts.OrderId,
         facts.SubscriptionId,
@@ -238,8 +238,9 @@ public sealed partial class ProviderReconciliationWorker(
         AttemptedAt = FirstAttemptAt(facts),
 
         // A cutoff fixed by the durable first attempt wins over the current
-        // configuration; only legacy rows without one fall back to the setting.
-        CreateDeadline = facts.CheckoutCreateDeadline ?? FirstAttemptAt(facts).AddHours(AmbiguityHours),
+        // configuration; a legacy row without one keeps the predecessor
+        // schema's fixed 24h maximum rather than a shorter current setting.
+        CreateDeadline = facts.CheckoutCreateDeadline ?? FirstAttemptAt(facts).AddHours(Order.DefaultCheckoutAmbiguityHours),
         CreateForbidden = facts.CheckoutCreateForbiddenAt is not null || facts.CheckoutLookupOnlyAt is not null,
     };
 
@@ -332,12 +333,16 @@ public sealed partial class ProviderReconciliationWorker(
         }
 
         var firstAttemptAt = FirstAttemptAt(facts);
-        var createDeadline = facts.CheckoutCreateDeadline ?? firstAttemptAt.AddHours(AmbiguityHours);
+        var createDeadline = facts.CheckoutCreateDeadline ?? firstAttemptAt.AddHours(Order.DefaultCheckoutAmbiguityHours);
         var checkoutLeaseExpired = facts.CheckoutLeaseToken is not null
             && (facts.CheckoutLeaseUntil is null || facts.CheckoutLeaseUntil <= now);
+        var recoveryEvidence = facts.CheckoutRecoveryCursor is not null
+            || facts.CheckoutRecoverySessionId is not null
+            || facts.CheckoutRecoverySubscriptionId is not null;
         if (facts.CheckoutCreateAttempts > 0
             && (facts.CheckoutCreateForbiddenAt is not null
                 || facts.CheckoutLookupOnlyAt is not null
+                || recoveryEvidence
                 || checkoutLeaseExpired
                 || now > createDeadline))
         {
@@ -613,6 +618,36 @@ public sealed partial class ProviderReconciliationWorker(
             return;
         }
 
+        await HandleCheckoutOutcomeAsync(claim, bus, checkout, receipts, now, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task HandleCheckoutOutcomeAsync(
+        JobClaim claim,
+        IMessageBus bus,
+        BillingCheckout checkout,
+        ProviderReceiptStore receipts,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (string.Equals(checkout.FailureCode, BillingFailureCodes.CreateNotDispatched, StringComparison.Ordinal))
+        {
+            // The create was canceled before its POST was dispatched: no
+            // provider request can have escaped. Record the distinction so the
+            // expired order lease is released for a later create instead of
+            // being mistaken for an ambiguous send that forces lookup-only.
+            await FailAsync(
+                bus,
+                claim,
+                BillingFailureCodes.CreateNotDispatched,
+                now.AddSeconds(RetrySeconds),
+                abandon: false,
+                receipts,
+                cancellationToken,
+                undispatched: true).ConfigureAwait(false);
+            return;
+        }
+
         if (checkout.ProviderSessionId is { } session && IsApplicableCheckout(checkout))
         {
             await ApplySessionAsync(claim, bus, checkout, session, checkout.CheckoutUrl, receipts, now, cancellationToken)
@@ -647,7 +682,7 @@ public sealed partial class ProviderReconciliationWorker(
     private DateTimeOffset EffectiveCreateDeadline(bool firstAttempt, DateTimeOffset now, OrderWorkFact facts) =>
         firstAttempt
             ? now.AddHours(AmbiguityHours)
-            : facts.CheckoutCreateDeadline ?? FirstAttemptAt(facts).AddHours(AmbiguityHours);
+            : facts.CheckoutCreateDeadline ?? FirstAttemptAt(facts).AddHours(Order.DefaultCheckoutAmbiguityHours);
 
     private Task FailCheckoutAsync(
         JobClaim claim,
@@ -842,7 +877,8 @@ public sealed partial class ProviderReconciliationWorker(
         CancellationToken cancellationToken,
         IReadOnlyList<Guid>? receiptIds = null,
         CheckoutRecoveryState? recovery = null,
-        bool forbidCheckoutCreate = false)
+        bool forbidCheckoutCreate = false,
+        bool undispatched = false)
     {
         var recorded = await bus.InvokeForTenantAsync<ErrorOr<bool>>(
             claim.TenantId,
@@ -857,6 +893,7 @@ public sealed partial class ProviderReconciliationWorker(
             {
                 Recovery = recovery,
                 ForbidCheckoutCreate = forbidCheckoutCreate,
+                Undispatched = undispatched,
             },
             cancellationToken).ConfigureAwait(false);
         if (recorded.IsError || !recorded.Value)

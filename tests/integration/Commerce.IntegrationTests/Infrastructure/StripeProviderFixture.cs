@@ -67,6 +67,11 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     private WebApplication? _app;
 
     private string _effectiveAccountId = AccountId;
+    private TaskCompletionSource _accountPauseCanceled = NewPauseSignal();
+    private TaskCompletionSource _sessionCreatePauseCanceled = NewPauseSignal();
+    private bool _accountPauseArmed;
+    private bool _sessionCreatePauseArmed;
+    private int _accountPauseSkipRemaining;
 
     /// <summary>Gets the provider API base URL.</summary>
     public Uri BaseUrl { get; private set; } = null!;
@@ -88,6 +93,77 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         lock (_sync)
         {
             _effectiveAccountId = accountId;
+        }
+    }
+
+    /// <summary>Skips account reads and then blocks the next one until its request is aborted.</summary>
+    /// <param name="skipCount">The number of account reads that pass before the blocked one.</param>
+    /// <remarks>
+    /// Each request signals <see cref="WaitForAccountPauseCanceledAsync"/> only when
+    /// the blocked handler observes cancellation, so a test can prove the caller
+    /// canceled before any provider create was dispatched.
+    /// </remarks>
+    public void PauseAccountReadAfter(int skipCount)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(skipCount);
+        lock (_sync)
+        {
+            _accountPauseSkipRemaining = skipCount;
+            _accountPauseArmed = true;
+        }
+    }
+
+    /// <summary>Blocks the next checkout-session create response until its request is aborted.</summary>
+    /// <remarks>
+    /// The session is created or replayed and its JSON computed before the pause,
+    /// so an aborted request models an in-flight POST whose outcome escaped.
+    /// </remarks>
+    public void PauseNextSessionCreateResponse()
+    {
+        lock (_sync)
+        {
+            _sessionCreatePauseArmed = true;
+        }
+    }
+
+    /// <summary>Waits for the blocked account read to observe request cancellation.</summary>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>The abort-observation task; throws <see cref="TimeoutException"/> after 30 seconds.</returns>
+    public Task WaitForAccountPauseCanceledAsync(CancellationToken cancellationToken)
+    {
+        TaskCompletionSource signal;
+        lock (_sync)
+        {
+            signal = _accountPauseCanceled;
+        }
+
+        return signal.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+    }
+
+    /// <summary>Waits for the blocked create response to observe request cancellation.</summary>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>The abort-observation task; throws <see cref="TimeoutException"/> after 30 seconds.</returns>
+    public Task WaitForSessionCreatePauseCanceledAsync(CancellationToken cancellationToken)
+    {
+        TaskCompletionSource signal;
+        lock (_sync)
+        {
+            signal = _sessionCreatePauseCanceled;
+        }
+
+        return signal.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+    }
+
+    /// <summary>Disarms every provider pause and recreates its abort signal.</summary>
+    public void ResetPauses()
+    {
+        lock (_sync)
+        {
+            _accountPauseArmed = false;
+            _accountPauseSkipRemaining = 0;
+            _sessionCreatePauseArmed = false;
+            _accountPauseCanceled = NewPauseSignal();
+            _sessionCreatePauseCanceled = NewPauseSignal();
         }
     }
 
@@ -122,7 +198,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         _ = _app.MapGet("/v1/charges/{id}", (string id) => ChargeJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
         _ = _app.MapGet("/v1/payment_intents/{id}", (string id) => PaymentIntentJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
         _ = _app.MapGet("/v1/disputes", (HttpRequest request) => Results.Content(DisputeListJson(request.Query["charge"].ToString()), "application/json"));
-        _ = _app.MapGet("/v1/account", () => Results.Content(AccountJson(), "application/json"));
+        _ = _app.MapGet("/v1/account", AccountAsync);
         _ = _app.MapGet("/v1/customers/{id}", (string id) => Results.Content(CustomerJson(id), "application/json"));
         _ = _app.MapGet("/v1/refunds", (HttpRequest request) => Results.Content(RefundListJson(request.Query["charge"].ToString()), "application/json"));
         await _app.StartAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
@@ -910,6 +986,67 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         return prices;
     }
 
+    private async Task<IResult> AccountAsync(CancellationToken cancellationToken)
+    {
+        TaskCompletionSource? signal = null;
+        lock (_sync)
+        {
+            if (_accountPauseArmed)
+            {
+                if (_accountPauseSkipRemaining > 0)
+                {
+                    _accountPauseSkipRemaining--;
+                }
+                else
+                {
+                    _accountPauseArmed = false;
+                    signal = _accountPauseCanceled;
+                }
+            }
+        }
+
+        if (signal is not null)
+        {
+            await WaitForAbortAsync(signal, cancellationToken).ConfigureAwait(false);
+        }
+
+        return Results.Content(AccountJson(), "application/json");
+    }
+
+    private async Task PauseSessionCreateResponseIfArmedAsync(CancellationToken cancellationToken)
+    {
+        TaskCompletionSource? signal = null;
+        lock (_sync)
+        {
+            if (_sessionCreatePauseArmed)
+            {
+                _sessionCreatePauseArmed = false;
+                signal = _sessionCreatePauseCanceled;
+            }
+        }
+
+        if (signal is not null)
+        {
+            await WaitForAbortAsync(signal, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task WaitForAbortAsync(TaskCompletionSource signal, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            _ = signal.TrySetResult();
+            throw;
+        }
+    }
+
+    private static TaskCompletionSource NewPauseSignal() =>
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     private string AccountJson()
     {
         lock (_sync)
@@ -1041,20 +1178,41 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         var priceIds = ReadLinePrices(form);
         return priceIds.Count == 0
             ? StripeError("parameter_invalid", "line_items")
-            : CreateSessionFromForm(request, form, orderId, priceIds);
+            : await CreateSessionFromFormAsync(
+                request,
+                form,
+                orderId,
+                priceIds,
+                cancellationToken).ConfigureAwait(false);
     }
 
-    private IResult CreateSessionFromForm(HttpRequest request, IFormCollection form, Guid orderId, List<string> priceIds)
-    {
-        return Guid.TryParse(form["metadata[tenantId]"].ToString(), out var tenantId)
-            && Guid.TryParse(form["metadata[subscriptionId]"].ToString(), out var commerceSubscriptionId)
-            ? CreateSession(orderId, tenantId, commerceSubscriptionId, priceIds, request.Headers["Idempotency-Key"].ToString())
-            : StripeError("parameter_invalid", "metadata");
-    }
+    private Task<IResult> CreateSessionFromFormAsync(
+        HttpRequest request,
+        IFormCollection form,
+        Guid orderId,
+        List<string> priceIds,
+        CancellationToken cancellationToken) =>
+        Guid.TryParse(form["metadata[tenantId]"].ToString(), out var tenantId)
+        && Guid.TryParse(form["metadata[subscriptionId]"].ToString(), out var commerceSubscriptionId)
+            ? CreateSessionResponseAsync(
+                orderId,
+                tenantId,
+                commerceSubscriptionId,
+                priceIds,
+                request.Headers["Idempotency-Key"].ToString(),
+                cancellationToken)
+            : Task.FromResult(StripeError("parameter_invalid", "metadata"));
 
-    private IResult CreateSession(Guid orderId, Guid tenantId, Guid commerceSubscriptionId, List<string> priceIds, string idempotencyKey)
+    private async Task<IResult> CreateSessionResponseAsync(
+        Guid orderId,
+        Guid tenantId,
+        Guid commerceSubscriptionId,
+        List<string> priceIds,
+        string idempotencyKey,
+        CancellationToken cancellationToken)
     {
         var amount = priceIds.Sum(Amount);
+        string sessionJson;
         lock (_sync)
         {
             if (_byOrder.TryGetValue(orderId.ToString("D"), out var existing))
@@ -1062,44 +1220,52 @@ public sealed class StripeProviderFixture : IAsyncLifetime
                 // A replay must present the same idempotency key that created
                 // the session; an unmapped or absent key is a provider error,
                 // never a silent replay.
-                return !string.IsNullOrEmpty(idempotencyKey)
-                    && _idempotentSessions.TryGetValue(idempotencyKey, out var mapped)
-                    && string.Equals(mapped, existing.SessionId, StringComparison.Ordinal)
-                    ? Results.Content(SessionJson(existing), "application/json")
-                    : StripeError("idempotency_error");
-            }
+                if (string.IsNullOrEmpty(idempotencyKey)
+                    || !_idempotentSessions.TryGetValue(idempotencyKey, out var mapped)
+                    || !string.Equals(mapped, existing.SessionId, StringComparison.Ordinal))
+                {
+                    return StripeError("idempotency_error");
+                }
 
-            var id = "cs_test_" + orderId.ToString("N");
-            var state = new ProviderState(
-                orderId,
-                priceIds[0],
-                amount,
-                "cus_test_" + orderId.ToString("N"),
-                id,
-                "sub_test_" + orderId.ToString("N"),
-                "in_test_" + orderId.ToString("N"),
-                Paid: false,
-                PeriodEnd: null,
-                Refunded: false,
-                CreateCount: 1)
-            {
-                PriceIds = priceIds,
-                TenantId = tenantId,
-                CommerceSubscriptionId = commerceSubscriptionId,
-                Disputed = false,
-                CreatedAt = DateTimeOffset.UtcNow,
-            };
-            _byOrder[orderId.ToString("D")] = state;
-            _bySession[id] = state;
-            _bySubscription[state.SubscriptionId] = state;
-            _byInvoice[state.InvoiceId] = state;
-            if (!string.IsNullOrEmpty(idempotencyKey))
-            {
-                _idempotentSessions[idempotencyKey] = id;
+                sessionJson = SessionJson(existing);
             }
+            else
+            {
+                var id = "cs_test_" + orderId.ToString("N");
+                var state = new ProviderState(
+                    orderId,
+                    priceIds[0],
+                    amount,
+                    "cus_test_" + orderId.ToString("N"),
+                    id,
+                    "sub_test_" + orderId.ToString("N"),
+                    "in_test_" + orderId.ToString("N"),
+                    Paid: false,
+                    PeriodEnd: null,
+                    Refunded: false,
+                    CreateCount: 1)
+                {
+                    PriceIds = priceIds,
+                    TenantId = tenantId,
+                    CommerceSubscriptionId = commerceSubscriptionId,
+                    Disputed = false,
+                    CreatedAt = DateTimeOffset.UtcNow,
+                };
+                _byOrder[orderId.ToString("D")] = state;
+                _bySession[id] = state;
+                _bySubscription[state.SubscriptionId] = state;
+                _byInvoice[state.InvoiceId] = state;
+                if (!string.IsNullOrEmpty(idempotencyKey))
+                {
+                    _idempotentSessions[idempotencyKey] = id;
+                }
 
-            return Results.Content(SessionJson(state), "application/json");
+                sessionJson = SessionJson(state);
+            }
         }
+
+        await PauseSessionCreateResponseIfArmedAsync(cancellationToken).ConfigureAwait(false);
+        return Results.Content(sessionJson, "application/json");
     }
 
     private string? SessionJson(string id)

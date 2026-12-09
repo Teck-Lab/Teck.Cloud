@@ -27,4 +27,10 @@ public sealed record RecordReconciliationFailureCommand(
 
     /// <summary>Gets a value indicating whether the provider explicitly vetoed replaying the checkout create.</summary>
     public bool ForbidCheckoutCreate { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the checkout create was canceled before
+    /// its POST was dispatched, so no provider request can have escaped.
+    /// </summary>
+    public bool Undispatched { get; init; }
 }

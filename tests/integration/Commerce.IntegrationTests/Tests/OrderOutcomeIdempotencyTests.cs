@@ -101,7 +101,7 @@ public sealed class OrderOutcomeIdempotencyTests
         order.TryBeginCheckoutRecovery(now).ShouldBeTrue();
         order.CheckoutLookupOnlyAt.ShouldBe(now);
 
-        order.CanCheckoutAt(now.AddHours(1), Order.DefaultCheckoutAmbiguityHours).ShouldBeFalse();
-        order.CanRecoverCheckoutAt(now.AddHours(1), Order.DefaultCheckoutAmbiguityHours).ShouldBeTrue();
+        order.CanCheckoutAt(now.AddHours(1)).ShouldBeFalse();
+        order.CanRecoverCheckoutAt(now.AddHours(1)).ShouldBeTrue();
     }
 }

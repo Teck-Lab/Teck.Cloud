@@ -161,6 +161,54 @@ internal sealed class CommerceStack : IAsyncDisposable
                     ordersReadConnection),
                 cancellationToken);
 
+    /// <summary>Restarts Orders with an explicit provider work lease and ambiguity cutoff.</summary>
+    /// <param name="leaseSeconds">The provider work lease duration in seconds.</param>
+    /// <param name="ambiguityHours">The configured create ambiguity window in hours.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>The restart task.</returns>
+    /// <exception cref="InvalidOperationException">Orders is not running.</exception>
+    internal Task RestartOrdersWithProviderWorkAsync(
+        int leaseSeconds,
+        int ambiguityHours,
+        CancellationToken cancellationToken)
+    {
+        var orders = _orders ?? throw new InvalidOperationException("Orders is not running.");
+        return orders.RestartAsync(
+            [
+                .. CommerceTestConfiguration.Orders(
+                    Keycloak,
+                    Postgres,
+                    Rabbit,
+                    Redis,
+                    Stripe,
+                    OrdersAddress,
+                    OrdersHttpAddress,
+                    LicensingAddress),
+                "--CommerceOrders:ProviderWork:LeaseSeconds=" + leaseSeconds.ToString(CultureInfo.InvariantCulture),
+                "--CommerceOrders:ProviderWork:AmbiguityHours=" + ambiguityHours.ToString(CultureInfo.InvariantCulture),
+            ],
+            cancellationToken);
+    }
+
+    /// <summary>Restarts Orders with the standard provider work settings after a test override.</summary>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>The restart task.</returns>
+    /// <exception cref="InvalidOperationException">Orders is not running.</exception>
+    internal Task RestartOrdersWithStandardWorkAsync(CancellationToken cancellationToken) =>
+        _orders is null
+            ? throw new InvalidOperationException("Orders is not running.")
+            : _orders.RestartAsync(
+                CommerceTestConfiguration.Orders(
+                    Keycloak,
+                    Postgres,
+                    Rabbit,
+                    Redis,
+                    Stripe,
+                    OrdersAddress,
+                    OrdersHttpAddress,
+                    LicensingAddress),
+                cancellationToken);
+
     /// <summary>Stops only the Orders process; dependencies, Licensing and committed grants stay up.</summary>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The stop task.</returns>

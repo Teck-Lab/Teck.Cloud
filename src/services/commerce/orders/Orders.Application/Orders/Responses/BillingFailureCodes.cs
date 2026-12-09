@@ -52,6 +52,13 @@ public static class BillingFailureCodes
     public const string ProviderReplayForbidden = "provider_replay_forbidden";
 
     /// <summary>
+    /// The checkout create was canceled before its POST was dispatched, so no
+    /// provider request can have escaped. The worker may release the order's
+    /// expired checkout lease and let a later claim create again.
+    /// </summary>
+    public const string CreateNotDispatched = "create_not_dispatched";
+
+    /// <summary>
     /// The same-key replay time a checkout create send must still leave before the
     /// provider idempotency retention deadline, covering request/response latency.
     /// </summary>

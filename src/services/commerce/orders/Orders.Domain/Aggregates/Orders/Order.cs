@@ -238,6 +238,11 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     /// <summary>Gets the desired generation the last accepted license outcome applies to.</summary>
     public uint AppliedDesiredRevision { get; private set; }
 
+    private bool HasCheckoutRecoveryEvidence =>
+        CheckoutRecoveryCursor is not null
+        || CheckoutRecoverySessionId is not null
+        || CheckoutRecoverySubscriptionId is not null;
+
     /// <summary>Creates an order with its immutable selection and price snapshot.</summary>
     /// <param name="tenantId">The validated tenant id.</param>
     /// <param name="subjectId">The authenticated subject.</param>
@@ -629,13 +634,20 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
 
     /// <summary>Gets whether automatic checkout creation must stop after an ambiguous provider create.</summary>
     /// <param name="now">The current UTC instant.</param>
-    /// <param name="ambiguityHours">The provider idempotency retention window used only while no durable cutoff exists.</param>
     /// <returns>Whether the provider idempotency retention window has elapsed.</returns>
-    public bool IsCheckoutAmbiguityExpiredAt(DateTimeOffset now, int ambiguityHours = 24) =>
-        CheckoutCreateAttempts > 0
-        && now > (CheckoutCreateDeadline
-            ?? (FirstCheckoutAttemptAt ?? LastCheckoutAttemptAt ?? CheckoutRequestedAt)
-                .AddHours(ClampAmbiguityHours(ambiguityHours)));
+    /// <remarks>
+    /// A row without a persisted cutoff always uses
+    /// <see cref="DefaultCheckoutAmbiguityHours"/> (the old maximum), never the
+    /// current setting, so a shorter configuration can never close a legacy
+    /// window earlier than the predecessor schema did.
+    /// </remarks>
+    public bool IsCheckoutAmbiguityExpiredAt(DateTimeOffset now)
+    {
+        return CheckoutCreateAttempts > 0
+            && now > (CheckoutCreateDeadline
+                ?? (FirstCheckoutAttemptAt ?? LastCheckoutAttemptAt ?? CheckoutRequestedAt)
+                    .AddHours(DefaultCheckoutAmbiguityHours));
+    }
 
     /// <summary>Starts or verifies a checkout work lease.</summary>
     /// <param name="token">The new lease token.</param>
@@ -951,15 +963,15 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
 
     /// <summary>Gets whether automatic checkout can start at the current instant.</summary>
     /// <param name="now">The current UTC instant.</param>
-    /// <param name="ambiguityHours">The provider idempotency retention window used only while no durable cutoff exists.</param>
-    /// <returns>Whether a new checkout attempt can start; false once lookup-only recovery has begun.</returns>
-    public bool CanCheckoutAt(DateTimeOffset now, int ambiguityHours = 24) =>
+    /// <returns>Whether a new checkout attempt can start; false once any lookup-only recovery evidence exists.</returns>
+    public bool CanCheckoutAt(DateTimeOffset now) =>
         !IsPaidAt(now)
         && ApprovalStatus != ApprovalStatus.Rejected
         && CheckoutProviderSessionId is null
         && CheckoutCreateForbiddenAt is null
         && CheckoutLookupOnlyAt is null
-        && !IsCheckoutAmbiguityExpiredAt(now, ambiguityHours);
+        && !HasCheckoutRecoveryEvidence
+        && !IsCheckoutAmbiguityExpiredAt(now);
 
     /// <summary>Gets whether a usable provider checkout URL is currently bound.</summary>
     /// <param name="now">The current UTC instant.</param>
@@ -974,17 +986,17 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
 
     /// <summary>Gets whether a previously attempted checkout must recover by lookup only.</summary>
     /// <param name="now">The current UTC instant.</param>
-    /// <param name="ambiguityHours">The provider idempotency retention window used only while no durable cutoff exists.</param>
     /// <returns>Whether a previously attempted checkout must be recovered without creating.</returns>
-    public bool CanRecoverCheckoutAt(DateTimeOffset now, int ambiguityHours = 24) =>
+    public bool CanRecoverCheckoutAt(DateTimeOffset now) =>
         !IsPaidAt(now)
         && ApprovalStatus != ApprovalStatus.Rejected
         && CheckoutProviderSessionId is null
         && CheckoutCreateAttempts > 0
         && (CheckoutLookupOnlyAt is not null
             || CheckoutCreateForbiddenAt is not null
+            || HasCheckoutRecoveryEvidence
             || HasUnresolvedCheckoutSendAt(now)
-            || IsCheckoutAmbiguityExpiredAt(now, ambiguityHours));
+            || IsCheckoutAmbiguityExpiredAt(now));
 
     /// <summary>Gets the desired generation only when the order is active.</summary>
     /// <param name="now">The current UTC instant.</param>

@@ -100,7 +100,7 @@ public static class CheckoutWorkHandler
             return false;
         }
 
-        if (command.Recovery ? !order.CanRecoverCheckoutAt(now, command.AmbiguityHours) : !order.CanCheckoutAt(now, command.AmbiguityHours))
+        if (command.Recovery ? !order.CanRecoverCheckoutAt(now) : !order.CanCheckoutAt(now))
         {
             return false;
         }
@@ -274,6 +274,8 @@ public static class CheckoutWorkHandler
         if (!job.HasLiveLease(command.LeaseToken, now) || job.OrderId != command.OrderId
             || !string.Equals(job.TenantId, command.TenantId, StringComparison.Ordinal))
         {
+            await ReleaseUndispatchedCheckoutLeaseAsync(command, order, job, unitOfWork, now, cancellationToken)
+                .ConfigureAwait(false);
             return false;
         }
 
@@ -314,5 +316,32 @@ public static class CheckoutWorkHandler
 
         _ = await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         return true;
+    }
+
+    private static async Task ReleaseUndispatchedCheckoutLeaseAsync(
+        RecordReconciliationFailureCommand command,
+        Order? order,
+        ReconciliationJob job,
+        IUnitOfWork unitOfWork,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (!command.Undispatched
+            || job.Kind != ReconciliationKind.CheckoutSession
+            || job.OrderId != command.OrderId
+            || !string.Equals(job.TenantId, command.TenantId, StringComparison.Ordinal)
+            || order is null)
+        {
+            return;
+        }
+
+        // A create canceled before dispatch leaves an expired checkout lease
+        // whose token is the fence for this order: only the claim that began
+        // the attempt may clear it. A successor's TryBeginCheckoutLease
+        // overwrites only after expiry, after which this token check no-ops.
+        // The expired job and its receipts stay untouched; its next claim
+        // resolves the interrupted attempt.
+        order.ReleaseCheckoutLease(command.LeaseToken, command.Category, now);
+        _ = await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 }

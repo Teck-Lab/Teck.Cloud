@@ -2536,6 +2536,413 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
     }
 
+    /// <summary>A cancellation before the create POST releases the expired lease so a later claim can create.</summary>
+    /// <returns>The pre-dispatch assertion task.</returns>
+    [Fact]
+    public async Task PreDispatchLeaseExpiryReleasesUndispatchedCheckout()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        var boundSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        await WaitForInitialVerificationToResettleAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
+
+        try
+        {
+            await stack.RestartOrdersWithProviderWorkAsync(
+                leaseSeconds: 5,
+                ambiguityHours: 24,
+                cancellationToken).ConfigureAwait(true);
+            await ResetToInnerWindowCreateAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+
+            // The price verification account read passes; the create-verification
+            // account read blocks until the five-second claim lease cancels it.
+            // No checkout POST can be dispatched by the canceled attempt.
+            stack.Stripe.PauseAccountReadAfter(skipCount: 1);
+            _ = await RequeueCheckoutJobAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+            await stack.Stripe.WaitForAccountPauseCanceledAsync(cancellationToken).ConfigureAwait(true);
+
+            // Observe the counter at the abort instant: the worker is still
+            // recording the failure under the current claim, so no later claim
+            // can have dispatched its own create yet. A POST here would prove
+            // the canceled attempt escaped before dispatch was supposed to occur.
+            stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
+
+            await BoundedWait.UntilAsync(
+                async probe => await Db.ScalarAsync(
+                    connectionString,
+                    """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 AND "CheckoutLeaseToken" IS NULL""",
+                    probe,
+                    checkout.OrderId).ConfigureAwait(true) == 1,
+                TimeSpan.FromSeconds(30),
+                "The pre-dispatch cancellation did not release the expired checkout lease.",
+                cancellationToken).ConfigureAwait(true);
+            (await Db.ScalarAsync(
+                connectionString,
+                """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 AND "CheckoutLookupOnlyAt" IS NULL""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
+
+            // No lookup-only marker means the released checkout may create on a
+            // later claim; the replayed POST adopts the existing session.
+            await BoundedWait.UntilAsync(
+                _ => Task.FromResult(stack.Stripe.SessionCreateAttemptCount(checkout.OrderId) == 2),
+                TimeSpan.FromSeconds(90),
+                "The released checkout did not create on a later claim.",
+                cancellationToken).ConfigureAwait(true);
+            _ = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+            stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+            stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(2);
+            (await Db.ScalarAsync(
+                connectionString,
+                """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 AND "CheckoutLookupOnlyAt" IS NULL""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
+            (await Db.TextAsync(
+                connectionString,
+                """SELECT "CheckoutProviderSessionId" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBe(boundSession);
+        }
+        finally
+        {
+            stack.Stripe.ResetPauses();
+            await stack.RestartOrdersWithStandardWorkAsync(CancellationToken.None).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>A create whose response outlives its lease can only be resolved by lookup.</summary>
+    /// <returns>The uncertain-dispatch assertion task.</returns>
+    [Fact]
+    public async Task UncertainDispatchLeaseExpiryForcesLookupOnly()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        var boundSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        await WaitForInitialVerificationToResettleAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
+
+        try
+        {
+            await stack.RestartOrdersWithProviderWorkAsync(
+                leaseSeconds: 5,
+                ambiguityHours: 24,
+                cancellationToken).ConfigureAwait(true);
+            await ResetToInnerWindowCreateAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+
+            // The provider creates the session and then blocks its response
+            // until the claim lease cancels the in-flight POST. The send may
+            // have escaped, so the next claim may only look it up.
+            stack.Stripe.PauseNextSessionCreateResponse();
+            _ = await RequeueCheckoutJobAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+            await stack.Stripe.WaitForSessionCreatePauseCanceledAsync(cancellationToken).ConfigureAwait(true);
+
+            await BoundedWait.UntilAsync(
+                async probe => await Db.ScalarAsync(
+                    connectionString,
+                    """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 AND "CheckoutLookupOnlyAt" IS NOT NULL""",
+                    probe,
+                    checkout.OrderId).ConfigureAwait(true) == 1,
+                TimeSpan.FromSeconds(90),
+                "The uncertain create did not force lookup-only recovery.",
+                cancellationToken).ConfigureAwait(true);
+            _ = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+            stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(2);
+            stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+
+            await BoundedWait.UntilAsync(
+                async probe => await Db.ScalarAsync(
+                    connectionString,
+                    """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 1 AND "Status" = 2""",
+                    probe,
+                    checkout.OrderId).ConfigureAwait(true) == 1,
+                TimeSpan.FromSeconds(30),
+                "The lookup-only recovery did not complete the checkout job.",
+                cancellationToken).ConfigureAwait(true);
+            stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(2);
+            (await Db.TextAsync(
+                connectionString,
+                """SELECT "CheckoutProviderSessionId" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBe(boundSession);
+        }
+        finally
+        {
+            stack.Stripe.ResetPauses();
+            await stack.RestartOrdersWithStandardWorkAsync(CancellationToken.None).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>A predecessor schema with recovery evidence upgrades to lookup-only without another create.</summary>
+    /// <returns>The migration-backfill assertion task.</returns>
+    [Fact]
+    public async Task PredecessorSchemaBackfillPreservesLookupOnlyRecovery()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        var boundSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        await WaitForInitialVerificationToResettleAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+
+        await stack.StopOrdersAsync(cancellationToken).ConfigureAwait(true);
+        try
+        {
+            // Model the predecessor schema: the new columns never existed, the
+            // binding and lease are gone, and only a resumed recovery candidate
+            // proves the create may have escaped.
+            _ = await ExecuteAsync(
+                stack,
+                string.Join(
+                    '\n',
+                    "WITH reset AS (",
+                    "    UPDATE orders.\"Orders\"",
+                    "    SET \"CheckoutProviderSessionId\" = NULL,",
+                    "        \"CheckoutUrl\" = NULL,",
+                    "        \"CheckoutExpiresAt\" = NULL,",
+                    "        \"CheckoutSessionBoundAt\" = NULL,",
+                    "        \"CheckoutLeaseToken\" = NULL,",
+                    "        \"CheckoutLeaseUntil\" = NULL,",
+                    "        \"CheckoutCreateForbiddenAt\" = NULL,",
+                    "        \"CheckoutCreateAttempts\" = 1,",
+                    "        \"CheckoutRecoveryWindowStart\" = NULL,",
+                    "        \"CheckoutRecoveryWindowEnd\" = NULL,",
+                    "        \"CheckoutRecoveryCursor\" = NULL,",
+                    "        \"CheckoutRecoverySessionId\" = $2,",
+                    "        \"CheckoutRecoverySubscriptionId\" = NULL,",
+                    "        \"CheckoutLastErrorCategory\" = NULL,",
+                    "        \"CheckoutRequestedAt\" = date_trunc('second', now()) - interval '2 hours',",
+                    "        \"LastCheckoutAttemptAt\" = date_trunc('second', now()) - interval '1 minute'",
+                    "    WHERE \"Id\" = $1",
+                    "    RETURNING 1",
+                    ")",
+                    "SELECT count(*) FROM reset"),
+                cancellationToken,
+                checkout.OrderId,
+                boundSession).ConfigureAwait(true);
+
+            _ = await Db.ExecuteAsync(
+                connectionString,
+                """ALTER TABLE orders."Orders" DROP COLUMN IF EXISTS "CheckoutCreateDeadline";""",
+                cancellationToken).ConfigureAwait(true);
+            _ = await Db.ExecuteAsync(
+                connectionString,
+                """ALTER TABLE orders."Orders" DROP COLUMN IF EXISTS "CheckoutLookupOnlyAt";""",
+                cancellationToken).ConfigureAwait(true);
+            (await ExecuteAsync(
+                stack,
+                """WITH removed AS (DELETE FROM "__EFMigrationsHistory" WHERE "MigrationId" = $1 RETURNING 1) SELECT count(*) FROM removed""",
+                cancellationToken,
+                "20261209010000_AddCheckoutCreateDeadlineAndLookupOnly").ConfigureAwait(true)).ShouldBe(1);
+            _ = await RequeueCheckoutJobAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+            await stack.StartOrdersAsync(cancellationToken).ConfigureAwait(true);
+        }
+        catch
+        {
+            if (!stack.Orders.IsRunning)
+            {
+                await stack.StartOrdersAsync(CancellationToken.None).ConfigureAwait(true);
+            }
+
+            throw;
+        }
+
+        // Both backfilled columns close the create path: the recovery evidence
+        // rule sets lookup-only, and the unknown legacy cutoff keeps the old
+        // 24h maximum instead of a shorter current setting.
+        await BoundedWait.UntilAsync(
+            async probe => await Db.ScalarAsync(
+                connectionString,
+                """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 AND "CheckoutLookupOnlyAt" IS NOT NULL AND "CheckoutCreateDeadline" IS NOT NULL""",
+                probe,
+                checkout.OrderId).ConfigureAwait(true) == 1,
+            TimeSpan.FromSeconds(30),
+            "The predecessor-schema backfill did not preserve lookup-only recovery evidence.",
+            cancellationToken).ConfigureAwait(true);
+        _ = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+        stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
+        (await Db.TextAsync(
+            connectionString,
+            """SELECT "CheckoutProviderSessionId" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBe(boundSession);
+    }
+
+    /// <summary>A cutoff fixed under a short setting stays closed after a longer restart.</summary>
+    /// <returns>The persisted short-cutoff assertion task.</returns>
+    [Fact]
+    public async Task ShortConfiguredCutoffSurvivesLongerRestart()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        try
+        {
+            await stack.RestartOrdersWithProviderWorkAsync(
+                leaseSeconds: 60,
+                ambiguityHours: 1,
+                cancellationToken).ConfigureAwait(true);
+            var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
+            var boundSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+
+            var attemptAt = await Db.TimestampAsync(
+                connectionString,
+                """SELECT "LastCheckoutAttemptAt" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true);
+            var createDeadline = await Db.TimestampAsync(
+                connectionString,
+                """SELECT "CheckoutCreateDeadline" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true);
+            _ = attemptAt.ShouldNotBeNull();
+            _ = createDeadline.ShouldNotBeNull();
+            var cutoff = createDeadline.Value - attemptAt.Value;
+            cutoff.ShouldBeGreaterThan(TimeSpan.FromMinutes(55));
+            cutoff.ShouldBeLessThan(TimeSpan.FromMinutes(65));
+            cutoff.ShouldBeLessThan(TimeSpan.FromHours(2));
+
+            await stack.StopOrdersAsync(cancellationToken).ConfigureAwait(true);
+            try
+            {
+                // Shift the persisted one-hour cutoff two hours back so it is
+                // already expired; the restart's 24h setting must not reopen it.
+                _ = await ExecuteAsync(
+                    stack,
+                    string.Join(
+                        '\n',
+                        "WITH shifted AS (",
+                        "    UPDATE orders.\"Orders\"",
+                        "    SET \"CheckoutProviderSessionId\" = NULL,",
+                        "        \"CheckoutUrl\" = NULL,",
+                        "        \"CheckoutExpiresAt\" = NULL,",
+                        "        \"CheckoutSessionBoundAt\" = NULL,",
+                        "        \"CheckoutLeaseToken\" = NULL,",
+                        "        \"CheckoutLeaseUntil\" = NULL,",
+                        "        \"CheckoutCreateForbiddenAt\" = NULL,",
+                        "        \"CheckoutCreateAttempts\" = 1,",
+                        "        \"CheckoutRecoveryWindowStart\" = NULL,",
+                        "        \"CheckoutRecoveryWindowEnd\" = NULL,",
+                        "        \"CheckoutRecoveryCursor\" = NULL,",
+                        "        \"CheckoutRecoverySessionId\" = NULL,",
+                        "        \"CheckoutRecoverySubscriptionId\" = NULL,",
+                        "        \"CheckoutLookupOnlyAt\" = NULL,",
+                        "        \"CheckoutRequestedAt\" = \"CheckoutRequestedAt\" - interval '2 hours',",
+                        "        \"LastCheckoutAttemptAt\" = \"LastCheckoutAttemptAt\" - interval '2 hours',",
+                        "        \"CheckoutCreateDeadline\" = \"CheckoutCreateDeadline\" - interval '2 hours'",
+                        "    WHERE \"Id\" = $1",
+                        "    RETURNING 1",
+                        ")",
+                        "SELECT count(*) FROM shifted"),
+                    cancellationToken,
+                    checkout.OrderId).ConfigureAwait(true);
+                _ = await RequeueCheckoutJobAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+                await stack.RestartOrdersWithProviderWorkAsync(
+                    leaseSeconds: 60,
+                    ambiguityHours: 24,
+                    cancellationToken).ConfigureAwait(true);
+            }
+            catch
+            {
+                if (!stack.Orders.IsRunning)
+                {
+                    await stack.StartOrdersAsync(CancellationToken.None).ConfigureAwait(true);
+                }
+
+                throw;
+            }
+
+            await BoundedWait.UntilAsync(
+                async probe => await Db.ScalarAsync(
+                    connectionString,
+                    """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 AND "CheckoutLookupOnlyAt" IS NOT NULL""",
+                    probe,
+                    checkout.OrderId).ConfigureAwait(true) == 1,
+                TimeSpan.FromSeconds(90),
+                "The persisted short cutoff did not survive the longer restart.",
+                cancellationToken).ConfigureAwait(true);
+            _ = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+            stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+            stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
+            (await Db.TextAsync(
+                connectionString,
+                """SELECT "CheckoutProviderSessionId" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBe(boundSession);
+        }
+        finally
+        {
+            stack.Stripe.ResetPauses();
+            await stack.RestartOrdersWithStandardWorkAsync(CancellationToken.None).ConfigureAwait(true);
+        }
+    }
+
+    private static async Task ResetToInnerWindowCreateAsync(
+        CommerceStack stack,
+        Guid orderId,
+        CancellationToken cancellationToken)
+    {
+        // Inside the durable retention window, with no binding, lease or
+        // recovery evidence, the next claim must take the real create path.
+        _ = await ExecuteAsync(
+            stack,
+            string.Join(
+                '\n',
+                "WITH reset AS (",
+                "    UPDATE orders.\"Orders\"",
+                "    SET \"CheckoutProviderSessionId\" = NULL,",
+                "        \"CheckoutUrl\" = NULL,",
+                "        \"CheckoutExpiresAt\" = NULL,",
+                "        \"CheckoutSessionBoundAt\" = NULL,",
+                "        \"CheckoutLeaseToken\" = NULL,",
+                "        \"CheckoutLeaseUntil\" = NULL,",
+                "        \"CheckoutCreateForbiddenAt\" = NULL,",
+                "        \"CheckoutLookupOnlyAt\" = NULL,",
+                "        \"CheckoutCreateAttempts\" = 1,",
+                "        \"CheckoutRecoveryWindowStart\" = NULL,",
+                "        \"CheckoutRecoveryWindowEnd\" = NULL,",
+                "        \"CheckoutRecoveryCursor\" = NULL,",
+                "        \"CheckoutRecoverySessionId\" = NULL,",
+                "        \"CheckoutRecoverySubscriptionId\" = NULL,",
+                "        \"CheckoutLastErrorCategory\" = NULL,",
+                "        \"CheckoutRequestedAt\" = now() - interval '2 hours',",
+                "        \"LastCheckoutAttemptAt\" = now() - interval '1 minute',",
+                "        \"CheckoutCreateDeadline\" = now() + interval '23 hours'",
+                "    WHERE \"Id\" = $1",
+                "    RETURNING 1",
+                ")",
+                "SELECT count(*) FROM reset"),
+            cancellationToken,
+            orderId).ConfigureAwait(true);
+    }
+
+    private static Task WaitForInitialVerificationToResettleAsync(
+        CommerceStack stack,
+        Guid orderId,
+        CancellationToken cancellationToken) =>
+        BoundedWait.UntilAsync(
+            async probe => await Db.ScalarAsync(
+                stack.Postgres.Orders.ConnectionString,
+                """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 2 AND "Status" = 1 AND "DueAt" <= now() + interval '1 minute'""",
+                probe,
+                orderId).ConfigureAwait(true) == 0,
+            TimeSpan.FromSeconds(30),
+            "The initial payment verification job did not settle before the pause was armed.",
+            cancellationToken);
+
     private static async Task<string> AwaitBoundProviderSessionAsync(
         CommerceStack stack,
         Guid orderId,

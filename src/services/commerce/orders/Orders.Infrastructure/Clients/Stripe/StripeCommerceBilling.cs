@@ -1117,7 +1117,21 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             return CheckoutFailure(BillingCheckoutStatus.Unavailable, BillingFailureCodes.InvalidConfiguration);
         }
 
-        var account = await VerifyAccountAsync(cancellationToken).ConfigureAwait(false);
+        AccountEvidence account;
+        try
+        {
+            account = await VerifyAccountAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (allowCreate && cancellationToken.IsCancellationRequested)
+        {
+            // Cancellation before the create POST is dispatched proves no
+            // request reached the provider. Report that distinction so the
+            // worker can release the expired checkout lease and create again.
+            // A cancellation after the POST starts must propagate: that send
+            // is ambiguous and may only be resolved by lookup.
+            return CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CreateNotDispatched);
+        }
+
         if (account.FailureCode is { } accountFailure)
         {
             return CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, accountFailure);
