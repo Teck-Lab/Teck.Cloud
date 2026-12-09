@@ -3118,6 +3118,131 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             checkout.OrderId).ConfigureAwait(true)).ShouldBe(boundSession);
     }
 
+    /// <summary>A provable no-dispatch attempt keeps create eligibility through the forward correction.</summary>
+    /// <returns>The forward-upgrade create assertion task.</returns>
+    [Fact]
+    public async Task ForwardUpgradePreservesProvableNoDispatchCreate()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        _ = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        await WaitForInitialVerificationToResettleAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+
+        await stack.StopOrdersAsync(cancellationToken).ConfigureAwait(true);
+        try
+        {
+            // Model a database that applied the earlier revision of the deadline
+            // migration and recorded exactly one create that was canceled before
+            // dispatch: the lease is cleared, no provider veto exists, and the
+            // original cutoff is still open.
+            _ = await ExecuteAsync(
+                stack,
+                string.Join(
+                    '\n',
+                    "WITH reset AS (",
+                    "    UPDATE orders.\"Orders\"",
+                    "    SET \"CheckoutProviderSessionId\" = NULL,",
+                    "        \"CheckoutUrl\" = NULL,",
+                    "        \"CheckoutExpiresAt\" = NULL,",
+                    "        \"CheckoutSessionBoundAt\" = NULL,",
+                    "        \"CheckoutLeaseToken\" = NULL,",
+                    "        \"CheckoutLeaseUntil\" = NULL,",
+                    "        \"CheckoutCreateForbiddenAt\" = NULL,",
+                    "        \"CheckoutLookupOnlyAt\" = NULL,",
+                    "        \"CheckoutCreateAttempts\" = 1,",
+                    "        \"CheckoutRecoveryWindowStart\" = NULL,",
+                    "        \"CheckoutRecoveryWindowEnd\" = NULL,",
+                    "        \"CheckoutRecoveryCursor\" = NULL,",
+                    "        \"CheckoutRecoverySessionId\" = NULL,",
+                    "        \"CheckoutRecoverySubscriptionId\" = NULL,",
+                    "        \"CheckoutLastErrorCategory\" = 'create_not_dispatched',",
+                    "        \"CheckoutRequestedAt\" = date_trunc('second', now()) - interval '3 hours',",
+                    "        \"LastCheckoutAttemptAt\" = date_trunc('second', now()) - interval '1 hour',",
+                    "        \"CheckoutCreateDeadline\" = date_trunc('second', now()) + interval '20 minutes'",
+                    "    WHERE \"Id\" = $1",
+                    "    RETURNING 1",
+                    ")",
+                    "SELECT count(*) FROM reset"),
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true);
+
+            // Only the corrective migration re-runs; the earlier deadline
+            // revision stays recorded as applied.
+            (await ExecuteAsync(
+                stack,
+                """WITH removed AS (DELETE FROM "__EFMigrationsHistory" WHERE "MigrationId" = $1 RETURNING 1) SELECT count(*) FROM removed""",
+                cancellationToken,
+                "20261209020000_CloseLegacyCheckoutCreateWindows").ConfigureAwait(true)).ShouldBe(1);
+
+            // Keep the job outside the worker's claim window so the migrated
+            // state is asserted before any recovery attempt starts.
+            _ = await ExecuteAsync(
+                stack,
+                string.Join(
+                    '\n',
+                    "WITH requeued AS (",
+                    "    UPDATE orders.\"ReconciliationJobs\"",
+                    "    SET \"Status\" = 1,",
+                    "        \"DueAt\" = now() + interval '1 hour',",
+                    "        \"LeaseToken\" = NULL,",
+                    "        \"LeaseUntil\" = NULL,",
+                    "        \"CompletedAt\" = NULL",
+                    "    WHERE \"OrderId\" = $1 AND \"Kind\" = 1 AND \"IsDeleted\" = FALSE",
+                    "    RETURNING 1",
+                    ")",
+                    "SELECT count(*) FROM requeued"),
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true);
+
+            // A real provider with no session for the order: a later create is
+            // a genuinely new POST instead of an idempotent replay.
+            stack.Stripe.ForgetProviderSession(checkout.OrderId);
+            stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(0);
+            stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(0);
+            await stack.StartOrdersAsync(cancellationToken).ConfigureAwait(true);
+        }
+        catch
+        {
+            if (!stack.Orders.IsRunning)
+            {
+                await stack.StartOrdersAsync(CancellationToken.None).ConfigureAwait(true);
+            }
+
+            throw;
+        }
+
+        // The corrective migration ran before any claim: the known no-dispatch
+        // attempt keeps its open create window and no lookup-only marker.
+        (await Db.ScalarAsync(
+            connectionString,
+            """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 AND "CheckoutLookupOnlyAt" IS NULL AND "CheckoutCreateDeadline" > now()""",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
+        stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(0);
+        stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(0);
+
+        // The deferred claim takes the real create path because the provider
+        // has no session for the order; lookup cannot adopt anything.
+        _ = await NudgeCheckoutJobAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        await BoundedWait.UntilAsync(
+            _ => Task.FromResult(stack.Stripe.SessionCreateAttemptCount(checkout.OrderId) == 1),
+            TimeSpan.FromSeconds(90),
+            "The provable no-dispatch upgrade did not create a provider session.",
+            cancellationToken).ConfigureAwait(true);
+        var createdSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+        stack.Stripe.State(checkout.OrderId).SessionId.ShouldBe(createdSession);
+        (await Db.ScalarAsync(
+            connectionString,
+            """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 AND "CheckoutLookupOnlyAt" IS NULL""",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
+    }
+
     /// <summary>A cutoff fixed under a short setting stays closed after a longer restart.</summary>
     /// <returns>The persisted short-cutoff assertion task.</returns>
     [Fact]

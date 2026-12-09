@@ -15,10 +15,30 @@ public sealed class CloseLegacyCheckoutCreateWindows : Migration
         // A database that already recorded the earlier revision of the deadline
         // migration never re-runs its corrected SQL, so an unbound attempt with
         // no lookup marker can still look create-eligible. Fail closed again in
-        // a forward migration instead of editing applied history.
+        // a forward migration instead of editing applied history. An unbound
+        // attempt may have dispatched a provider create, so it becomes
+        // lookup-only. The single exception is provable: one recorded attempt
+        // whose error says the POST was canceled before dispatch, with a
+        // cleared lease, no provider veto and an open original cutoff, durably
+        // proves no request escaped and stays create-eligible. Every
+        // ambiguous, repeated, vetoed or unknown-cutoff row remains lookup-only
+        // permanently; only provider lookup may resolve it. A missing error
+        // category is not provable either, so the category comparison is
+        // coalesced instead of evaluating to SQL NULL and skipping the row
+        // from this closure entirely.
         "UPDATE orders.\"Orders\"\n" +
         "SET \"CheckoutLookupOnlyAt\" = COALESCE(\"CheckoutRecoveryWindowStart\" + interval '1 hour', \"LastCheckoutAttemptAt\", \"CheckoutRequestedAt\")\n" +
-        "WHERE \"CheckoutLookupOnlyAt\" IS NULL AND \"CheckoutProviderSessionId\" IS NULL AND \"CheckoutCreateAttempts\" > 0;",
+        "WHERE \"CheckoutLookupOnlyAt\" IS NULL\n" +
+        "  AND \"CheckoutProviderSessionId\" IS NULL\n" +
+        "  AND \"CheckoutCreateAttempts\" > 0\n" +
+        "  AND NOT (\n" +
+        "      \"CheckoutCreateAttempts\" = 1\n" +
+        "      AND \"CheckoutCreateForbiddenAt\" IS NULL\n" +
+        "      AND \"CheckoutLeaseToken\" IS NULL\n" +
+        "      AND COALESCE(\"CheckoutLastErrorCategory\" = 'create_not_dispatched', FALSE)\n" +
+        "      AND \"CheckoutCreateDeadline\" IS NOT NULL\n" +
+        "      AND \"CheckoutCreateDeadline\" > now()\n" +
+        "  );",
 
         // An unknown cutoff stays at the earliest supported bound; it is never
         // extended to the old 24h maximum that could reopen a closed window.

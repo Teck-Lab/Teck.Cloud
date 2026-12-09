@@ -15,14 +15,29 @@ public sealed class AddCheckoutCreateDeadlineAndLookupOnly : Migration
         "ALTER TABLE orders.\"Orders\" ADD COLUMN IF NOT EXISTS \"CheckoutCreateDeadline\" timestamp with time zone NULL;",
         "ALTER TABLE orders.\"Orders\" ADD COLUMN IF NOT EXISTS \"CheckoutLookupOnlyAt\" timestamp with time zone NULL;",
 
-        // Fail closed: a predecessor attempt without a session binding cannot
-        // prove that its create never escaped, even when it recorded no
-        // recovery cursor, candidate or ambiguity error. Every unresolved
-        // attempt becomes lookup-only permanently; only provider lookup may
-        // resolve it after the upgrade.
+        // Fail closed: an unbound attempt may have dispatched a provider
+        // create, so it becomes lookup-only. The single exception is provable:
+        // one recorded attempt whose error says the POST was canceled before
+        // dispatch, with a cleared lease, no provider veto and an open original
+        // cutoff, durably proves no request escaped and stays create-eligible.
+        // Every ambiguous, repeated, vetoed or unknown-cutoff row remains
+        // lookup-only permanently; only provider lookup may resolve it.
+        // A missing error category is not provable either, so the category
+        // comparison is coalesced instead of evaluating to SQL NULL and
+        // skipping the row from this closure entirely.
         "UPDATE orders.\"Orders\"\n" +
         "SET \"CheckoutLookupOnlyAt\" = COALESCE(\"CheckoutRecoveryWindowStart\" + interval '1 hour', \"LastCheckoutAttemptAt\", \"CheckoutRequestedAt\")\n" +
-        "WHERE \"CheckoutLookupOnlyAt\" IS NULL AND \"CheckoutProviderSessionId\" IS NULL AND \"CheckoutCreateAttempts\" > 0;",
+        "WHERE \"CheckoutLookupOnlyAt\" IS NULL\n" +
+        "  AND \"CheckoutProviderSessionId\" IS NULL\n" +
+        "  AND \"CheckoutCreateAttempts\" > 0\n" +
+        "  AND NOT (\n" +
+        "      \"CheckoutCreateAttempts\" = 1\n" +
+        "      AND \"CheckoutCreateForbiddenAt\" IS NULL\n" +
+        "      AND \"CheckoutLeaseToken\" IS NULL\n" +
+        "      AND COALESCE(\"CheckoutLastErrorCategory\" = 'create_not_dispatched', FALSE)\n" +
+        "      AND \"CheckoutCreateDeadline\" IS NOT NULL\n" +
+        "      AND \"CheckoutCreateDeadline\" > now()\n" +
+        "  );",
 
         // An unknown historical cutoff means replay eligibility cannot be
         // established, so the create path stays closed. The earliest supported

@@ -503,6 +503,53 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         }
     }
 
+    /// <summary>Removes every provider object and recorded state for an order, modelling a provider with no session.</summary>
+    /// <param name="orderId">The order identifier.</param>
+    /// <remarks>
+    /// The session, subscription, invoice, idempotency mapping, create
+    /// attempts and provider-side bookkeeping all disappear together, so a
+    /// later create for the order is genuinely new provider state rather than
+    /// a replay of the forgotten session.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The provider has no session for the order.</exception>
+    public void ForgetProviderSession(Guid orderId)
+    {
+        lock (_sync)
+        {
+            var orderKey = orderId.ToString("D");
+            if (!_byOrder.Remove(orderKey, out var state))
+            {
+                throw new InvalidOperationException("The provider has no session for the order.");
+            }
+
+            _ = _bySession.Remove(state.SessionId);
+            _ = _bySubscription.Remove(state.SubscriptionId);
+            _ = _byInvoice.Remove(state.InvoiceId);
+            foreach (var key in _idempotentSessions
+                         .Where(pair => string.Equals(pair.Value, state.SessionId, StringComparison.Ordinal))
+                         .Select(static pair => pair.Key)
+                         .ToArray())
+            {
+                _ = _idempotentSessions.Remove(key);
+            }
+
+            _ = _seededSessions.RemoveAll(session => string.Equals(session.OrderKey, orderKey, StringComparison.Ordinal));
+            _ = _seededSubscriptions.RemoveAll(subscription => string.Equals(subscription.OrderKey, orderKey, StringComparison.Ordinal));
+            _ = _createForms.Remove(orderKey);
+            _ = _sessionCreateIdempotencyKeys.Remove(orderKey);
+            _ = _sessionCreateFailures.Remove(orderKey);
+            _ = _paymentIntentReads.Remove(orderKey);
+            _ = _controls.Remove(orderKey);
+            foreach (var key in _renewalInvoices
+                         .Where(pair => pair.Value.OrderId == orderId)
+                         .Select(static pair => pair.Key)
+                         .ToArray())
+            {
+                _ = _renewalInvoices.Remove(key);
+            }
+        }
+    }
+
     /// <summary>Hides the order's real provider session from list responses while keeping its state readable.</summary>
     /// <param name="orderId">The order identifier.</param>
     public void HideSession(Guid orderId)
