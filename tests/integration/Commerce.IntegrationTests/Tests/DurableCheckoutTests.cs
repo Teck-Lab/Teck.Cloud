@@ -3004,7 +3004,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             checkout.OrderId).ConfigureAwait(true)).ShouldBe(boundSession);
     }
 
-    /// <summary>A database that only ran the earlier deadline revision is closed forward before any claim.</summary>
+    /// <summary>An ambiguous already-applied closure row keeps its marker through the later repair migration.</summary>
     /// <returns>The forward-correction assertion task.</returns>
     [Fact]
     public async Task EarlierRevisionMigrationIsCorrectedForward()
@@ -3021,9 +3021,9 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         await stack.StopOrdersAsync(cancellationToken).ConfigureAwait(true);
         try
         {
-            // Model a database that applied the earlier revision of the deadline
-            // migration: the columns exist, but its fail-closed closure never
-            // ran, so the legacy 24h cutoff survives with no lookup marker.
+            // Model a database that already ran the broad closure: the ambiguous
+            // unbound attempt carries its lookup-only marker and an open original
+            // cutoff. The later repair migration has not run yet.
             _ = await ExecuteAsync(
                 stack,
                 string.Join(
@@ -3037,7 +3037,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                     "        \"CheckoutLeaseToken\" = NULL,",
                     "        \"CheckoutLeaseUntil\" = NULL,",
                     "        \"CheckoutCreateForbiddenAt\" = NULL,",
-                    "        \"CheckoutLookupOnlyAt\" = NULL,",
+                    "        \"CheckoutLookupOnlyAt\" = date_trunc('second', now()),",
                     "        \"CheckoutCreateAttempts\" = 1,",
                     "        \"CheckoutRecoveryWindowStart\" = NULL,",
                     "        \"CheckoutRecoveryWindowEnd\" = NULL,",
@@ -3047,7 +3047,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                     "        \"CheckoutLastErrorCategory\" = NULL,",
                     "        \"CheckoutRequestedAt\" = date_trunc('second', now()) - interval '3 hours',",
                     "        \"LastCheckoutAttemptAt\" = date_trunc('second', now()) - interval '2 hours',",
-                    "        \"CheckoutCreateDeadline\" = date_trunc('second', now()) - interval '2 hours' + interval '24 hours'",
+                    "        \"CheckoutCreateDeadline\" = date_trunc('second', now()) + interval '20 minutes'",
                     "    WHERE \"Id\" = $1",
                     "    RETURNING 1",
                     ")",
@@ -3055,13 +3055,13 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                 cancellationToken,
                 checkout.OrderId).ConfigureAwait(true);
 
-            // The corrective migration is the only path that can re-close the
-            // row: replay it exactly as an upgrade of the earlier revision would.
+            // Only the later repair migration is pending; the broad closure
+            // stays recorded exactly as an already-applied database has it.
             (await ExecuteAsync(
                 stack,
                 """WITH removed AS (DELETE FROM "__EFMigrationsHistory" WHERE "MigrationId" = $1 RETURNING 1) SELECT count(*) FROM removed""",
                 cancellationToken,
-                "20261209020000_CloseLegacyCheckoutCreateWindows").ConfigureAwait(true)).ShouldBe(1);
+                "20261209030000_RestoreProvableNoDispatchCheckout").ConfigureAwait(true)).ShouldBe(1);
 
             // Keep the job outside the worker's claim window so the migrated
             // state is asserted before any recovery attempt starts.
@@ -3094,9 +3094,19 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             throw;
         }
 
-        // The forward migration ran before any claim: the legacy row is
-        // lookup-only even though its old cutoff is still open and no POST
-        // may have been dispatched.
+        // The repair migration ran before any claim, but the ambiguous row is
+        // not provable: it keeps its marker while both migration IDs stay
+        // recorded and no POST may have been dispatched.
+        (await ExecuteAsync(
+            stack,
+            """SELECT count(*) FROM "__EFMigrationsHistory" WHERE "MigrationId" = $1""",
+            cancellationToken,
+            "20261209030000_RestoreProvableNoDispatchCheckout").ConfigureAwait(true)).ShouldBe(1);
+        (await ExecuteAsync(
+            stack,
+            """SELECT count(*) FROM "__EFMigrationsHistory" WHERE "MigrationId" = $1""",
+            cancellationToken,
+            "20261209020000_CloseLegacyCheckoutCreateWindows").ConfigureAwait(true)).ShouldBe(1);
         (await Db.ScalarAsync(
             connectionString,
             """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 AND "CheckoutLookupOnlyAt" IS NOT NULL""",
@@ -3118,10 +3128,10 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             checkout.OrderId).ConfigureAwait(true)).ShouldBe(boundSession);
     }
 
-    /// <summary>A provable no-dispatch attempt keeps create eligibility through the forward correction.</summary>
-    /// <returns>The forward-upgrade create assertion task.</returns>
+    /// <summary>An already-applied broad closure is repaired forward so the provable no-dispatch attempt can create.</summary>
+    /// <returns>The already-applied repair create assertion task.</returns>
     [Fact]
-    public async Task ForwardUpgradePreservesProvableNoDispatchCreate()
+    public async Task AlreadyAppliedMigrationRestoresProvableNoDispatchCreate()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
@@ -3135,10 +3145,10 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         await stack.StopOrdersAsync(cancellationToken).ConfigureAwait(true);
         try
         {
-            // Model a database that applied the earlier revision of the deadline
-            // migration and recorded exactly one create that was canceled before
-            // dispatch: the lease is cleared, no provider veto exists, and the
-            // original cutoff is still open.
+            // Model a database that already ran the broad closure: the provable
+            // no-dispatch attempt is unbound and marked lookup-only even though
+            // its lease is released, no provider veto exists and the original
+            // cutoff is still open. The later repair migration has not run yet.
             _ = await ExecuteAsync(
                 stack,
                 string.Join(
@@ -3152,7 +3162,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                     "        \"CheckoutLeaseToken\" = NULL,",
                     "        \"CheckoutLeaseUntil\" = NULL,",
                     "        \"CheckoutCreateForbiddenAt\" = NULL,",
-                    "        \"CheckoutLookupOnlyAt\" = NULL,",
+                    "        \"CheckoutLookupOnlyAt\" = date_trunc('second', now()),",
                     "        \"CheckoutCreateAttempts\" = 1,",
                     "        \"CheckoutRecoveryWindowStart\" = NULL,",
                     "        \"CheckoutRecoveryWindowEnd\" = NULL,",
@@ -3170,13 +3180,13 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                 cancellationToken,
                 checkout.OrderId).ConfigureAwait(true);
 
-            // Only the corrective migration re-runs; the earlier deadline
-            // revision stays recorded as applied.
+            // Keep the old closure recorded and remove only the later repair so
+            // the restart applies exactly the pending forward migration.
             (await ExecuteAsync(
                 stack,
                 """WITH removed AS (DELETE FROM "__EFMigrationsHistory" WHERE "MigrationId" = $1 RETURNING 1) SELECT count(*) FROM removed""",
                 cancellationToken,
-                "20261209020000_CloseLegacyCheckoutCreateWindows").ConfigureAwait(true)).ShouldBe(1);
+                "20261209030000_RestoreProvableNoDispatchCheckout").ConfigureAwait(true)).ShouldBe(1);
 
             // Keep the job outside the worker's claim window so the migrated
             // state is asserted before any recovery attempt starts.
@@ -3198,6 +3208,25 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                 cancellationToken,
                 checkout.OrderId).ConfigureAwait(true);
 
+            // The database still looks exactly like one that recorded the broad
+            // closure: the old marker and old ID are present and the repair ID
+            // is absent.
+            (await Db.ScalarAsync(
+                connectionString,
+                """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 AND "CheckoutLookupOnlyAt" IS NOT NULL""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
+            (await ExecuteAsync(
+                stack,
+                """SELECT count(*) FROM "__EFMigrationsHistory" WHERE "MigrationId" = $1""",
+                cancellationToken,
+                "20261209020000_CloseLegacyCheckoutCreateWindows").ConfigureAwait(true)).ShouldBe(1);
+            (await ExecuteAsync(
+                stack,
+                """SELECT count(*) FROM "__EFMigrationsHistory" WHERE "MigrationId" = $1""",
+                cancellationToken,
+                "20261209030000_RestoreProvableNoDispatchCheckout").ConfigureAwait(true)).ShouldBe(0);
+
             // A real provider with no session for the order: a later create is
             // a genuinely new POST instead of an idempotent replay.
             stack.Stripe.ForgetProviderSession(checkout.OrderId);
@@ -3215,8 +3244,18 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             throw;
         }
 
-        // The corrective migration ran before any claim: the known no-dispatch
-        // attempt keeps its open create window and no lookup-only marker.
+        // The repair migration ran before any claim: the marker is cleared, the
+        // old closure ID stays recorded, and the original open cutoff remains.
+        (await ExecuteAsync(
+            stack,
+            """SELECT count(*) FROM "__EFMigrationsHistory" WHERE "MigrationId" = $1""",
+            cancellationToken,
+            "20261209030000_RestoreProvableNoDispatchCheckout").ConfigureAwait(true)).ShouldBe(1);
+        (await ExecuteAsync(
+            stack,
+            """SELECT count(*) FROM "__EFMigrationsHistory" WHERE "MigrationId" = $1""",
+            cancellationToken,
+            "20261209020000_CloseLegacyCheckoutCreateWindows").ConfigureAwait(true)).ShouldBe(1);
         (await Db.ScalarAsync(
             connectionString,
             """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 AND "CheckoutLookupOnlyAt" IS NULL AND "CheckoutCreateDeadline" > now()""",
