@@ -586,6 +586,18 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             or HttpStatusCode.GatewayTimeout
             or HttpStatusCode.TooManyRequests;
 
+    private static bool ShouldRetryCreate(StripeException exception)
+    {
+        var retryHeader = exception.StripeResponse?.Headers;
+        var shouldRetry = false;
+        var hasGuidance = retryHeader is not null
+            && retryHeader.TryGetValues("Stripe-Should-Retry", out var values)
+            && bool.TryParse(values.FirstOrDefault(), out shouldRetry);
+        return hasGuidance
+            ? shouldRetry
+            : IsAmbiguous(exception) || exception.HttpStatusCode == HttpStatusCode.Conflict;
+    }
+
     private static DisputeEvidence ClassifyDisputes(List<Dispute> data)
     {
         var active = false;
@@ -1183,7 +1195,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             return new CreateAttempt(
                 Session: null,
                 FailureCode: MapProviderFailure(ex),
-                Retryable: IsAmbiguous(ex));
+                Retryable: ShouldRetryCreate(ex));
         }
         catch (HttpRequestException)
         {

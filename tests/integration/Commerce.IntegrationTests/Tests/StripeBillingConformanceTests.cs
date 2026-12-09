@@ -135,6 +135,86 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
         stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
     }
 
+    /// <summary>A transient 409 conflict is retried once through the same idempotency key inside the deadline.</summary>
+    /// <returns>The conflict retry assertion task.</returns>
+    [Fact]
+    public async Task ProviderConflictRetriesOnceInsideTheDurableDeadline()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customer,
+            token,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var billingOrder = await LoadBillingOrderAsync(
+            stack,
+            keycloak.CustomerA.TenantId,
+            checkout.OrderId,
+            cancellationToken).ConfigureAwait(true);
+        var now = DateTimeOffset.UtcNow;
+        var candidate = billingOrder with
+        {
+            CheckoutSessionId = null,
+            ProviderSubscriptionId = null,
+            AttemptedAt = now,
+        };
+        var scope = stack.Orders.Application.Services.CreateAsyncScope();
+        await using var scopeLifetime = scope.ConfigureAwait(true);
+        var billing = scope.ServiceProvider.GetRequiredService<ICommerceBilling>();
+        stack.Stripe.FailNextSessionCreate(checkout.OrderId, statusCode: 409);
+
+        var created = await billing.CreateAsync(candidate, cancellationToken).ConfigureAwait(true);
+
+        created.Status.ShouldBe(BillingCheckoutStatus.Created);
+        created.ProviderSessionId.ShouldBe(stack.Stripe.State(checkout.OrderId).SessionId);
+        stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(3);
+        stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+    }
+
+    /// <summary>An explicit Stripe-Should-Retry false suppresses the single inside-deadline retry.</summary>
+    /// <returns>The provider no-retry guidance assertion task.</returns>
+    [Fact]
+    public async Task ProviderNoRetryGuidanceSuppressesTheCreateRetry()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customer,
+            token,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var billingOrder = await LoadBillingOrderAsync(
+            stack,
+            keycloak.CustomerA.TenantId,
+            checkout.OrderId,
+            cancellationToken).ConfigureAwait(true);
+        var now = DateTimeOffset.UtcNow;
+        var candidate = billingOrder with
+        {
+            CheckoutSessionId = null,
+            ProviderSubscriptionId = null,
+            AttemptedAt = now,
+        };
+        var scope = stack.Orders.Application.Services.CreateAsyncScope();
+        await using var scopeLifetime = scope.ConfigureAwait(true);
+        var billing = scope.ServiceProvider.GetRequiredService<ICommerceBilling>();
+        stack.Stripe.FailNextSessionCreate(checkout.OrderId, statusCode: 503, shouldRetry: false);
+
+        var result = await billing.CreateAsync(candidate, cancellationToken).ConfigureAwait(true);
+
+        result.Status.ShouldBe(BillingCheckoutStatus.Unavailable);
+        stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(2);
+    }
+
     /// <summary>A paid invoice-payment amount that was not fully applied to the invoice never proves payment.</summary>
     /// <returns>The invoice allocation assertion task.</returns>
     [Fact]

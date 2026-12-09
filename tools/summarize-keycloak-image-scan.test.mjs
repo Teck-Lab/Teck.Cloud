@@ -468,8 +468,11 @@ function executeCase(options = {}) {
   const evidence = {};
   for (const name of outputNames) {
     const file = path.join(fixture.evidenceDirectory, name);
-    evidence[name] =
-      fs.existsSync(file) && fs.statSync(file).isFile() ? fs.readFileSync(file, "utf8") : undefined;
+    try {
+      evidence[name] = fs.readFileSync(file, "utf8");
+    } catch {
+      evidence[name] = undefined;
+    }
   }
   const stepSummary = fs.existsSync(fixture.stepSummary)
     ? fs.readFileSync(fixture.stepSummary, "utf8")
@@ -1911,6 +1914,8 @@ test("K6 earlier outcomes take precedence and every write failure is a reporting
     const summaryFile = path.join(summaryWriteFailure.fixture.evidenceDirectory, "summary.md");
     assert.equal(fs.existsSync(summaryFile), false, "failed summary must not remain");
     assert.equal(summaryWriteFailure.summary, undefined);
+    assert.match(summaryWriteFailure.stepSummary, /Scanner or report error/iu);
+    assert.ok(!summaryWriteFailure.stepSummary.includes("Passed: no blocking findings"));
     assert.match(summaryWriteFailure.stderr, /summary/iu);
     assert.ok(!summaryWriteFailure.stderr.includes(marker));
     assertSafeOutputs(summaryWriteFailure);

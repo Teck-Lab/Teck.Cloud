@@ -59,7 +59,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     private readonly List<string> _subscriptionSearchPages = [];
     private readonly List<SeededSubscription> _seededSubscriptions = [];
     private readonly Dictionary<string, List<Dictionary<string, string>>> _createForms = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, int> _sessionCreateFailures = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SessionCreateFailure> _sessionCreateFailures = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _paymentIntentReads = new(StringComparer.Ordinal);
     private readonly Lock _sync = new();
     private readonly DateTimeOffset _sessionExpiresAt = DateTimeOffset.UtcNow.AddHours(24);
@@ -627,13 +627,14 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     /// <summary>Fails the next checkout-session create request for an order with a transient provider response.</summary>
     /// <param name="orderId">The order identifier.</param>
     /// <param name="statusCode">The transient HTTP status to return; defaults to 503.</param>
+    /// <param name="shouldRetry">Optional Stripe-Should-Retry guidance for the response.</param>
     /// <remarks>The request is still recorded before it fails, so tests can bound create sends exactly.</remarks>
-    public void FailNextSessionCreate(Guid orderId, int statusCode = 503)
+    public void FailNextSessionCreate(Guid orderId, int statusCode = 503, bool? shouldRetry = null)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(statusCode, 500);
+        ArgumentOutOfRangeException.ThrowIfLessThan(statusCode, 400);
         lock (_sync)
         {
-            _sessionCreateFailures[orderId.ToString("D")] = statusCode;
+            _sessionCreateFailures[orderId.ToString("D")] = new SessionCreateFailure(statusCode, shouldRetry);
         }
     }
 
@@ -951,11 +952,11 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         }
     }
 
-    private bool TryConsumeSessionCreateFailure(Guid orderId, out int statusCode)
+    private bool TryConsumeSessionCreateFailure(Guid orderId, out SessionCreateFailure failure)
     {
         lock (_sync)
         {
-            return _sessionCreateFailures.Remove(orderId.ToString("D"), out statusCode);
+            return _sessionCreateFailures.Remove(orderId.ToString("D"), out failure);
         }
     }
 
@@ -982,9 +983,14 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         }
 
         RecordCreateForm(orderId, form);
-        if (TryConsumeSessionCreateFailure(orderId, out var failureStatus))
+        if (TryConsumeSessionCreateFailure(orderId, out var failure))
         {
-            return StripeError("api_error", status: failureStatus);
+            if (failure.ShouldRetry is { } shouldRetry)
+            {
+                request.HttpContext.Response.Headers["Stripe-Should-Retry"] = shouldRetry ? "true" : "false";
+            }
+
+            return StripeError("api_error", status: failure.StatusCode);
         }
 
         var subscriptionMode = string.Equals(form["mode"].ToString(), "subscription", StringComparison.Ordinal);
@@ -1773,6 +1779,8 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         var key = orderId.ToString("D");
         _controls[key] = update(_controls.TryGetValue(key, out var controls) ? controls : DefaultControls);
     }
+
+    private readonly record struct SessionCreateFailure(int StatusCode, bool? ShouldRetry);
 
     private sealed record OrderControls(
         bool PaymentIntentBacked,

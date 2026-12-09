@@ -566,7 +566,21 @@ function appendOtherFindings(lines, count, gatePersisted) {
   lines.push(`Other findings: ${count}${reference}`);
 }
 
-function appendClassification(lines, primary, gate, gateOutcome, reportingErrors, gatePersisted) {
+function appendClassification(
+  lines,
+  primary,
+  gate,
+  gateOutcome,
+  reportingErrors,
+  gatePersisted,
+  stagingError,
+) {
+  if (stagingError) {
+    lines.push(
+      `**${CLASS_ERROR}**: the safe summary could not be staged to \`summary.md\`; this job summary is limited diagnostics and is not a clean or blocking verdict.`,
+    );
+    return;
+  }
   if (primary.kind === "prereq") {
     const label = renderValue(primary.step.label);
     const outcome = renderValue(displayOutcome(primary.step.outcome));
@@ -656,7 +670,15 @@ function buildSummary(context) {
   const supportingError = supportingAll.status !== "valid" || supportingFixable.status !== "valid";
   const reportingErrors = supportingError || gateWriteError || stagingError === true;
   lines.push("");
-  appendClassification(lines, primary, gate, steps[4].outcome, reportingErrors, gatePersisted);
+  appendClassification(
+    lines,
+    primary,
+    gate,
+    steps[4].outcome,
+    reportingErrors,
+    gatePersisted,
+    stagingError === true,
+  );
   lines.push("");
   lines.push("**Supporting evidence**");
   lines.push(`- \`${STEP_ALL}\`: ${formatEvidenceStatus(supportingAll)}`);
@@ -808,23 +830,25 @@ function run() {
   };
   const summaryText = buildSummary(summaryContext);
 
-  // Publish the staged evidence summary only after the job summary succeeds.
-  // Otherwise a reporting failure could leave a clean summary behind for the
-  // artifact upload to publish without a validated report.
-  let summaryStaged = false;
-  if (!appendJobSummary(environment.githubStepSummary, summaryText)) {
-    reportSafe("Keycloak image scan summary could not be appended to the job summary.");
-    discardEvidence(evidenceReady ? path.join(evidenceDirectory, "summary.md") : null);
-    failed = true;
-  } else if (!stageSummary(evidenceDirectory, summaryText)) {
+  // Finalize staging before the Actions classification. A staging failure must
+  // not leave a clean verdict visible, and a later job-summary failure must not
+  // leave a staged clean summary available to the fixed artifact paths.
+  let summaryStaged = stageSummary(evidenceDirectory, summaryText);
+  let summaryOutput = summaryText;
+  if (!summaryStaged) {
     reportSafe("Keycloak image scan summary could not be staged.");
-    const diagnosticText = buildSummary({ ...summaryContext, stagingError: true });
-    if (!appendJobSummary(environment.githubStepSummary, diagnosticText)) {
-      reportSafe("Keycloak image scan diagnostic summary could not be appended.");
-    }
+    summaryOutput = buildSummary({ ...summaryContext, stagingError: true });
     failed = true;
-  } else {
-    summaryStaged = true;
+  }
+
+  if (!appendJobSummary(environment.githubStepSummary, summaryOutput)) {
+    reportSafe("Keycloak image scan summary could not be appended to the job summary.");
+    if (summaryStaged) {
+      discardEvidence(evidenceReady ? path.join(evidenceDirectory, "summary.md") : null);
+      summaryStaged = false;
+    }
+
+    failed = true;
   }
 
   // A validated native blocker must remain publishable even when a supporting

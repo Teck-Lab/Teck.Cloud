@@ -49,7 +49,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     private readonly HttpClient _http = new(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
     private readonly Dictionary<string, string> _usernames = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _stackGate = new(1, 1);
-    private DateTimeOffset _adminTokenRefreshedAt;
+    private DateTimeOffset _adminTokenExpiresAt;
     private CommerceStack? _stack;
 
     /// <summary>Initializes a new instance of the <see cref="CommerceKeycloakFixture"/> class from the built theme image.</summary>
@@ -610,12 +610,17 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
             },
             cancellationToken).ConfigureAwait(false);
         _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", admin.RootElement.GetProperty("access_token").GetString());
-        _adminTokenRefreshedAt = DateTimeOffset.UtcNow;
+        var lifetimeSeconds = admin.RootElement.TryGetProperty("expires_in", out var expiresIn)
+            && expiresIn.TryGetInt32(out var parsedSeconds)
+            && parsedSeconds > 0
+                ? parsedSeconds
+                : 300;
+        var marginSeconds = Math.Min(30, Math.Max(1, lifetimeSeconds / 10));
+        _adminTokenExpiresAt = DateTimeOffset.UtcNow.AddSeconds(lifetimeSeconds - marginSeconds);
     }
 
     private Task EnsureAdminTokenAsync(CancellationToken cancellationToken) =>
-        _adminTokenRefreshedAt != default
-        && DateTimeOffset.UtcNow - _adminTokenRefreshedAt < TimeSpan.FromMinutes(4)
+        _adminTokenExpiresAt != default && DateTimeOffset.UtcNow < _adminTokenExpiresAt
             ? Task.CompletedTask
             : AuthenticateAdminAsync(cancellationToken);
 
