@@ -351,7 +351,14 @@ public static class CheckoutWorkHandler
         catch (DbUpdateConcurrencyException)
         {
             // The successor's checkout lease won the fence; this attempt must
-            // not release or record anything against the order.
+            // not release or record anything against the order. Refresh the
+            // tracked row so the pending update is reset: the transactional
+            // host handler saves again after this method returns, and a stale
+            // replayed UPDATE would fault that save instead of no-oping.
+            if (unitOfWork is DbContext context)
+            {
+                await context.Entry(order).ReloadAsync(cancellationToken).ConfigureAwait(false);
+            }
         }
     }
 }

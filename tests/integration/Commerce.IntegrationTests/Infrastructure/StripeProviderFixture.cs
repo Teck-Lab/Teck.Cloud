@@ -68,6 +68,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
 
     private string _effectiveAccountId = AccountId;
     private TaskCompletionSource _accountPauseCanceled = NewPauseSignal();
+    private TaskCompletionSource _accountPauseEntered = NewPauseSignal();
     private TaskCompletionSource _sessionCreatePauseCanceled = NewPauseSignal();
     private bool _accountPauseArmed;
     private bool _sessionCreatePauseArmed;
@@ -126,6 +127,24 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         }
     }
 
+    /// <summary>Waits for the blocked account read to enter its pause.</summary>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>The pause-entry task; throws <see cref="TimeoutException"/> after 30 seconds.</returns>
+    /// <remarks>
+    /// The signal is set when the request is already blocked before its provider
+    /// read returns, so a test can stop the host only after preflight entry.
+    /// </remarks>
+    public Task WaitForAccountPauseEnteredAsync(CancellationToken cancellationToken)
+    {
+        TaskCompletionSource signal;
+        lock (_sync)
+        {
+            signal = _accountPauseEntered;
+        }
+
+        return signal.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+    }
+
     /// <summary>Waits for the blocked account read to observe request cancellation.</summary>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The abort-observation task; throws <see cref="TimeoutException"/> after 30 seconds.</returns>
@@ -163,6 +182,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
             _accountPauseSkipRemaining = 0;
             _sessionCreatePauseArmed = false;
             _accountPauseCanceled = NewPauseSignal();
+            _accountPauseEntered = NewPauseSignal();
             _sessionCreatePauseCanceled = NewPauseSignal();
         }
     }
@@ -989,6 +1009,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     private async Task<IResult> AccountAsync(CancellationToken cancellationToken)
     {
         TaskCompletionSource? signal = null;
+        TaskCompletionSource? entered = null;
         lock (_sync)
         {
             if (_accountPauseArmed)
@@ -1001,12 +1022,16 @@ public sealed class StripeProviderFixture : IAsyncLifetime
                 {
                     _accountPauseArmed = false;
                     signal = _accountPauseCanceled;
+                    entered = _accountPauseEntered;
                 }
             }
         }
 
         if (signal is not null)
         {
+            // Confirm pause entry before blocking so a test can act on the
+            // in-flight preflight read instead of guessing from other state.
+            _ = entered?.TrySetResult();
             await WaitForAbortAsync(signal, cancellationToken).ConfigureAwait(false);
         }
 

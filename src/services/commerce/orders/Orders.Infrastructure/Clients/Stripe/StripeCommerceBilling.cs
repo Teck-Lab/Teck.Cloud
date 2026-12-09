@@ -653,16 +653,6 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
     private static bool CanDispatch(DateTimeOffset now, DateTimeOffset? deadline)
         => deadline is not { } absolute || now < absolute;
 
-    private static bool CanCreate(BillingOrder order, DateTimeOffset now, DateTimeOffset createDeadline)
-    {
-        // The absolute claim deadline gates the first send in addition to the
-        // durable retention cutoff: a send at or after it could outlive the
-        // claim that can record its outcome.
-        return !order.CreateForbidden
-            && CanSendCreate(now, createDeadline)
-            && CanDispatch(now, order.DispatchDeadline);
-    }
-
     private static string BuildIdempotencyKey(Guid orderId)
         => $"teck-cloud-commerce-checkout-v1-{orderId:N}";
 
@@ -1165,13 +1155,38 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             ? durable
             : retentionDeadline;
 
-        return (order.CheckoutSessionId is not null || order.ProviderSubscriptionId is not null, allowCreate) switch
+        return order.CheckoutSessionId is not null || order.ProviderSubscriptionId is not null
+            ? await RecoverBoundAsync(order, mode, cancellationToken).ConfigureAwait(false)
+            : await RecoverUnboundAsync(order, mode, now, createDeadline, allowCreate, cancellationToken)
+                .ConfigureAwait(false);
+    }
+
+    private async Task<BillingCheckout> RecoverUnboundAsync(
+        BillingOrder order,
+        BillingProviderMode mode,
+        DateTimeOffset now,
+        DateTimeOffset createDeadline,
+        bool allowCreate,
+        CancellationToken cancellationToken)
+    {
+        if (!allowCreate)
         {
-            (true, _) => await RecoverBoundAsync(order, mode, cancellationToken).ConfigureAwait(false),
-            (false, true) when CanCreate(order, now, createDeadline) =>
-                await CreateCoreAsync(order, mode, createDeadline, cancellationToken).ConfigureAwait(false),
-            _ => await SearchAndAdoptAsync(order, mode, cancellationToken).ConfigureAwait(false),
-        };
+            return await SearchAndAdoptAsync(order, mode, cancellationToken).ConfigureAwait(false);
+        }
+
+        // A durable veto or a closed retention window means a create may already
+        // have escaped. Both are evaluated before the claim deadline: an
+        // uncertain prior send must never be reported as a known no-dispatch.
+        if (order.CreateForbidden || !CanSendCreate(now, createDeadline))
+        {
+            return await SearchAndAdoptAsync(order, mode, cancellationToken).ConfigureAwait(false);
+        }
+
+        // The claim deadline closing before the first send of this claim proves
+        // no POST reached the provider, so a later claim may still create.
+        return !CanDispatch(now, order.DispatchDeadline)
+            ? CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CreateNotDispatched)
+            : await CreateCoreAsync(order, mode, createDeadline, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<BillingCheckout> CreateCoreAsync(
@@ -1184,9 +1199,18 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         // every send, not only when the create path was selected: time may have
         // passed since that selection.
         var now = _timeProvider.GetUtcNow();
-        if (!CanSendCreate(now, createDeadline) || !CanDispatch(now, order.DispatchDeadline))
+        if (!CanSendCreate(now, createDeadline))
         {
+            // The retention window closed after the create path was selected; a
+            // prior send may already have escaped, so only lookup is safe.
             return await SearchAndAdoptAsync(order, mode, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (!CanDispatch(now, order.DispatchDeadline))
+        {
+            // No create has been sent on this claim, so the worker can release
+            // the expired order lease and create again on a later claim.
+            return CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, BillingFailureCodes.CreateNotDispatched);
         }
 
         var options = BuildSessionOptions(order);

@@ -642,7 +642,7 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
         stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
     }
 
-    /// <summary>A claim dispatch deadline already in the past blocks the initial send; lookup adopts the session.</summary>
+    /// <summary>A past claim deadline never turns a possible prior send into a known no-dispatch; lookup adopts.</summary>
     /// <returns>The claim-deadline initial-send assertion task.</returns>
     [Fact]
     public async Task ClaimDispatchDeadlineBlocksInitialSend()
@@ -672,10 +672,11 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
         {
             CheckoutSessionId = null,
             ProviderSubscriptionId = null,
-            AttemptedAt = now,
 
-            // The claim lease has already ended while the durable retention
-            // cutoff is still open, isolating the absolute dispatch deadline.
+            // The retention window is closed, so a create may already have
+            // escaped. Even though the claim deadline also passed, this attempt
+            // must stay lookup-only instead of claiming a known no-dispatch.
+            AttemptedAt = now.AddHours(-25),
             DispatchDeadline = now.AddSeconds(-1),
             CheckoutRecovery = new CheckoutRecoveryState(
                 created.AddHours(-1),
@@ -692,6 +693,65 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
         recovered.FailureCode.ShouldBeNull();
         stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
         stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
+    }
+
+    /// <summary>A claim deadline that blocks the first send reports no dispatch so a later claim can create.</summary>
+    /// <returns>The fresh-checkout retry assertion task.</returns>
+    [Fact]
+    public async Task BlockedDispatchKeepsFreshCheckoutCreateEligible()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customer,
+            token,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+
+        // A brand-new order id has no provider session at all, so lookup cannot
+        // resolve this checkout and only the create path can supply it.
+        var newOrderId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var clock = new FixedTimeProvider(now);
+        await using var provider = BuildBillingProvider(stack, clock);
+        var billing = provider.GetRequiredService<ICommerceBilling>();
+        var billingOrder = (await LoadBillingOrderAsync(
+            stack,
+            keycloak.CustomerA.TenantId,
+            checkout.OrderId,
+            cancellationToken).ConfigureAwait(true)) with
+        {
+            OrderId = newOrderId,
+            CheckoutSessionId = null,
+            ProviderSubscriptionId = null,
+            AttemptedAt = now,
+            CreateDeadline = now.AddMinutes(20),
+            DispatchDeadline = now.AddSeconds(-1),
+            CheckoutRecovery = null,
+        };
+
+        var blocked = await billing.CreateAsync(billingOrder, cancellationToken).ConfigureAwait(true);
+
+        blocked.Status.ShouldBe(BillingCheckoutStatus.Unavailable);
+        blocked.FailureCode.ShouldBe(BillingFailureCodes.CreateNotDispatched);
+        blocked.ReplayForbidden.ShouldBeFalse();
+        stack.Stripe.SessionCreateAttemptCount(newOrderId).ShouldBe(0);
+        stack.Stripe.CreateCount(newOrderId).ShouldBe(0);
+
+        // The blocked claim never dispatched a POST, so a later claim with an
+        // open dispatch deadline is still eligible to create the same checkout.
+        var created = await billing.CreateAsync(
+            billingOrder with { DispatchDeadline = now.AddMinutes(5) },
+            cancellationToken).ConfigureAwait(true);
+
+        created.Status.ShouldBe(BillingCheckoutStatus.Created);
+        _ = created.ProviderSessionId.ShouldNotBeNull();
+        stack.Stripe.SessionCreateAttemptCount(newOrderId).ShouldBe(1);
+        stack.Stripe.CreateCount(newOrderId).ShouldBe(1);
     }
 
     /// <summary>A claim dispatch deadline that passes after the first send blocks the retry; lookup adopts.</summary>
