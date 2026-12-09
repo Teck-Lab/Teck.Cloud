@@ -65,6 +65,8 @@ public static class PriceSnapshot
                     order.CheckoutRecoverySubscriptionId)
                 : null,
             AttemptedAt = order.FirstCheckoutAttemptAt ?? order.LastCheckoutAttemptAt,
+            CreateDeadline = order.CheckoutCreateDeadline,
+            CreateForbidden = order.CheckoutCreateForbiddenAt is not null || order.CheckoutLookupOnlyAt is not null,
         };
     }
 

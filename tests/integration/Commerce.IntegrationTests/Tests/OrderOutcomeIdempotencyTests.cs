@@ -68,10 +68,40 @@ public sealed class OrderOutcomeIdempotencyTests
             now);
 
         order.BeginCheckoutAttempt(now);
+        order.CheckoutCreateDeadline.ShouldBe(now.AddHours(Order.DefaultCheckoutAmbiguityHours));
         order.BeginCheckoutAttempt(now.AddHours(23));
 
+        // The durable cutoff fixed by the first attempt is never extended by a
+        // later retry.
+        order.CheckoutCreateDeadline.ShouldBe(now.AddHours(Order.DefaultCheckoutAmbiguityHours));
         order.IsCheckoutAmbiguityExpiredAt(now.AddHours(23).AddMinutes(59)).ShouldBeFalse();
         order.IsCheckoutAmbiguityExpiredAt(now.AddHours(25)).ShouldBeTrue();
         order.FirstCheckoutAttemptAt.ShouldBe(now);
+    }
+
+    /// <summary>Once lookup-only recovery begins, no later ambiguity setting can reopen the create path.</summary>
+    [Fact]
+    public void LookupOnlyRecoveryIsIrreversible()
+    {
+        var now = DateTimeOffset.Parse("2026-12-08T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+        var order = Order.Create(
+            Guid.NewGuid().ToString("D"),
+            Guid.NewGuid().ToString("D"),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            new BasketSelection("shared", []),
+            Tier.Shared,
+            Money.Create(1_000, "USD").Value,
+            "{}",
+            now);
+
+        order.BeginCheckoutAttempt(now);
+        order.CheckoutCreateDeadline.ShouldBe(now.AddHours(Order.DefaultCheckoutAmbiguityHours));
+
+        order.TryBeginCheckoutRecovery(now).ShouldBeTrue();
+        order.CheckoutLookupOnlyAt.ShouldBe(now);
+
+        order.CanCheckoutAt(now.AddHours(1), Order.DefaultCheckoutAmbiguityHours).ShouldBeFalse();
+        order.CanRecoverCheckoutAt(now.AddHours(1), Order.DefaultCheckoutAmbiguityHours).ShouldBeTrue();
     }
 }

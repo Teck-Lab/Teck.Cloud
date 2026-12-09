@@ -237,10 +237,10 @@ public sealed partial class ProviderReconciliationWorker(
             : null,
         AttemptedAt = FirstAttemptAt(facts),
 
-        // The worker's configured window and the adapter's retention must be
-        // one durable deadline anchored on the immutable first attempt.
-        CreateDeadline = FirstAttemptAt(facts).AddHours(AmbiguityHours),
-        CreateForbidden = facts.CheckoutCreateForbiddenAt is not null,
+        // A cutoff fixed by the durable first attempt wins over the current
+        // configuration; only legacy rows without one fall back to the setting.
+        CreateDeadline = facts.CheckoutCreateDeadline ?? FirstAttemptAt(facts).AddHours(AmbiguityHours),
+        CreateForbidden = facts.CheckoutCreateForbiddenAt is not null || facts.CheckoutLookupOnlyAt is not null,
     };
 
     private async Task ScanAsync(CancellationToken cancellationToken)
@@ -332,9 +332,14 @@ public sealed partial class ProviderReconciliationWorker(
         }
 
         var firstAttemptAt = FirstAttemptAt(facts);
+        var createDeadline = facts.CheckoutCreateDeadline ?? firstAttemptAt.AddHours(AmbiguityHours);
+        var checkoutLeaseExpired = facts.CheckoutLeaseToken is not null
+            && (facts.CheckoutLeaseUntil is null || facts.CheckoutLeaseUntil <= now);
         if (facts.CheckoutCreateAttempts > 0
             && (facts.CheckoutCreateForbiddenAt is not null
-                || now > firstAttemptAt.AddHours(AmbiguityHours)))
+                || facts.CheckoutLookupOnlyAt is not null
+                || checkoutLeaseExpired
+                || now > createDeadline))
         {
             await RecoverCheckoutAsync(claim, facts, bus, billing, orders, receipts, now, cancellationToken).ConfigureAwait(false);
             return;
@@ -558,41 +563,48 @@ public sealed partial class ProviderReconciliationWorker(
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
+        var remaining = claim.LeaseUntil - clock.GetUtcNow();
+        if (remaining <= TimeSpan.Zero)
+        {
+            // The claim lease already expired; do not start provider work whose
+            // outcome can no longer be durably recorded.
+            return;
+        }
+
+        // A create that outlives the claim lease must not run on: its outcome
+        // could no longer be persisted, and a replay could issue a second POST.
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        attempt.CancelAfter(remaining);
+
         var firstAttempt = facts.CheckoutCreateAttempts == 0;
-        var began = await bus.InvokeForTenantAsync<ErrorOr<bool>>(
-            claim.TenantId,
-            new BeginCheckoutAttemptCommand(
-                claim.TenantId,
-                claim.OrderId,
-                claim.JobId,
-                claim.LeaseToken,
-                verification.Lines)
-            {
-                AmbiguityHours = this.AmbiguityHours,
-            },
-            cancellationToken).ConfigureAwait(false);
-        if (began.IsError || !began.Value)
+        if (!await BeginCheckoutAsync(claim, bus, verification.Lines, cancellationToken).ConfigureAwait(false))
         {
             return;
         }
 
-        // The immutable first attempt bounds same-key create recovery. Later
-        // retries must not extend the provider key's retention window; once it
-        // expires, lookup-only recovery takes over.
+        // The durable cutoff fixed by the first attempt wins for every later
+        // claim; a restart with a longer setting cannot extend it.
         var firstAttemptAt = firstAttempt ? now : FirstAttemptAt(facts);
-        var withinRetention = firstAttempt ||
-            now - firstAttemptAt <= TimeSpan.FromHours(AmbiguityHours);
+        var createDeadline = EffectiveCreateDeadline(firstAttempt, now, facts);
+        var withinRetention = firstAttempt || now <= createDeadline;
         var order = BuildOrder(facts, verification.Lines) with
         {
             AttemptedAt = firstAttemptAt,
-            CreateDeadline = firstAttemptAt.AddHours(AmbiguityHours),
+            CreateDeadline = createDeadline,
         };
         BillingCheckout checkout;
         try
         {
             checkout = withinRetention
-                ? await billing.CreateAsync(order, cancellationToken).ConfigureAwait(false)
-                : await billing.RecoverAsync(order, cancellationToken).ConfigureAwait(false);
+                ? await billing.CreateAsync(order, attempt.Token).ConfigureAwait(false)
+                : await billing.RecoverAsync(order, attempt.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The lease deadline won while the provider call was in flight. Leave
+            // the order's durable checkout lease in place: its expiry is the
+            // signal that forces the next claim to resolve the send by lookup.
+            return;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -610,6 +622,32 @@ public sealed partial class ProviderReconciliationWorker(
 
         await FailCheckoutAsync(claim, bus, checkout, receipts, now, cancellationToken).ConfigureAwait(false);
     }
+
+    private async Task<bool> BeginCheckoutAsync(
+        JobClaim claim,
+        IMessageBus bus,
+        IReadOnlyList<BillingVerifiedPriceLine> lines,
+        CancellationToken cancellationToken)
+    {
+        var began = await bus.InvokeForTenantAsync<ErrorOr<bool>>(
+            claim.TenantId,
+            new BeginCheckoutAttemptCommand(
+                claim.TenantId,
+                claim.OrderId,
+                claim.JobId,
+                claim.LeaseToken,
+                lines)
+            {
+                AmbiguityHours = this.AmbiguityHours,
+            },
+            cancellationToken).ConfigureAwait(false);
+        return !began.IsError && began.Value;
+    }
+
+    private DateTimeOffset EffectiveCreateDeadline(bool firstAttempt, DateTimeOffset now, OrderWorkFact facts) =>
+        firstAttempt
+            ? now.AddHours(AmbiguityHours)
+            : facts.CheckoutCreateDeadline ?? FirstAttemptAt(facts).AddHours(AmbiguityHours);
 
     private Task FailCheckoutAsync(
         JobClaim claim,

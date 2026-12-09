@@ -30,6 +30,10 @@ namespace Teck.Cloud.Commerce.Orders.Infrastructure.Work;
 /// <param name="CheckoutRecoverySubscriptionId">The provider subscription id observed for the candidate, or null.</param>
 /// <param name="LastCheckoutAttemptAt">The last durable provider create attempt instant, or null before any attempt.</param>
 /// <param name="CheckoutCreateForbiddenAt">The durable instant the provider vetoed replaying the create, or null while replay is allowed.</param>
+/// <param name="CheckoutCreateDeadline">The fixed checkout create cutoff, or null before the first attempt or for legacy rows.</param>
+/// <param name="CheckoutLookupOnlyAt">The durable instant recovery became lookup-only, or null while a create remains possible.</param>
+/// <param name="CheckoutLeaseToken">The current checkout work lease token, or null when no attempt is unresolved.</param>
+/// <param name="CheckoutLeaseUntil">The current checkout work lease expiry, or null for an unresolved lease without expiry.</param>
 public sealed record OrderWorkFact(
     Guid OrderId,
     string TenantId,
@@ -59,4 +63,8 @@ public sealed record OrderWorkFact(
     string? CheckoutRecoverySessionId,
     string? CheckoutRecoverySubscriptionId,
     DateTimeOffset? LastCheckoutAttemptAt,
-    DateTimeOffset? CheckoutCreateForbiddenAt);
+    DateTimeOffset? CheckoutCreateForbiddenAt,
+    DateTimeOffset? CheckoutCreateDeadline,
+    DateTimeOffset? CheckoutLookupOnlyAt,
+    Guid? CheckoutLeaseToken,
+    DateTimeOffset? CheckoutLeaseUntil);

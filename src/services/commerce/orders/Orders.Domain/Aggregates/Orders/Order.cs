@@ -68,6 +68,16 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     /// <summary>Gets when the provider explicitly vetoed replaying the checkout create, or null while replay is allowed.</summary>
     public DateTimeOffset? CheckoutCreateForbiddenAt { get; private set; }
 
+    /// <summary>
+    /// Gets the effective provider checkout create cutoff fixed by the first
+    /// durable attempt, or null before an attempt. A persisted cutoff wins over
+    /// the current configuration so a restart cannot reopen a closed window.
+    /// </summary>
+    public DateTimeOffset? CheckoutCreateDeadline { get; private set; }
+
+    /// <summary>Gets when checkout recovery became lookup-only irreversibly, or null while a create remains possible.</summary>
+    public DateTimeOffset? CheckoutLookupOnlyAt { get; private set; }
+
     /// <summary>Gets the immutable first provider checkout creation attempt instant, or null before it.</summary>
     public DateTimeOffset? FirstCheckoutAttemptAt =>
         CheckoutRecoveryWindowStart is { } start ? start.Add(CheckoutAttemptLookback) : null;
@@ -555,7 +565,8 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
 
     /// <summary>Starts a provider checkout creation attempt before any network call.</summary>
     /// <param name="now">The current UTC instant.</param>
-    public void BeginCheckoutAttempt(DateTimeOffset now)
+    /// <param name="ambiguityHours">The provider idempotency retention hours; clamped to the adapter's supported range.</param>
+    public void BeginCheckoutAttempt(DateTimeOffset now, int ambiguityHours = 24)
     {
         if (CheckoutCreateAttempts == 0)
         {
@@ -566,6 +577,17 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
             CheckoutRecoveryWindowEnd ??= now
                 .AddHours(DefaultCheckoutAmbiguityHours)
                 .Add(CheckoutVisibilityGrace);
+
+            // Fix the create cutoff from this attempt's configuration so a later
+            // restart with a longer setting cannot reopen an already closed window.
+            CheckoutCreateDeadline ??= now.AddHours(ClampAmbiguityHours(ambiguityHours));
+        }
+        else
+        {
+            // A later attempt may only backfill a missing cutoff from the durable
+            // first attempt; it never extends the window fixed before any send.
+            CheckoutCreateDeadline ??= (FirstCheckoutAttemptAt ?? LastCheckoutAttemptAt ?? now)
+                .AddHours(ClampAmbiguityHours(ambiguityHours));
         }
 
         CheckoutCreateAttempts = checked(CheckoutCreateAttempts + 1);
@@ -607,12 +629,13 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
 
     /// <summary>Gets whether automatic checkout creation must stop after an ambiguous provider create.</summary>
     /// <param name="now">The current UTC instant.</param>
-    /// <param name="ambiguityHours">The provider idempotency retention window.</param>
+    /// <param name="ambiguityHours">The provider idempotency retention window used only while no durable cutoff exists.</param>
     /// <returns>Whether the provider idempotency retention window has elapsed.</returns>
     public bool IsCheckoutAmbiguityExpiredAt(DateTimeOffset now, int ambiguityHours = 24) =>
         CheckoutCreateAttempts > 0
-        && now > (FirstCheckoutAttemptAt ?? LastCheckoutAttemptAt ?? CheckoutRequestedAt)
-            .AddHours(Math.Max(1, ambiguityHours));
+        && now > (CheckoutCreateDeadline
+            ?? (FirstCheckoutAttemptAt ?? LastCheckoutAttemptAt ?? CheckoutRequestedAt)
+                .AddHours(ClampAmbiguityHours(ambiguityHours)));
 
     /// <summary>Starts or verifies a checkout work lease.</summary>
     /// <param name="token">The new lease token.</param>
@@ -631,7 +654,11 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         return true;
     }
 
-    /// <summary>Fixes the provider lookup window once for all lookup-only recovery attempts.</summary>
+    /// <summary>
+    /// Fixes the provider lookup window once for all lookup-only recovery attempts.
+    /// Entering lookup-only recovery is irreversible: once set no later claim can
+    /// reopen the create path by extending the ambiguity setting.
+    /// </summary>
     /// <param name="now">The current UTC instant used to bound a window that predates the attempt record.</param>
     /// <returns>True when the order can be recovered and carries a fixed window; false when already bound or malformed.</returns>
     public bool TryBeginCheckoutRecovery(DateTimeOffset now)
@@ -640,6 +667,10 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         {
             return false;
         }
+
+        // Any entered lookup-only recovery is durable evidence that a create may
+        // have escaped; it must never be cleared or reverted to create.
+        CheckoutLookupOnlyAt ??= now;
 
         if (CheckoutRecoveryWindowStart is { } existingStart &&
             CheckoutRecoveryWindowEnd is { } existingEnd)
@@ -920,13 +951,14 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
 
     /// <summary>Gets whether automatic checkout can start at the current instant.</summary>
     /// <param name="now">The current UTC instant.</param>
-    /// <param name="ambiguityHours">The provider idempotency retention window.</param>
-    /// <returns>Whether a new checkout attempt can start.</returns>
+    /// <param name="ambiguityHours">The provider idempotency retention window used only while no durable cutoff exists.</param>
+    /// <returns>Whether a new checkout attempt can start; false once lookup-only recovery has begun.</returns>
     public bool CanCheckoutAt(DateTimeOffset now, int ambiguityHours = 24) =>
         !IsPaidAt(now)
         && ApprovalStatus != ApprovalStatus.Rejected
         && CheckoutProviderSessionId is null
         && CheckoutCreateForbiddenAt is null
+        && CheckoutLookupOnlyAt is null
         && !IsCheckoutAmbiguityExpiredAt(now, ambiguityHours);
 
     /// <summary>Gets whether a usable provider checkout URL is currently bound.</summary>
@@ -942,14 +974,17 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
 
     /// <summary>Gets whether a previously attempted checkout must recover by lookup only.</summary>
     /// <param name="now">The current UTC instant.</param>
-    /// <param name="ambiguityHours">The provider idempotency retention window.</param>
+    /// <param name="ambiguityHours">The provider idempotency retention window used only while no durable cutoff exists.</param>
     /// <returns>Whether a previously attempted checkout must be recovered without creating.</returns>
     public bool CanRecoverCheckoutAt(DateTimeOffset now, int ambiguityHours = 24) =>
         !IsPaidAt(now)
         && ApprovalStatus != ApprovalStatus.Rejected
         && CheckoutProviderSessionId is null
         && CheckoutCreateAttempts > 0
-        && (CheckoutCreateForbiddenAt is not null || IsCheckoutAmbiguityExpiredAt(now, ambiguityHours));
+        && (CheckoutLookupOnlyAt is not null
+            || CheckoutCreateForbiddenAt is not null
+            || HasUnresolvedCheckoutSendAt(now)
+            || IsCheckoutAmbiguityExpiredAt(now, ambiguityHours));
 
     /// <summary>Gets the desired generation only when the order is active.</summary>
     /// <param name="now">The current UTC instant.</param>
@@ -957,8 +992,17 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     public uint? DesiredRevisionWhenActiveAt(DateTimeOffset now) =>
         StatusAt(now) == OrderStatus.Active && DesiredRevision > 0 ? DesiredRevision : null;
 
+    private static int ClampAmbiguityHours(int ambiguityHours) =>
+        Math.Clamp(ambiguityHours, 1, DefaultCheckoutAmbiguityHours);
+
     private static string? NormalizeOptional(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private bool HasUnresolvedCheckoutSendAt(DateTimeOffset now) =>
+        CheckoutCreateAttempts > 0
+        && CheckoutProviderSessionId is null
+        && CheckoutLeaseToken is not null
+        && (CheckoutLeaseUntil is null || CheckoutLeaseUntil <= now);
 
     private void ClearCheckoutRecoveryScan()
     {

@@ -121,7 +121,7 @@ public static class CheckoutWorkHandler
         }
         else
         {
-            order.BeginCheckoutAttempt(now);
+            order.BeginCheckoutAttempt(now, command.AmbiguityHours);
         }
 
         if (!order.TryBeginCheckoutLease(command.LeaseToken, job.LeaseUntil ?? now.AddSeconds(60), now))

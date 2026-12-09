@@ -16,7 +16,8 @@ public sealed class OrderWorkStore(NpgsqlDataSource dataSource)
         "\"CheckoutExpiresAt\", \"ProviderInvoiceId\", \"PaymentObservedAt\", \"PaymentFenceVersion\", " +
         "\"CheckoutRecoveryWindowStart\", \"CheckoutRecoveryWindowEnd\", \"CheckoutRecoveryCursor\", " +
         "\"CheckoutRecoverySessionId\", \"CheckoutRecoverySubscriptionId\", \"LastCheckoutAttemptAt\", " +
-        "\"CheckoutCreateForbiddenAt\"";
+        "\"CheckoutCreateForbiddenAt\", \"CheckoutCreateDeadline\", \"CheckoutLookupOnlyAt\", " +
+        "\"CheckoutLeaseToken\", \"CheckoutLeaseUntil\"";
 
     private const string LoadSql =
         $"SELECT {Columns} FROM orders.\"Orders\" " +
@@ -101,7 +102,11 @@ public sealed class OrderWorkStore(NpgsqlDataSource dataSource)
         reader.IsDBNull(25) ? null : reader.GetString(25),
         reader.IsDBNull(26) ? null : reader.GetString(26),
         reader.IsDBNull(27) ? null : reader.GetFieldValue<DateTimeOffset>(27),
-        reader.IsDBNull(28) ? null : reader.GetFieldValue<DateTimeOffset>(28));
+        reader.IsDBNull(28) ? null : reader.GetFieldValue<DateTimeOffset>(28),
+        reader.IsDBNull(29) ? null : reader.GetFieldValue<DateTimeOffset>(29),
+        reader.IsDBNull(30) ? null : reader.GetFieldValue<DateTimeOffset>(30),
+        reader.IsDBNull(31) ? null : reader.GetGuid(31),
+        reader.IsDBNull(32) ? null : reader.GetFieldValue<DateTimeOffset>(32));
 
     private async Task<OrderWorkFact?> FindByProviderCoreAsync(BillingNotice notice, CancellationToken cancellationToken)
     {

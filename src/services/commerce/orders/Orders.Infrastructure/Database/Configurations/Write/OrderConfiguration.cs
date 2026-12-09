@@ -24,8 +24,7 @@ public sealed class OrderConfiguration : IWriteModelConfiguration<Order>
         _ = builder.Property(order => order.ProviderIdempotencyKey).HasMaxLength(128).IsRequired();
         _ = builder.Property(order => order.CheckoutProviderSessionId).HasMaxLength(256);
         _ = builder.Property(order => order.CheckoutUrl).HasMaxLength(2048);
-        _ = builder.Property(order => order.CheckoutExpiresAt);
-        _ = builder.Property(order => order.CheckoutCreateForbiddenAt);
+        ConfigureCheckoutTimestamps(builder);
         _ = builder.Property(order => order.CheckoutLastErrorCategory).HasMaxLength(64);
         _ = builder.Property(order => order.CheckoutProviderMode).HasMaxLength(16);
         _ = builder.Property(order => order.CheckoutRecoveryCursor).HasMaxLength(256);
@@ -51,6 +50,14 @@ public sealed class OrderConfiguration : IWriteModelConfiguration<Order>
         _ = builder.Property(order => order.LicenseKeyId).HasMaxLength(32);
         ConfigureIndexes(builder);
         _ = builder.Ignore(order => order.AddOnCodes);
+    }
+
+    private static void ConfigureCheckoutTimestamps(EntityTypeBuilder<Order> builder)
+    {
+        _ = builder.Property(order => order.CheckoutExpiresAt);
+        _ = builder.Property(order => order.CheckoutCreateForbiddenAt);
+        _ = builder.Property(order => order.CheckoutCreateDeadline);
+        _ = builder.Property(order => order.CheckoutLookupOnlyAt);
     }
 
     private static void ConfigureIndexes(EntityTypeBuilder<Order> builder)
