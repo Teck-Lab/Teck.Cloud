@@ -19,4 +19,11 @@ public sealed record BillingCheckout(
 {
     /// <summary>Gets the fixed-window recovery progress that must be persisted before the next attempt.</summary>
     public CheckoutRecoveryState? Recovery { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the provider explicitly vetoed replaying
+    /// this create. No later claim may POST the same create again; recovery is
+    /// lookup-only.
+    /// </summary>
+    public bool ReplayForbidden { get; init; }
 }

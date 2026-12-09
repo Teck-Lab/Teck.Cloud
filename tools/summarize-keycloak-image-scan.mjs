@@ -566,21 +566,7 @@ function appendOtherFindings(lines, count, gatePersisted) {
   lines.push(`Other findings: ${count}${reference}`);
 }
 
-function appendClassification(
-  lines,
-  primary,
-  gate,
-  gateOutcome,
-  reportingErrors,
-  gatePersisted,
-  stagingError,
-) {
-  if (stagingError) {
-    lines.push(
-      `**${CLASS_ERROR}**: the safe summary could not be staged to \`summary.md\`; this job summary is limited diagnostics and is not a clean or blocking verdict.`,
-    );
-    return;
-  }
+function appendClassification(lines, primary, gate, gateOutcome, reportingErrors, gatePersisted) {
   if (primary.kind === "prereq") {
     const label = renderValue(primary.step.label);
     const outcome = renderValue(displayOutcome(primary.step.outcome));
@@ -668,17 +654,9 @@ function buildSummary(context) {
     );
   }
   const supportingError = supportingAll.status !== "valid" || supportingFixable.status !== "valid";
-  const reportingErrors = supportingError || gateWriteError || stagingError === true;
+  const reportingErrors = supportingError || gateWriteError;
   lines.push("");
-  appendClassification(
-    lines,
-    primary,
-    gate,
-    steps[4].outcome,
-    reportingErrors,
-    gatePersisted,
-    stagingError === true,
-  );
+  appendClassification(lines, primary, gate, steps[4].outcome, reportingErrors, gatePersisted);
   lines.push("");
   lines.push("**Supporting evidence**");
   lines.push(`- \`${STEP_ALL}\`: ${formatEvidenceStatus(supportingAll)}`);
@@ -699,7 +677,7 @@ function buildSummary(context) {
   if (stagingError) {
     lines.push("");
     lines.push(
-      "**Scanner or report error**: the safe summary could not be staged to `summary.md`; this job summary is limited diagnostics and is not a clean claim.",
+      "**Scanner or report error**: the safe summary could not be staged to `summary.md`; verified findings above remain visible, the evidence upload is withheld, and this is not a clean or complete verdict.",
     );
   }
   return `${lines.join("\n")}\n`;

@@ -29,6 +29,7 @@ namespace Teck.Cloud.Commerce.Orders.Infrastructure.Work;
 /// <param name="CheckoutRecoverySessionId">The binding-verified recovery candidate session, or null.</param>
 /// <param name="CheckoutRecoverySubscriptionId">The provider subscription id observed for the candidate, or null.</param>
 /// <param name="LastCheckoutAttemptAt">The last durable provider create attempt instant, or null before any attempt.</param>
+/// <param name="CheckoutCreateForbiddenAt">The durable instant the provider vetoed replaying the create, or null while replay is allowed.</param>
 public sealed record OrderWorkFact(
     Guid OrderId,
     string TenantId,
@@ -57,4 +58,5 @@ public sealed record OrderWorkFact(
     string? CheckoutRecoveryCursor,
     string? CheckoutRecoverySessionId,
     string? CheckoutRecoverySubscriptionId,
-    DateTimeOffset? LastCheckoutAttemptAt);
+    DateTimeOffset? LastCheckoutAttemptAt,
+    DateTimeOffset? CheckoutCreateForbiddenAt);

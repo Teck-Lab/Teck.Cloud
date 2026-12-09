@@ -65,6 +65,9 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     /// <summary>Gets when the last provider checkout creation attempt started.</summary>
     public DateTimeOffset? LastCheckoutAttemptAt { get; private set; }
 
+    /// <summary>Gets when the provider explicitly vetoed replaying the checkout create, or null while replay is allowed.</summary>
+    public DateTimeOffset? CheckoutCreateForbiddenAt { get; private set; }
+
     /// <summary>Gets the immutable first provider checkout creation attempt instant, or null before it.</summary>
     public DateTimeOffset? FirstCheckoutAttemptAt =>
         CheckoutRecoveryWindowStart is { } start ? start.Add(CheckoutAttemptLookback) : null;
@@ -570,6 +573,23 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         SetUpdatedProperties(now, updatedBy: null);
     }
 
+    /// <summary>
+    /// Durably forbids replaying the provider checkout create after the provider
+    /// explicitly vetoed it. The marker survives restarts and later claims, so
+    /// recovery stays lookup-only; it is sticky once set.
+    /// </summary>
+    /// <param name="now">The current UTC instant.</param>
+    public void ForbidCheckoutCreateReplay(DateTimeOffset now)
+    {
+        if (CheckoutProviderSessionId is not null || CheckoutCreateForbiddenAt is not null)
+        {
+            return;
+        }
+
+        CheckoutCreateForbiddenAt = now;
+        SetUpdatedProperties(now, updatedBy: null);
+    }
+
     /// <summary>Stores the verified provider price snapshot exactly once.</summary>
     /// <param name="snapshot">The canonical serialized verified lines.</param>
     /// <returns>True when stored or already identical; false for a conflicting later snapshot.</returns>
@@ -906,6 +926,7 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         !IsPaidAt(now)
         && ApprovalStatus != ApprovalStatus.Rejected
         && CheckoutProviderSessionId is null
+        && CheckoutCreateForbiddenAt is null
         && !IsCheckoutAmbiguityExpiredAt(now, ambiguityHours);
 
     /// <summary>Gets whether a usable provider checkout URL is currently bound.</summary>
@@ -919,7 +940,7 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         && CheckoutExpiresAt is { } expiresAt
         && expiresAt > now;
 
-    /// <summary>Gets whether an expired ambiguous checkout can perform lookup-only recovery.</summary>
+    /// <summary>Gets whether a previously attempted checkout must recover by lookup only.</summary>
     /// <param name="now">The current UTC instant.</param>
     /// <param name="ambiguityHours">The provider idempotency retention window.</param>
     /// <returns>Whether a previously attempted checkout must be recovered without creating.</returns>
@@ -928,7 +949,7 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         && ApprovalStatus != ApprovalStatus.Rejected
         && CheckoutProviderSessionId is null
         && CheckoutCreateAttempts > 0
-        && IsCheckoutAmbiguityExpiredAt(now, ambiguityHours);
+        && (CheckoutCreateForbiddenAt is not null || IsCheckoutAmbiguityExpiredAt(now, ambiguityHours));
 
     /// <summary>Gets the desired generation only when the order is active.</summary>
     /// <param name="now">The current UTC instant.</param>

@@ -293,6 +293,13 @@ public static class CheckoutWorkHandler
                     now);
             }
 
+            if (command.ForbidCheckoutCreate)
+            {
+                // An explicit provider veto is durable: later claims on this
+                // order may only look the create up, never replay it.
+                order.ForbidCheckoutCreateReplay(now);
+            }
+
             order.ReleaseCheckoutLease(command.LeaseToken, command.Category, now);
         }
 

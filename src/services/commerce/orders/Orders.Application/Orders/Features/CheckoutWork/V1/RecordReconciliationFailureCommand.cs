@@ -24,4 +24,7 @@ public sealed record RecordReconciliationFailureCommand(
 {
     /// <summary>Gets the resumable lookup-only recovery progress to persist before releasing the lease.</summary>
     public CheckoutRecoveryState? Recovery { get; init; }
+
+    /// <summary>Gets a value indicating whether the provider explicitly vetoed replaying the checkout create.</summary>
+    public bool ForbidCheckoutCreate { get; init; }
 }

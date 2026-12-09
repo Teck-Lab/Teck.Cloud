@@ -579,24 +579,28 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         => Guid.TryParse(value, out var orderId) ? orderId : null;
 
     private static bool IsAmbiguous(StripeException exception)
-        => exception.HttpStatusCode is HttpStatusCode.RequestTimeout
-            or HttpStatusCode.InternalServerError
-            or HttpStatusCode.BadGateway
-            or HttpStatusCode.ServiceUnavailable
-            or HttpStatusCode.GatewayTimeout
-            or HttpStatusCode.TooManyRequests;
+        => (int)exception.HttpStatusCode >= 500
+            || exception.HttpStatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests;
+
+    private static bool TryReadRetryGuidance(StripeException exception, out bool shouldRetry)
+    {
+        // Stripe answers an explicit retry veto with a false header. When the
+        // header is absent the SDK's own policy applies: retry ambiguity and
+        // conflicts inside the same-key retention window.
+        shouldRetry = false;
+        var headers = exception.StripeResponse?.Headers;
+        return headers is not null
+            && headers.TryGetValues("Stripe-Should-Retry", out var values)
+            && bool.TryParse(values.FirstOrDefault(), out shouldRetry);
+    }
 
     private static bool ShouldRetryCreate(StripeException exception)
-    {
-        var retryHeader = exception.StripeResponse?.Headers;
-        var shouldRetry = false;
-        var hasGuidance = retryHeader is not null
-            && retryHeader.TryGetValues("Stripe-Should-Retry", out var values)
-            && bool.TryParse(values.FirstOrDefault(), out shouldRetry);
-        return hasGuidance
+        => TryReadRetryGuidance(exception, out var shouldRetry)
             ? shouldRetry
             : IsAmbiguous(exception) || exception.HttpStatusCode == HttpStatusCode.Conflict;
-    }
+
+    private static bool IsReplayForbidden(StripeException exception)
+        => TryReadRetryGuidance(exception, out var shouldRetry) && !shouldRetry;
 
     private static DisputeEvidence ClassifyDisputes(List<Dispute> data)
     {
@@ -1126,12 +1130,18 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         // must still use same-key recovery within its own retention window.
         var attemptedAt = order.AttemptedAt
             ?? (order.RequestedAt == default ? now : order.RequestedAt);
-        var createDeadline = attemptedAt + IdempotencyRetention;
+
+        // The adapter's own retention is the hard cap: a shorter effective
+        // deadline decided by the durable worker state wins at both sends.
+        var retentionDeadline = attemptedAt + IdempotencyRetention;
+        var createDeadline = order.CreateDeadline is { } durable && durable < retentionDeadline
+            ? durable
+            : retentionDeadline;
 
         return (order.CheckoutSessionId is not null || order.ProviderSubscriptionId is not null, allowCreate) switch
         {
             (true, _) => await RecoverBoundAsync(order, mode, cancellationToken).ConfigureAwait(false),
-            (false, true) when CanSendCreate(now, createDeadline) =>
+            (false, true) when !order.CreateForbidden && CanSendCreate(now, createDeadline) =>
                 await CreateCoreAsync(order, mode, createDeadline, cancellationToken).ConfigureAwait(false),
             _ => await SearchAndAdoptAsync(order, mode, cancellationToken).ConfigureAwait(false),
         };
@@ -1160,7 +1170,11 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
         if (!attempt.Retryable)
         {
-            return CheckoutFailure(BillingCheckoutStatus.Unavailable, mode, attempt.FailureCode);
+            return CheckoutFailure(
+                BillingCheckoutStatus.Unavailable,
+                mode,
+                attempt.FailureCode,
+                replayForbidden: attempt.ReplayForbidden);
         }
 
         if (!CanSendCreate(_timeProvider.GetUtcNow(), createDeadline))
@@ -1175,7 +1189,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         var status = attempt.Retryable ? BillingCheckoutStatus.Pending : BillingCheckoutStatus.Unavailable;
         return attempt.Session is not null
             ? await ClassifySessionAsync(attempt.Session, order, mode, cancellationToken).ConfigureAwait(false)
-            : CheckoutFailure(status, mode, attempt.FailureCode);
+            : CheckoutFailure(status, mode, attempt.FailureCode, replayForbidden: attempt.ReplayForbidden);
     }
 
     private async Task<CreateAttempt> CreateAttemptAsync(
@@ -1188,22 +1202,35 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             var session = await _sessionCreates!
                 .CreateAsync(options, requestOptions, cancellationToken)
                 .ConfigureAwait(false);
-            return new CreateAttempt(session, FailureCode: null, Retryable: false);
+            return new CreateAttempt(session, FailureCode: null, Retryable: false, ReplayForbidden: false);
         }
         catch (StripeException ex)
         {
+            var replayForbidden = IsReplayForbidden(ex);
+            var failureCode = replayForbidden
+                ? BillingFailureCodes.ProviderReplayForbidden
+                : MapProviderFailure(ex);
             return new CreateAttempt(
                 Session: null,
-                FailureCode: MapProviderFailure(ex),
-                Retryable: ShouldRetryCreate(ex));
+                FailureCode: failureCode,
+                Retryable: !replayForbidden && ShouldRetryCreate(ex),
+                ReplayForbidden: replayForbidden);
         }
         catch (HttpRequestException)
         {
-            return new CreateAttempt(Session: null, FailureCode: BillingFailureCodes.ProviderUnavailable, Retryable: true);
+            return new CreateAttempt(
+                Session: null,
+                FailureCode: BillingFailureCodes.ProviderUnavailable,
+                Retryable: true,
+                ReplayForbidden: false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return new CreateAttempt(Session: null, FailureCode: BillingFailureCodes.ProviderUnavailable, Retryable: true);
+            return new CreateAttempt(
+                Session: null,
+                FailureCode: BillingFailureCodes.ProviderUnavailable,
+                Retryable: true,
+                ReplayForbidden: false);
         }
     }
 
@@ -2366,15 +2393,17 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         BillingCheckoutStatus status,
         string? failureCode,
         string? sessionId = null,
-        CheckoutRecoveryState? recovery = null)
-        => CheckoutFailure(status, _mode ?? BillingProviderMode.Test, failureCode, sessionId, recovery);
+        CheckoutRecoveryState? recovery = null,
+        bool replayForbidden = false)
+        => CheckoutFailure(status, _mode ?? BillingProviderMode.Test, failureCode, sessionId, recovery, replayForbidden);
 
     private BillingCheckout CheckoutFailure(
         BillingCheckoutStatus status,
         BillingProviderMode mode,
         string? failureCode,
         string? sessionId = null,
-        CheckoutRecoveryState? recovery = null)
+        CheckoutRecoveryState? recovery = null,
+        bool replayForbidden = false)
         => new(
             Status: status,
             ProviderSessionId: sessionId,
@@ -2385,6 +2414,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             FailureCode: failureCode)
         {
             Recovery = recovery,
+            ReplayForbidden = replayForbidden,
         };
 
     private BillingPriceVerification PriceFailure(string failureCode)
@@ -2989,7 +3019,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
             => new(Results: null, FailureCode: failureCode, Retryable: retryable);
     }
 
-    private sealed record CreateAttempt(Session? Session, string? FailureCode, bool Retryable);
+    private sealed record CreateAttempt(Session? Session, string? FailureCode, bool Retryable, bool ReplayForbidden);
 
     private sealed class ReconcileState(
         BillingOrder order,

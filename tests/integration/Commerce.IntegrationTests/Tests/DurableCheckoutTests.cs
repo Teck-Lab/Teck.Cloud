@@ -2361,6 +2361,50 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         }
     }
 
+    /// <summary>An explicit provider veto survives the claim so later claims only look the create up.</summary>
+    /// <returns>The forbidden-replay assertion task.</returns>
+    [Fact]
+    public async Task ProviderNoRetryGuidanceForbidsCreateOnLaterClaims()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        var boundSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+
+        // The create is still inside its durable window: only the provider's
+        // explicit veto forbids replaying it.
+        stack.Stripe.FailNextSessionCreate(checkout.OrderId, statusCode: 503, shouldRetry: false);
+        await ExpireCheckoutAndRequeueCreateInsideWindowAsync(stack, checkout.OrderId, cancellationToken)
+            .ConfigureAwait(true);
+
+        await BoundedWait.UntilAsync(
+            async probe => await Db.ScalarAsync(
+                connectionString,
+                """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 AND "CheckoutCreateForbiddenAt" IS NOT NULL""",
+                probe,
+                checkout.OrderId).ConfigureAwait(true) == 1,
+            TimeSpan.FromSeconds(90),
+            "The provider create-replay veto was not recorded durably.",
+            cancellationToken).ConfigureAwait(true);
+        stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(2);
+        stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+
+        // The next claim must recover by lookup only: the marker stays set and
+        // the original session is rebound without another POST.
+        _ = await NudgeCheckoutJobAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        var rebound = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        rebound.ShouldBe(boundSession);
+        (await Db.ScalarAsync(
+            connectionString,
+            """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 AND "CheckoutCreateForbiddenAt" IS NOT NULL""",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
+        stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(2);
+    }
+
     private static async Task<string> AwaitBoundProviderSessionAsync(
         CommerceStack stack,
         Guid orderId,
@@ -2425,6 +2469,52 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         _ = recoveryWindow is { } window
             ? await ExecuteAsync(stack, expireSql, cancellationToken, orderId, window.Start, window.End).ConfigureAwait(true)
             : await ExecuteAsync(stack, expireSql, cancellationToken, orderId).ConfigureAwait(true);
+
+        var requeueSql = string.Join(
+            '\n',
+            "WITH requeued AS (",
+            "    UPDATE orders.\"ReconciliationJobs\"",
+            "    SET \"Status\" = 1,",
+            "        \"DueAt\" = now(),",
+            "        \"LeaseToken\" = NULL,",
+            "        \"LeaseUntil\" = NULL,",
+            "        \"CompletedAt\" = NULL",
+            "    WHERE \"OrderId\" = $1 AND \"Kind\" = 1 AND \"IsDeleted\" = FALSE",
+            "    RETURNING 1",
+            ")",
+            "SELECT count(*) FROM requeued");
+        _ = await ExecuteAsync(stack, requeueSql, cancellationToken, orderId).ConfigureAwait(true);
+    }
+
+    private static async Task ExpireCheckoutAndRequeueCreateInsideWindowAsync(
+        CommerceStack stack,
+        Guid orderId,
+        CancellationToken cancellationToken)
+    {
+        // The durable first-attempt anchor stays one hour old, so the create
+        // window is still open; only provider evidence may forbid the replay.
+        var expireSql = string.Join(
+            '\n',
+            "WITH expired AS (",
+            "    UPDATE orders.\"Orders\"",
+            "    SET \"CheckoutProviderSessionId\" = NULL,",
+            "        \"CheckoutUrl\" = NULL,",
+            "        \"CheckoutExpiresAt\" = NULL,",
+            "        \"CheckoutSessionBoundAt\" = NULL,",
+            "        \"CheckoutLeaseToken\" = NULL,",
+            "        \"CheckoutLeaseUntil\" = NULL,",
+            "        \"CheckoutRecoveryWindowStart\" = NULL,",
+            "        \"CheckoutRecoveryWindowEnd\" = NULL,",
+            "        \"CheckoutRecoveryCursor\" = NULL,",
+            "        \"CheckoutRecoverySessionId\" = NULL,",
+            "        \"CheckoutRecoverySubscriptionId\" = NULL,",
+            "        \"CheckoutRequestedAt\" = now() - interval '2 hours',",
+            "        \"LastCheckoutAttemptAt\" = now() - interval '1 hour'",
+            "    WHERE \"Id\" = $1",
+            "    RETURNING 1",
+            ")",
+            "SELECT count(*) FROM expired");
+        _ = await ExecuteAsync(stack, expireSql, cancellationToken, orderId).ConfigureAwait(true);
 
         var requeueSql = string.Join(
             '\n',

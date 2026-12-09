@@ -174,9 +174,61 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
         created.ProviderSessionId.ShouldBe(stack.Stripe.State(checkout.OrderId).SessionId);
         stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(3);
         stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+
+        // The retry must replay the exact same create; a fresh or empty key
+        // would let the provider create a second session.
+        var idempotencyKeys = stack.Stripe.SessionCreateIdempotencyKeys(checkout.OrderId);
+        idempotencyKeys.Count.ShouldBe(3);
+        idempotencyKeys.ShouldAllBe(key => !string.IsNullOrEmpty(key));
+        idempotencyKeys.Distinct(StringComparer.Ordinal).Count().ShouldBe(1);
     }
 
-    /// <summary>An explicit Stripe-Should-Retry false suppresses the single inside-deadline retry.</summary>
+    /// <summary>An unhinted server error status at or above 500 is retried once, matching Stripe.NET.</summary>
+    /// <returns>The unhinted server-error retry assertion task.</returns>
+    [Fact]
+    public async Task UnhintedServerErrorRetriesOnce()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customer,
+            token,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var billingOrder = await LoadBillingOrderAsync(
+            stack,
+            keycloak.CustomerA.TenantId,
+            checkout.OrderId,
+            cancellationToken).ConfigureAwait(true);
+        var now = DateTimeOffset.UtcNow;
+        var candidate = billingOrder with
+        {
+            CheckoutSessionId = null,
+            ProviderSubscriptionId = null,
+            AttemptedAt = now,
+        };
+        var scope = stack.Orders.Application.Services.CreateAsyncScope();
+        await using var scopeLifetime = scope.ConfigureAwait(true);
+        var billing = scope.ServiceProvider.GetRequiredService<ICommerceBilling>();
+
+        // 501 is outside the classic ambiguity list but is still a server
+        // error, so the SDK's unhinted policy retries it once.
+        stack.Stripe.FailNextSessionCreate(checkout.OrderId, statusCode: 501);
+
+        var created = await billing.CreateAsync(candidate, cancellationToken).ConfigureAwait(true);
+
+        created.Status.ShouldBe(BillingCheckoutStatus.Created);
+        created.ProviderSessionId.ShouldBe(stack.Stripe.State(checkout.OrderId).SessionId);
+        created.ReplayForbidden.ShouldBeFalse();
+        stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(3);
+        stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+    }
+
+    /// <summary>An explicit Stripe-Should-Retry false suppresses the single inside-deadline retry and forbids replay.</summary>
     /// <returns>The provider no-retry guidance assertion task.</returns>
     [Fact]
     public async Task ProviderNoRetryGuidanceSuppressesTheCreateRetry()
@@ -212,7 +264,12 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
         var result = await billing.CreateAsync(candidate, cancellationToken).ConfigureAwait(true);
 
         result.Status.ShouldBe(BillingCheckoutStatus.Unavailable);
+        result.FailureCode.ShouldBe(BillingFailureCodes.ProviderReplayForbidden);
+        result.ReplayForbidden.ShouldBeTrue();
+
+        // The original order flow plus the one vetoed create; the retry was suppressed.
         stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(2);
+        stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
     }
 
     /// <summary>A paid invoice-payment amount that was not fully applied to the invoice never proves payment.</summary>
@@ -470,6 +527,115 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
         recovered.Status.ShouldBe(BillingCheckoutStatus.Created);
         recovered.ProviderSessionId.ShouldBe(boundSession);
         recovered.FailureCode.ShouldBeNull();
+
+        // The original flow plus exactly one failed create; the retry was never sent.
+        stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(2);
+        stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+    }
+
+    /// <summary>A durable deadline inside the safety margin blocks the initial send; lookup adopts the session.</summary>
+    /// <returns>The short-deadline initial-send assertion task.</returns>
+    [Fact]
+    public async Task ShorterEffectiveDeadlineBlocksInitialSend()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customer,
+            token,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var boundSession = stack.Stripe.State(checkout.OrderId).SessionId;
+
+        // Isolate the fixed recovery window to this order's real provider session.
+        var created = DateTimeOffset.UtcNow.AddDays(-20);
+        stack.Stripe.SetSessionCreated(checkout.OrderId, created);
+        var billingOrder = await LoadBillingOrderAsync(stack, keycloak.CustomerA.TenantId, checkout.OrderId, cancellationToken)
+            .ConfigureAwait(true);
+        var now = DateTimeOffset.UtcNow;
+        var clock = new FixedTimeProvider(now);
+        await using var provider = BuildBillingProvider(stack, clock);
+        var billing = provider.GetRequiredService<ICommerceBilling>();
+        var candidate = billingOrder with
+        {
+            CheckoutSessionId = null,
+            ProviderSubscriptionId = null,
+            AttemptedAt = now,
+
+            // Less than the safety margin remains inside the durable deadline,
+            // so the effective deadline forbids the send entirely.
+            CreateDeadline = now.AddMinutes(4),
+            CheckoutRecovery = new CheckoutRecoveryState(
+                created.AddHours(-1),
+                created.AddHours(1),
+                Cursor: null,
+                CandidateSessionId: null,
+                CandidateSubscriptionId: null),
+        };
+
+        var recovered = await billing.CreateAsync(candidate, cancellationToken).ConfigureAwait(true);
+
+        recovered.Status.ShouldBe(BillingCheckoutStatus.Created);
+        recovered.ProviderSessionId.ShouldBe(boundSession);
+        recovered.FailureCode.ShouldBeNull();
+        stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+        stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(1);
+    }
+
+    /// <summary>A durable deadline that expires after the first send blocks the retry; lookup adopts the session.</summary>
+    /// <returns>The short-deadline retry assertion task.</returns>
+    [Fact]
+    public async Task ShorterEffectiveDeadlineBlocksRetryAfterFirstSend()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customer,
+            token,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var boundSession = stack.Stripe.State(checkout.OrderId).SessionId;
+
+        var created = DateTimeOffset.UtcNow.AddDays(-20);
+        stack.Stripe.SetSessionCreated(checkout.OrderId, created);
+        var billingOrder = await LoadBillingOrderAsync(stack, keycloak.CustomerA.TenantId, checkout.OrderId, cancellationToken)
+            .ConfigureAwait(true);
+        var now = DateTimeOffset.UtcNow;
+
+        // The first send fits inside the durable deadline; once the provider
+        // failure returns, the clock has moved past it.
+        var clock = new CreateAttemptDeadlineClock(stack.Stripe, checkout.OrderId, now, now.AddMinutes(11));
+        await using var provider = BuildBillingProvider(stack, clock);
+        var billing = provider.GetRequiredService<ICommerceBilling>();
+        var candidate = billingOrder with
+        {
+            CheckoutSessionId = null,
+            ProviderSubscriptionId = null,
+            AttemptedAt = now,
+            CreateDeadline = now.AddMinutes(10),
+            CheckoutRecovery = new CheckoutRecoveryState(
+                created.AddHours(-1),
+                created.AddHours(1),
+                Cursor: null,
+                CandidateSessionId: null,
+                CandidateSubscriptionId: null),
+        };
+        stack.Stripe.FailNextSessionCreate(checkout.OrderId, statusCode: 503);
+
+        var recovered = await billing.CreateAsync(candidate, cancellationToken).ConfigureAwait(true);
+
+        recovered.Status.ShouldBe(BillingCheckoutStatus.Created);
+        recovered.ProviderSessionId.ShouldBe(boundSession);
+        recovered.FailureCode.ShouldBeNull();
+        recovered.ReplayForbidden.ShouldBeFalse();
 
         // The original flow plus exactly one failed create; the retry was never sent.
         stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(2);

@@ -121,31 +121,6 @@ public sealed partial class ProviderReconciliationWorker(
         }
     }
 
-    private static BillingOrder BuildOrder(OrderWorkFact facts, IReadOnlyList<BillingVerifiedPriceLine> lines) => new(
-        Guid.Parse(facts.TenantId),
-        facts.OrderId,
-        facts.SubscriptionId,
-        facts.OfferId,
-        TierName(facts.Tier),
-        lines,
-        facts.SessionId,
-        facts.ProviderSubscriptionId,
-        facts.CheckoutRequestedAt,
-        facts.ProviderInvoiceId,
-        facts.PaidThrough)
-    {
-        CheckoutRecovery = facts.CheckoutRecoveryWindowStart is { } windowStart &&
-                           facts.CheckoutRecoveryWindowEnd is { } windowEnd
-            ? new CheckoutRecoveryState(
-                windowStart,
-                windowEnd,
-                facts.CheckoutRecoveryCursor,
-                facts.CheckoutRecoverySessionId,
-                facts.CheckoutRecoverySubscriptionId)
-            : null,
-        AttemptedAt = FirstAttemptAt(facts),
-    };
-
     private static DateTimeOffset FirstAttemptAt(OrderWorkFact facts) =>
         facts.CheckoutRecoveryWindowStart is { } start
             ? start.Add(Order.CheckoutAttemptLookback)
@@ -238,6 +213,36 @@ public sealed partial class ProviderReconciliationWorker(
             : (token, await orders.LoadAsync(claim.TenantId, claim.OrderId, cancellationToken).ConfigureAwait(false));
     }
 
+    private BillingOrder BuildOrder(OrderWorkFact facts, IReadOnlyList<BillingVerifiedPriceLine> lines) => new(
+        Guid.Parse(facts.TenantId),
+        facts.OrderId,
+        facts.SubscriptionId,
+        facts.OfferId,
+        TierName(facts.Tier),
+        lines,
+        facts.SessionId,
+        facts.ProviderSubscriptionId,
+        facts.CheckoutRequestedAt,
+        facts.ProviderInvoiceId,
+        facts.PaidThrough)
+    {
+        CheckoutRecovery = facts.CheckoutRecoveryWindowStart is { } windowStart &&
+                           facts.CheckoutRecoveryWindowEnd is { } windowEnd
+            ? new CheckoutRecoveryState(
+                windowStart,
+                windowEnd,
+                facts.CheckoutRecoveryCursor,
+                facts.CheckoutRecoverySessionId,
+                facts.CheckoutRecoverySubscriptionId)
+            : null,
+        AttemptedAt = FirstAttemptAt(facts),
+
+        // The worker's configured window and the adapter's retention must be
+        // one durable deadline anchored on the immutable first attempt.
+        CreateDeadline = FirstAttemptAt(facts).AddHours(AmbiguityHours),
+        CreateForbidden = facts.CheckoutCreateForbiddenAt is not null,
+    };
+
     private async Task ScanAsync(CancellationToken cancellationToken)
     {
         var scope = scopeFactory.CreateAsyncScope();
@@ -328,7 +333,8 @@ public sealed partial class ProviderReconciliationWorker(
 
         var firstAttemptAt = FirstAttemptAt(facts);
         if (facts.CheckoutCreateAttempts > 0
-            && now > firstAttemptAt.AddHours(AmbiguityHours))
+            && (facts.CheckoutCreateForbiddenAt is not null
+                || now > firstAttemptAt.AddHours(AmbiguityHours)))
         {
             await RecoverCheckoutAsync(claim, facts, bus, billing, orders, receipts, now, cancellationToken).ConfigureAwait(false);
             return;
@@ -576,7 +582,11 @@ public sealed partial class ProviderReconciliationWorker(
         var firstAttemptAt = firstAttempt ? now : FirstAttemptAt(facts);
         var withinRetention = firstAttempt ||
             now - firstAttemptAt <= TimeSpan.FromHours(AmbiguityHours);
-        var order = BuildOrder(facts, verification.Lines) with { AttemptedAt = firstAttemptAt };
+        var order = BuildOrder(facts, verification.Lines) with
+        {
+            AttemptedAt = firstAttemptAt,
+            CreateDeadline = firstAttemptAt.AddHours(AmbiguityHours),
+        };
         BillingCheckout checkout;
         try
         {
@@ -616,7 +626,8 @@ public sealed partial class ProviderReconciliationWorker(
             abandon: false,
             receipts,
             cancellationToken,
-            recovery: checkout.Recovery);
+            recovery: checkout.Recovery,
+            forbidCheckoutCreate: checkout.ReplayForbidden);
 
     private async Task ProcessPaymentAsync(
         JobClaim claim,
@@ -792,7 +803,8 @@ public sealed partial class ProviderReconciliationWorker(
         ProviderReceiptStore receipts,
         CancellationToken cancellationToken,
         IReadOnlyList<Guid>? receiptIds = null,
-        CheckoutRecoveryState? recovery = null)
+        CheckoutRecoveryState? recovery = null,
+        bool forbidCheckoutCreate = false)
     {
         var recorded = await bus.InvokeForTenantAsync<ErrorOr<bool>>(
             claim.TenantId,
@@ -806,6 +818,7 @@ public sealed partial class ProviderReconciliationWorker(
                 abandon)
             {
                 Recovery = recovery,
+                ForbidCheckoutCreate = forbidCheckoutCreate,
             },
             cancellationToken).ConfigureAwait(false);
         if (recorded.IsError || !recorded.Value)

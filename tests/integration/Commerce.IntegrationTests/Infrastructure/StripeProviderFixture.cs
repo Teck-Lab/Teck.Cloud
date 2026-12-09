@@ -59,6 +59,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     private readonly List<string> _subscriptionSearchPages = [];
     private readonly List<SeededSubscription> _seededSubscriptions = [];
     private readonly Dictionary<string, List<Dictionary<string, string>>> _createForms = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<string>> _sessionCreateIdempotencyKeys = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SessionCreateFailure> _sessionCreateFailures = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _paymentIntentReads = new(StringComparer.Ordinal);
     private readonly Lock _sync = new();
@@ -613,6 +614,19 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         }
     }
 
+    /// <summary>Gets the Idempotency-Key header of every checkout-session create attempt for an order.</summary>
+    /// <param name="orderId">The order identifier.</param>
+    /// <returns>The recorded header values in request order; failed attempts included.</returns>
+    public IReadOnlyList<string> SessionCreateIdempotencyKeys(Guid orderId)
+    {
+        lock (_sync)
+        {
+            return _sessionCreateIdempotencyKeys.TryGetValue(orderId.ToString("D"), out var keys)
+                ? [.. keys]
+                : [];
+        }
+    }
+
     /// <summary>Counts PaymentIntent reads for an order.</summary>
     /// <param name="orderId">The order identifier.</param>
     /// <returns>The number of PaymentIntent objects fetched for the order.</returns>
@@ -952,6 +966,21 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         }
     }
 
+    private void RecordSessionCreateIdempotencyKey(Guid orderId, string? idempotencyKey)
+    {
+        lock (_sync)
+        {
+            var key = orderId.ToString("D");
+            if (!_sessionCreateIdempotencyKeys.TryGetValue(key, out var keys))
+            {
+                keys = [];
+                _sessionCreateIdempotencyKeys[key] = keys;
+            }
+
+            keys.Add(idempotencyKey ?? string.Empty);
+        }
+    }
+
     private bool TryConsumeSessionCreateFailure(Guid orderId, out SessionCreateFailure failure)
     {
         lock (_sync)
@@ -983,6 +1012,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         }
 
         RecordCreateForm(orderId, form);
+        RecordSessionCreateIdempotencyKey(orderId, request.Headers["Idempotency-Key"].ToString());
         if (TryConsumeSessionCreateFailure(orderId, out var failure))
         {
             if (failure.ShouldRetry is { } shouldRetry)
@@ -1029,11 +1059,14 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         {
             if (_byOrder.TryGetValue(orderId.ToString("D"), out var existing))
             {
+                // A replay must present the same idempotency key that created
+                // the session; an unmapped or absent key is a provider error,
+                // never a silent replay.
                 return !string.IsNullOrEmpty(idempotencyKey)
                     && _idempotentSessions.TryGetValue(idempotencyKey, out var mapped)
-                    && !string.Equals(mapped, existing.SessionId, StringComparison.Ordinal)
-                    ? StripeError("idempotency_error")
-                    : Results.Content(SessionJson(existing), "application/json");
+                    && string.Equals(mapped, existing.SessionId, StringComparison.Ordinal)
+                    ? Results.Content(SessionJson(existing), "application/json")
+                    : StripeError("idempotency_error");
             }
 
             var id = "cs_test_" + orderId.ToString("N");

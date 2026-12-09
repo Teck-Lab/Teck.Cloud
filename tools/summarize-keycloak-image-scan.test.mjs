@@ -1914,8 +1914,19 @@ test("K6 earlier outcomes take precedence and every write failure is a reporting
     const summaryFile = path.join(summaryWriteFailure.fixture.evidenceDirectory, "summary.md");
     assert.equal(fs.existsSync(summaryFile), false, "failed summary must not remain");
     assert.equal(summaryWriteFailure.summary, undefined);
-    assert.match(summaryWriteFailure.stepSummary, /Scanner or report error/iu);
-    assert.ok(!summaryWriteFailure.stepSummary.includes("Passed: no blocking findings"));
+    assert.ok(
+      summaryWriteFailure.stepSummary.includes("Passed: no blocking findings"),
+      "a staging failure must not hide the real clean-scan classification",
+    );
+    assert.equal(
+      summaryWriteFailure.stepSummary.match(/could not be staged/gu)?.length,
+      1,
+      "the staging failure must be reported exactly once",
+    );
+    assert.match(
+      summaryWriteFailure.stepSummary,
+      /could not be staged[^\n]*upload is withheld[^\n]*not a clean or complete verdict/iu,
+    );
     assert.match(summaryWriteFailure.stderr, /summary/iu);
     assert.ok(!summaryWriteFailure.stderr.includes(marker));
     assertSafeOutputs(summaryWriteFailure);
@@ -1923,27 +1934,62 @@ test("K6 earlier outcomes take precedence and every write failure is a reporting
     cleanup(summaryWriteFailure);
   }
 
-  const appendFailure = executeCase({
-    env: { GITHUB_STEP_SUMMARY: path.join(os.tmpdir(), "missing-keycloak-k6", "summary.md") },
+  const blockingStagingFailure = executeCase({
+    gateOutcome: "failure",
+    gate: sarifReport({ results: [packageResult("CVE-2026-7003")] }),
     beforeRun: (fixture) => {
       fs.writeFileSync(path.join(fixture.evidenceDirectory, "summary.md"), marker);
     },
   });
   try {
+    assert.equal(blockingStagingFailure.status, 1);
+    assert.equal(blockingStagingFailure.outputs.blocking_evidence, "false");
+    const stepSummary = blockingStagingFailure.stepSummary;
+    assert.ok(stepSummary.includes("Blocking findings reported"));
+    assert.deepEqual(
+      dataRows(stepSummary),
+      [["CVE-2026-7003", "HIGH", "sqlite-libs", "3.34.1-11.el9&#95;8", "3.34.1-12.el9&#95;9"]],
+      "a staging failure must not hide verified blocking rows",
+    );
+    assert.equal(
+      stepSummary.match(/could not be staged/gu)?.length,
+      1,
+      "the staging failure must be reported exactly once",
+    );
+    assert.ok(
+      blockingStagingFailure.evidence["gate-evidence.json"],
+      "validated gate evidence must remain available locally when only staging fails",
+    );
+    assert.equal(
+      fs.existsSync(path.join(blockingStagingFailure.fixture.evidenceDirectory, "summary.md")),
+      false,
+      "failed summary must not remain",
+    );
+    assertSafeOutputs(blockingStagingFailure);
+  } finally {
+    cleanup(blockingStagingFailure);
+  }
+
+  const appendParent = fs.mkdtempSync(path.join(os.tmpdir(), "teck-keycloak-append-"));
+  const appendFailure = executeCase({
+    env: { GITHUB_STEP_SUMMARY: path.join(appendParent, "missing", "summary.md") },
+  });
+  try {
     assert.equal(appendFailure.status, 1);
-    assert.match(appendFailure.stderr, /summary/iu);
+    assert.match(appendFailure.stderr, /could not be appended to the job summary/iu);
+    assert.doesNotMatch(appendFailure.stderr, /could not be staged/iu);
     assert.equal(
       fs.existsSync(path.join(appendFailure.fixture.evidenceDirectory, "summary.md")),
       false,
-      "a summary that was not staged must not remain selectable",
+      "a successfully staged summary must be removed after the Actions append fails",
     );
-    assert.ok(
-      !appendFailure.summary?.includes("Passed: no blocking findings"),
-      "a reporting failure must not stage a clean evidence summary",
-    );
+    assert.equal(appendFailure.summary, undefined);
+    assert.equal(appendFailure.stepSummary, undefined, "no step summary was written");
     assert.ok(!appendFailure.stderr.includes(marker));
+    assertSafeOutputs(appendFailure);
   } finally {
     cleanup(appendFailure);
+    fs.rmSync(appendParent, { recursive: true, force: true });
   }
 });
 

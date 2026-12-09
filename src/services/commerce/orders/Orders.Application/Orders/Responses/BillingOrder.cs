@@ -30,4 +30,14 @@ public sealed record BillingOrder(
 
     /// <summary>Gets the immutable first provider attempt instant used to bound same-key create recovery, or null before an attempt.</summary>
     public DateTimeOffset? AttemptedAt { get; init; }
+
+    /// <summary>
+    /// Gets the durable instant after which no create may be sent. The adapter
+    /// caps it at the provider idempotency retention and re-checks it before
+    /// every send.
+    /// </summary>
+    public DateTimeOffset? CreateDeadline { get; init; }
+
+    /// <summary>Gets a value indicating whether the provider vetoed replaying the create; recovery is lookup-only.</summary>
+    public bool CreateForbidden { get; init; }
 }

@@ -48,6 +48,9 @@ public static class BillingFailureCodes
     /// <summary>The provider reports an idempotency key conflict; never issue a fresh key.</summary>
     public const string IdempotencyConflict = "idempotency_conflict";
 
+    /// <summary>The provider explicitly vetoed replaying this checkout create; no later claim may send it again.</summary>
+    public const string ProviderReplayForbidden = "provider_replay_forbidden";
+
     /// <summary>
     /// The same-key replay time a checkout create send must still leave before the
     /// provider idempotency retention deadline, covering request/response latency.
