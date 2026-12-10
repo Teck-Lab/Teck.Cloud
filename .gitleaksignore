@@ -21,3 +21,24 @@ de69c1245a5de2e0058cc4611e36104ab20f6336:docs/contracts/commerce/v1/customer.ope
 de69c1245a5de2e0058cc4611e36104ab20f6336:docs/contracts/commerce/v1/example-order-dedicated-active.json:jwt:14
 de69c1245a5de2e0058cc4611e36104ab20f6336:docs/contracts/commerce/v1/example-order-shared-active.json:jwt:14
 de69c1245a5de2e0058cc4611e36104ab20f6336:docs/contracts/commerce/v1/example-orders-page.json:jwt:16
+
+# Reviewed historical false positives: OpenAPI checksums and test-only fixtures.
+31bd7ff26ea733748b29037aa116168f5660cd92:tests/integration/Commerce.IntegrationTests/Infrastructure/CommerceTestConfiguration.cs:generic-api-key:14
+32022fe9d16e744df0783486c285a53231be91b0:tests/integration/Commerce.IntegrationTests/Gateway/CommerceFixtures.cs:generic-api-key:18
+3b311333e5164dc86dfeab4a80fc289e8e65f7cd:src/apps/storefront/src/server/commerce/checkout-core.test.ts:generic-api-key:19
+6f3ae9662ceb83bdb36c58ae3e8521f5d8f738a0:tests/integration/Commerce.IntegrationTests/Infrastructure/CommerceTestConfiguration.cs:generic-api-key:14
+8299cac1e8d37699c7522fe7c000a491e89a1c92:tests/integration/Commerce.IntegrationTests/Gateway/CommerceFixtures.cs:generic-api-key:20
+976275d8e7a09415e121a708c77098b3a127c2d5:tools/commerce-contract.test.mjs:generic-api-key:71
+976275d8e7a09415e121a708c77098b3a127c2d5:tools/commerce-contract.test.mjs:generic-api-key:72
+976275d8e7a09415e121a708c77098b3a127c2d5:tools/verify-commerce-contract.mjs:generic-api-key:556
+976275d8e7a09415e121a708c77098b3a127c2d5:tools/verify-commerce-contract.mjs:generic-api-key:557
+aaaa4e62406abb1682f730d1f8faa1b78a1df7c7:tools/verify-commerce-contract.mjs:generic-api-key:270
+aaaa4e62406abb1682f730d1f8faa1b78a1df7c7:tools/verify-commerce-contract.mjs:generic-api-key:271
+aadaaddc78859668553c3bfc4712de4962b0fdf5:tests/integration/Commerce.IntegrationTests/Infrastructure/CommerceTestConfiguration.cs:generic-api-key:14
+db89b19549ff48f1c116c1a8dd8f8c5e6869ddab:tools/commerce-contract.test.mjs:generic-api-key:58
+db89b19549ff48f1c116c1a8dd8f8c5e6869ddab:tools/commerce-contract.test.mjs:generic-api-key:59
+db89b19549ff48f1c116c1a8dd8f8c5e6869ddab:tools/verify-commerce-contract.mjs:generic-api-key:538
+db89b19549ff48f1c116c1a8dd8f8c5e6869ddab:tools/verify-commerce-contract.mjs:generic-api-key:539
+de790b55bedfbc316e0958bbad42cc30dce3576b:tests/integration/Commerce.IntegrationTests/Gateway/CommerceFixtures.cs:generic-api-key:20
+e95e24d1c4f22186e9e0eaf62e78d3d26da6fd18:tests/integration/Commerce.IntegrationTests/Gateway/CommerceFixtures.cs:generic-api-key:20
+ffbfe2d2c59cce1fe4b3bee6c1b86b5af9092c0c:tests/integration/Commerce.IntegrationTests/Infrastructure/CommerceTestConfiguration.cs:generic-api-key:16
