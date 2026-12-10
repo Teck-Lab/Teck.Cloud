@@ -6,9 +6,9 @@ The audited NuGet fix, Bun audit repair, and Keycloak image remediation are comp
 
 ## What Changes
 
-- Restore the .NET package graph with Microsoft.Bcl.Cryptography 10.0.16 and native audited locks. Prove normal and static profiles on the maintenance candidate and commerce-only code generation separately on its pinned source graph.
-- Regenerate the frozen Bun lock with the exact minimatch 11.0.10 override for GHSA-3924-r96c-gp9w.
-- Remediate only proven fixable findings in the locally built Keycloak candidate through the existing pinned image inputs, preserving realm, authentication, theme, optimized runtime, and deployment contracts.
+- Retain Microsoft.Bcl.Cryptography 10.0.16 and the native .NET locks on the maintenance branch. Verify normal and static profiles there and independently replay all four restore profiles on the pinned commerce source.
+- Retain the frozen Bun lock and minimatch 11.0.10 override for GHSA-3924-r96c-gp9w. Verify the actual final audit step.
+- Retain the already-published Keycloak image inputs and verify the completed composed-image proof and the final affected-image gate. No new diagnosis or image input change.
 - Add exact historical false-positive entries for documented OpenAPI checksums and test-only fixture cases. Keep full-history scanning, fetched refs, detector rules and failure behavior unchanged.
 
 ## Capabilities
