@@ -49,7 +49,7 @@ an open gap, even when the shared library builds.
 | src/shared/SharedKernel.Infrastructure | Auth/transports, messaging, health and observability   |
 | src/apps and src/packages              | Web/mobile ownership and shared TypeScript boundaries  |
 | src/aspire                             | AppHost profiles, local resources and lifecycle        |
-| tests                                  | Test contract, common tooling and coverage             |
+| tests                                  | Test contract and common tooling                       |
 | tests/unit, integration, architecture  | Boundary-specific evidence                             |
 | tests/e2e, then web or kubernetes      | Assembled/deployed behavior and resource ownership     |
 | tests/fixtures                         | Test-only composition and substitutions                |
@@ -75,7 +75,7 @@ contents into more instruction files:
 | Redis, distributed/output caching                  | [caching](caching.md), [Sentinel](redis-sentinel.md)                                                             |
 | OTEL, logs, health and redaction                   | [observability](observability.md), [health](health.md)                                                           |
 | Test selection, mocks and data                     | [testing](testing.md), [tooling](test-tooling.md)                                                                |
-| Analyzer/package/build enforcement                 | [.NET quality](dotnet-quality.md), [coverage](coverage.md)                                                       |
+| Analyzer/package/build enforcement                 | [.NET quality](dotnet-quality.md)                                                                                |
 | Aspire and deployed KIND tests                     | [local development](local-development.md)                                                                        |
 | CI, provenance and deferred work                   | [CI](ci.md), [supply chain](supply-chain.md), [roadmap](ci-roadmap.md)                                           |
 

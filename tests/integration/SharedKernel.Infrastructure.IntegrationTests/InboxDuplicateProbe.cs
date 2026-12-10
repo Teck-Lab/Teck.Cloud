@@ -5,6 +5,8 @@ using Microsoft.Extensions.Hosting;
 using Npgsql;
 using RabbitMQ.Client;
 using Shouldly;
+using Wolverine;
+using Wolverine.Runtime.Serialization;
 using Wolverine.Util;
 
 namespace SharedKernel.Infrastructure.IntegrationTests;
@@ -42,6 +44,28 @@ internal static partial class InboxDuplicateProbe
         var command = new NpgsqlCommand("SELECT count(*) FROM messages.wolverine_outgoing_envelopes", connection);
         await using var disposeCommand = command.ConfigureAwait(false);
         return (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+    }
+
+    /// <summary>Reads persisted outbox envelopes, including the serializer content type stored in each envelope.</summary>
+    /// <param name="database">Write-capable messaging database.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The persisted outgoing envelopes.</returns>
+    public static async Task<IReadOnlyList<Envelope>> ReadPendingOutgoingAsync(string database, CancellationToken cancellationToken)
+    {
+        var connection = new NpgsqlConnection(database);
+        await using var disposeConnection = connection.ConfigureAwait(false);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        var command = new NpgsqlCommand("SELECT body FROM messages.wolverine_outgoing_envelopes", connection);
+        await using var disposeCommand = command.ConfigureAwait(false);
+        var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await using var disposeReader = reader.ConfigureAwait(false);
+        var envelopes = new List<Envelope>();
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            envelopes.Add(EnvelopeSerializer.Deserialize(await reader.GetFieldValueAsync<byte[]>(0, cancellationToken).ConfigureAwait(false)));
+        }
+
+        return envelopes;
     }
 
     private static ValueTask PublishAsync(IChannel channel, Guid envelopeId, PublishedExternally message, CancellationToken cancellationToken) =>

@@ -22,9 +22,11 @@ public sealed partial class IngressTests
     public async Task TenantIngressRejectsHeaderOnlyAndInactiveIdentities()
     {
         var services = new ServiceCollection();
+        const string ActiveTenant = "11111111-1111-1111-1111-111111111111";
+        const string InactiveTenant = "22222222-2222-2222-2222-222222222222";
         var directory = Substitute.For<ITenantDirectory>();
-        _ = directory.IsActiveAsync("alpha", Arg.Any<CancellationToken>()).Returns(returnThis: true);
-        _ = directory.IsActiveAsync("inactive", Arg.Any<CancellationToken>()).Returns(returnThis: false);
+        _ = directory.IsActiveAsync(ActiveTenant, Arg.Any<CancellationToken>()).Returns(returnThis: true);
+        _ = directory.IsActiveAsync(InactiveTenant, Arg.Any<CancellationToken>()).Returns(returnThis: false);
         _ = services.AddSingleton(directory);
         await using var provider = services.BuildServiceProvider();
         var called = false;
@@ -35,22 +37,22 @@ public sealed partial class IngressTests
         });
         var http = new DefaultHttpContext { RequestServices = provider };
         http.SetEndpoint(new Endpoint(_ => Task.CompletedTask, new EndpointMetadataCollection(OperationScope.Tenant), "tenant"));
-        http.Request.Headers["x-tenant-id"] = "alpha";
+        http.Request.Headers["x-tenant-id"] = ActiveTenant;
         var operation = new OperationContext();
         await middleware.InvokeAsync(http, operation).ConfigureAwait(true);
         called.ShouldBeFalse();
         http.Response.StatusCode.ShouldBe(403);
         _ = Should.Throw<InvalidOperationException>(() => operation.Scope).ShouldBeOfType<InvalidOperationException>();
-        http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("organization", """{"inactive":{"id":"inactive"}}""", "JSON")], "test"));
+        http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("organization", """{"22222222-2222-2222-2222-222222222222":{"id":"22222222-2222-2222-2222-222222222222"}}""", "JSON")], "test"));
         await middleware.InvokeAsync(http, operation).ConfigureAwait(true);
         called.ShouldBeFalse();
-        http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("organization", """{"alpha":{"id":"alpha"}}""", "JSON"), new Claim("sub", "actor")], "test"));
+        http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("organization", """{"11111111-1111-1111-1111-111111111111":{"id":"11111111-1111-1111-1111-111111111111"}}""", "JSON"), new Claim("sub", "actor")], "test"));
         await middleware.InvokeAsync(http, operation).ConfigureAwait(true);
         called.ShouldBeTrue();
-        operation.Scope.TenantId.ShouldBe("alpha");
+        operation.Scope.TenantId.ShouldBe(ActiveTenant);
         operation.ActorId.ShouldBe("actor");
-        _ = await directory.Received(1).IsActiveAsync("inactive", Arg.Any<CancellationToken>()).ConfigureAwait(true);
-        _ = await directory.Received(1).IsActiveAsync("alpha", Arg.Any<CancellationToken>()).ConfigureAwait(true);
+        _ = await directory.Received(1).IsActiveAsync(InactiveTenant, Arg.Any<CancellationToken>()).ConfigureAwait(true);
+        _ = await directory.Received(1).IsActiveAsync(ActiveTenant, Arg.Any<CancellationToken>()).ConfigureAwait(true);
     }
 
     /// <summary>A global endpoint does not need a tenant resolver or fabricate a tenant.</summary>

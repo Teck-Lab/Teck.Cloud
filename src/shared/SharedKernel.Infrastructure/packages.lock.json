@@ -499,6 +499,16 @@
           "WolverineFx": "6.64.0"
         }
       },
+      "WolverineFx.MemoryPack": {
+        "type": "Direct",
+        "requested": "[6.64.0, )",
+        "resolved": "6.64.0",
+        "contentHash": "RDfT5mR/rljajQB8x8zLDFS59ZgpFUImavn3hbuWA0cfc+EbWLXS8SBGScY5w6LbQdNTULNmzPDRR8v9/wrN2A==",
+        "dependencies": {
+          "MemoryPack": "1.21.3",
+          "WolverineFx": "6.64.0"
+        }
+      },
       "WolverineFx.Postgresql": {
         "type": "Direct",
         "requested": "[6.64.0, )",
@@ -665,15 +675,6 @@
         "type": "Transitive",
         "resolved": "3.0.0",
         "contentHash": "WpbOg1UVlzfA0nC1fmIhuabvAHdYy3n6gKpgJm7OtFdYZcL35uoBy1R81SutV/F/dEivPpgMJVu121rSRGfIUw=="
-      },
-      "MemoryPack": {
-        "type": "Transitive",
-        "resolved": "1.21.4",
-        "contentHash": "wy3JTBNBsO8LfQcBvvYsWr3lm2Oakolrfu0UQ3oSJSEiD+7ye0GUhYTaXuYYBowqsXBXWD9gf2218ae0JRiYVQ==",
-        "dependencies": {
-          "MemoryPack.Core": "1.21.4",
-          "MemoryPack.Generator": "1.21.4"
-        }
       },
       "MemoryPack.Core": {
         "type": "Transitive",
@@ -1547,6 +1548,16 @@
         "requested": "[3.36.2, )",
         "resolved": "3.30.1",
         "contentHash": "HeWXDQBabQn/sCGicbeLJ0HMunknfC4FdLrOQOsaMJHcpqx3HVIpyyJqTrqJlWnza870twhOb+rBcaTiC/TlNA=="
+      },
+      "MemoryPack": {
+        "type": "CentralTransitive",
+        "requested": "[1.21.3, )",
+        "resolved": "1.21.4",
+        "contentHash": "wy3JTBNBsO8LfQcBvvYsWr3lm2Oakolrfu0UQ3oSJSEiD+7ye0GUhYTaXuYYBowqsXBXWD9gf2218ae0JRiYVQ==",
+        "dependencies": {
+          "MemoryPack.Core": "1.21.4",
+          "MemoryPack.Generator": "1.21.4"
+        }
       },
       "Microsoft.AspNetCore.Authentication.OpenIdConnect": {
         "type": "CentralTransitive",

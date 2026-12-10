@@ -204,7 +204,6 @@ and externally observable assertions when the first application is added.
 - `bun run test:integration`: focused real-dependency Testcontainers tests.
 - `bun run test:e2e`: the default Aspire stack smoke and Sentinel failover.
 - `bun run test:kubernetes`: isolated Aspire/KIND lifecycle and workload smoke.
-- `bun run coverage`: full unit/integration coverage gate.
 - `bun run security:audit`: NuGet and Bun dependency checks.
 
 Validation on 2026-11-14 passed both full and sandbox modes in separate disposable

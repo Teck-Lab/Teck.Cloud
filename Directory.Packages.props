@@ -11,7 +11,7 @@
     <PackageVersion Include="Aspire.Hosting.AppHost" Version="13.6.5" />
     <PackageVersion Include="Aspire.Hosting.Testing" Version="13.6.5" />
     <PackageVersion Include="AspNetCore.HealthChecks.NpgSql" Version="9.0.0" />
-    <PackageVersion Include="AspNetCore.HealthChecks.RabbitMQ" Version="9.0.0" />
+    <PackageVersion Include="AspNetCore.HealthChecks.Rabbitmq" Version="9.0.0" />
     <PackageVersion Include="AspNetCore.HealthChecks.Redis" Version="9.0.0" />
     <PackageVersion Include="AspNetCore.HealthChecks.ApplicationStatus" Version="9.0.0" />
     <PackageVersion Include="AspNetCore.HealthChecks.OpenIdConnectServer" Version="9.0.0" />
@@ -21,6 +21,7 @@
     <PackageVersion Include="FastEndpoints.Generator" Version="9.0.0" />
     <PackageVersion Include="FastEndpoints.Swagger" Version="9.0.0" />
     <PackageVersion Include="Scalar.AspNetCore" Version="2.21.0" />
+    <PackageVersion Include="Yarp.ReverseProxy" Version="2.3.0" />
     <PackageVersion Include="ErrorOr" Version="2.1.1" />
     <PackageVersion Include="ServiceScan.SourceGenerator" Version="3.2.2" />
     <PackageVersion Include="FluentValidation" Version="12.2.0" />
@@ -28,6 +29,12 @@
     <PackageVersion Include="WolverineFx" Version="6.64.0" />
     <PackageVersion Include="WolverineFx.FluentValidation" Version="6.64.0" />
     <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="6.64.0" />
+    <PackageVersion Include="WolverineFx.MemoryPack" Version="6.64.0" />
+    <!-- Approved foundation pin and transitive floor. WolverineFx.MemoryPack requires 1.21.3,
+         but FusionCache.Serialization.CysharpMemoryPack 2.9.0 requires MemoryPack >= 1.21.4, so
+         every consumer of the persistence stack resolves 1.21.4. No project references
+         MemoryPack directly; the messaging test receives the 1.21.4 generator transitively. -->
+    <PackageVersion Include="MemoryPack" Version="1.21.3" />
     <PackageVersion Include="WolverineFx.EntityFrameworkCore" Version="6.64.0" />
     <PackageVersion Include="Ardalis.Specification" Version="9.3.1" />
     <PackageVersion Include="Ardalis.SmartEnum" Version="8.2.0" />
@@ -44,6 +51,11 @@
     <PackageVersion Include="Keycloak.AuthServices.OpenTelemetry" Version="1.0.0" />
     <PackageVersion Include="Duende.AccessTokenManagement" Version="4.3.0" />
     <PackageVersion Include="Duende.AccessTokenManagement.OpenIdConnect" Version="4.3.0" />
+  </ItemGroup>
+  <ItemGroup Label="Commerce providers">
+    <!-- Orders owns the only Stripe adapter; Licensing the only signed-document producer. -->
+    <PackageVersion Include="Stripe.net" Version="50.0.0" />
+    <PackageVersion Include="Standard.Licensing" Version="1.3.1" />
   </ItemGroup>
   <ItemGroup Label="Shared foundation and tests">
     <PackageVersion Include="Microsoft.Extensions.Configuration.Abstractions" Version="11.0.0" />
@@ -119,7 +131,6 @@
     <PackageVersion Include="TngTech.ArchUnitNET" Version="0.13.5" />
     <PackageVersion Include="TngTech.ArchUnitNET.xUnitV3" Version="0.13.5" />
     <PackageVersion Include="Testcontainers.Keycloak" Version="4.16.0" />
-    <PackageVersion Include="coverlet.MTP" Version="10.1.0" />
   </ItemGroup>
   <ItemGroup Label="Build analyzers">
     <PackageVersion Include="NewStyleCop.Analyzers" Version="1.2.1" />
@@ -129,7 +140,7 @@
     <PackageVersion Include="SonarAnalyzer.CSharp" Version="10.36.0.15337" />
     <PackageVersion Include="Microsoft.VisualStudio.Threading.Analyzers" Version="18.12.1" />
     <PackageVersion Include="SecurityCodeScan.VS2019" Version="5.6.7" />
-    <PackageVersion Include="SmartanAlyzers.ExceptionAnalyzer" Version="1.0.10" />
+    <PackageVersion Include="SmartAnalyzers.ExceptionAnalyzer" Version="1.0.10" />
     <!-- Retain the existing beta: the last stable is older than the legacy setup. -->
     <PackageVersion Include="ErrorProne.NET.CoreAnalyzers" Version="0.9.0-beta.4" />
     <!-- Opt in only in projects that actually use Redis. -->
