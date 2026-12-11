@@ -1,3 +1,7 @@
+## 0. Verify independent reconciliation before the atomic sync
+
+- [ ] 0.1 Reconcile the existing entry order on patched main in one independent PR; verify unchanged entry set and native policy, exact clean three-way projection, independent review, required PR and landed main checks, and the same projection from live landed main before dispatching the atomic sync.
+
 ## 1. Candidate
 
 - [ ] 1.1 Reproduce and compare the two XML entries and nine branch-native lockfiles; pass normal/static locked restores and the private compatibility replay.
