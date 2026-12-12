@@ -43,3 +43,6 @@ db89b19549ff48f1c116c1a8dd8f8c5e6869ddab:tools/commerce-contract.test.mjs:generi
 db89b19549ff48f1c116c1a8dd8f8c5e6869ddab:tools/commerce-contract.test.mjs:generic-api-key:59
 db89b19549ff48f1c116c1a8dd8f8c5e6869ddab:tools/verify-commerce-contract.mjs:generic-api-key:538
 db89b19549ff48f1c116c1a8dd8f8c5e6869ddab:tools/verify-commerce-contract.mjs:generic-api-key:539
+
+# Reviewed false positive: the local diagnostic image tag in the Keycloak CI plan.
+b4185e6c722ccccd9ac8febba11fff860eefb286:openspec/changes/keycloak-ci/design.md:generic-api-key:33

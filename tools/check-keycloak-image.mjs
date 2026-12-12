@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import process from "node:process";
 
 const SCHEMA_VERSION = 2;
@@ -481,12 +481,7 @@ function renderSummary(result) {
 function appendToStepSummary(section) {
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
   if (!summaryPath) return;
-  let separator = "";
-  if (existsSync(summaryPath)) {
-    const existing = readFileSync(summaryPath, "utf8");
-    if (existing.length > 0 && !existing.endsWith("\n")) separator = "\n";
-  }
-  appendFileSync(summaryPath, `${separator}${section}\n`);
+  appendFileSync(summaryPath, `\n${section}\n`);
 }
 
 function run(argv) {
