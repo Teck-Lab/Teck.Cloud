@@ -131,6 +131,18 @@ they remain visible in the JSON artifact. Kyverno tests the workload policy with
 applies it to the same rendered overlay. The ambient manifest is appended for
 full-mode coverage; sandbox mode does not install mesh CRDs. These local checks
 do not establish a production overlay security posture.
+On PRs, Dependency Review supplies newly added package versions to
+`tools/check-dependency-licenses.mjs`. Known disallowed licenses (including GPL,
+AGPL, SSPL and BUSL) fail; approved permissive licenses pass. Missing,
+unrecognized or ambiguous licenses warn without blocking. The policy also warns
+for Verify NuGet packages and FluentAssertions 8+ so reviewers inspect their
+published-package terms, which may differ from source SPDX metadata. This is a
+curated watchlist, not automatic detection of every maintenance fee. The check
+covers changed versions reported by GitHub's dependency graph, not an inventory
+of every existing package. Dependency Review also shows known OpenSSF Scorecard
+scores for changed dependencies and warns on low scores. A malformed Dependency
+Review output fails the job.
+
 A dependency-review failure cannot
 be hidden as an intentional skip on a PR. Generated build output is excluded from
 configuration scanning; source manifests are included. The deliberately insecure
@@ -142,7 +154,8 @@ Dependabot checks Bun, central NuGet packages and Actions weekly. Nx updates sta
 together. Version updates wait seven days; security updates do not. Updates still
 need all applicable checks and review. OpenSSF Scorecard runs as an advisory job
 in Security and quality on main, weekly and manual runs. It retains an Actions
-artifact without publishing to the Scorecard service or blocking on an arbitrary score.
+artifact and publishes results to the Scorecard service for the README badge.
+Only that job has OIDC token permission. Its score does not block the security gate.
 
 Artifact builds and attestations are deferred until there is a package or image
 publication consumer. See [supply-chain.md](supply-chain.md) for the future
