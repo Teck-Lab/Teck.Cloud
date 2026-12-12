@@ -6,8 +6,8 @@ The affected-image CI gate can block unrelated work on inherited Keycloak OS fin
 
 ## What Changes
 
-- Upload exact-tested-image vulnerability evidence on both passing and blocking runs; classify blocking, no-listed-package-fix, and approved exception findings separately. Reject missing, malformed, or unsafe evidence (A1).
-- Deliver exact independently enforced exception authorization in the closing change only. An authenticated decision reaches the existing aggregate without a second native finding veto of the exact approved match, and fresh merge eligibility is proved at the actual merge boundary. The interim evidence change does not close the feature, and no active exception ships (A2).
+- Upload exact-tested-image vulnerability evidence on both passing and blocking runs; classify blocking, no-listed-package-fix, and approved exception findings separately. Reject missing, malformed, or unsafe evidence (A1). The evidence checkpoint can complete on a findings-red PR; it does not change merge eligibility.
+- Deliver exact independently enforced exception authorization in the closing change only. An authenticated decision reaches the existing aggregate without a second native finding veto of the exact approved match, and fresh merge eligibility is proved at the actual merge boundary. The interim evidence change does not close the feature, and no active exception ships (A2). With an empty live policy and a remaining native blocker, production delivery stays held; there is no bootstrap authority in this change.
 - Prove exact archive/report/inspect identity, the pinned vendor digest chain and unambiguous RPM joins. Exercise the actual trusted aggregate and merge path for approval, denial and recovery while preserving required check names, protected branch policy, coverage and unrelated gates (A3).
 - Track supported remediation independently and observe new stable vendor candidate digests through an independent advisory workflow that proves each exact landing revision (A4).
 
