@@ -29,9 +29,22 @@ rules:
 
   design:
     - Explain the current boundary, chosen approach, alternatives rejected, dependencies, migration, rollback, and material risks. Trace each acceptance criterion to the proposed implementation and proof.
-    - Add a Verification plan section. For each acceptance criterion, name the check, execution surface (local, CI runner, or deployed environment), exact target revision or artifact, prerequisites and access, expected evidence, and when the check runs. Mark any currently unavailable proof as an open decision; do not silently substitute a weaker check.
+    - Add a Verification plan section. For each acceptance criterion, name the check, execution surface (local, CI runner, deployed environment, or GitHub), exact target revision or artifact, prerequisites and access, expected evidence, and when the check runs. Do not silently substitute weaker evidence for an unmet requirement.
     - Verify that each proposed command, target, service, artifact, and environment exists in this repository or its configured CI before treating the plan as ready. Distinguish tests of source, tests using locally built candidate images, CI checks, and checks against a real deployment.
     - CI-built images are runner-local unless a workflow actually publishes them. Do not prescribe pulling them from a registry or another machine without a published digest and working credentials. Use the existing CI result and artifacts for CI evidence; use a local build or an existing E2E lane for runtime proof where applicable.
+    - >-
+      Before planning a PR merge, read active rules for the actual target branch using the assigned GitHub MCP
+      repository_ruleset_read (get_rules_for_branch). On main, plan for the live merge method, signing,
+      up-to-date branch, required CI, and CodeQL gates. Use PR checks and Actions for exact-candidate CI evidence,
+      and GitHub's native ruleset enforcement for merge eligibility. For a required squash, use the merge MCP
+      with squash and the expected head SHA; read back the merged PR, target, and landing SHA.
+    - >-
+      Require only evidence called for by acceptance criteria or repository policy, and confirm the assigned
+      tools can actually return it. Do not add a manual Verified badge or historical no-bypass audit as a
+      routine gate. A missing field or denied read is not proof of compliance or of no rules. If required
+      evidence is unavailable, name the failed call or missing field, propose the narrowest authorized
+      access or tooling fix, and assign an agent to own recovery. Keep independent work moving; escalate
+      only decisions or permission changes requiring human authority, not routine verification.
     - Resolve questions that would change the contract, design, or task breakdown before tasks are finalized. State remaining deferrable questions explicitly.
 
   tasks:
