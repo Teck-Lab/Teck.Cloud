@@ -7,9 +7,9 @@ The affected-image CI gate can block unrelated work on inherited Keycloak OS fin
 ## What Changes
 
 - Upload exact-tested-image vulnerability evidence on both passing and blocking runs; classify blocking, no-listed-package-fix, and approved exception findings separately. Reject missing, malformed, or unsafe evidence (A1).
-- Preserve native fixable behavior and prove the exact reviewed tuple contract. Keep live exceptions disabled until separately reviewed, server-enforced authorization and evidence freshness exist (A2).
-- Prove matching approval, denial and recovery, preserving existing required check names, protected branch policy, coverage and unrelated gates (A3).
-- Track supported remediation independently and observe new stable vendor candidate digests through existing scheduled security infrastructure (A4).
+- Deliver exact independently enforced exception authorization in the closing change only, after the separate trusted gate prerequisite is verified. The interim evidence change does not close the feature, and no active exception ships (A2).
+- Prove real RPM archive attribution and run the actual trusted verifier end to end for matching approval, denial and recovery, preserving existing required check names, protected branch policy, coverage and unrelated gates (A3).
+- Track supported remediation independently and observe new stable vendor candidate digests through an independent advisory workflow that proves each exact landing revision (A4).
 
 ## Capabilities
 

@@ -2,17 +2,18 @@
 
 ## 1. Capture exact-image vulnerability evidence
 
-- [ ] 1.1 Run the selected image on the exact implementation pull request. Bind the unfiltered report to checked-out revision, image and immutable database evidence; upload the two safe files and verify their bytes and hashes by same-run download (A1).
+- [ ] 1.1 Stage 1: retain native blocking and run the real image on the exact evidence PR. Bind unfiltered JSON to checkout, image and immutable vulnerability and Java DB manifests, then verify both safe files and hashes by same-run artifact readback (A1).
 
 ## 2. Preserve native gating and authorize scoped exceptions
 
-- [ ] 2.1 Verify native gate parity on the same scan inputs. Ship an empty live policy and reject all nonempty live policies; prove the isolated exact review receipt, restored-policy, UTC expiry, revocation and related authorization-denial cases with `node --test tools/check-keycloak-image.test.mjs` (A2).
+- [ ] 2.1 Stage 2: require the trusted gate prerequisite Done with deployed verifier and live authority readback. Ship empty production policy; in an independently controlled test environment prove actual gate acceptance of the exact approved match and denial of self-authorization, replay, restored policy, expiry and revocation (A2-A3).
 
 ## 3. Prove inherited base attribution
 
-- [ ] 3.1 Scan candidate and digest-pinned base using one verified DB snapshot. Prove real per-row layer attribution and native comparison on the exact pull request runner; exercise exact matches and mismatches with isolated matcher tests that never inject production authorization (A3).
+- [ ] 3.1 Stage 1: collect exact-PR candidate/base Docker saves and real scan data from one frozen DB snapshot, prove real RPM archive attribution, reject mismatched or ambiguous evidence, and compare the reported blocking multiset against the native gate (A3).
 
 ## 4. Verify the assembled workflow and track vendor remediation
 
-- [ ] 4.1 Before merge, verify the exact-head advisory fixture outcomes and that the watcher is absent from required gate dependencies. Confirm the separate vendor tracker and read back issue-level PR auto-completion opt-out (A4 pre-merge).
-- [ ] 4.2 Before native delivery completion, read back a successful advisory result from the `security.yml` push run for the exact landing SHA. Hold completion if its evidence is unavailable (A4 post-merge).
+- [ ] 4.1 Before either merge, check exact-head advisory fixtures, the isolated workflow and unchanged required gates, and read back issue-level PR auto-completion opt-out. The evidence PR is non-closing (A4 pre-merge).
+- [ ] 4.2 Read back successful independent advisory proof for each exact main-push landing SHA. After the first landing record the verified checkpoint and route natively without closing the feature; absent proof holds Delivery (A4 post-merge).
+- [ ] 4.3 Close the canonical issue only through the fully evidenced Stage 2 change, then complete Delivery after exact final landing evidence (A2-A4).
