@@ -7,7 +7,7 @@ The affected-image CI gate can block unrelated work on inherited Keycloak OS fin
 ## What Changes
 
 - Upload exact-tested-image vulnerability evidence on both passing and blocking runs; classify blocking, no-listed-package-fix, and approved exception findings separately. Reject missing, malformed, or unsafe evidence (A1).
-- Keep native fixable behavior by default. Allow only an independently reviewed, unexpired, exact vendor image and base-layer tuple, never one authorized by the feature branch being tested (A2).
+- Preserve native fixable behavior and prove the exact reviewed tuple contract. Keep live exceptions disabled until separately reviewed, server-enforced authorization and evidence freshness exist (A2).
 - Prove matching approval, denial and recovery, preserving existing required check names, protected branch policy, coverage and unrelated gates (A3).
 - Track supported remediation independently and observe new stable vendor candidate digests through existing scheduled security infrastructure (A4).
 
