@@ -392,6 +392,14 @@ jobs:
           fi
           image="$(jq -er '.image | select(type == "string" and length > 0)' src/aspire/Teck.Cloud.AppHost/Identity/runtime.json)"
           base_image="$(jq -er '.baseImage | select(type == "string" and length > 0)' src/aspire/Teck.Cloud.AppHost/Identity/runtime.json)"
+          if [[ ! "$image" =~ ^localhost/teck/keycloak:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$ ]]; then
+            echo "Keycloak candidate image is not a bounded local tag." >&2
+            exit 1
+          fi
+          if [[ ! "$base_image" =~ ^quay\.io/keycloak/keycloak:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}@sha256:[0-9a-f]{64}$ ]]; then
+            echo "Keycloak base image is not a bounded digest-pinned vendor image." >&2
+            exit 1
+          fi
           selected=false
           if [ "$nx_selected" = "true" ] || [ "$policy_proof" = "true" ]; then
             selected=true
@@ -1277,11 +1285,17 @@ jobs:
           import argparse
           import json
           import os
+          import re
           import stat
           import sys
 
           MAX_REPORT_BYTES = 256 * 1024 * 1024
           MAX_RESULTS = 10_000
+          MAX_TARGET = 4096
+          MAX_REFERENCE = 512
+          DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
+          REFERENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,511}\Z")
+          RESULT_CLASSES = frozenset({"secret", "os-pkgs", "lang-pkgs", "licenses"})
 
 
           def fail(message):
@@ -1289,10 +1303,29 @@ jobs:
               raise SystemExit(2)
 
 
+          def bounded_line(value, limit):
+              return (
+                  isinstance(value, str)
+                  and 0 < len(value) <= limit
+                  and not any(
+                      ord(character) < 0x20 or ord(character) == 0x7F for character in value
+                  )
+              )
+
+
           def main():
               parser = argparse.ArgumentParser()
               parser.add_argument("--report", required=True)
+              parser.add_argument("--image-id", required=True)
+              parser.add_argument("--image-ref", required=True)
               args = parser.parse_args()
+              if not DIGEST.fullmatch(args.image_id):
+                  fail("the expected image ID is not a sha256 digest")
+              if not (
+                  REFERENCE.fullmatch(args.image_ref)
+                  and bounded_line(args.image_ref, MAX_REFERENCE)
+              ):
+                  fail("the expected image reference is not a bounded single-line value")
               try:
                   info = os.lstat(args.report)
               except OSError as error:
@@ -1310,20 +1343,52 @@ jobs:
                   fail("the secret scan report is not valid JSON")
               if not isinstance(report, dict):
                   fail("the secret scan report is not a JSON object")
+              if type(report.get("SchemaVersion")) is not int or report["SchemaVersion"] != 2:
+                  fail("the secret scan report schema version is not 2")
+              if report.get("ArtifactType") != "container_image":
+                  fail("the secret scan report artifact type is not a container image")
+              artifact_name = report.get("ArtifactName")
+              if not bounded_line(artifact_name, MAX_REFERENCE):
+                  fail("the secret scan report artifact name is not a bounded single-line value")
+              if artifact_name != args.image_ref:
+                  fail("the secret scan report does not describe the inspected image reference")
+              metadata = report.get("Metadata")
+              if not isinstance(metadata, dict):
+                  fail("the secret scan report has no metadata")
+              if metadata.get("ImageID") != args.image_id:
+                  fail("the secret scan report does not describe the inspected image ID")
+              image_config = metadata.get("ImageConfig")
+              if not isinstance(image_config, dict):
+                  fail("the secret scan report has no image configuration")
+              if image_config.get("os") != "linux":
+                  fail("the secret scan report is not a linux image")
+              if image_config.get("architecture") != "amd64":
+                  fail("the secret scan report is not an amd64 image")
               results = report.get("Results")
-              if not isinstance(results, list):
-                  fail("the secret scan report has no results array")
+              if not isinstance(results, list) or not results:
+                  fail("the secret scan report has no results")
               if len(results) > MAX_RESULTS:
                   fail("the secret scan report has too many results")
               findings = 0
               for result in results:
                   if not isinstance(result, dict):
                       fail("the secret scan report contains an invalid result")
+                  target = result.get("Target")
+                  if not bounded_line(target, MAX_TARGET):
+                      fail("a secret scan result has no bounded target")
+                  # A secret-only image scan still emits the artifact analysis
+                  # rows (os-pkgs); only rows carrying findings must come from
+                  # the secret scanner.
+                  result_class = result.get("Class")
+                  if not isinstance(result_class, str) or result_class not in RESULT_CLASSES:
+                      fail("a secret scan result has an unexpected classification")
                   secrets = result.get("Secrets")
                   if secrets is None:
                       continue
                   if not isinstance(secrets, list):
                       fail("the secret scan report contains invalid secret findings")
+                  if secrets and result_class != "secret":
+                      fail("secret findings are not classified as a secret scan result")
                   findings += len(secrets)
               if findings > 0:
                   print(
@@ -1616,17 +1681,38 @@ jobs:
         if: steps.keycloak-scope.outputs.selected == 'true'
         run: |
           set -euo pipefail
-          set +e
           node tools/check-keycloak-image.mjs \
             --report "$KEYCLOAK_EVIDENCE/trivy-keycloak-image-all.json" \
             --evidence "$KEYCLOAK_EVIDENCE/trivy-keycloak-image-evidence.json" \
-            --native "$RUNNER_TEMP/trivy-keycloak-native.json"
-          status=$?
-          set -e
-          case "$status" in
-            0|1) echo "Keycloak pre-upload evidence validation PASS exit=$status" ;;
-            *) echo "Keycloak pre-upload evidence validation failed with exit $status." >&2; exit "$status" ;;
-          esac
+            --native "$RUNNER_TEMP/trivy-keycloak-native.json" \
+            --validate-only
+          echo "Keycloak pre-upload evidence validation PASS"
+
+      - name: Scan the Keycloak image for secrets
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        env:
+          CANDIDATE_IMAGE: ${{ steps.keycloak-scope.outputs.image }}
+          CANDIDATE_IMAGE_ID: ${{ steps.keycloak-identity.outputs.imageId }}
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/keycloak-image-secrets.json"
+          test ! -e "$report"
+          test ! -L "$report"
+          "$RUNNER_TEMP/trivy" --cache-dir "$KEYCLOAK_TRIVY_CACHE" image \
+            --skip-db-update \
+            --skip-java-db-update \
+            --image-src docker \
+            --scanners secret \
+            --format json \
+            --exit-code 0 \
+            --ignorefile "$KEYCLOAK_EMPTY_IGNORE" \
+            --config "$KEYCLOAK_EMPTY_CONFIG" \
+            --output "$report" \
+            "$CANDIDATE_IMAGE"
+          python3 "$KEYCLOAK_TOOLS/keycloak-image-secrets.py" \
+            --report "$report" \
+            --image-id "$CANDIDATE_IMAGE_ID" \
+            --image-ref "$CANDIDATE_IMAGE"
 
       - name: Upload Keycloak vulnerability evidence
         id: keycloak-upload
@@ -1682,28 +1768,6 @@ jobs:
             --pr-base "$pr_base" \
             --image-id "$CANDIDATE_IMAGE_ID" \
             --platform "$CANDIDATE_PLATFORM"
-
-      - name: Scan the Keycloak image for secrets
-        if: steps.keycloak-scope.outputs.selected == 'true'
-        env:
-          CANDIDATE_IMAGE: ${{ steps.keycloak-scope.outputs.image }}
-        run: |
-          set -euo pipefail
-          report="$RUNNER_TEMP/keycloak-image-secrets.json"
-          test ! -e "$report"
-          test ! -L "$report"
-          "$RUNNER_TEMP/trivy" --cache-dir "$KEYCLOAK_TRIVY_CACHE" image \
-            --skip-db-update \
-            --skip-java-db-update \
-            --image-src docker \
-            --scanners secret \
-            --format json \
-            --exit-code 0 \
-            --ignorefile "$KEYCLOAK_EMPTY_IGNORE" \
-            --config "$KEYCLOAK_EMPTY_CONFIG" \
-            --output "$report" \
-            "$CANDIDATE_IMAGE"
-          python3 "$KEYCLOAK_TOOLS/keycloak-image-secrets.py" --report "$report"
 
       - name: Save Keycloak candidate and base images
         if: steps.keycloak-scope.outputs.selected == 'true'

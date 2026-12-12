@@ -977,6 +977,111 @@ class ProvenanceTest(unittest.TestCase):
         self.assertTrue(any(line.startswith("dbSnapshot=") and "counts=0" in line for line in lines))
         self.assertNotIn("mode=finding-attribution", lines)
 
+    def test_ineligible_matching_rows_are_rpm_only(self) -> None:
+        def mutate(raw: bytes, context: dict) -> bytes:
+            report = json.loads(raw.decode())
+            for finding in report["Results"][0]["Vulnerabilities"]:
+                if finding["PkgName"] in PACKAGES:
+                    finding["Severity"] = "MEDIUM"
+                    finding["Status"] = "fixed"
+                    finding["FixedVersion"] = "2.34-290.el9_9.2"
+            return canonical(report)
+
+        fixture = self.fixture(report_mutator=mutate)
+        result = self.verify(fixture)
+        # Identical rows on both sides, but MEDIUM fixed is not native-policy
+        # eligible: prove the RPM layer only and attribute nothing.
+        self.assertEqual(result["mode"], "rpm-only")
+        self.assertEqual(result["counts"], 0)
+
+    def test_ineligible_one_sided_rows_are_rpm_only(self) -> None:
+        def mutate(raw: bytes, context: dict) -> bytes:
+            report = json.loads(raw.decode())
+            findings = report["Results"][0]["Vulnerabilities"]
+            for finding in findings:
+                if finding["PkgName"] in PACKAGES:
+                    finding["Severity"] = "LOW"
+                    finding["Status"] = "affected"
+                    finding["FixedVersion"] = ""
+            if context["label"] == "candidate":
+                report["Results"][0]["Vulnerabilities"] = [
+                    finding for finding in findings if finding["PkgName"] != "glibc-common"
+                ]
+            return canonical(report)
+
+        fixture = self.fixture(report_mutator=mutate)
+        result = self.verify(fixture)
+        # Only ineligible rows exist, and one package's rows are one-sided:
+        # that is not finding attribution and not a one-sided denial.
+        self.assertEqual(result["mode"], "rpm-only")
+        self.assertEqual(result["counts"], 0)
+
+    def test_eligible_one_sided_against_ineligible_counterpart_is_denied(self) -> None:
+        def mutate(raw: bytes, context: dict) -> bytes:
+            if context["label"] != "base":
+                return raw
+            report = json.loads(raw.decode())
+            for finding in report["Results"][0]["Vulnerabilities"]:
+                if finding["PkgName"] == "glibc-common":
+                    finding["Severity"] = "MEDIUM"
+                    finding["Status"] = "affected"
+                    finding["FixedVersion"] = ""
+            return canonical(report)
+
+        self.assert_denied("RPM-JOIN-ONE-SIDED", report_mutator=mutate)
+
+    def test_layer_after_rpm_database_layer_is_denied(self) -> None:
+        later_layer = [("dir", "usr"), ("file", "usr/share/doc/teck", b"later vendor layer")]
+
+        def mutate(raw: bytes, context: dict) -> bytes:
+            report = json.loads(raw.decode())
+            for finding in report["Results"][0]["Vulnerabilities"]:
+                if finding["PkgName"] in PACKAGES:
+                    finding["Layer"]["DiffID"] = context["diff_ids"][DB_LAYER_INDEX + 1]
+            return canonical(report)
+
+        # Both sides agree on an inherited vendor layer, but it was added after
+        # the effective RPM database layer, so it cannot own these rows.
+        self.assert_denied(
+            "REPORT-LAYER-MISMATCH",
+            extra_base_layers=[later_layer],
+            report_mutator=mutate,
+        )
+
+    def test_ineligible_row_after_rpm_database_layer_is_denied(self) -> None:
+        later_layer = [("dir", "usr"), ("file", "usr/share/doc/teck", b"later vendor layer")]
+
+        def mutate(raw: bytes, context: dict) -> bytes:
+            report = json.loads(raw.decode())
+            for finding in report["Results"][0]["Vulnerabilities"]:
+                if finding["PkgName"] in PACKAGES:
+                    finding["Severity"] = "LOW"
+                    finding["Status"] = "affected"
+                    finding["FixedVersion"] = ""
+                    finding["Layer"]["DiffID"] = context["diff_ids"][DB_LAYER_INDEX + 1]
+            return canonical(report)
+
+        # Layer bounds are validated on every required-package row, including
+        # rows that are ineligible for attribution.
+        self.assert_denied(
+            "REPORT-LAYER-MISMATCH",
+            extra_base_layers=[later_layer],
+            report_mutator=mutate,
+        )
+
+    def test_row_layer_at_rpm_database_layer_is_accepted(self) -> None:
+        def mutate(raw: bytes, context: dict) -> bytes:
+            report = json.loads(raw.decode())
+            for finding in report["Results"][0]["Vulnerabilities"]:
+                if finding["PkgName"] in PACKAGES:
+                    finding["Layer"]["DiffID"] = context["diff_ids"][DB_LAYER_INDEX]
+            return canonical(report)
+
+        fixture = self.fixture(report_mutator=mutate)
+        result = self.verify(fixture)
+        self.assertEqual(result["mode"], "finding-attribution")
+        self.assertEqual(result["counts"], 3)
+
     def test_report_duplicate_identity_is_denied(self) -> None:
         def mutate(raw: bytes, context: dict) -> bytes:
             report = json.loads(raw.decode())

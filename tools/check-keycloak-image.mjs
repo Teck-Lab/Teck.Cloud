@@ -421,6 +421,13 @@ function parseOptions(argv) {
     const argument = argv[index];
     if (!argument.startsWith("--")) throw new EvidenceError("unexpected command line argument");
     const name = argument.slice(2);
+    if (name === "validate-only") {
+      if (options.validateOnly !== undefined) {
+        throw new EvidenceError("duplicate command line option");
+      }
+      options.validateOnly = true;
+      continue;
+    }
     if (!["report", "evidence", "native"].includes(name)) {
       throw new EvidenceError("unknown command line option");
     }
@@ -516,6 +523,10 @@ function run(argv) {
       );
     }
   }
+  if (options.validateOnly === true) {
+    process.stdout.write("Keycloak vulnerability evidence validation PASS\n");
+    return 0;
+  }
   const summary = renderSummary(result);
   try {
     appendToStepSummary(summary);
@@ -526,25 +537,28 @@ function run(argv) {
   return result.blocking.length > 0 ? 1 : 0;
 }
 
-function fail(reason) {
+function fail(reason, { summary = true } = {}) {
   const line = `${EVIDENCE_FAILURE_PREFIX}${reason}`;
-  try {
-    appendToStepSummary(`### Keycloak vulnerability evidence invalid or unavailable\n${reason}`);
-  } catch {
-    // The evidence failure already decides the exit code.
+  if (summary) {
+    try {
+      appendToStepSummary(`### Keycloak vulnerability evidence invalid or unavailable\n${reason}`);
+    } catch {
+      // The evidence failure already decides the exit code.
+    }
   }
   process.stdout.write(`${line}\n`);
   return 2;
 }
 
 if (import.meta.main) {
+  const validateOnly = process.argv.includes("--validate-only");
   let exitCode;
   try {
     exitCode = run(process.argv.slice(2));
   } catch (error) {
     const reason =
       error instanceof EvidenceError ? error.message : "unexpected operational failure";
-    exitCode = fail(reason);
+    exitCode = fail(reason, { summary: !validateOnly });
   }
   process.exitCode = exitCode;
 }

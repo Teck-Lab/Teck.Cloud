@@ -100,6 +100,8 @@ STATUSES = {
     "end_of_life",
     "under_investigation",
 }
+# Native policy eligibility: only fixed HIGH/CRITICAL rows with a known fix.
+ELIGIBLE_SEVERITIES = frozenset({"HIGH", "CRITICAL"})
 
 
 class Denial(Exception):
@@ -1266,14 +1268,36 @@ def _finding_tuple(row: dict) -> tuple[str, str, str, str]:
     )
 
 
+def _eligible_finding(row: dict) -> bool:
+    """Whether a required-package row blocks under the native policy.
+
+    Only HIGH/CRITICAL rows that are fixed and carry a nonempty fixed version
+    are eligible for finding attribution. Ineligible rows are still validated;
+    they never attribute and never create a one-sided denial.
+    """
+    if row.get("Severity") not in ELIGIBLE_SEVERITIES:
+        return False
+    if row.get("Status") != "fixed":
+        return False
+    fixed_version = row.get("FixedVersion")
+    return isinstance(fixed_version, str) and bool(fixed_version)
+
+
 def _index_side_rows(
     rows_by_package: dict[str, list[dict]],
     records: dict,
     archive: SaveArchive,
     vendor_prefix: list[str],
+    db_layer_index: int,
     label: str,
 ) -> dict[str, dict[tuple[str, str, str, str], str | None]]:
-    """Validate one side's required-package rows and index them by finding tuple."""
+    """Validate one side's required-package rows and index the eligible ones.
+
+    Every required-package row is validated (single installed version, EVR
+    match, ordered DiffID inside the shared vendor prefix and at or before the
+    effective RPM database layer). Only native-policy-eligible rows are indexed
+    by finding tuple for attribution.
+    """
     indexed: dict[str, dict[tuple, str | None]] = {package: {} for package in REQUIRED_PACKAGES}
     for package in REQUIRED_PACKAGES:
         rows = rows_by_package[package]
@@ -1304,6 +1328,13 @@ def _index_side_rows(
                     "REPORT-LAYER-MISMATCH",
                     f"{label} Layer.DiffID for {package} is outside the shared vendor prefix",
                 )
+                _require(
+                    archive.layer_diff_ids.index(diff_id) <= db_layer_index,
+                    "REPORT-LAYER-MISMATCH",
+                    f"{label} Layer.DiffID for {package} is after the RPM database layer",
+                )
+            if not _eligible_finding(row):
+                continue
             finding = _finding_tuple(row)
             _require(
                 finding not in indexed[package],
@@ -1322,21 +1353,32 @@ def _attribute_findings(
     candidate_archive: SaveArchive,
     base_archive: SaveArchive,
 ) -> tuple[str, int]:
-    """Require exact two-sided finding attribution and return ``(mode, counts)``.
+    """Require exact two-sided eligible-finding attribution and return ``(mode, counts)``.
 
-    ``counts`` counts each finding tuple attributed on both reports once; it
-    never counts the same tuple twice for the two sides.
+    ``counts`` counts each eligible finding tuple attributed on both reports
+    once; it never counts the same tuple twice for the two sides. Ineligible
+    rows never participate in attribution or one-sided denial.
     """
     vendor_prefix = base_archive.layer_diff_ids
     candidate_index = _index_side_rows(
-        candidate_rows, candidate_db["records"], candidate_archive, vendor_prefix, "candidate report"
+        candidate_rows,
+        candidate_db["records"],
+        candidate_archive,
+        vendor_prefix,
+        candidate_db["layer_index"],
+        "candidate report",
     )
     base_index = _index_side_rows(
-        base_rows, base_db["records"], base_archive, vendor_prefix, "base report"
+        base_rows,
+        base_db["records"],
+        base_archive,
+        vendor_prefix,
+        base_db["layer_index"],
+        "base report",
     )
     if not any(candidate_index[package] or base_index[package] for package in REQUIRED_PACKAGES):
-        # Neither report carries a required-package finding: prove the RPM
-        # database layer only and never claim finding attribution.
+        # Neither report carries an eligible required-package finding: prove
+        # the RPM database layer only and never claim finding attribution.
         return "rpm-only", 0
     counts = 0
     for package in REQUIRED_PACKAGES:
@@ -1345,12 +1387,12 @@ def _attribute_findings(
         if bool(candidate_findings) != bool(base_findings):
             raise Denial(
                 "RPM-JOIN-ONE-SIDED",
-                f"{package} findings are present in only one report",
+                f"{package} eligible findings are present in only one report",
             )
         _require(
             set(candidate_findings) == set(base_findings),
             "RPM-JOIN-MISMATCH",
-            f"candidate and base reports disagree on the {package} finding tuples",
+            f"candidate and base reports disagree on the {package} eligible finding tuples",
         )
         for finding, candidate_layer in candidate_findings.items():
             base_layer = base_findings[finding]

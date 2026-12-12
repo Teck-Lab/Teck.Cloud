@@ -102,6 +102,7 @@ function runCli(report, receiptOverrides = {}, options = {}) {
       writeFileSync(nativePath, JSON.stringify(options.native));
       args.push("--native", nativePath);
     }
+    if (options.validateOnly === true) args.push("--validate-only");
     const summaryPath = join(directory, "summary.md");
     if (options.summaryPrefix !== undefined) {
       writeFileSync(summaryPath, options.summaryPrefix);
@@ -587,6 +588,35 @@ test("CLI exits 2 on evidence mismatch, hash mismatch, and native mismatch", () 
     /^Keycloak vulnerability evidence invalid or unavailable: native blocking findings do not match/u,
   );
   assert.match(nativeMismatch.summary, /native blocking findings do not match/u);
+});
+
+test("validate-only exits 0 for valid blocking evidence without writing a summary", () => {
+  const result = runCli(
+    makeReport([makeVulnerability()]),
+    {},
+    { native: makeReport([makeVulnerability()]), validateOnly: true },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "Keycloak vulnerability evidence validation PASS\n");
+  assert.equal(result.summary, "");
+});
+
+test("validate-only fails closed without writing a summary", () => {
+  const hashMismatch = runCli(
+    makeReport([makeVulnerability()]),
+    { reportSha256: "0".repeat(64) },
+    { validateOnly: true },
+  );
+  assert.equal(hashMismatch.status, 2);
+  assert.equal(hashMismatch.summary, "");
+
+  const nativeMismatch = runCli(
+    makeReport([makeVulnerability()]),
+    {},
+    { native: makeReport([]), validateOnly: true },
+  );
+  assert.equal(nativeMismatch.status, 2);
+  assert.equal(nativeMismatch.summary, "");
 });
 
 test("CLI exits 2 when required arguments are missing", () => {
