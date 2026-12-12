@@ -9,6 +9,30 @@ info:
     contract exposes no provisioning, deletion, payment override or readiness
     override operation; fulfillment readiness is derived from internal
     verification of recorded placement evidence.
+
+    The bearer credential is a commerce-admin-realm access token issued to the
+    admin web client. The admin edge validates the configured issuer, signature,
+    expiry, exact audience `commerce-admin-gateway` and the fixed web-client
+    authorized party `admin`, then performs one same-realm native standard token
+    exchange with its confidential `commerce-admin-gateway` client for the
+    Orders audience. Before forwarding, the edge revalidates the Orders-bound
+    token for the same issuer and subject, exact audience
+    `commerce-orders-http` and authorized party `commerce-admin-gateway`; there
+    is no refresh grant, token cache or cross-realm exchange, and a failed or
+    unpreserved exchange never falls back to forwarding the original bearer.
+    The admin edge requires the operation's named `x-required-permission` role
+    as an admission check (`CommerceOrdersRead`, `CommerceOrdersDecide`, or
+    `CommercePlacementRecord`). Orders independently requires the same route
+    role on the Orders-bound identity before resolving the URL `tenantId`
+    through `OperationScope.AdministrativeTenant("tenantId", policy)`. Gateway
+    admission is not service authorization. The tenant is the immutable
+    customer-realm Keycloak organization UUID, and no organization membership
+    in that tenant is required. The audit actor is the authenticated subject
+    under the commerce-admin issuer, never a body or header value. An absent,
+    malformed, expired, wrong-issuer or wrong-audience credential is `401
+    unauthenticated`; an authenticated caller without the route role is `403
+    forbidden`. Gateway route admission and token exchange are separate from
+    Orders' business authorization.
 servers:
   - url: https://api.teck.cloud
 security:
@@ -109,8 +133,10 @@ paths:
         attempt is `409 invalid_transition`. The actor comes from the
         authenticated staff principal and is recorded with the server UTC time
         and order ID.
-        The gateway passes the route's `orderId` as `DecideOrderRequest.order_id`.
-        Orders resolves the target only within validated delegated tenant scope.
+        The Orders HTTP host resolves the route's `orderId` as the mutation
+        target within the validated delegated tenant scope. The v1
+        `DecideOrderRequest.order_id` name is historical compatible source; it
+        is not a live dispatch.
       x-required-permission: CommerceOrdersDecide
       parameters:
         - $ref: "#/components/parameters/TenantId"
@@ -161,8 +187,10 @@ paths:
         order is approved and currently paid. Newest evidence gets a fresh
         revision even for the same placement; a result for an older revision
         never overwrites it.
-        The gateway passes the route's `orderId` as `RecordPlacementEvidenceRequest.order_id`.
-        Orders resolves the target only within validated delegated tenant scope.
+        The Orders HTTP host resolves the route's `orderId` as the mutation
+        target within the validated delegated tenant scope. The v1
+        `RecordPlacementEvidenceRequest.order_id` name is historical compatible
+        source; it is not a live dispatch.
       x-required-permission: CommercePlacementRecord
       parameters:
         - $ref: "#/components/parameters/TenantId"
@@ -204,6 +232,17 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+      description: >-
+        A commerce-admin-realm access token. The edge validates the configured
+        issuer, signature, expiry, exact audience `commerce-admin-gateway` and the
+        fixed web-client authorized party `admin`, then exchanges it in the same
+        realm with the confidential `commerce-admin-gateway` client for the
+        Orders audience. The Orders-bound token is revalidated for audience
+        `commerce-orders-http` and authorized party `commerce-admin-gateway`; it
+        is never the original bearer, and there is no refresh, cache or
+        cross-realm fallback. The route role is enforced by the gateway and
+        independently by Orders; the `tenantId` URL UUID is resolved only after
+        that role check.
   parameters:
     TenantId:
       name: tenantId

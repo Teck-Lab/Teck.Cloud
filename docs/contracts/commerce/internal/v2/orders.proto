@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package teck.cloud.commerce.orders.v2;
+
+option csharp_namespace = "Teck.Cloud.Commerce.Orders.V2";
+
+// Orders v2 is the private cutover contract for the only retained private RPC.
+// The published v1 document stays in docs/contracts/commerce/v1 as historical
+// compatible source; no v1 runtime host exists, so there is no dual service mode.
+//
+// Tenant binding comes from the authenticated workload call plus the validated
+// tenant/order/subscription/generation, never from a caller-supplied header.
+// Every non-OK response carries exactly one lowercase ASCII value in the
+// `teck-commerce-error-code` trailer; the call is private gRPC over validated
+// HTTP/2 and is not reachable from an edge token.
+service Orders {
+  // Callable only by the `commerce-licensing-workload` client in the
+  // `commerce-admin` realm with audience `commerce-orders-grpc`, authorized
+  // party `commerce-licensing-workload` and `CommerceEntitlementCheck`.
+  // Orders answers from its authoritative primary facts.
+  rpc CheckCurrentEntitlement(CheckCurrentEntitlementRequest)
+      returns (CheckCurrentEntitlementResponse);
+}
+
+// Field numbers, types and presence are preserved from
+// teck.cloud.commerce.orders.v1. Desired generation detail/replay state stays an
+// in-process Orders application value and is not a private proto field.
+message CheckCurrentEntitlementRequest {
+  string tenant_id = 1;
+  string order_id = 2;
+  string subscription_id = 3;
+  uint32 desired_revision = 4;
+}
+
+message CheckCurrentEntitlementResponse {
+  bool eligible = 1;
+}
