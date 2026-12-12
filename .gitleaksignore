@@ -46,3 +46,8 @@ db89b19549ff48f1c116c1a8dd8f8c5e6869ddab:tools/verify-commerce-contract.mjs:gene
 
 # Reviewed false positive: the local diagnostic image tag in the Keycloak CI plan.
 b4185e6c722ccccd9ac8febba11fff860eefb286:openspec/changes/keycloak-ci/design.md:generic-api-key:33
+
+# Reviewed false positives: deliberate scanner self-check canaries in the Stage 1 rework commit
+# (removed from the current tree; runtime-generated instead).
+99f10b1aeb62c0a7c606ba4a72525083cbcc155b:.github/workflows/ci.yml:generic-api-key:1595
+99f10b1aeb62c0a7c606ba4a72525083cbcc155b:.github/workflows/ci.yml:generic-api-key:1596

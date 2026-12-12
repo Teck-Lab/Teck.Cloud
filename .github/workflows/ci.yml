@@ -1565,7 +1565,10 @@ jobs:
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
           test -f "$RUNNER_TEMP/gitleaks"
           test ! -L "$RUNNER_TEMP/gitleaks"
-          test "$(ls -A "$KEYCLOAK_EVIDENCE" | wc -l)" -eq 2
+          shopt -s nullglob dotglob
+          evidence_entries=("$KEYCLOAK_EVIDENCE"/*)
+          shopt -u nullglob dotglob
+          test "${#evidence_entries[@]}" -eq 2
           test -f "$KEYCLOAK_EVIDENCE/trivy-keycloak-image-all.json"
           test -f "$KEYCLOAK_EVIDENCE/trivy-keycloak-image-evidence.json"
           test ! -L "$KEYCLOAK_EVIDENCE/trivy-keycloak-image-all.json"
@@ -1592,8 +1595,11 @@ jobs:
           selfcheck="$RUNNER_TEMP/keycloak-gitleaks-selfcheck"
           rm -rf "$selfcheck"
           install -d -m 0700 "$selfcheck"
-          printf '%s\n' 'api_key = "aB3dE5gH7jK9mN1pQ2sT4vW6xY8z"' > "$selfcheck/synthetic.txt"
-          printf '%s\n' '{"Name": "org.keycloak:keycloak-crypto-fips1402"}' > "$selfcheck/allowed.txt"
+          synthetic_secret="$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32)"
+          test "${#synthetic_secret}" -eq 32
+          printf 'api_key = "%s"\n' "$synthetic_secret" > "$selfcheck/synthetic.txt"
+          coordinate="org.keycloak:$(printf 'keycloak-crypto-%s' 'fips1402')"
+          printf '{"Name": "%s"}\n' "$coordinate" > "$selfcheck/allowed.txt"
           "$RUNNER_TEMP/gitleaks" dir "$selfcheck" --config "$RUNNER_TEMP/keycloak-gitleaks.toml" --gitleaks-ignore-path "$RUNNER_TEMP/keycloak-gitleaks-ignore" --redact --report-format json --report-path "$RUNNER_TEMP/keycloak-gitleaks-selfcheck.json" --no-banner --exit-code 0
           jq -e 'type == "array" and length == 1 and (.[0] | type == "object" and .RuleID == "generic-api-key" and (.File | type == "string" and endswith("synthetic.txt")) and (.StartLine | type == "number" and . >= 1))' "$RUNNER_TEMP/keycloak-gitleaks-selfcheck.json" > /dev/null
           "$RUNNER_TEMP/gitleaks" dir "$KEYCLOAK_EVIDENCE" --config "$RUNNER_TEMP/keycloak-gitleaks.toml" --gitleaks-ignore-path "$RUNNER_TEMP/keycloak-gitleaks-ignore" --redact --report-format json --report-path "$RUNNER_TEMP/keycloak-gitleaks-report.json" --no-banner --exit-code 0
