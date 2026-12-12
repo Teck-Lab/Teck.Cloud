@@ -442,7 +442,7 @@ def make_fixture(
     *,
     layout: str = "oci",
     rpmdb: bytes | None = None,
-    wal_bytes: bytes | None = None,
+    wal_bytes: bytes | None = b"",
     extra_base_layers: list[list[tuple]] | None = None,
     added_entries: list[tuple] | None = None,
     candidate_platform: tuple[str, str] = ("linux", "amd64"),
@@ -698,7 +698,8 @@ class ProvenanceTest(unittest.TestCase):
             self.assertEqual(entry["arch"], "x86_64")
             self.assertEqual(entry["layer_diff_id"], fixture["db_layer_diff_id"])
             self.assertEqual(entry["db_sha256"], fixture["db_sha256"])
-        self.assertEqual(result["counts"], 6)
+        self.assertEqual(result["counts"], 3)
+        self.assertEqual(result["mode"], "finding-attribution")
         self.assertEqual(result["vendor"]["index_digest"], fixture["chain"]["index_digest"])
         self.assertEqual(result["db_snapshot"], fixture["receipts"]["candidate"]["dbSnapshot"])
         # The finding row points at the layer that introduced glibc, not the RPM DB layer.
@@ -744,9 +745,10 @@ class ProvenanceTest(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         lines = completed.stdout.splitlines()
         self.assertEqual(lines[0], "Keycloak RPM layer proof PASS")
+        self.assertIn("mode=finding-attribution", lines)
         for package in PACKAGES:
             self.assertTrue(any(line.startswith(f"package={package} evr=2.34-290.el9_9 arch=x86_64") for line in lines))
-        self.assertTrue(any(line.startswith("dbSnapshot=") and "counts=6" in line for line in lines))
+        self.assertTrue(any(line.startswith("dbSnapshot=") and "counts=3" in line for line in lines))
         self.assertNotIn("Traceback", completed.stdout + completed.stderr)
 
     def test_cli_denial_exits_2_with_typed_code(self) -> None:
@@ -911,6 +913,70 @@ class ProvenanceTest(unittest.TestCase):
 
         self.assert_denied("REPORT-LAYER-MISMATCH", report_mutator=mutate)
 
+    def test_one_sided_finding_is_denied(self) -> None:
+        def mutate(raw: bytes, context: dict) -> bytes:
+            if context["label"] != "candidate":
+                return raw
+            report = json.loads(raw.decode())
+            findings = report["Results"][0]["Vulnerabilities"]
+            report["Results"][0]["Vulnerabilities"] = [
+                finding for finding in findings if finding["PkgName"] != "glibc-common"
+            ]
+            return canonical(report)
+
+        self.assert_denied("RPM-JOIN-ONE-SIDED", report_mutator=mutate)
+
+    def test_mismatched_finding_tuple_is_denied(self) -> None:
+        def mutate(raw: bytes, context: dict) -> bytes:
+            if context["label"] != "candidate":
+                return raw
+            report = json.loads(raw.decode())
+            for finding in report["Results"][0]["Vulnerabilities"]:
+                if finding["PkgName"] == "glibc":
+                    finding["FixedVersion"] = "2.34-290.el9_9.3"
+                    break
+            return canonical(report)
+
+        self.assert_denied("RPM-JOIN-MISMATCH", report_mutator=mutate)
+
+    def test_contradictory_layer_is_denied(self) -> None:
+        def outside_vendor_prefix(raw: bytes, context: dict) -> bytes:
+            if context["label"] != "candidate":
+                return raw
+            report = json.loads(raw.decode())
+            report["Results"][0]["Vulnerabilities"][0]["Layer"]["DiffID"] = context["diff_ids"][-1]
+            return canonical(report)
+
+        self.assert_denied("REPORT-LAYER-MISMATCH", report_mutator=outside_vendor_prefix)
+
+        def different_vendor_layer(raw: bytes, context: dict) -> bytes:
+            if context["label"] != "candidate":
+                return raw
+            report = json.loads(raw.decode())
+            report["Results"][0]["Vulnerabilities"][0]["Layer"]["DiffID"] = context["diff_ids"][1]
+            return canonical(report)
+
+        self.assert_denied("REPORT-LAYER-MISMATCH", report_mutator=different_vendor_layer)
+
+    def test_rpm_only_absent_findings_passes(self) -> None:
+        def mutate(raw: bytes, context: dict) -> bytes:
+            report = json.loads(raw.decode())
+            for finding in report["Results"][0]["Vulnerabilities"]:
+                finding["PkgName"] = "openssl-libs"
+            return canonical(report)
+
+        fixture = self.fixture(report_mutator=mutate)
+        result = self.verify(fixture)
+        self.assertEqual(result["mode"], "rpm-only")
+        self.assertEqual(result["counts"], 0)
+        self.assertEqual(result["db_sha256"], fixture["db_sha256"])
+        completed = self.run_cli(fixture)
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        lines = completed.stdout.splitlines()
+        self.assertIn("mode=rpm-only", lines)
+        self.assertTrue(any(line.startswith("dbSnapshot=") and "counts=0" in line for line in lines))
+        self.assertNotIn("mode=finding-attribution", lines)
+
     def test_report_duplicate_identity_is_denied(self) -> None:
         def mutate(raw: bytes, context: dict) -> bytes:
             report = json.loads(raw.decode())
@@ -931,8 +997,10 @@ class ProvenanceTest(unittest.TestCase):
 
         fixture = self.fixture(report_mutator=mutate)
         result = self.verify(fixture)
-        # Both the candidate and the base report gain one extra glibc CVE row.
-        self.assertEqual(result["counts"], 8)
+        # Both the candidate and the base report gain one extra glibc CVE row;
+        # the matched tuple is attributed once, not once per side.
+        self.assertEqual(result["counts"], 4)
+        self.assertEqual(result["mode"], "finding-attribution")
         self.assertEqual(result["packages"][0]["evr"], "2.34-290.el9_9")
 
     def test_report_conflicting_installed_versions_are_denied(self) -> None:
@@ -1011,6 +1079,9 @@ class ProvenanceTest(unittest.TestCase):
 
     def test_nonempty_wal_is_denied(self) -> None:
         self.assert_denied("RPMDB-WAL-NONEMPTY", wal_bytes=b"pending")
+
+    def test_missing_wal_is_denied(self) -> None:
+        self.assert_denied("RPMDB-WAL-MISSING", wal_bytes=None)
 
     def test_rpmdb_replaced_by_later_layer_uses_latest(self) -> None:
         replacement = make_sqlite(list(default_records().items()))

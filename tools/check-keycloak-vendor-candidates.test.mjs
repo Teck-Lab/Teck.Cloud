@@ -33,6 +33,10 @@ const candidateDigest = `sha256:${"a".repeat(64)}`;
 const otherDigest = `sha256:${"b".repeat(64)}`;
 const eventSha = "1".repeat(40);
 const checkout = "2".repeat(40);
+const headSha = spawnSync("git", ["rev-parse", "HEAD"], {
+  cwd: repositoryRoot,
+  encoding: "utf8",
+}).stdout.trim();
 const quayTagsUrl =
   "https://quay.io/api/v1/repository/keycloak/keycloak/tag/?onlyActiveTags=true&limit=12&page=1";
 
@@ -223,7 +227,7 @@ test("queries the bounded Quay endpoint and prints only bounded identifiers", as
       requests.push({ url, options });
       return { status: 200, text: async () => JSON.stringify(payload) };
     },
-    env: { GITHUB_SHA: eventSha },
+    env: { GITHUB_SHA: headSha },
     stdout: captured.stdout,
   });
   assert.equal(exitCode, 0);
@@ -232,7 +236,7 @@ test("queries the bounded Quay endpoint and prints only bounded identifiers", as
   assert.ok(requests[0].options.signal instanceof AbortSignal);
   assert.equal(
     captured.output(),
-    `Keycloak vendor candidates: no-change\neventSha=${eventSha} checkout=${eventSha} aliases=4 changed=0\n`,
+    `Keycloak vendor candidates: no-change\neventSha=${headSha} checkout=${headSha} aliases=4 changed=0\n`,
   );
 });
 
@@ -244,14 +248,14 @@ test("prints one bounded line per changed alias and no payload content", async (
       status: 200,
       text: async () => JSON.stringify({ tags, ignored: "raw-payload-secret" }),
     }),
-    env: { GITHUB_SHA: eventSha },
+    env: { GITHUB_SHA: headSha },
     stdout: captured.stdout,
   });
   assert.equal(exitCode, 0);
   const lines = captured.output().trimEnd().split("\n");
   assert.deepEqual(lines, [
     "Keycloak vendor candidates: candidate",
-    `eventSha=${eventSha} checkout=${eventSha} aliases=4 changed=2`,
+    `eventSha=${headSha} checkout=${headSha} aliases=4 changed=2`,
     `name=${release} digest=${otherDigest}`,
     `name=${pinnedTag} digest=${candidateDigest}`,
   ]);
@@ -297,7 +301,7 @@ test("fails closed with a safe reason on HTTP, transport, size, JSON and alias e
     const captured = captureStdout();
     const exitCode = await main({
       fetchImpl,
-      env: { GITHUB_SHA: eventSha },
+      env: { GITHUB_SHA: headSha },
       stdout: captured.stdout,
     });
     assert.equal(exitCode, 2);
@@ -307,12 +311,12 @@ test("fails closed with a safe reason on HTTP, transport, size, JSON and alias e
 
 test("CLI exits 0 for no-change and candidate classifications with GITHUB_SHA", (t) => {
   const noChange = runCli(writeFetchPreload(t, preloadSource({ body: { tags: stableTags() } })), {
-    GITHUB_SHA: eventSha,
+    GITHUB_SHA: headSha,
   });
   assert.equal(noChange.status, 0, noChange.stderr);
   assert.equal(
     noChange.stdout,
-    `Keycloak vendor candidates: no-change\neventSha=${eventSha} checkout=${eventSha} aliases=4 changed=0\n`,
+    `Keycloak vendor candidates: no-change\neventSha=${headSha} checkout=${headSha} aliases=4 changed=0\n`,
   );
 
   const candidate = runCli(
@@ -320,12 +324,12 @@ test("CLI exits 0 for no-change and candidate classifications with GITHUB_SHA", 
       t,
       preloadSource({ body: { tags: stableTags({ [pinnedTag]: candidateDigest }) } }),
     ),
-    { GITHUB_SHA: eventSha },
+    { GITHUB_SHA: headSha },
   );
   assert.equal(candidate.status, 0, candidate.stderr);
   assert.equal(
     candidate.stdout,
-    `Keycloak vendor candidates: candidate\neventSha=${eventSha} checkout=${eventSha} aliases=4 changed=1\nname=${pinnedTag} digest=${candidateDigest}\n`,
+    `Keycloak vendor candidates: candidate\neventSha=${headSha} checkout=${headSha} aliases=4 changed=1\nname=${pinnedTag} digest=${candidateDigest}\n`,
   );
 });
 
@@ -339,7 +343,7 @@ test("CLI exits 2 with a safe reason when Quay is unavailable or malformed", (t)
       "Quay tag alias latest is missing",
     ],
   ]) {
-    const result = runCli(writeFetchPreload(t, source), { GITHUB_SHA: eventSha });
+    const result = runCli(writeFetchPreload(t, source), { GITHUB_SHA: headSha });
     assert.equal(result.status, 2, result.stderr);
     assert.equal(
       result.stdout,
@@ -370,6 +374,7 @@ test("CLI falls back to git HEAD and rejects a malformed GITHUB_SHA before fetch
     );
   assert.ok(match, fallback.stdout);
   assert.equal(match.groups.sha, match.groups.checkout);
+  assert.equal(match.groups.checkout, headSha);
 
   const malformed = runCli(writeFetchPreload(t, throwingPreloadSource()), {
     GITHUB_SHA: "deadbeef",
@@ -378,5 +383,17 @@ test("CLI falls back to git HEAD and rejects a malformed GITHUB_SHA before fetch
   assert.equal(
     malformed.stdout,
     "Keycloak vendor candidates: unavailable: GITHUB_SHA is not a 40-character lowercase hexadecimal SHA\n",
+  );
+});
+
+test("CLI rejects an event SHA that does not match the checked-out HEAD", (t) => {
+  const mismatch = "1".repeat(40) === headSha ? "2".repeat(40) : "1".repeat(40);
+  const result = runCli(writeFetchPreload(t, preloadSource({ body: { tags: stableTags() } })), {
+    GITHUB_SHA: mismatch,
+  });
+  assert.equal(result.status, 2);
+  assert.equal(
+    result.stdout,
+    "Keycloak vendor candidates: unavailable: event SHA does not match the checked-out HEAD\n",
   );
 });

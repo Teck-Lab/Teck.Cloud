@@ -137,11 +137,7 @@ function readPinnedBaseImage() {
   return runtime.baseImage;
 }
 
-function resolveCommit(env, cwd) {
-  const fromEnvironment = env?.GITHUB_SHA;
-  if (fromEnvironment !== undefined && fromEnvironment !== "") {
-    return requireCommit(fromEnvironment, "GITHUB_SHA");
-  }
+function resolveShas(env, cwd) {
   const result = spawnSync("git", ["rev-parse", "HEAD"], {
     cwd,
     encoding: "utf8",
@@ -151,7 +147,16 @@ function resolveCommit(env, cwd) {
   if (result.error || result.status !== 0 || typeof result.stdout !== "string") {
     throw new VendorCandidateError("checkout SHA is unavailable");
   }
-  return requireCommit(result.stdout.trim(), "checkout SHA");
+  const checkout = requireCommit(result.stdout.trim(), "checkout SHA");
+  const fromEnvironment = env?.GITHUB_SHA;
+  const eventSha =
+    fromEnvironment !== undefined && fromEnvironment !== ""
+      ? requireCommit(fromEnvironment, "GITHUB_SHA")
+      : checkout;
+  if (eventSha !== checkout) {
+    throw new VendorCandidateError("event SHA does not match the checked-out HEAD");
+  }
+  return { eventSha, checkout };
 }
 
 async function fetchQuayTags(fetchImpl) {
@@ -226,14 +231,14 @@ export async function main({
   stdout = process.stdout,
 } = {}) {
   try {
-    const commit = resolveCommit(env, cwd);
+    const { eventSha, checkout } = resolveShas(env, cwd);
     const baseImage = readPinnedBaseImage();
     const tags = await fetchQuayTags(fetchImpl);
     const result = evaluateVendorCandidates({
       tags,
       baseImage,
-      eventSha: commit,
-      checkout: commit,
+      eventSha,
+      checkout,
     });
     stdout.write(formatResult(result));
     return 0;

@@ -91,9 +91,11 @@ export function compareNativeBlocking(input) {
   const expected = classify(parsed.entries)
     .blocking.map((entry) => entry.identity)
     .sort();
-  const actual = classify(native.entries)
-    .blocking.map((entry) => entry.identity)
-    .sort();
+  // The native reference scan is already filtered by Trivy's --ignore-unfixed
+  // policy, so every validated native row is a native blocking row. Do not
+  // re-classify them here: that could drop exactly the row this comparison
+  // exists to detect.
+  const actual = native.entries.map((entry) => entry.identity).sort();
   return {
     matches: sameStringArray(expected, actual),
     expected,

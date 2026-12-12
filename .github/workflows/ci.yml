@@ -104,7 +104,9 @@ jobs:
       - name: Enforce the service project layout
         run: bun run verify:service-layout
       - name: Verify tooling behavior
-        run: bun run test:tooling
+        run: |
+          bun run test:tooling
+          python3 -m unittest discover -s tools -p 'test_keycloak_rpm_provenance.py'
       - name: Affected build and fast checks
         run: bun run affected:check
       - name: Install browser when static handler verification is affected
@@ -437,12 +439,16 @@ jobs:
           set -euo pipefail
           tools="$RUNNER_TEMP/keycloak-tools"
           cache="$RUNNER_TEMP/keycloak-trivy-cache"
-          rm -rf "$tools" "$cache" "$RUNNER_TEMP/keycloak-gitleaks"
-          install -d -m 0700 "$tools" "$cache" "$RUNNER_TEMP/keycloak-gitleaks"
+          evidence="$RUNNER_TEMP/keycloak-evidence"
+          base_evidence="$RUNNER_TEMP/keycloak-base-evidence"
+          selfcheck="$RUNNER_TEMP/keycloak-gitleaks-selfcheck"
+          rm -rf "$tools" "$cache" "$evidence" "$base_evidence" "$selfcheck"
+          install -d -m 0700 "$tools" "$cache" "$evidence" "$base_evidence"
           printf '{}\n' > "$RUNNER_TEMP/keycloak-empty-config.yaml"
           : > "$RUNNER_TEMP/keycloak-empty-ignore"
-          mkdir -p .artifacts/security
           test -z "$(ls -A "$cache")"
+          test -z "$(ls -A "$evidence")"
+          test -z "$(ls -A "$base_evidence")"
           cat > "$tools/keycloak-image-identity.py" <<'PY'
           import argparse
           import json
@@ -1267,9 +1273,75 @@ jobs:
           if __name__ == "__main__":
               main()
           PY
+          cat > "$tools/keycloak-image-secrets.py" <<'PY'
+          import argparse
+          import json
+          import os
+          import stat
+          import sys
+
+          MAX_REPORT_BYTES = 256 * 1024 * 1024
+          MAX_RESULTS = 10_000
+
+
+          def fail(message):
+              print(f"Keycloak image secret scan error: {message}", file=sys.stderr)
+              raise SystemExit(2)
+
+
+          def main():
+              parser = argparse.ArgumentParser()
+              parser.add_argument("--report", required=True)
+              args = parser.parse_args()
+              try:
+                  info = os.lstat(args.report)
+              except OSError as error:
+                  fail(f"the secret scan report is unavailable: {error.strerror}")
+              if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+                  fail("the secret scan report is not a regular file")
+              if info.st_size == 0:
+                  fail("the secret scan report is empty")
+              if info.st_size > MAX_REPORT_BYTES:
+                  fail("the secret scan report exceeds the size limit")
+              try:
+                  with open(args.report, "rb") as handle:
+                      report = json.load(handle)
+              except (OSError, ValueError):
+                  fail("the secret scan report is not valid JSON")
+              if not isinstance(report, dict):
+                  fail("the secret scan report is not a JSON object")
+              results = report.get("Results")
+              if not isinstance(results, list):
+                  fail("the secret scan report has no results array")
+              if len(results) > MAX_RESULTS:
+                  fail("the secret scan report has too many results")
+              findings = 0
+              for result in results:
+                  if not isinstance(result, dict):
+                      fail("the secret scan report contains an invalid result")
+                  secrets = result.get("Secrets")
+                  if secrets is None:
+                      continue
+                  if not isinstance(secrets, list):
+                      fail("the secret scan report contains invalid secret findings")
+                  findings += len(secrets)
+              if findings > 0:
+                  print(
+                      f"Keycloak image secret scan failed: {findings} finding(s).",
+                      file=sys.stderr,
+                  )
+                  raise SystemExit(1)
+              print(f"Keycloak image secret scan PASS targets={len(results)} findings=0")
+
+
+          if __name__ == "__main__":
+              main()
+          PY
           {
             echo "KEYCLOAK_TOOLS=$tools"
             echo "KEYCLOAK_TRIVY_CACHE=$cache"
+            echo "KEYCLOAK_EVIDENCE=$evidence"
+            echo "KEYCLOAK_BASE_EVIDENCE=$base_evidence"
             echo "KEYCLOAK_EMPTY_CONFIG=$RUNNER_TEMP/keycloak-empty-config.yaml"
             echo "KEYCLOAK_EMPTY_IGNORE=$RUNNER_TEMP/keycloak-empty-ignore"
           } >> "$GITHUB_ENV"
@@ -1308,7 +1380,8 @@ jobs:
           CANDIDATE_IMAGE: ${{ steps.keycloak-scope.outputs.image }}
         run: |
           set -euo pipefail
-          report=".artifacts/security/trivy-keycloak-image-all.json"
+          report="$KEYCLOAK_EVIDENCE/trivy-keycloak-image-all.json"
+          test ! -e "$report"
           test ! -L "$report"
           "$RUNNER_TEMP/trivy" --cache-dir "$KEYCLOAK_TRIVY_CACHE" image \
             --skip-db-update \
@@ -1334,7 +1407,8 @@ jobs:
           BASE_IMAGE: ${{ steps.keycloak-scope.outputs.baseImage }}
         run: |
           set -euo pipefail
-          report=".artifacts/security/trivy-keycloak-image-base-all.json"
+          report="$KEYCLOAK_BASE_EVIDENCE/trivy-keycloak-image-base-all.json"
+          test ! -e "$report"
           test ! -L "$report"
           "$RUNNER_TEMP/trivy" --cache-dir "$KEYCLOAK_TRIVY_CACHE" image \
             --skip-db-update \
@@ -1428,8 +1502,8 @@ jobs:
             pr_base=null
           fi
           python3 "$KEYCLOAK_TOOLS/keycloak-evidence.py" write \
-            --report .artifacts/security/trivy-keycloak-image-all.json \
-            --evidence .artifacts/security/trivy-keycloak-image-evidence.json \
+            --report "$KEYCLOAK_EVIDENCE/trivy-keycloak-image-all.json" \
+            --evidence "$KEYCLOAK_EVIDENCE/trivy-keycloak-image-evidence.json" \
             --image-id "$CANDIDATE_IMAGE_ID" \
             --platform "$CANDIDATE_PLATFORM" \
             --checkout "$checkout" \
@@ -1440,8 +1514,8 @@ jobs:
             --vulnerability-manifest "$VULNERABILITY_MANIFEST" \
             --java-manifest "$JAVA_MANIFEST"
           python3 "$KEYCLOAK_TOOLS/keycloak-evidence.py" write \
-            --report .artifacts/security/trivy-keycloak-image-base-all.json \
-            --evidence .artifacts/security/trivy-keycloak-image-base-evidence.json \
+            --report "$KEYCLOAK_BASE_EVIDENCE/trivy-keycloak-image-base-all.json" \
+            --evidence "$KEYCLOAK_BASE_EVIDENCE/trivy-keycloak-image-base-evidence.json" \
             --image-id "$BASE_IMAGE_ID" \
             --platform "$BASE_PLATFORM" \
             --checkout "$checkout" \
@@ -1470,10 +1544,10 @@ jobs:
             pr_base=null
           fi
           python3 "$KEYCLOAK_TOOLS/keycloak-evidence.py" validate \
-            --candidate-report .artifacts/security/trivy-keycloak-image-all.json \
-            --candidate-evidence .artifacts/security/trivy-keycloak-image-evidence.json \
-            --base-report .artifacts/security/trivy-keycloak-image-base-all.json \
-            --base-evidence .artifacts/security/trivy-keycloak-image-base-evidence.json \
+            --candidate-report "$KEYCLOAK_EVIDENCE/trivy-keycloak-image-all.json" \
+            --candidate-evidence "$KEYCLOAK_EVIDENCE/trivy-keycloak-image-evidence.json" \
+            --base-report "$KEYCLOAK_BASE_EVIDENCE/trivy-keycloak-image-base-all.json" \
+            --base-evidence "$KEYCLOAK_BASE_EVIDENCE/trivy-keycloak-image-base-evidence.json" \
             --candidate-identity "$RUNNER_TEMP/keycloak-candidate-pre.json" \
             --base-identity "$RUNNER_TEMP/keycloak-base-pre.json" \
             --checkout "$checkout" \
@@ -1491,10 +1565,16 @@ jobs:
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
           test -f "$RUNNER_TEMP/gitleaks"
           test ! -L "$RUNNER_TEMP/gitleaks"
+          test "$(ls -A "$KEYCLOAK_EVIDENCE" | wc -l)" -eq 2
+          test -f "$KEYCLOAK_EVIDENCE/trivy-keycloak-image-all.json"
+          test -f "$KEYCLOAK_EVIDENCE/trivy-keycloak-image-evidence.json"
+          test ! -L "$KEYCLOAK_EVIDENCE/trivy-keycloak-image-all.json"
+          test ! -L "$KEYCLOAK_EVIDENCE/trivy-keycloak-image-evidence.json"
           cat > "$RUNNER_TEMP/keycloak-gitleaks.toml" <<'TOML'
-          # Keep the built-in rule set. The generic-api-key rule treats Keycloak
-          # Maven coordinates in Trivy package rows as credentials; those are
-          # public package names, not secrets, so allowlist only that row shape.
+          # Keep the built-in rule set. The generic-api-key rule treats the
+          # public Keycloak Maven coordinate in the Trivy report as a
+          # credential. Allowlist only that exact verified public match; never
+          # a line, and never a wildcard coordinate family.
           [extend]
           useDefault = true
 
@@ -1502,22 +1582,45 @@ jobs:
           id = "generic-api-key"
 
               [[rules.allowlists]]
-              description = "Maven coordinates in Trivy package names are not credentials"
-              regexTarget = "line"
-              regexes = ['''"Name": "org\.keycloak:''']
+              description = "Exact public Keycloak Maven coordinate is not a credential"
+              regexTarget = "match"
+              regexes = ['''^org\.keycloak:keycloak-crypto-fips1402["' ]?$''']
           TOML
-          rm -rf "$RUNNER_TEMP/keycloak-gitleaks"
-          install -d -m 0700 "$RUNNER_TEMP/keycloak-gitleaks"
-          cp .artifacts/security/trivy-keycloak-image-all.json "$RUNNER_TEMP/keycloak-gitleaks/"
-          cp .artifacts/security/trivy-keycloak-image-evidence.json "$RUNNER_TEMP/keycloak-gitleaks/"
-          "$RUNNER_TEMP/gitleaks" dir "$RUNNER_TEMP/keycloak-gitleaks" --config "$RUNNER_TEMP/keycloak-gitleaks.toml" --redact --report-format json --report-path "$RUNNER_TEMP/keycloak-gitleaks-report.json" --no-banner --exit-code 0
+          : > "$RUNNER_TEMP/keycloak-gitleaks-ignore"
+          test -f "$RUNNER_TEMP/keycloak-gitleaks-ignore"
+          test ! -s "$RUNNER_TEMP/keycloak-gitleaks-ignore"
+          selfcheck="$RUNNER_TEMP/keycloak-gitleaks-selfcheck"
+          rm -rf "$selfcheck"
+          install -d -m 0700 "$selfcheck"
+          printf '%s\n' 'api_key = "aB3dE5gH7jK9mN1pQ2sT4vW6xY8z"' > "$selfcheck/synthetic.txt"
+          printf '%s\n' '{"Name": "org.keycloak:keycloak-crypto-fips1402"}' > "$selfcheck/allowed.txt"
+          "$RUNNER_TEMP/gitleaks" dir "$selfcheck" --config "$RUNNER_TEMP/keycloak-gitleaks.toml" --gitleaks-ignore-path "$RUNNER_TEMP/keycloak-gitleaks-ignore" --redact --report-format json --report-path "$RUNNER_TEMP/keycloak-gitleaks-selfcheck.json" --no-banner --exit-code 0
+          jq -e 'type == "array" and length == 1 and (.[0] | type == "object" and .RuleID == "generic-api-key" and (.File | type == "string" and endswith("synthetic.txt")) and (.StartLine | type == "number" and . >= 1))' "$RUNNER_TEMP/keycloak-gitleaks-selfcheck.json" > /dev/null
+          "$RUNNER_TEMP/gitleaks" dir "$KEYCLOAK_EVIDENCE" --config "$RUNNER_TEMP/keycloak-gitleaks.toml" --gitleaks-ignore-path "$RUNNER_TEMP/keycloak-gitleaks-ignore" --redact --report-format json --report-path "$RUNNER_TEMP/keycloak-gitleaks-report.json" --no-banner --exit-code 0
           test -s "$RUNNER_TEMP/keycloak-gitleaks-report.json"
-          findings="$(jq -e 'if type == "array" then length else error("secret scan report is not an array") end' "$RUNNER_TEMP/keycloak-gitleaks-report.json")"
+          jq -e 'type == "array" and all(.[]; type == "object" and (.RuleID | type == "string" and length > 0) and (.File | type == "string" and length > 0) and (.StartLine | type == "number" and . >= 1))' "$RUNNER_TEMP/keycloak-gitleaks-report.json" > /dev/null
+          findings="$(jq -r 'length' "$RUNNER_TEMP/keycloak-gitleaks-report.json")"
           if [ "$findings" -ne 0 ]; then
             echo "Keycloak evidence secret scan failed: $findings finding(s)." >&2
             exit 1
           fi
-          echo "Keycloak evidence secret scan PASS"
+          echo "Keycloak evidence secret scan PASS selfcheck=1 findings=0"
+
+      - name: Validate Keycloak image evidence before upload
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          set +e
+          node tools/check-keycloak-image.mjs \
+            --report "$KEYCLOAK_EVIDENCE/trivy-keycloak-image-all.json" \
+            --evidence "$KEYCLOAK_EVIDENCE/trivy-keycloak-image-evidence.json" \
+            --native "$RUNNER_TEMP/trivy-keycloak-native.json"
+          status=$?
+          set -e
+          case "$status" in
+            0|1) echo "Keycloak pre-upload evidence validation PASS exit=$status" ;;
+            *) echo "Keycloak pre-upload evidence validation failed with exit $status." >&2; exit "$status" ;;
+          esac
 
       - name: Upload Keycloak vulnerability evidence
         id: keycloak-upload
@@ -1526,8 +1629,8 @@ jobs:
         with:
           name: verification-images-${{ github.sha }}
           path: |
-            .artifacts/security/trivy-keycloak-image-all.json
-            .artifacts/security/trivy-keycloak-image-evidence.json
+            ${{ runner.temp }}/keycloak-evidence/trivy-keycloak-image-all.json
+            ${{ runner.temp }}/keycloak-evidence/trivy-keycloak-image-evidence.json
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -1574,6 +1677,28 @@ jobs:
             --image-id "$CANDIDATE_IMAGE_ID" \
             --platform "$CANDIDATE_PLATFORM"
 
+      - name: Scan the Keycloak image for secrets
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        env:
+          CANDIDATE_IMAGE: ${{ steps.keycloak-scope.outputs.image }}
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/keycloak-image-secrets.json"
+          test ! -e "$report"
+          test ! -L "$report"
+          "$RUNNER_TEMP/trivy" --cache-dir "$KEYCLOAK_TRIVY_CACHE" image \
+            --skip-db-update \
+            --skip-java-db-update \
+            --image-src docker \
+            --scanners secret \
+            --format json \
+            --exit-code 0 \
+            --ignorefile "$KEYCLOAK_EMPTY_IGNORE" \
+            --config "$KEYCLOAK_EMPTY_CONFIG" \
+            --output "$report" \
+            "$CANDIDATE_IMAGE"
+          python3 "$KEYCLOAK_TOOLS/keycloak-image-secrets.py" --report "$report"
+
       - name: Save Keycloak candidate and base images
         if: steps.keycloak-scope.outputs.selected == 'true'
         env:
@@ -1597,18 +1722,18 @@ jobs:
           python3 tools/check-keycloak-rpm-provenance.py \
             --candidate-save "$RUNNER_TEMP/keycloak-candidate.tar" \
             --base-save "$RUNNER_TEMP/keycloak-base.tar" \
-            --candidate-report .artifacts/security/trivy-keycloak-image-all.json \
-            --base-report .artifacts/security/trivy-keycloak-image-base-all.json \
-            --image-evidence .artifacts/security/trivy-keycloak-image-evidence.json \
-            --base-evidence .artifacts/security/trivy-keycloak-image-base-evidence.json
+            --candidate-report "$KEYCLOAK_EVIDENCE/trivy-keycloak-image-all.json" \
+            --base-report "$KEYCLOAK_BASE_EVIDENCE/trivy-keycloak-image-base-all.json" \
+            --image-evidence "$KEYCLOAK_EVIDENCE/trivy-keycloak-image-evidence.json" \
+            --base-evidence "$KEYCLOAK_BASE_EVIDENCE/trivy-keycloak-image-base-evidence.json"
 
       - name: Enforce Keycloak image vulnerability policy
         if: steps.keycloak-scope.outputs.selected == 'true'
         run: |
           set -euo pipefail
           node tools/check-keycloak-image.mjs \
-            --report .artifacts/security/trivy-keycloak-image-all.json \
-            --evidence .artifacts/security/trivy-keycloak-image-evidence.json \
+            --report "$KEYCLOAK_EVIDENCE/trivy-keycloak-image-all.json" \
+            --evidence "$KEYCLOAK_EVIDENCE/trivy-keycloak-image-evidence.json" \
             --native "$RUNNER_TEMP/trivy-keycloak-native.json"
 
   check:

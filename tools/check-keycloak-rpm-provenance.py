@@ -1077,6 +1077,11 @@ def _scan_rpmdb(archive: SaveArchive) -> dict:
 
         archive.scan_layer(index, handler)
         if layer_db is not None:
+            _require(
+                layer_wal is not None,
+                "RPMDB-WAL-MISSING",
+                f"{archive.label} RPM database layer has no rpmdb.sqlite-wal",
+            )
             # A vendor base may legitimately replace its RPM database in a later
             # layer; the latest supplied database is the effective one.
             found_index = index
@@ -1094,7 +1099,7 @@ def _scan_rpmdb(archive: SaveArchive) -> dict:
             )
 
     _require(db_bytes is not None, "RPMDB-MISSING", f"{archive.label} has no var/lib/rpm/rpmdb.sqlite layer")
-    _require(wal_size in (None, 0), "RPMDB-WAL-NONEMPTY", f"{archive.label} RPM database WAL is not empty")
+    _require(wal_size == 0, "RPMDB-WAL-NONEMPTY", f"{archive.label} RPM database WAL is not empty")
     return {
         "layer_index": found_index,
         "layer_diff_id": found_diff_id,
@@ -1251,13 +1256,25 @@ def _report_package_rows(report: dict, label: str) -> dict[str, list[dict]]:
     return rows_by_package
 
 
-def _join_report_rows(
+def _finding_tuple(row: dict) -> tuple[str, str, str, str]:
+    """The exact finding identity that must be present in both reports."""
+    return (
+        row["VulnerabilityID"],
+        row["PkgName"],
+        row["InstalledVersion"],
+        row.get("FixedVersion") or "",
+    )
+
+
+def _index_side_rows(
     rows_by_package: dict[str, list[dict]],
     records: dict,
     archive: SaveArchive,
+    vendor_prefix: list[str],
     label: str,
-) -> list[str]:
-    joined: list[str] = []
+) -> dict[str, dict[tuple[str, str, str, str], str | None]]:
+    """Validate one side's required-package rows and index them by finding tuple."""
+    indexed: dict[str, dict[tuple, str | None]] = {package: {} for package in REQUIRED_PACKAGES}
     for package in REQUIRED_PACKAGES:
         rows = rows_by_package[package]
         if not rows:
@@ -1275,14 +1292,76 @@ def _join_report_rows(
         )
         for row in rows:
             layer = row.get("Layer")
-            if layer is not None and layer.get("DiffID") is not None:
+            diff_id = None if layer is None else layer.get("DiffID")
+            if diff_id is not None:
                 _require(
-                    layer["DiffID"] in archive.layer_diff_ids,
+                    diff_id in archive.layer_diff_ids,
                     "REPORT-LAYER-MISMATCH",
                     f"{label} Layer.DiffID for {package} is not an ordered image DiffID",
                 )
-            joined.append(package)
-    return joined
+                _require(
+                    diff_id in vendor_prefix,
+                    "REPORT-LAYER-MISMATCH",
+                    f"{label} Layer.DiffID for {package} is outside the shared vendor prefix",
+                )
+            finding = _finding_tuple(row)
+            _require(
+                finding not in indexed[package],
+                "REPORT-AMBIGUOUS",
+                f"{label} repeats a {package} finding tuple",
+            )
+            indexed[package][finding] = diff_id
+    return indexed
+
+
+def _attribute_findings(
+    candidate_rows: dict[str, list[dict]],
+    base_rows: dict[str, list[dict]],
+    candidate_db: dict,
+    base_db: dict,
+    candidate_archive: SaveArchive,
+    base_archive: SaveArchive,
+) -> tuple[str, int]:
+    """Require exact two-sided finding attribution and return ``(mode, counts)``.
+
+    ``counts`` counts each finding tuple attributed on both reports once; it
+    never counts the same tuple twice for the two sides.
+    """
+    vendor_prefix = base_archive.layer_diff_ids
+    candidate_index = _index_side_rows(
+        candidate_rows, candidate_db["records"], candidate_archive, vendor_prefix, "candidate report"
+    )
+    base_index = _index_side_rows(
+        base_rows, base_db["records"], base_archive, vendor_prefix, "base report"
+    )
+    if not any(candidate_index[package] or base_index[package] for package in REQUIRED_PACKAGES):
+        # Neither report carries a required-package finding: prove the RPM
+        # database layer only and never claim finding attribution.
+        return "rpm-only", 0
+    counts = 0
+    for package in REQUIRED_PACKAGES:
+        candidate_findings = candidate_index[package]
+        base_findings = base_index[package]
+        if bool(candidate_findings) != bool(base_findings):
+            raise Denial(
+                "RPM-JOIN-ONE-SIDED",
+                f"{package} findings are present in only one report",
+            )
+        _require(
+            set(candidate_findings) == set(base_findings),
+            "RPM-JOIN-MISMATCH",
+            f"candidate and base reports disagree on the {package} finding tuples",
+        )
+        for finding, candidate_layer in candidate_findings.items():
+            base_layer = base_findings[finding]
+            if candidate_layer is not None and base_layer is not None:
+                _require(
+                    candidate_layer == base_layer,
+                    "REPORT-LAYER-MISMATCH",
+                    f"candidate and base reports disagree on the {package} finding layer",
+                )
+            counts += 1
+    return "finding-attribution", counts
 
 
 def verify_provenance(
@@ -1405,8 +1484,14 @@ def verify_provenance(
 
     candidate_rows = _report_package_rows(candidate_report_document, "candidate report")
     base_rows = _report_package_rows(base_report_document, "base report")
-    joined = _join_report_rows(candidate_rows, candidate_db["records"], candidate_save_archive, "candidate report")
-    joined.extend(_join_report_rows(base_rows, base_db["records"], base_save_archive, "base report"))
+    mode, counts = _attribute_findings(
+        candidate_rows,
+        base_rows,
+        candidate_db,
+        base_db,
+        candidate_save_archive,
+        base_save_archive,
+    )
 
     packages = [
         {
@@ -1421,7 +1506,8 @@ def verify_provenance(
     return {
         "packages": packages,
         "db_snapshot": snapshot,
-        "counts": len(joined),
+        "mode": mode,
+        "counts": counts,
         "db_layer_index": candidate_db["layer_index"],
         "db_sha256": candidate_db["db_sha256"],
         "vendor": vendor,
@@ -1472,6 +1558,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     print("Keycloak RPM layer proof PASS")
+    print(f"mode={result['mode']}")
     for package in result["packages"]:
         print(
             f"package={package['name']} evr={package['evr']} arch={package['arch']} "

@@ -462,6 +462,17 @@ test("detects native blocking rows that are missing or additional", () => {
   assert.equal(extra.actual.length, 2);
 });
 
+test("detects a native row the classifier would not call blocking", () => {
+  const row = makeVulnerability({ Status: "will_not_fix", FixedVersion: "9.9.9" });
+  const comparison = compareNativeBlocking({
+    report: makeReport([row]),
+    native: makeReport([row]),
+  });
+  assert.equal(comparison.matches, false);
+  assert.deepEqual(comparison.expected, []);
+  assert.equal(comparison.actual.length, 1);
+});
+
 test("rejects an invalid or foreign native report", () => {
   const report = makeReport([makeVulnerability()]);
   const schemaOne = makeReport([makeVulnerability()], { SchemaVersion: 1 });
