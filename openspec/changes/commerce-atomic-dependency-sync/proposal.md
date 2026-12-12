@@ -6,7 +6,7 @@ The prior sync and its failed required jobs establish why to use one PR: the bas
 
 Carry only the already-landed .NET, Bun and Keycloak input repairs into the separate Commerce integration branch. Keep branch and scanner policy unchanged. Require pre-squash prediction and exact post-squash PR #39 verification before downstream work can resume.
 
-Land a separately verified, order-only reconciliation on already-patched main before starting the atomic sync. It must preserve every existing history-scan entry and the scanner policy. No reconciliation file enters the atomic payload.
+Deliver one independently green 15-file dependency sync to Commerce integration, then copy only the exact current-main OpenSpec config on a separate independently green PR from the verified landed sync. Keep the final parent integration and downstream work gated on the fresh hosted merge checkout after the second squash. The historical ledger landing is not accepted by this change.
 
 ## Capabilities
 
@@ -14,4 +14,4 @@ No new or modified application capabilities; dependency inputs and verification 
 
 ## Impact
 
-Repository dependency manifests/locks and the two Keycloak source pins. No change to product contracts, tenant behavior, deployment, migrations, runner behavior or existing PR settings.
+Repository dependency manifests/locks and the two Keycloak source pins; only `openspec/config.yaml` in the separate follow-up. No change to product contracts, tenant behavior, deployment, migrations, runner behavior or existing PR settings.
