@@ -34,3 +34,4 @@ COPY --from=keycloak-build /opt/keycloak/ /opt/keycloak/
 USER 1000
 ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]
 CMD ["start", "--optimized"]
+# CI verification: select keycloak-theme without changing image behavior
