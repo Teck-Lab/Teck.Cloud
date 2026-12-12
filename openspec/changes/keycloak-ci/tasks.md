@@ -6,11 +6,11 @@
 
 ## 2. Preserve native gating and authorize scoped exceptions
 
-- [ ] 2.1 Stage 2: require the trusted gate prerequisite Done with deployed verifier and live authority readback. Ship empty production policy; in an independently controlled test environment prove actual gate acceptance of the exact approved match and denial of self-authorization, replay, restored policy, expiry and revocation (A2-A3).
+- [ ] 2.1 Stage 2: require the trusted gate prerequisite Done, deployed verifier and live authority readback, and the separately reviewed delivery wait criteria. Ship empty production policy. In the approved non-production environment, prove the production-equivalent image lane and required aggregate plus actual native permitted and denied protected merge attempts. Verify exact approval and fresh recovery; deny self-authorization, replay, restored policy, missing authority, expiry and revocation even after an initially green check (A2-A3).
 
 ## 3. Prove inherited base attribution
 
-- [ ] 3.1 Stage 1: collect exact-PR candidate/base Docker saves and real scan data from one frozen DB snapshot, prove real RPM archive attribution, reject mismatched or ambiguous evidence, and compare the reported blocking multiset against the native gate (A3).
+- [ ] 3.1 Stage 1: use the exact PR runner's candidate/base Docker saves and real scans on a frozen DB snapshot. Prove archive/report/inspect identity, the pinned vendor digest chain and exact RPM joins; exercise typed denials for valid-but-foreign inputs, absent or ambiguous RPM records, limit overruns and truncation. Compare blocking multisets with the native gate. If the target finding is absent, prove real RPM provenance and native parity, not authorization (A3).
 
 ## 4. Verify the assembled workflow and track vendor remediation
 
