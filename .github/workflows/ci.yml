@@ -347,54 +347,1269 @@ jobs:
         run: git hash-object -w -t tree --stdin < /dev/null
       - name: Build affected deployable images
         run: bun run affected:images
-      - name: Select affected Keycloak image
-        id: keycloak-image
+      - name: Select Keycloak image scope
+        id: keycloak-scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          set -euo pipefail
           projects="$(bunx nx show projects --affected --with-target=container:build --json)"
-          if jq -e 'index("keycloak-theme") != null' <<< "$projects" >/dev/null; then
-            echo "affected=true" >> "$GITHUB_OUTPUT"
-            echo "image=$(jq -r .image src/aspire/Teck.Cloud.AppHost/Identity/runtime.json)" >> "$GITHUB_OUTPUT"
-            mkdir -p .artifacts/security
+          printf '%s' "$projects" | jq -e 'type == "array"' > /dev/null
+          nx_selected=false
+          if printf '%s' "$projects" | jq -e 'index("keycloak-theme") != null' > /dev/null; then
+            nx_selected=true
           fi
-      - name: Record all Keycloak image vulnerabilities
-        if: steps.keycloak-image.outputs.affected == 'true'
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          version: v0.76.2
-          scan-type: image
-          image-ref: ${{ steps.keycloak-image.outputs.image }}
-          vuln-type: os,library
-          severity: HIGH,CRITICAL
-          exit-code: "0"
-          format: json
-          output: .artifacts/security/trivy-keycloak-image-all.json
-          cache: false
-      - name: Gate fixable Keycloak image vulnerabilities
-        if: steps.keycloak-image.outputs.affected == 'true'
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          version: v0.76.2
-          scan-type: image
-          image-ref: ${{ steps.keycloak-image.outputs.image }}
-          vuln-type: os,library
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
-          format: sarif
-          limit-severities-for-sarif: true
-          output: .artifacts/security/trivy-keycloak-image-fixable.sarif
-          cache: false
-      - name: Upload verification evidence
-        if: always()
+          policy_proof=false
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$PR_BASE_REF" = "main" ]; then
+            if ! printf '%s\n' "$PR_BASE_SHA" | grep -Eqx '[0-9a-f]{40}'; then
+              echo "Keycloak policy proof requires a 40-hex pull request base SHA." >&2
+              exit 1
+            fi
+            if ! printf '%s\n' "$PR_HEAD_SHA" | grep -Eqx '[0-9a-f]{40}'; then
+              echo "Keycloak policy proof requires a 40-hex pull request head SHA." >&2
+              exit 1
+            fi
+            git cat-file -e "${PR_BASE_SHA}^{tree}"
+            git cat-file -e "${PR_HEAD_SHA}^{tree}"
+            test "$(git rev-parse --verify HEAD^1)" = "$PR_BASE_SHA"
+            test "$(git rev-parse --verify HEAD^2)" = "$PR_HEAD_SHA"
+            git diff --name-only -z "$PR_BASE_SHA" "$PR_HEAD_SHA" -- \
+              .github/workflows/ci.yml \
+              .github/security/keycloak-image-exceptions.json \
+              tools/check-keycloak-image.mjs \
+              tools/check-keycloak-image.test.mjs \
+              tools/check-keycloak-rpm-provenance.py \
+              tools/test_keycloak_rpm_provenance.py \
+              > "$RUNNER_TEMP/keycloak-policy-changes"
+            if [ -s "$RUNNER_TEMP/keycloak-policy-changes" ]; then
+              policy_proof=true
+            fi
+          fi
+          image="$(jq -er '.image | select(type == "string" and length > 0)' src/aspire/Teck.Cloud.AppHost/Identity/runtime.json)"
+          base_image="$(jq -er '.baseImage | select(type == "string" and length > 0)' src/aspire/Teck.Cloud.AppHost/Identity/runtime.json)"
+          selected=false
+          if [ "$nx_selected" = "true" ] || [ "$policy_proof" = "true" ]; then
+            selected=true
+          fi
+          {
+            echo "nxSelected=$nx_selected"
+            echo "policyProof=$policy_proof"
+            echo "selected=$selected"
+            echo "image=$image"
+            echo "baseImage=$base_image"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build selected Keycloak image
+        if: steps.keycloak-scope.outputs.selected == 'true' && steps.keycloak-scope.outputs.nxSelected != 'true'
+        run: ASPIRE_CONTAINER_RUNTIME=docker bunx nx run keycloak-theme:container:build
+
+      - name: Pull the digest-pinned Keycloak base image
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        env:
+          BASE_IMAGE: ${{ steps.keycloak-scope.outputs.baseImage }}
+        run: |
+          set -euo pipefail
+          docker pull "$BASE_IMAGE"
+
+      - name: Install pinned Trivy scanner
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        env:
+          TRIVY_IMAGE: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+        run: |
+          set -euo pipefail
+          docker pull "$TRIVY_IMAGE"
+          container="$(docker create "$TRIVY_IMAGE")"
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          docker cp "$container:/usr/local/bin/trivy" "$RUNNER_TEMP/trivy"
+          docker rm -f "$container" >/dev/null
+          trap - EXIT
+          chmod 0755 "$RUNNER_TEMP/trivy"
+          test -f "$RUNNER_TEMP/trivy"
+          test ! -L "$RUNNER_TEMP/trivy"
+          "$RUNNER_TEMP/trivy" --version | grep -Fx 'Version: 0.76.2'
+
+      - name: Prepare isolated Keycloak evidence workspace
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/keycloak-tools"
+          cache="$RUNNER_TEMP/keycloak-trivy-cache"
+          rm -rf "$tools" "$cache" "$RUNNER_TEMP/keycloak-gitleaks"
+          install -d -m 0700 "$tools" "$cache" "$RUNNER_TEMP/keycloak-gitleaks"
+          printf '{}\n' > "$RUNNER_TEMP/keycloak-empty-config.yaml"
+          : > "$RUNNER_TEMP/keycloak-empty-ignore"
+          mkdir -p .artifacts/security
+          test -z "$(ls -A "$cache")"
+          cat > "$tools/keycloak-image-identity.py" <<'PY'
+          import argparse
+          import json
+          import os
+          import re
+          import stat
+          import sys
+
+          DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
+          MAX_INSPECT_BYTES = 8 * 1024 * 1024
+
+
+          def fail(message):
+              print(f"Keycloak image identity error: {message}", file=sys.stderr)
+              raise SystemExit(2)
+
+
+          def main():
+              parser = argparse.ArgumentParser()
+              parser.add_argument("inspect")
+              parser.add_argument("output")
+              args = parser.parse_args()
+              try:
+                  info = os.lstat(args.inspect)
+              except OSError as error:
+                  fail(f"cannot stat inspect output: {error.strerror}")
+              if not stat.S_ISREG(info.st_mode) or info.st_size == 0:
+                  fail("inspect output is not a nonempty regular file")
+              if info.st_size > MAX_INSPECT_BYTES:
+                  fail("inspect output exceeds the size limit")
+              try:
+                  with open(args.inspect, "rb") as handle:
+                      data = json.load(handle)
+              except (OSError, ValueError):
+                  fail("inspect output is not valid JSON")
+              if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], dict):
+                  fail("inspect output must contain exactly one image")
+              image = data[0]
+              image_id = image.get("Id")
+              if not isinstance(image_id, str) or not DIGEST.match(image_id):
+                  fail("image Id is not sha256:<64 lowercase hex>")
+              os_name = image.get("Os")
+              architecture = image.get("Architecture")
+              if (
+                  not isinstance(os_name, str)
+                  or not os_name
+                  or not isinstance(architecture, str)
+                  or not architecture
+              ):
+                  fail("image Os and Architecture must be nonempty strings")
+              rootfs = image.get("RootFS")
+              layers = rootfs.get("Layers") if isinstance(rootfs, dict) else None
+              if not isinstance(layers, list) or not layers:
+                  fail("RootFS.Layers must be a nonempty ordered layer list")
+              for layer in layers:
+                  if not isinstance(layer, str) or not DIGEST.match(layer):
+                      fail("RootFS.Layers contains an invalid layer digest")
+              platform = f"{os_name}/{architecture}"
+              if platform != "linux/amd64":
+                  fail(f"image platform is {platform}, expected linux/amd64")
+              record = {"imageId": image_id, "platform": platform, "layers": layers}
+              with open(args.output, "w", encoding="utf-8") as handle:
+                  json.dump(record, handle, separators=(",", ":"))
+                  handle.write("\n")
+              print(f"Keycloak image identity imageId={image_id} platform={platform} layers={len(layers)}")
+
+
+          if __name__ == "__main__":
+              main()
+          PY
+          cat > "$tools/keycloak-db-snapshot.py" <<'PY'
+          import argparse
+          import hashlib
+          import json
+          import os
+          import stat
+          import sys
+
+          MAX_FILES_PER_DATABASE = 200_000
+          MAX_BYTES_PER_DATABASE = 4 * 1024**3
+
+
+          def fail(message):
+              print(f"Keycloak database snapshot error: {message}", file=sys.stderr)
+              raise SystemExit(2)
+
+
+          def read_json(path):
+              try:
+                  with open(path, "rb") as handle:
+                      return json.load(handle)
+              except (OSError, ValueError):
+                  fail("database snapshot state is missing or invalid")
+
+
+          def write_json(path, value):
+              flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
+              descriptor = os.open(path, flags, 0o600)
+              with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                  json.dump(value, handle, separators=(",", ":"))
+                  handle.write("\n")
+
+
+          def top_level(cache):
+              try:
+                  names = sorted(os.listdir(cache))
+              except OSError as error:
+                  fail(f"cannot list trivy cache: {error.strerror}")
+              directories = []
+              for name in names:
+                  info = os.lstat(os.path.join(cache, name))
+                  if stat.S_ISLNK(info.st_mode):
+                      fail(f"trivy cache contains a symlink: {name}")
+                  if stat.S_ISDIR(info.st_mode):
+                      directories.append(name)
+                  elif not stat.S_ISREG(info.st_mode):
+                      fail(f"trivy cache contains an unexpected entry: {name}")
+              return directories
+
+
+          def hash_file(path):
+              digest = hashlib.sha256()
+              total = 0
+              with open(path, "rb") as handle:
+                  while True:
+                      chunk = handle.read(1024 * 1024)
+                      if not chunk:
+                          break
+                      total += len(chunk)
+                      digest.update(chunk)
+              return digest.hexdigest(), total
+
+
+          def database_files(cache, name):
+              if not isinstance(name, str) or not name or "/" in name or name in {".", ".."}:
+                  fail("database directory name is invalid")
+              root_path = os.path.join(cache, name)
+              try:
+                  info = os.lstat(root_path)
+              except OSError as error:
+                  fail(f"database directory is unavailable: {error.strerror}")
+              if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+                  fail(f"database root is not a real directory: {name}")
+              records = []
+              total = 0
+              has_database = False
+              has_metadata = False
+              for root, directories, files in os.walk(root_path, followlinks=False):
+                  for directory in sorted(directories):
+                      candidate = os.path.join(root, directory)
+                      entry = os.lstat(candidate)
+                      relative = os.path.relpath(candidate, root_path).replace(os.sep, "/")
+                      if stat.S_ISLNK(entry.st_mode):
+                          fail(f"database tree contains a symlink: {name}/{relative}")
+                      if not stat.S_ISDIR(entry.st_mode):
+                          fail(f"database tree contains an unexpected directory entry: {name}/{relative}")
+                  for filename in sorted(files):
+                      candidate = os.path.join(root, filename)
+                      entry = os.lstat(candidate)
+                      relative = os.path.relpath(candidate, root_path).replace(os.sep, "/")
+                      if stat.S_ISLNK(entry.st_mode) or not stat.S_ISREG(entry.st_mode):
+                          fail(f"database tree contains a non-regular file: {name}/{relative}")
+                      digest, size = hash_file(candidate)
+                      total += size
+                      if total > MAX_BYTES_PER_DATABASE:
+                          fail(f"database directory is too large: {name}")
+                      records.append([relative, digest])
+                      if len(records) > MAX_FILES_PER_DATABASE:
+                          fail(f"database directory has too many files: {name}")
+                      if filename.endswith(".db") and size > 0:
+                          has_database = True
+                      if filename == "metadata.json" and size > 0:
+                          try:
+                              with open(candidate, "rb") as handle:
+                                  metadata = json.load(handle)
+                          except (OSError, ValueError):
+                              fail(f"metadata.json is not valid JSON: {name}/{relative}")
+                          if not isinstance(metadata, dict) or not metadata:
+                              fail(f"metadata.json is empty: {name}/{relative}")
+                          has_metadata = True
+              if not records:
+                  fail(f"database directory is empty: {name}")
+              if not has_database:
+                  fail(f"database directory has no nonempty *.db file: {name}")
+              if not has_metadata:
+                  fail(f"database directory has no valid metadata.json: {name}")
+              records.sort(key=lambda record: record[0].encode("utf-8"))
+              return records
+
+
+          def manifest(records):
+              digest = hashlib.sha256()
+              for relative, file_digest in records:
+                  digest.update(
+                      json.dumps(
+                          [relative, file_digest], ensure_ascii=False, separators=(",", ":")
+                      ).encode("utf-8")
+                  )
+                  digest.update(b"\n")
+              return digest.hexdigest()
+
+
+          def record(args):
+              names = top_level(args.cache)
+              if len(names) != 1:
+                  fail("vulnerability database download did not create exactly one isolated directory")
+              name = names[0]
+              records = database_files(args.cache, name)
+              snapshot = {
+                  "directories": [
+                      {"name": name, "files": records, "manifestSha256": manifest(records)}
+                  ]
+              }
+              write_json(args.first, snapshot)
+              print(
+                  f"Keycloak database snapshot recorded dir={name} files={len(records)} "
+                  f"manifestSha256={snapshot['directories'][0]['manifestSha256']}"
+              )
+
+
+          def finalize(args):
+              previous = read_json(args.first)
+              directories = previous.get("directories") if isinstance(previous, dict) else None
+              if not isinstance(directories, list) or len(directories) != 1:
+                  fail("vulnerability database snapshot is malformed")
+              first = directories[0]
+              if (
+                  not isinstance(first, dict)
+                  or not isinstance(first.get("name"), str)
+                  or not isinstance(first.get("files"), list)
+              ):
+                  fail("vulnerability database snapshot is malformed")
+              names = top_level(args.cache)
+              if len(names) != 2 or first["name"] not in names:
+                  fail("Java database download did not create exactly one additional directory")
+              second_name = [name for name in names if name != first["name"]][0]
+              first_records = database_files(args.cache, first["name"])
+              if first_records != first["files"]:
+                  fail("the vulnerability database directory changed during the Java database download")
+              second_records = database_files(args.cache, second_name)
+              vulnerability_manifest = manifest(first_records)
+              java_manifest = manifest(second_records)
+              snapshot = {
+                  "directories": [
+                      {
+                          "name": first["name"],
+                          "files": first_records,
+                          "manifestSha256": vulnerability_manifest,
+                      },
+                      {
+                          "name": second_name,
+                          "files": second_records,
+                          "manifestSha256": java_manifest,
+                      },
+                  ],
+                  "vulnerabilityManifestSha256": vulnerability_manifest,
+                  "javaManifestSha256": java_manifest,
+              }
+              write_json(args.snapshot, snapshot)
+              with open(args.github_output, "a", encoding="utf-8") as handle:
+                  handle.write(f"vulnerabilityManifestSha256={vulnerability_manifest}\n")
+                  handle.write(f"javaManifestSha256={java_manifest}\n")
+              print(
+                  f"Keycloak database snapshot PASS dirs=2 vulnerabilityFiles={len(first_records)} "
+                  f"javaFiles={len(second_records)}"
+              )
+
+
+          def verify(args):
+              snapshot = read_json(args.snapshot)
+              directories = snapshot.get("directories") if isinstance(snapshot, dict) else None
+              if not isinstance(directories, list) or len(directories) != 2:
+                  fail("database snapshot is malformed")
+              seen = set()
+              for entry in directories:
+                  if not isinstance(entry, dict):
+                      fail("database snapshot is malformed")
+                  name = entry.get("name")
+                  if not isinstance(name, str) or name in seen or not name or "/" in name or name in {".", ".."}:
+                      fail("database snapshot is malformed")
+                  seen.add(name)
+                  records = database_files(args.cache, name)
+                  if records != entry.get("files") or manifest(records) != entry.get("manifestSha256"):
+                      fail(f"database directory changed after scanning: {name}")
+              vulnerability_manifest = directories[0]["manifestSha256"]
+              java_manifest = directories[1]["manifestSha256"]
+              if (
+                  snapshot.get("vulnerabilityManifestSha256") != vulnerability_manifest
+                  or snapshot.get("javaManifestSha256") != java_manifest
+              ):
+                  fail("database snapshot manifest digests are inconsistent")
+              print("Keycloak database snapshot unchanged dirs=2")
+
+
+          def main():
+              parser = argparse.ArgumentParser()
+              commands = parser.add_subparsers(dest="command", required=True)
+              record_parser = commands.add_parser("record")
+              record_parser.add_argument("--cache", required=True)
+              record_parser.add_argument("--first", required=True)
+              record_parser.set_defaults(handler=record)
+              finalize_parser = commands.add_parser("finalize")
+              finalize_parser.add_argument("--cache", required=True)
+              finalize_parser.add_argument("--first", required=True)
+              finalize_parser.add_argument("--snapshot", required=True)
+              finalize_parser.add_argument("--github-output", required=True)
+              finalize_parser.set_defaults(handler=finalize)
+              verify_parser = commands.add_parser("verify")
+              verify_parser.add_argument("--cache", required=True)
+              verify_parser.add_argument("--snapshot", required=True)
+              verify_parser.set_defaults(handler=verify)
+              args = parser.parse_args()
+              args.handler(args)
+
+
+          if __name__ == "__main__":
+              main()
+          PY
+          cat > "$tools/keycloak-evidence.py" <<'PY'
+          import argparse
+          import hashlib
+          import json
+          import os
+          import re
+          import stat
+          import sys
+
+          DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
+          COMMIT = re.compile(r"[0-9a-f]{40}\Z")
+          FILE_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+          PLATFORM = re.compile(r"(linux|windows|darwin)/[a-z0-9]+\Z")
+          TRIVY_VERSION = "0.76.2"
+          MAX_REPORT_BYTES = 256 * 1024 * 1024
+          MAX_EVIDENCE_BYTES = 1024 * 1024
+          EVIDENCE_KEYS = {
+              "checkout",
+              "eventSha",
+              "prHead",
+              "prBase",
+              "imageId",
+              "platform",
+              "reportSha256",
+              "trivyVersion",
+              "policyCommit",
+              "dbSnapshot",
+          }
+          DB_KEYS = {"vulnerabilityManifestSha256", "javaManifestSha256"}
+          SECRET_KEYS = {
+              "secret",
+              "secrets",
+              "secrettype",
+              "secretvalue",
+              "secretid",
+              "secretmatch",
+              "match",
+              "matches",
+              "password",
+              "passwd",
+              "credential",
+              "credentials",
+              "token",
+              "accesstoken",
+              "access_token",
+              "apikey",
+              "api_key",
+          }
+
+
+          def fail(message):
+              print(f"Keycloak vulnerability evidence error: {message}", file=sys.stderr)
+              raise SystemExit(2)
+
+
+          def read_regular(path, limit, label):
+              try:
+                  info = os.lstat(path)
+              except OSError as error:
+                  fail(f"{label} is unavailable: {error.strerror}")
+              if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+                  fail(f"{label} is not a regular file")
+              if info.st_size == 0:
+                  fail(f"{label} is empty")
+              if info.st_size > limit:
+                  fail(f"{label} exceeds the size limit")
+              try:
+                  with open(path, "rb") as handle:
+                      return handle.read()
+              except OSError as error:
+                  fail(f"{label} cannot be read: {error.strerror}")
+
+
+          def sha256(raw):
+              return hashlib.sha256(raw).hexdigest()
+
+
+          def write_private_json(path, value):
+              flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
+              descriptor = os.open(path, flags, 0o600)
+              with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                  json.dump(value, handle, separators=(",", ":"))
+                  handle.write("\n")
+
+
+          def parse_optional_commit(value):
+              if value == "null":
+                  return None
+              if not isinstance(value, str) or not COMMIT.fullmatch(value):
+                  fail("commit values must be 40 lowercase hex characters or null")
+              return value
+
+
+          def validate_commit(value, label):
+              if not isinstance(value, str) or not COMMIT.fullmatch(value):
+                  fail(f"{label} is not 40 lowercase hex characters")
+
+
+          def validate_db_snapshot(value):
+              if not isinstance(value, dict) or set(value.keys()) != DB_KEYS:
+                  fail("the database snapshot does not have the exact required keys")
+              for key in DB_KEYS:
+                  if not isinstance(value[key], str) or not FILE_DIGEST.fullmatch(value[key]):
+                      fail("the database snapshot contains an invalid digest")
+
+
+          def validate_receipt(receipt):
+              if not isinstance(receipt, dict) or set(receipt.keys()) != EVIDENCE_KEYS:
+                  fail("the evidence receipt does not have the exact required keys")
+              validate_commit(receipt["checkout"], "checkout")
+              validate_commit(receipt["eventSha"], "eventSha")
+              if receipt["checkout"] != receipt["eventSha"]:
+                  fail("checkout and eventSha differ")
+              pr_head = receipt["prHead"]
+              pr_base = receipt["prBase"]
+              if (pr_head is None) != (pr_base is None):
+                  fail("prHead and prBase must both be present or both be null")
+              for value in (pr_head, pr_base):
+                  if value is not None:
+                      validate_commit(value, "pull request commit")
+              if not isinstance(receipt["imageId"], str) or not DIGEST.fullmatch(receipt["imageId"]):
+                  fail("imageId is not sha256:<64 lowercase hex>")
+              if not isinstance(receipt["platform"], str) or not PLATFORM.fullmatch(receipt["platform"]):
+                  fail("platform is not os/architecture")
+              if receipt["platform"] != "linux/amd64":
+                  fail("platform is not linux/amd64")
+              if not isinstance(receipt["reportSha256"], str) or not FILE_DIGEST.fullmatch(
+                  receipt["reportSha256"]
+              ):
+                  fail("reportSha256 is not a lowercase SHA-256 digest")
+              if receipt["trivyVersion"] != TRIVY_VERSION:
+                  fail(f"trivyVersion is not {TRIVY_VERSION}")
+              policy_commit = receipt["policyCommit"]
+              if policy_commit is not None:
+                  validate_commit(policy_commit, "policyCommit")
+              validate_db_snapshot(receipt["dbSnapshot"])
+
+
+          def load_receipt(path):
+              raw = read_regular(path, MAX_EVIDENCE_BYTES, "evidence receipt")
+              try:
+                  receipt = json.loads(raw)
+              except ValueError:
+                  fail("the evidence receipt is not valid JSON")
+              validate_receipt(receipt)
+              return receipt
+
+
+          def load_identity(path):
+              raw = read_regular(path, MAX_EVIDENCE_BYTES, "image identity")
+              try:
+                  identity = json.loads(raw)
+              except ValueError:
+                  fail("the image identity is not valid JSON")
+              if not isinstance(identity, dict) or set(identity.keys()) != {
+                  "imageId",
+                  "platform",
+                  "layers",
+              }:
+                  fail("the image identity does not have the exact required keys")
+              if not isinstance(identity["imageId"], str) or not DIGEST.fullmatch(identity["imageId"]):
+                  fail("the image identity has an invalid image ID")
+              if identity["platform"] != "linux/amd64":
+                  fail("the image identity platform is not linux/amd64")
+              layers = identity["layers"]
+              if not isinstance(layers, list) or not layers:
+                  fail("the image identity has no layers")
+              for layer in layers:
+                  if not isinstance(layer, str) or not DIGEST.fullmatch(layer):
+                      fail("the image identity has an invalid layer digest")
+              return identity
+
+
+          def scan_for_secret_fields(value):
+              pending = [value]
+              while pending:
+                  current = pending.pop()
+                  if isinstance(current, dict):
+                      for key, child in current.items():
+                          if not isinstance(key, str):
+                              fail("the vulnerability report contains a non-string key")
+                          lowered = key.lower()
+                          if lowered in SECRET_KEYS:
+                              fail(f"the vulnerability report contains a secret-shaped field: {lowered}")
+                          if lowered == "class" and isinstance(child, str) and child.lower().startswith(
+                              "secret"
+                          ):
+                              fail("the vulnerability report contains secret scanner results")
+                          pending.append(child)
+                  elif isinstance(current, list):
+                      pending.extend(current)
+
+
+          def validate_report(path, receipt, identity):
+              raw = read_regular(path, MAX_REPORT_BYTES, "vulnerability report")
+              if sha256(raw) != receipt["reportSha256"]:
+                  fail("the vulnerability report hash does not match its evidence receipt")
+              try:
+                  report = json.loads(raw)
+              except ValueError:
+                  fail("the vulnerability report is not valid JSON")
+              if not isinstance(report, dict):
+                  fail("the vulnerability report is not a JSON object")
+              if report.get("SchemaVersion") != 2:
+                  fail("the vulnerability report schema version is not 2")
+              metadata = report.get("Metadata")
+              if not isinstance(metadata, dict):
+                  fail("the vulnerability report metadata is missing")
+              image_id = metadata.get("ImageID")
+              if not isinstance(image_id, str):
+                  fail("the vulnerability report image ID is missing")
+              if image_id != receipt["imageId"]:
+                  if not FILE_DIGEST.fullmatch(image_id) or f"sha256:{image_id}" != receipt["imageId"]:
+                      fail("the vulnerability report image ID does not match the evidence receipt")
+              if metadata.get("DiffIDs") != identity["layers"]:
+                  fail("the vulnerability report layer order does not match the inspected image")
+              config = metadata.get("ImageConfig")
+              if not isinstance(config, dict):
+                  fail("the vulnerability report image config is missing")
+              os_name, architecture = receipt["platform"].split("/", 1)
+              if config.get("os") != os_name or config.get("architecture") != architecture:
+                  fail("the vulnerability report platform does not match the evidence receipt")
+              os_metadata = metadata.get("OS")
+              if not isinstance(os_metadata, dict):
+                  fail("the vulnerability report operating system metadata is missing")
+              family = os_metadata.get("Family")
+              name = os_metadata.get("Name")
+              if not isinstance(family, str) or not family.strip():
+                  fail("the vulnerability report operating system family is empty")
+              if not isinstance(name, str) or not name.strip():
+                  fail("the vulnerability report operating system name is empty")
+              results = report.get("Results")
+              if not isinstance(results, list) or not results:
+                  fail("the vulnerability report has no results")
+              scan_for_secret_fields(report)
+              return sha256(raw), family, name
+
+
+          def write_receipt(args):
+              validate_commit(args.checkout, "checkout")
+              validate_commit(args.event_sha, "event SHA")
+              if args.checkout != args.event_sha:
+                  fail("checkout and event SHA differ")
+              pr_head = parse_optional_commit(args.pr_head)
+              pr_base = parse_optional_commit(args.pr_base)
+              if (pr_head is None) != (pr_base is None):
+                  fail("pull request head and base must both be present or both be null")
+              if not DIGEST.fullmatch(args.image_id):
+                  fail("the image ID is invalid")
+              if args.platform != "linux/amd64":
+                  fail("the platform is not linux/amd64")
+              if args.trivy_version != TRIVY_VERSION:
+                  fail(f"the Trivy version is not {TRIVY_VERSION}")
+              if not FILE_DIGEST.fullmatch(args.vulnerability_manifest) or not FILE_DIGEST.fullmatch(
+                  args.java_manifest
+              ):
+                  fail("a database manifest digest is invalid")
+              report_raw = read_regular(args.report, MAX_REPORT_BYTES, "vulnerability report")
+              report_sha256 = sha256(report_raw)
+              receipt = {
+                  "checkout": args.checkout,
+                  "eventSha": args.event_sha,
+                  "prHead": pr_head,
+                  "prBase": pr_base,
+                  "imageId": args.image_id,
+                  "platform": args.platform,
+                  "reportSha256": report_sha256,
+                  "trivyVersion": args.trivy_version,
+                  "policyCommit": None,
+                  "dbSnapshot": {
+                      "vulnerabilityManifestSha256": args.vulnerability_manifest,
+                      "javaManifestSha256": args.java_manifest,
+                  },
+              }
+              validate_receipt(receipt)
+              write_private_json(args.evidence, receipt)
+              print(
+                  f"Keycloak evidence receipt written file={os.path.basename(args.evidence)} "
+                  f"reportSha256={report_sha256}"
+              )
+
+
+          def validate_all(args):
+              candidate_receipt = load_receipt(args.candidate_evidence)
+              base_receipt = load_receipt(args.base_evidence)
+              candidate_identity = load_identity(args.candidate_identity)
+              base_identity = load_identity(args.base_identity)
+              for key in ("checkout", "eventSha", "prHead", "prBase", "trivyVersion"):
+                  if candidate_receipt[key] != base_receipt[key]:
+                      fail(f"the candidate and base receipts disagree on {key}")
+              if candidate_receipt["dbSnapshot"] != base_receipt["dbSnapshot"]:
+                  fail("the candidate and base receipts have different database snapshots")
+              if candidate_receipt["checkout"] != args.checkout:
+                  fail("the evidence receipt checkout does not match the tested checkout")
+              if candidate_receipt["eventSha"] != args.event_sha:
+                  fail("the evidence receipt event SHA does not match the event checkout")
+              expected_head = parse_optional_commit(args.pr_head)
+              expected_base = parse_optional_commit(args.pr_base)
+              if candidate_receipt["prHead"] != expected_head:
+                  fail("the evidence receipt pull request head does not match the event")
+              if candidate_receipt["prBase"] != expected_base:
+                  fail("the evidence receipt pull request base does not match the event")
+              if candidate_receipt["imageId"] != candidate_identity["imageId"]:
+                  fail("the candidate evidence receipt does not match the inspected candidate image")
+              if base_receipt["imageId"] != base_identity["imageId"]:
+                  fail("the base evidence receipt does not match the inspected base image")
+              if candidate_receipt["platform"] != candidate_identity["platform"]:
+                  fail("the candidate evidence receipt platform does not match the inspected image")
+              if base_receipt["platform"] != base_identity["platform"]:
+                  fail("the base evidence receipt platform does not match the inspected image")
+              candidate_report_sha256, candidate_family, candidate_name = validate_report(
+                  args.candidate_report, candidate_receipt, candidate_identity
+              )
+              base_report_sha256, base_family, base_name = validate_report(
+                  args.base_report, base_receipt, base_identity
+              )
+              if (candidate_family, candidate_name) != (base_family, base_name):
+                  fail("the candidate and base reports disagree on the operating system")
+              evidence_raw = read_regular(
+                  args.candidate_evidence, MAX_EVIDENCE_BYTES, "evidence receipt"
+              )
+              upload_receipts = {
+                  "reportSha256": candidate_report_sha256,
+                  "evidenceSha256": sha256(evidence_raw),
+              }
+              write_private_json(args.upload_receipts, upload_receipts)
+              print(
+                  f"Keycloak evidence validation PASS reportSha256={candidate_report_sha256} "
+                  f"evidenceSha256={upload_receipts['evidenceSha256']} "
+                  f"baseReportSha256={base_report_sha256}"
+              )
+
+
+          def main():
+              parser = argparse.ArgumentParser()
+              commands = parser.add_subparsers(dest="command", required=True)
+              write_parser = commands.add_parser("write")
+              write_parser.add_argument("--report", required=True)
+              write_parser.add_argument("--evidence", required=True)
+              write_parser.add_argument("--image-id", required=True)
+              write_parser.add_argument("--platform", required=True)
+              write_parser.add_argument("--checkout", required=True)
+              write_parser.add_argument("--event-sha", required=True)
+              write_parser.add_argument("--pr-head", required=True)
+              write_parser.add_argument("--pr-base", required=True)
+              write_parser.add_argument("--trivy-version", required=True)
+              write_parser.add_argument("--vulnerability-manifest", required=True)
+              write_parser.add_argument("--java-manifest", required=True)
+              write_parser.set_defaults(handler=write_receipt)
+              validate_parser = commands.add_parser("validate")
+              validate_parser.add_argument("--candidate-report", required=True)
+              validate_parser.add_argument("--candidate-evidence", required=True)
+              validate_parser.add_argument("--base-report", required=True)
+              validate_parser.add_argument("--base-evidence", required=True)
+              validate_parser.add_argument("--candidate-identity", required=True)
+              validate_parser.add_argument("--base-identity", required=True)
+              validate_parser.add_argument("--checkout", required=True)
+              validate_parser.add_argument("--event-sha", required=True)
+              validate_parser.add_argument("--pr-head", required=True)
+              validate_parser.add_argument("--pr-base", required=True)
+              validate_parser.add_argument("--upload-receipts", required=True)
+              validate_parser.set_defaults(handler=validate_all)
+              args = parser.parse_args()
+              args.handler(args)
+
+
+          if __name__ == "__main__":
+              main()
+          PY
+          cat > "$tools/keycloak-readback.py" <<'PY'
+          import argparse
+          import hashlib
+          import json
+          import os
+          import re
+          import stat
+          import sys
+
+          REPORT_NAME = "trivy-keycloak-image-all.json"
+          EVIDENCE_NAME = "trivy-keycloak-image-evidence.json"
+          ALLOWED = {REPORT_NAME, EVIDENCE_NAME}
+          FILE_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+          COMMIT = re.compile(r"[0-9a-f]{40}\Z")
+          DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
+          MAX_FILE_BYTES = 256 * 1024 * 1024
+
+
+          def fail(message):
+              print(f"Keycloak artifact readback error: {message}", file=sys.stderr)
+              raise SystemExit(2)
+
+
+          def sha256_file(path):
+              digest = hashlib.sha256()
+              total = 0
+              with open(path, "rb") as handle:
+                  while True:
+                      chunk = handle.read(1024 * 1024)
+                      if not chunk:
+                          break
+                      total += len(chunk)
+                      if total > MAX_FILE_BYTES:
+                          fail("a downloaded artifact file exceeds the size limit")
+                      digest.update(chunk)
+              return digest.hexdigest()
+
+
+          def main():
+              parser = argparse.ArgumentParser()
+              parser.add_argument("--root", required=True)
+              parser.add_argument("--receipts", required=True)
+              parser.add_argument("--artifact-id", required=True)
+              parser.add_argument("--run-id", required=True)
+              parser.add_argument("--run-attempt", required=True)
+              parser.add_argument("--checkout", required=True)
+              parser.add_argument("--pr-head", required=True)
+              parser.add_argument("--pr-base", required=True)
+              parser.add_argument("--image-id", required=True)
+              parser.add_argument("--platform", required=True)
+              args = parser.parse_args()
+              try:
+                  entries = list(os.scandir(args.root))
+              except OSError as error:
+                  fail(f"readback directory is unavailable: {error.strerror}")
+              if len(entries) != 2:
+                  fail("readback must contain exactly two files")
+              names = set()
+              hashes = {}
+              for entry in entries:
+                  info = os.lstat(entry.path)
+                  if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+                      fail("readback contains a non-regular entry")
+                  if entry.name not in ALLOWED or entry.name in names:
+                      fail("readback contains an unexpected file")
+                  names.add(entry.name)
+                  hashes[entry.name] = sha256_file(entry.path)
+              if names != ALLOWED:
+                  fail("readback is missing a required file")
+              try:
+                  receipts_info = os.lstat(args.receipts)
+              except OSError:
+                  fail("pre-upload receipt hashes are missing")
+              if (
+                  not stat.S_ISREG(receipts_info.st_mode)
+                  or receipts_info.st_size == 0
+                  or receipts_info.st_size > 1024 * 1024
+              ):
+                  fail("pre-upload receipt hashes are invalid")
+              try:
+                  with open(args.receipts, encoding="utf-8") as handle:
+                      receipts = json.load(handle)
+              except ValueError:
+                  fail("pre-upload receipt hashes are invalid")
+              if not isinstance(receipts, dict):
+                  fail("pre-upload receipt hashes are invalid")
+              if hashes[REPORT_NAME] != receipts.get("reportSha256"):
+                  fail("the downloaded report hash does not match the pre-upload hash")
+              if hashes[EVIDENCE_NAME] != receipts.get("evidenceSha256"):
+                  fail("the downloaded evidence hash does not match the pre-upload hash")
+              try:
+                  with open(
+                      os.path.join(args.root, EVIDENCE_NAME), "r", encoding="utf-8"
+                  ) as handle:
+                      evidence = json.load(handle)
+              except (OSError, ValueError):
+                  fail("the downloaded evidence receipt is not valid JSON")
+              if not isinstance(evidence, dict):
+                  fail("the downloaded evidence receipt is invalid")
+              if evidence.get("reportSha256") != hashes[REPORT_NAME]:
+                  fail("the downloaded evidence does not bind the downloaded report")
+              if evidence.get("checkout") != args.checkout:
+                  fail("the downloaded evidence checkout does not match the tested checkout")
+              if evidence.get("imageId") != args.image_id:
+                  fail("the downloaded evidence image ID does not match the inspected image")
+              if evidence.get("platform") != args.platform:
+                  fail("the downloaded evidence platform does not match the inspected image")
+              expected_head = "null" if args.pr_head in {"", "null"} else args.pr_head
+              expected_base = "null" if args.pr_base in {"", "null"} else args.pr_base
+              recorded_head = "null" if evidence.get("prHead") is None else evidence.get("prHead")
+              recorded_base = "null" if evidence.get("prBase") is None else evidence.get("prBase")
+              if recorded_head != expected_head or recorded_base != expected_base:
+                  fail("the downloaded evidence pull request identity does not match the event")
+              for value in (args.checkout, args.pr_head, args.pr_base):
+                  if value not in {"", "null"} and not COMMIT.fullmatch(value):
+                      fail("an expected commit value is not 40 lowercase hex characters")
+              if not DIGEST.fullmatch(args.image_id):
+                  fail("the expected image ID is invalid")
+              if args.platform != "linux/amd64":
+                  fail("the expected platform is not linux/amd64")
+              if not FILE_DIGEST.fullmatch(hashes[REPORT_NAME]) or not FILE_DIGEST.fullmatch(
+                  hashes[EVIDENCE_NAME]
+              ):
+                  fail("a downloaded file hash is invalid")
+              print(
+                  "Keycloak artifact readback PASS "
+                  f"artifact={args.artifact_id} run={args.run_id} attempt={args.run_attempt} "
+                  f"checkout={args.checkout} prHead={expected_head} prBase={expected_base} "
+                  f"imageId={args.image_id} platform={args.platform} "
+                  f"reportSha256={hashes[REPORT_NAME]} evidenceSha256={hashes[EVIDENCE_NAME]} "
+                  f"files={REPORT_NAME},{EVIDENCE_NAME}"
+              )
+
+
+          if __name__ == "__main__":
+              main()
+          PY
+          {
+            echo "KEYCLOAK_TOOLS=$tools"
+            echo "KEYCLOAK_TRIVY_CACHE=$cache"
+            echo "KEYCLOAK_EMPTY_CONFIG=$RUNNER_TEMP/keycloak-empty-config.yaml"
+            echo "KEYCLOAK_EMPTY_IGNORE=$RUNNER_TEMP/keycloak-empty-ignore"
+          } >> "$GITHUB_ENV"
+
+      - name: Download and hash the Trivy databases
+        id: keycloak-db
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/trivy" --cache-dir "$KEYCLOAK_TRIVY_CACHE" image --download-db-only --config "$KEYCLOAK_EMPTY_CONFIG" --ignorefile "$KEYCLOAK_EMPTY_IGNORE"
+          python3 "$KEYCLOAK_TOOLS/keycloak-db-snapshot.py" record --cache "$KEYCLOAK_TRIVY_CACHE" --first "$RUNNER_TEMP/keycloak-db-first.json"
+          "$RUNNER_TEMP/trivy" --cache-dir "$KEYCLOAK_TRIVY_CACHE" image --download-java-db-only --config "$KEYCLOAK_EMPTY_CONFIG" --ignorefile "$KEYCLOAK_EMPTY_IGNORE"
+          python3 "$KEYCLOAK_TOOLS/keycloak-db-snapshot.py" finalize --cache "$KEYCLOAK_TRIVY_CACHE" --first "$RUNNER_TEMP/keycloak-db-first.json" --snapshot "$RUNNER_TEMP/keycloak-db-snapshot.json" --github-output "$GITHUB_OUTPUT"
+
+      - name: Capture Keycloak image identity before scans
+        id: keycloak-identity
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        env:
+          CANDIDATE_IMAGE: ${{ steps.keycloak-scope.outputs.image }}
+          BASE_IMAGE: ${{ steps.keycloak-scope.outputs.baseImage }}
+        run: |
+          set -euo pipefail
+          docker image inspect "$CANDIDATE_IMAGE" > "$RUNNER_TEMP/keycloak-candidate-pre-inspect.json"
+          docker image inspect "$BASE_IMAGE" > "$RUNNER_TEMP/keycloak-base-pre-inspect.json"
+          python3 "$KEYCLOAK_TOOLS/keycloak-image-identity.py" "$RUNNER_TEMP/keycloak-candidate-pre-inspect.json" "$RUNNER_TEMP/keycloak-candidate-pre.json"
+          python3 "$KEYCLOAK_TOOLS/keycloak-image-identity.py" "$RUNNER_TEMP/keycloak-base-pre-inspect.json" "$RUNNER_TEMP/keycloak-base-pre.json"
+          {
+            echo "imageId=$(jq -r '.imageId' "$RUNNER_TEMP/keycloak-candidate-pre.json")"
+            echo "platform=$(jq -r '.platform' "$RUNNER_TEMP/keycloak-candidate-pre.json")"
+            echo "baseImageId=$(jq -r '.imageId' "$RUNNER_TEMP/keycloak-base-pre.json")"
+            echo "basePlatform=$(jq -r '.platform' "$RUNNER_TEMP/keycloak-base-pre.json")"
+          } >> "$GITHUB_OUTPUT"
+      - name: Record all Keycloak candidate image vulnerabilities
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        env:
+          CANDIDATE_IMAGE: ${{ steps.keycloak-scope.outputs.image }}
+        run: |
+          set -euo pipefail
+          report=".artifacts/security/trivy-keycloak-image-all.json"
+          test ! -L "$report"
+          "$RUNNER_TEMP/trivy" --cache-dir "$KEYCLOAK_TRIVY_CACHE" image \
+            --skip-db-update \
+            --skip-java-db-update \
+            --image-src docker \
+            --scanners vuln \
+            --pkg-types os,library \
+            --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL \
+            --format json \
+            --exit-code 0 \
+            --ignorefile "$KEYCLOAK_EMPTY_IGNORE" \
+            --config "$KEYCLOAK_EMPTY_CONFIG" \
+            --output "$report" \
+            "$CANDIDATE_IMAGE"
+          test -f "$report"
+          test ! -L "$report"
+          test -s "$report"
+          python3 "$KEYCLOAK_TOOLS/keycloak-db-snapshot.py" verify --cache "$KEYCLOAK_TRIVY_CACHE" --snapshot "$RUNNER_TEMP/keycloak-db-snapshot.json"
+
+      - name: Record all Keycloak base image vulnerabilities
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        env:
+          BASE_IMAGE: ${{ steps.keycloak-scope.outputs.baseImage }}
+        run: |
+          set -euo pipefail
+          report=".artifacts/security/trivy-keycloak-image-base-all.json"
+          test ! -L "$report"
+          "$RUNNER_TEMP/trivy" --cache-dir "$KEYCLOAK_TRIVY_CACHE" image \
+            --skip-db-update \
+            --skip-java-db-update \
+            --image-src docker \
+            --scanners vuln \
+            --pkg-types os,library \
+            --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL \
+            --format json \
+            --exit-code 0 \
+            --ignorefile "$KEYCLOAK_EMPTY_IGNORE" \
+            --config "$KEYCLOAK_EMPTY_CONFIG" \
+            --output "$report" \
+            "$BASE_IMAGE"
+          test -f "$report"
+          test ! -L "$report"
+          test -s "$report"
+          python3 "$KEYCLOAK_TOOLS/keycloak-db-snapshot.py" verify --cache "$KEYCLOAK_TRIVY_CACHE" --snapshot "$RUNNER_TEMP/keycloak-db-snapshot.json"
+
+      - name: Record native Keycloak reference scan
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        env:
+          CANDIDATE_IMAGE: ${{ steps.keycloak-scope.outputs.image }}
+        run: |
+          set -euo pipefail
+          native="$RUNNER_TEMP/trivy-keycloak-native.json"
+          test ! -L "$native"
+          "$RUNNER_TEMP/trivy" --cache-dir "$KEYCLOAK_TRIVY_CACHE" image \
+            --skip-db-update \
+            --skip-java-db-update \
+            --image-src docker \
+            --scanners vuln \
+            --pkg-types os,library \
+            --ignore-unfixed \
+            --severity HIGH,CRITICAL \
+            --format json \
+            --exit-code 0 \
+            --ignorefile "$KEYCLOAK_EMPTY_IGNORE" \
+            --config "$KEYCLOAK_EMPTY_CONFIG" \
+            --output "$native" \
+            "$CANDIDATE_IMAGE"
+          test -f "$native"
+          test ! -L "$native"
+          test -s "$native"
+          python3 "$KEYCLOAK_TOOLS/keycloak-db-snapshot.py" verify --cache "$KEYCLOAK_TRIVY_CACHE" --snapshot "$RUNNER_TEMP/keycloak-db-snapshot.json"
+
+      - name: Verify Keycloak image identity after scans
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        env:
+          CANDIDATE_IMAGE: ${{ steps.keycloak-scope.outputs.image }}
+          BASE_IMAGE: ${{ steps.keycloak-scope.outputs.baseImage }}
+        run: |
+          set -euo pipefail
+          docker image inspect "$CANDIDATE_IMAGE" > "$RUNNER_TEMP/keycloak-candidate-post-inspect.json"
+          docker image inspect "$BASE_IMAGE" > "$RUNNER_TEMP/keycloak-base-post-inspect.json"
+          python3 "$KEYCLOAK_TOOLS/keycloak-image-identity.py" "$RUNNER_TEMP/keycloak-candidate-post-inspect.json" "$RUNNER_TEMP/keycloak-candidate-post.json"
+          python3 "$KEYCLOAK_TOOLS/keycloak-image-identity.py" "$RUNNER_TEMP/keycloak-base-post-inspect.json" "$RUNNER_TEMP/keycloak-base-post.json"
+          if ! cmp -s "$RUNNER_TEMP/keycloak-candidate-pre.json" "$RUNNER_TEMP/keycloak-candidate-post.json"; then
+            echo "Keycloak candidate image identity changed during scanning." >&2
+            exit 1
+          fi
+          if ! cmp -s "$RUNNER_TEMP/keycloak-base-pre.json" "$RUNNER_TEMP/keycloak-base-post.json"; then
+            echo "Keycloak base image identity changed during scanning." >&2
+            exit 1
+          fi
+
+      - name: Write Keycloak evidence receipts
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SHA: ${{ github.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CANDIDATE_IMAGE_ID: ${{ steps.keycloak-identity.outputs.imageId }}
+          CANDIDATE_PLATFORM: ${{ steps.keycloak-identity.outputs.platform }}
+          BASE_IMAGE_ID: ${{ steps.keycloak-identity.outputs.baseImageId }}
+          BASE_PLATFORM: ${{ steps.keycloak-identity.outputs.basePlatform }}
+          VULNERABILITY_MANIFEST: ${{ steps.keycloak-db.outputs.vulnerabilityManifestSha256 }}
+          JAVA_MANIFEST: ${{ steps.keycloak-db.outputs.javaManifestSha256 }}
+        run: |
+          set -euo pipefail
+          checkout="$(git rev-parse HEAD)"
+          test "$checkout" = "$EVENT_SHA"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            test "$(git rev-parse --verify HEAD^1)" = "$PR_BASE_SHA"
+            test "$(git rev-parse --verify HEAD^2)" = "$PR_HEAD_SHA"
+            pr_head="$PR_HEAD_SHA"
+            pr_base="$PR_BASE_SHA"
+          else
+            pr_head=null
+            pr_base=null
+          fi
+          python3 "$KEYCLOAK_TOOLS/keycloak-evidence.py" write \
+            --report .artifacts/security/trivy-keycloak-image-all.json \
+            --evidence .artifacts/security/trivy-keycloak-image-evidence.json \
+            --image-id "$CANDIDATE_IMAGE_ID" \
+            --platform "$CANDIDATE_PLATFORM" \
+            --checkout "$checkout" \
+            --event-sha "$EVENT_SHA" \
+            --pr-head "$pr_head" \
+            --pr-base "$pr_base" \
+            --trivy-version 0.76.2 \
+            --vulnerability-manifest "$VULNERABILITY_MANIFEST" \
+            --java-manifest "$JAVA_MANIFEST"
+          python3 "$KEYCLOAK_TOOLS/keycloak-evidence.py" write \
+            --report .artifacts/security/trivy-keycloak-image-base-all.json \
+            --evidence .artifacts/security/trivy-keycloak-image-base-evidence.json \
+            --image-id "$BASE_IMAGE_ID" \
+            --platform "$BASE_PLATFORM" \
+            --checkout "$checkout" \
+            --event-sha "$EVENT_SHA" \
+            --pr-head "$pr_head" \
+            --pr-base "$pr_base" \
+            --trivy-version 0.76.2 \
+            --vulnerability-manifest "$VULNERABILITY_MANIFEST" \
+            --java-manifest "$JAVA_MANIFEST"
+
+      - name: Validate Keycloak vulnerability evidence
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SHA: ${{ github.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          checkout="$(git rev-parse HEAD)"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            pr_head="$PR_HEAD_SHA"
+            pr_base="$PR_BASE_SHA"
+          else
+            pr_head=null
+            pr_base=null
+          fi
+          python3 "$KEYCLOAK_TOOLS/keycloak-evidence.py" validate \
+            --candidate-report .artifacts/security/trivy-keycloak-image-all.json \
+            --candidate-evidence .artifacts/security/trivy-keycloak-image-evidence.json \
+            --base-report .artifacts/security/trivy-keycloak-image-base-all.json \
+            --base-evidence .artifacts/security/trivy-keycloak-image-base-evidence.json \
+            --candidate-identity "$RUNNER_TEMP/keycloak-candidate-pre.json" \
+            --base-identity "$RUNNER_TEMP/keycloak-base-pre.json" \
+            --checkout "$checkout" \
+            --event-sha "$EVENT_SHA" \
+            --pr-head "$pr_head" \
+            --pr-base "$pr_base" \
+            --upload-receipts "$RUNNER_TEMP/keycloak-upload-sha256.json"
+
+      - name: Scan Keycloak evidence for secrets
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$RUNNER_TEMP/gitleaks.tar.gz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          test -f "$RUNNER_TEMP/gitleaks"
+          test ! -L "$RUNNER_TEMP/gitleaks"
+          cat > "$RUNNER_TEMP/keycloak-gitleaks.toml" <<'TOML'
+          # Keep the built-in rule set. The generic-api-key rule treats Keycloak
+          # Maven coordinates in Trivy package rows as credentials; those are
+          # public package names, not secrets, so allowlist only that row shape.
+          [extend]
+          useDefault = true
+
+          [[rules]]
+          id = "generic-api-key"
+
+              [[rules.allowlists]]
+              description = "Maven coordinates in Trivy package names are not credentials"
+              regexTarget = "line"
+              regexes = ['''"Name": "org\.keycloak:''']
+          TOML
+          rm -rf "$RUNNER_TEMP/keycloak-gitleaks"
+          install -d -m 0700 "$RUNNER_TEMP/keycloak-gitleaks"
+          cp .artifacts/security/trivy-keycloak-image-all.json "$RUNNER_TEMP/keycloak-gitleaks/"
+          cp .artifacts/security/trivy-keycloak-image-evidence.json "$RUNNER_TEMP/keycloak-gitleaks/"
+          "$RUNNER_TEMP/gitleaks" dir "$RUNNER_TEMP/keycloak-gitleaks" --config "$RUNNER_TEMP/keycloak-gitleaks.toml" --redact --report-format json --report-path "$RUNNER_TEMP/keycloak-gitleaks-report.json" --no-banner --exit-code 0
+          test -s "$RUNNER_TEMP/keycloak-gitleaks-report.json"
+          findings="$(jq -e 'if type == "array" then length else error("secret scan report is not an array") end' "$RUNNER_TEMP/keycloak-gitleaks-report.json")"
+          if [ "$findings" -ne 0 ]; then
+            echo "Keycloak evidence secret scan failed: $findings finding(s)." >&2
+            exit 1
+          fi
+          echo "Keycloak evidence secret scan PASS"
+
+      - name: Upload Keycloak vulnerability evidence
+        id: keycloak-upload
+        if: steps.keycloak-scope.outputs.selected == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verification-images-${{ github.sha }}
           path: |
-            .artifacts/
-            **/TestResults/
-            **/playwright-report/
-          if-no-files-found: ignore
+            .artifacts/security/trivy-keycloak-image-all.json
+            .artifacts/security/trivy-keycloak-image-evidence.json
+          include-hidden-files: true
+          if-no-files-found: error
           retention-days: 7
+
+      - name: Download uploaded Keycloak vulnerability evidence
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.keycloak-upload.outputs.artifact-id }}
+          path: ${{ runner.temp }}/keycloak-artifact-readback
+          digest-mismatch: error
+
+      - name: Verify uploaded Keycloak vulnerability evidence
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        env:
+          ARTIFACT_ID: ${{ steps.keycloak-upload.outputs.artifact-id }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SHA: ${{ github.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CANDIDATE_IMAGE_ID: ${{ steps.keycloak-identity.outputs.imageId }}
+          CANDIDATE_PLATFORM: ${{ steps.keycloak-identity.outputs.platform }}
+        run: |
+          set -euo pipefail
+          checkout="$(git rev-parse HEAD)"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            pr_head="$PR_HEAD_SHA"
+            pr_base="$PR_BASE_SHA"
+          else
+            pr_head=null
+            pr_base=null
+          fi
+          python3 "$KEYCLOAK_TOOLS/keycloak-readback.py" \
+            --root "$RUNNER_TEMP/keycloak-artifact-readback" \
+            --receipts "$RUNNER_TEMP/keycloak-upload-sha256.json" \
+            --artifact-id "$ARTIFACT_ID" \
+            --run-id "$RUN_ID" \
+            --run-attempt "$RUN_ATTEMPT" \
+            --checkout "$checkout" \
+            --pr-head "$pr_head" \
+            --pr-base "$pr_base" \
+            --image-id "$CANDIDATE_IMAGE_ID" \
+            --platform "$CANDIDATE_PLATFORM"
+
+      - name: Save Keycloak candidate and base images
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        env:
+          CANDIDATE_IMAGE: ${{ steps.keycloak-scope.outputs.image }}
+          BASE_IMAGE: ${{ steps.keycloak-scope.outputs.baseImage }}
+        run: |
+          set -euo pipefail
+          docker image save --output "$RUNNER_TEMP/keycloak-candidate.tar" "$CANDIDATE_IMAGE"
+          docker image save --output "$RUNNER_TEMP/keycloak-base.tar" "$BASE_IMAGE"
+          test -f "$RUNNER_TEMP/keycloak-candidate.tar"
+          test -f "$RUNNER_TEMP/keycloak-base.tar"
+          test ! -L "$RUNNER_TEMP/keycloak-candidate.tar"
+          test ! -L "$RUNNER_TEMP/keycloak-base.tar"
+          test -s "$RUNNER_TEMP/keycloak-candidate.tar"
+          test -s "$RUNNER_TEMP/keycloak-base.tar"
+
+      - name: Verify Keycloak RPM layer provenance
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          python3 tools/check-keycloak-rpm-provenance.py \
+            --candidate-save "$RUNNER_TEMP/keycloak-candidate.tar" \
+            --base-save "$RUNNER_TEMP/keycloak-base.tar" \
+            --candidate-report .artifacts/security/trivy-keycloak-image-all.json \
+            --base-report .artifacts/security/trivy-keycloak-image-base-all.json \
+            --image-evidence .artifacts/security/trivy-keycloak-image-evidence.json \
+            --base-evidence .artifacts/security/trivy-keycloak-image-base-evidence.json
+
+      - name: Enforce Keycloak image vulnerability policy
+        if: steps.keycloak-scope.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          node tools/check-keycloak-image.mjs \
+            --report .artifacts/security/trivy-keycloak-image-all.json \
+            --evidence .artifacts/security/trivy-keycloak-image-evidence.json \
+            --native "$RUNNER_TEMP/trivy-keycloak-native.json"
 
   check:
     name: Affected checks

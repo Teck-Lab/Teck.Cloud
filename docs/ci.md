@@ -101,15 +101,29 @@ override keeps transitive minimatch instances on 11.0.8 for GHSA-g3hv-75wg-m249.
 The Nx glob regression tests cover project selection, cached file matching,
 generator tree globs and release branch matching; retain them through upgrades.
 Return to aligned stable Nx packages when their minimatch integration is available.
-The affected image lane scans the built Keycloak candidate for high/critical OS
-and library vulnerabilities with Trivy. It retains a full JSON report and blocks
-on findings with an available fix. The refreshed Keycloak 26.8.2 base and a
-checksum-verified Guava JAR update resolved the current fixable findings. Five
-upstream high-severity findings without a published fix remain in the full report;
-reassess them on each Keycloak update. Other container targets are test-only;
-add image scans when they become deployable. This validates the local build,
-not a future published registry digest. Image signing and SBOM publication remain
-deferred until there is an artifact publication pipeline.
+The affected image lane scans the built Keycloak candidate for OS and library
+vulnerabilities with Trivy. It retains the complete unfiltered JSON
+report and a receipt binding the report to the tested checkout, image, platform
+and frozen vulnerability and Java database snapshots, then reads both files back
+by artifact ID in the same run before returning a finding verdict. The refreshed
+Keycloak 26.8.2 base and a checksum-verified Guava JAR update resolved the current
+fixable findings. The inherited `glibc` rows for `CVE-2026-136270` and
+the remaining high-severity non-fixed rows stay visible in the full report;
+reassess them on each Keycloak update.
+`tools/check-keycloak-image.mjs` classifies blocking, no-published-fix, approved
+exception and other rows and keeps the native finding veto in the image lane;
+`tools/check-keycloak-rpm-provenance.py` verifies the digest-pinned vendor index,
+config and layer chain, the inherited RPM database layer and the exact glibc
+records from real candidate and vendor image saves. Evidence, artifact-readback,
+scanner or provenance errors fail the lane instead of passing it. No exception
+authorization ships in the evidence stage; repository-wide exception enforcement
+is separate work. `.github/workflows/keycloak-vendor-candidates.yml` reads the
+bounded stable Quay aliases on each `main` push and weekly as advisory catalog
+data; it changes no digest, grants no exception and gates no merge. Other
+container targets are test-only; add image scans when they become deployable.
+This validates the local build, not a future published registry digest. Image
+signing and SBOM publication remain deferred until there is an artifact
+publication pipeline.
 
 ## Additional gates and provenance
 
