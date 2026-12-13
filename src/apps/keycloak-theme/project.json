@@ -32,7 +32,7 @@
       "dependsOn": [],
       "cache": false,
       "options": {
-        "command": "node src/apps/keycloak-theme/image/build.mjs"
+        "command": "node src/apps/keycloak-theme/image/build.mjs --if-changed"
       },
       "inputs": ["default", "{workspaceRoot}/src/aspire/Teck.Cloud.AppHost/Identity/runtime.json"]
     },

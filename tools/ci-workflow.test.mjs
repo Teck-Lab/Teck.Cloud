@@ -22,7 +22,7 @@ test("required check preserves its name and includes every parallel lane", () =>
     [...requiredJobs].sort(),
   );
   for (const name of requiredJobs.filter((name) => name !== "scope")) {
-    assert.equal(workflow.jobs[name].needs, "scope");
+    assert.deepEqual(workflow.jobs[name].needs, name === "images" ? "scope" : ["scope", "images"]);
     assert.equal(workflow.jobs[name].env.NX_BASE, `\${{ needs.scope.outputs.base }}`);
     assert.equal(workflow.jobs[name].env.NX_HEAD, `\${{ needs.scope.outputs.head }}`);
   }

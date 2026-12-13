@@ -4,9 +4,9 @@ GitHub Actions uses Nx's dependency graph, full Git history and nrwl/nx-set-shas
 PRs compare against their base; main compares against the last successful CI run
 so failed changes are not skipped. Without a successful baseline, select everything.
 
-A short baseline job resolves the shared NX_BASE/NX_HEAD once. Independent jobs then
-run build/fast checks, full unit/integration coverage, Aspire E2E, container builds
-and a full/sandbox KIND matrix concurrently on separate runners. Each job checks
+A short baseline job resolves the shared NX_BASE/NX_HEAD once. The image job prepares
+one Keycloak candidate for all test runners. Fast checks, coverage, Aspire E2E and
+the two KIND modes then run on separate runners. Each job checks
 out full history and materializes the empty-tree object for first-run fallback.
 The matrix does not cancel its other mode when one fails.
 
@@ -22,7 +22,7 @@ and installs pinned, checksum-verified KIND/kubectl/Helm in the Kubernetes jobs.
 Aspire and KIND verify infrastructure and the test-only identity BFF/gRPC journey.
 They do not claim a production business application. Browser-bearing integration
 and static-handler lanes install the pinned Playwright Chromium before execution;
-the Nx targets build the shared identity image before those real-container tests.
+the Nx targets reuse the loaded candidate when its source fingerprint matches.
 
 The final **Affected checks** job preserves the required-check name and requires
 every lane, including both KIND matrix entries, to succeed. Failure, cancellation
@@ -63,7 +63,14 @@ and publishes it. Backstage can dispatch this workflow later without changing th
 release logic. These GitHub releases contain notes and tags, not application images,
 NuGet packages or attested binaries.
 
-Application publication remains deferred until actual deployable projects and
+The Release candidate workflow also publishes the tested Keycloak archive from
+the successful main CI run to GHCR. When the theme is unaffected, CI looks up
+the source fingerprint tag, verifies the digest's provenance and loads that
+digest under the local test tag. A missing image triggers a source build,
+including on the first run. A failed attestation or fingerprint mismatch stops
+reuse. PRs cannot publish.
+
+Other application publication remains deferred until actual deployable projects and
 registry coordinates exist. Add Nx Release groups only if independent application
 versioning is needed; do not introduce a second version calculator for the
 repository release. Publication selection must compare with the last successful
@@ -101,15 +108,7 @@ override keeps transitive minimatch instances on 11.0.8 for GHSA-g3hv-75wg-m249.
 The Nx glob regression tests cover project selection, cached file matching,
 generator tree globs and release branch matching; retain them through upgrades.
 Return to aligned stable Nx packages when their minimatch integration is available.
-The affected image lane scans the built Keycloak candidate for high/critical OS
-and library vulnerabilities with Trivy. It retains a full JSON report and blocks
-on findings with an available fix. The refreshed Keycloak 26.8.2 base and a
-checksum-verified Guava JAR update resolved the current fixable findings. Five
-upstream high-severity findings without a published fix remain in the full report;
-reassess them on each Keycloak update. Other container targets are test-only;
-add image scans when they become deployable. This validates the local build,
-not a future published registry digest. Image signing and SBOM publication remain
-deferred until there is an artifact publication pipeline.
+The affected image lane builds candidates without a Keycloak-specific Trivy scan.
 
 ## Additional gates and provenance
 
@@ -157,9 +156,7 @@ in Security and quality on main, weekly and manual runs. It retains an Actions
 artifact and publishes results to the Scorecard service for the README badge.
 Only that job has OIDC token permission. Its score does not block the security gate.
 
-Artifact builds and attestations are deferred until there is a package or image
-publication consumer. See [supply-chain.md](supply-chain.md) for the future
-provenance requirements; the current releases contain metadata only.
+See [supply-chain.md](supply-chain.md) for the Keycloak provenance boundary.
 
 [ci-roadmap.md](ci-roadmap.md) records everything deliberately deferred, the trigger
 for implementing it and the evidence needed to accept it.
