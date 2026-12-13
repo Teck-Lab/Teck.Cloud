@@ -38,14 +38,22 @@ The Keycloak theme image build SHALL use a bounded Maven Central mirror fallback
 - **WHEN** Central and its mirror both throttle the same needed dependency
 - **THEN** the build fails after the bounded fallback and does not produce a candidate image
 
-#### Scenario: Artifact integrity check fails
-- **WHEN** Maven checksum verification fails or the downloaded replacement JAR differs from the pinned SHA-256
-- **THEN** the build fails and does not copy the failed artifact into a candidate image
+#### Scenario: Maven dependency checksum fails
+- **WHEN** a Maven dependency response has a mismatching checksum
+- **THEN** the build fails without switching endpoints or producing an image
+
+#### Scenario: Pinned Guava checksum fails
+- **WHEN** Guava is returned successfully but its bytes differ from the pinned SHA-256
+- **THEN** the build fails before it can copy the replacement into an image
+
+#### Scenario: Only the primary Guava request is throttled
+- **WHEN** Maven resolves dependencies from Central and the primary Guava request returns HTTP 429
+- **THEN** only Guava retries once on the mirror, and the build succeeds only with the unchanged pinned checksum
 
 #### Scenario: Primary returns a permanent non-throttling error
 - **WHEN** the primary dependency request fails with HTTP 403 rather than 429
 - **THEN** the build fails without selecting the mirror
 
 #### Scenario: Full Kubernetes verification
-- **WHEN** full KIND verification is selected on the repair candidate or its landed revision
-- **THEN** CI builds and uses the identity image and runs the full Kubernetes suite to a nonempty result
+- **WHEN** full KIND verification is selected for the repair candidate or its landed revision, including a resolver change on a PR or main push with an empty Nx affected selection
+- **THEN** CI builds and uses the identity image and runs the full Kubernetes suite to a nonempty result on the exact candidate source tree or landed commit

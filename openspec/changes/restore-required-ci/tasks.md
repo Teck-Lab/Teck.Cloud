@@ -9,10 +9,10 @@
 ## 2. Recover the identity image build from HTTP 429
 
 - [ ] 2.1 Identity image implementation owner: replace the same-endpoint retry in `src/apps/keycloak-theme/image/Dockerfile` with the image-scoped resolver; verify the generated theme JAR and preserve the pinned Guava verification. This can start independently of the finding classifications.
-- [ ] 2.2 Identity image implementation owner: exercise the exact Docker build with the isolated Maven fixture, including two independent successful builds under repeated 429, as well as fail-closed checksum, double-throttle and non-throttle cases. Prove successful test builds include the theme JAR.
-- [ ] 2.3 Identity image implementation owner: confirm the standard non-fixture Nx build produces the identity image and the existing full KIND job runs nonzero passing tests at the candidate revision.
+- [ ] 2.2 Identity image implementation owner: run `Keycloak Maven proof` on the exact candidate. Require `primary-ok`, two `maven-429` builds, `guava-429`, `maven-checksum`, `guava-checksum`, `both-429`, and `maven-403` with endpoint, checksum, and Docker-local image evidence in the attempt-specific artifact.
+- [ ] 2.3 CI implementation owner: preserve Nx affected selection and exercise the scoped fallback for a resolver change that does not select `Kind.E2ETests`. On the hosted full KIND job, prove the exact candidate source tree, standard runner-local identity image build, and nonzero passing full-mode test count.
 
 ## 3. Verify protected candidate and landing
 
 - [ ] 3.1 Integration owner: review both independent proof sets on one candidate and require `Affected checks` and `Security and quality gate`: both must pass on the current PR head with GitHub's main rules enforced.
-- [ ] 3.2 Release owner: confirm the actual landing SHA and fresh full-history scan, image build, full KIND suite and both required contexts on that exact SHA. A skipped suite, a superseded SHA or a CI-local image assumed pullable elsewhere is not proof.
+- [ ] 3.2 Release owner: confirm the actual landing SHA and fresh full-history scan, both required contexts, and a Docker-local identity build plus nonzero passing hosted full KIND test count on that exact SHA. Require the exact attempt evidence; a skipped suite, a superseded SHA or a CI-local image assumed pullable elsewhere is not proof. Verify landed evidence before completing delivery.
