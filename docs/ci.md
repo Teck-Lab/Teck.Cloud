@@ -85,8 +85,11 @@ a concrete requirement.
 
 Security CI runs on PRs, main and weekly. It audits all NuGet dependencies including
 transitives, Bun's lockfile and Git history with checksum-pinned Gitleaks. Dependency
-findings at any severity and secret findings fail their job. Redacted evidence is
-uploaded. CodeQL scans C#, JavaScript/TypeScript and Actions with the extended
+findings at any severity and secret findings fail their job. The locked NuGet
+restore audits every project and fails on missing audit coverage or feed errors.
+The security-audits artifact includes nuget.log, bun.json and stderr logs.
+Failed dependency checks also print both output streams in the job log.
+CodeQL scans C#, JavaScript/TypeScript and Actions with the extended
 security suite and uploads findings. C# is built under tracing, including generated
 code. There is no personal token or publication credential in these jobs.
 
