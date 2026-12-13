@@ -13,6 +13,7 @@
     "build": {
       "executor": "nx:run-commands",
       "outputs": ["{projectRoot}/dist"],
+      "inputs": ["default", "^default"],
       "options": {
         "command": "bun run build",
         "cwd": "src/apps/keycloak-theme"
@@ -22,6 +23,7 @@
       "executor": "nx:run-commands",
       "dependsOn": ["build"],
       "outputs": ["{projectRoot}/dist_keycloak"],
+      "inputs": ["default", "^default"],
       "options": {
         "command": "bun run build:theme",
         "cwd": "src/apps/keycloak-theme"
@@ -46,10 +48,10 @@
       "executor": "nx:run-commands",
       "dependsOn": ["build"],
       "options": {
-        "command": "node --test theme.test.mjs",
+        "command": "node --test theme.test.mjs shared-theme.test.mjs",
         "cwd": "src/apps/keycloak-theme"
       }
     }
   },
-  "implicitDependencies": ["design-tokens"]
+  "implicitDependencies": ["styles", "ui", "design-tokens"]
 }

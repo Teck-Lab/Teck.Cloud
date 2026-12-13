@@ -52,6 +52,18 @@
     {
       "file": "account/pages/AccountPage.tsx",
       "upstreamSha256": "50eb36e3aa9d68b90d3314dbc924661f6c47b09f3b14b4f125e17fc9a042ff81"
+    },
+    {
+      "file": "components/ui/button.tsx",
+      "upstreamSha256": "6248e3c695c7a468c406a4f289c2ded49137d28f98dcc9e169c8a0161b5c9cdc"
+    },
+    {
+      "file": "components/ui/card.tsx",
+      "upstreamSha256": "f7a15322abcddd3ce71bd629ea56d357eb144dcd383025890732742f8bb213fc"
+    },
+    {
+      "file": "components/ui/input.tsx",
+      "upstreamSha256": "846425f223f7c0590d1747e5b7b7b3968df638d7378471dd8d17ff343ebb6886"
     }
   ]
 }
