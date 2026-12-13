@@ -14,12 +14,12 @@
 
 ## 3. TECCL-12 - Backend Stage 2A (Feature / Commerce / XL / Critical)
 
-- [ ] 3.1 Anders (senior helper for tenant/payment/licensing boundaries; independent security specialist) resumes existing #42 to integration only after L/K/M2 and dispatch. Preserve YARP HTTP and Orders auth, private v2 gRPC, v1 JSON, MemoryPack default and Redis invalidation. Run B command and B2-B5 before signed landing; require native exact-head proof and review. Public issue [#24](https://github.com/Teck-Lab/Teck.Cloud/issues/24).
+- [ ] 3.1 Anders (senior helper for tenant/payment/licensing boundaries; independent security specialist) resumes existing #42 to integration only after L/K/M2 and dispatch. Preserve YARP HTTP and Orders auth, private v2 gRPC, v1 JSON, MemoryPack default and Redis invalidation. Run B command and B2-B5, including the named B4 private Scalar service/version and non-public-listener proof, before signed landing; require native exact-head proof and review. Public issue [#24](https://github.com/Teck-Lab/Teck.Cloud/issues/24).
 
 ## 4. TECCL-13 - Web Stage 2B (Feature / Web / L / High)
 
 - [ ] 4.1 Hakon (scoped frontend helper for fixture tests; senior for auth/build overlap) may start and publish reviewed exact-head #29 conflict/base-only maintenance after separate signoff and dispatch, independent of #39. If effective CI no longer scans that image, no vendor pin or exception; if an applicable native gate remains, keep it and require verified supported vendor input plus exact scoped repair approval. Use W1 and no merge on this exception.
-- [ ] 4.2 Gate normal product work and merge on fresh #39 Stage 2B proof. Keep #29 targeting main; both apps use the shared UI and their own auth DB/gateway. Verify exact current main-based build, fixture, selected image/coverage/security lanes and signed reviewed web landing. Compose main into integration before Stage 3. Public issue [#22](https://github.com/Teck-Lab/Teck.Cloud/issues/22).
+- [ ] 4.2 Gate normal product work and merge on fresh #39 Stage 2B proof. Keep #29 targeting main; both apps use the shared UI and their own auth DB/gateway. Run W1 and W4-W6 on the exact reconciled candidate before the reviewed main landing: shared tokens/Base UI plus separate native and packaged theme; live separate Keycloak app sessions and scoped REST paging without invented totals; offline partial/complete/error/approval/denial without fetch. Keep applicable image/coverage/security checks and require signed landing. Compose main into integration before Stage 3. Public issue [#22](https://github.com/Teck-Lab/Teck.Cloud/issues/22).
 
 ## 5. TECCL-14 - Assembled acceptance Stage 3 (Feature / Commerce / L / High)
 
