@@ -32,11 +32,20 @@ applying the same full baseline. A missing, invalid or unreadable cache entry re
 that test project. The first run still executes every project.
 Set `TECK_COVERAGE_CACHE_DIR` to change the local cache path.
 
-CI uses incremental measurement only for PRs targeting `integration/*`. Eligible
-main pushes execute all projects and seed the GitHub Actions report cache with
-`bun run coverage --seed-cache`. Main and parent PRs never rely on cached hits.
-Both paths enforce the full merged line and branch baseline. Cache misses cost
-time but cannot turn missing test evidence into a pass.
+CI uses incremental measurement only for PRs targeting `integration/*`. When
+coverage is selected for a PR targeting main, CI runs all unit and integration
+projects and names the report artifact with the PR number and tested Git tree.
+
+On a push to main, CI looks up the merged same-repository PR and a successful
+`ci.yml` pull request run for its final head. Only the exact artifact for that PR
+and merged tree qualifies, including after a squash merge. CI discards the PR
+summary and runs `node tools/coverage.mjs --reports-only --seed-cache` to merge
+the raw reports again and check the committed and previous main baselines.
+The validated reports seed the per-project cache for child PRs.
+
+Direct pushes, changed trees, missing or expired artifacts, lookup failures and
+invalid reports fall back to `bun run coverage --seed-cache` on main. Manual runs
+always execute fresh tests when coverage is selected. E2E selection is independent.
 
 For a structural refactor, compare full measurements on both revisions and identify
 removed statements and remaining untested behavior. Document any proposed policy

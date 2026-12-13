@@ -10,17 +10,20 @@ Workspace configuration, formatting and tooling always run. The image job prepar
 one Keycloak candidate for the selected browser, integration, static Wolverine and
 KIND jobs. Static handler verification exercises generated paths independently.
 
-| Change                                                | PR targeting integration/*                                               | PR targeting main, push to main or other target                            |
-| ----------------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| Backend or shared build inputs                        | Affected build, architecture and application tests, incremental coverage | Affected build and application tests, full architecture and fresh coverage |
-| Shared web controls, styles or tokens only            | Affected components, image and identity browser                          | Same                                                                       |
-| Cluster, deployment, identity image or AppHost inputs | Sandbox KIND                                                             | Full and sandbox KIND                                                      |
-| Other backend changes affecting KIND                  | Defer to the parent PR                                                   | Both modes                                                                 |
-| Documentation only                                    | Workspace checks and affected targets                                    | Same                                                                       |
+| Change                                                | PR targeting integration/*                                               | PR targeting main, push to main or other target                           |
+| ----------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| Backend or shared build inputs                        | Affected build, architecture and application tests, incremental coverage | Affected build and application tests, full architecture and full coverage |
+| Shared web controls, styles or tokens only            | Affected components, image and identity browser                          | Same                                                                      |
+| Cluster, deployment, identity image or AppHost inputs | Sandbox KIND                                                             | Full and sandbox KIND                                                     |
+| Other backend changes affecting KIND                  | Defer to the parent PR                                                   | Both modes                                                                |
+| Documentation only                                    | Workspace checks and affected targets                                    | Same                                                                      |
 
 Use the target branch, never the source branch, to select child behavior. Mixed
 changes retain the applicable backend checks. The [coverage job](coverage.md)
-owns .NET unit and integration execution when selected. The fast job still runs
+owns .NET unit and integration execution when selected. PRs into main run both
+suites in full. A push to main can reuse those reports for the identical merged
+Git tree after checking the baseline again. Manual CI runs use fresh tests.
+The fast job still runs
 affected component tests. UI-only changes skip Redis failover and cluster setup.
 Deployment changes explicitly select KIND even if Nx lacks a manifest edge.
 CI supplies the Sentinel address and installs verified KIND, kubectl and Helm.

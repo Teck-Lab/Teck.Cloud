@@ -161,19 +161,20 @@ jobs:
         run: dotnet restore Teck.Cloud.slnx --locked-mode
       - &download-keycloak
         name: Download the shared Keycloak image
-        if: needs.images.outputs.archive
+        if: needs.images.outputs.archive && env.COVERAGE_REUSED != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.images.outputs.archive }}
           path: ${{ runner.temp }}/identity
       - &load-keycloak
         name: Load the shared Keycloak image
-        if: needs.images.outputs.archive
+        if: needs.images.outputs.archive && env.COVERAGE_REUSED != 'true'
         run: docker load -i "$RUNNER_TEMP/identity/keycloak.tar"
       - name: Materialize the first-run empty-tree baseline
         run: git hash-object -w -t tree --stdin < /dev/null
       - &integration-browser
         name: Install Chromium for Keycloak integration
+        if: env.COVERAGE_REUSED != 'true'
         run: |
           dotnet build tests/integration/SharedKernel.Infrastructure.IntegrationTests/SharedKernel.Infrastructure.IntegrationTests.csproj -c Release --no-restore
           # Use the hosted runner's system libraries without refreshing unrelated APT feeds.
@@ -196,6 +197,10 @@ jobs:
     name: Unit and integration coverage
     if: needs.scope.outputs.coverage == 'true'
     needs: [scope, images]
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -207,13 +212,8 @@ jobs:
       - *bun
       - *dotnet
       - *install
-      - name: Restore .NET projects
-        run: dotnet restore Teck.Cloud.slnx --locked-mode
-      - *download-keycloak
-      - *load-keycloak
       - name: Materialize the first-run empty-tree baseline
         run: git hash-object -w -t tree --stdin < /dev/null
-      - *integration-browser
       - name: Cache per-project reports for integration branch PRs
         if: needs.scope.outputs.incremental == 'true' || github.event_name == 'push'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -221,7 +221,31 @@ jobs:
           path: ~/.cache/teck-cloud-coverage-reports
           key: coverage-v1-${{ runner.os }}-${{ github.sha }}
           restore-keys: coverage-v1-${{ runner.os }}-
+      - name: Identify full PR coverage by tested Git tree
+        id: evidence
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        run: node tools/merged-coverage.mjs
+      - name: Recheck matching PR reports against the main baseline
+        id: recheck
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if node tools/merged-coverage.mjs && node tools/coverage.mjs --reports-only --seed-cache; then
+            echo 'reused=true' >> "$GITHUB_OUTPUT"
+            echo 'COVERAGE_REUSED=true' >> "$GITHUB_ENV"
+            echo 'Verified full PR coverage for the merged tree.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'No valid matching PR coverage. Running all unit and integration tests.'
+          fi
+      - name: Restore .NET projects
+        if: steps.recheck.outputs.reused != 'true'
+        run: dotnet restore Teck.Cloud.slnx --locked-mode
+      - *download-keycloak
+      - *load-keycloak
+      - *integration-browser
       - name: Enforce complete unit and integration coverage baseline
+        if: steps.recheck.outputs.reused != 'true'
         env:
           INCREMENTAL: ${{ needs.scope.outputs.incremental }}
         run: |
@@ -236,7 +260,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: verification-coverage-${{ github.sha }}
+          name: ${{ steps.evidence.outputs.name || format('verification-coverage-{0}', github.sha) }}
           include-hidden-files: true
           path: |
             .artifacts/coverage/summary.json
