@@ -4,7 +4,7 @@ The dependency sync passed restore and audit but failed the existing full-histor
 
 ## What Changes
 
-Retain the fifteen reviewed dependency file paths, transfer only the verified historical scan disposition, and carry a validated vendor image pin only if the existing image recovery requires it. Rehearse a bounded native Actions checkout receipt before successor publication and carry the exact rehearsed workflow blob into the projected and delivered trees.
+Retain the thirteen reviewed dependency and lockfile blobs and transfer only the verified historical scan disposition. Rehearse the same native Actions receipt step on both approved bases. Carry the exact base-specific workflow bytes into the successor, config checkpoint and final projection without overwriting the landed main repair. Replace the two historical image inputs with exact verified main inputs and include the two landed image proof files so the composed candidate preserves the existing source guards.
 
 ## Capabilities
 
@@ -12,4 +12,4 @@ No application or spec-level capability change.
 
 ## Impact
 
-Dependency and exact history inputs on integration only, plus one evidence step in the existing CI workflow. Security enforcement, required checks, permissions, product contracts and PR targets stay unchanged.
+Integration receives the approved dependency and history inputs, byte-identical landed image and proof inputs, and one evidence step in the existing CI workflow. The composed tree retains the main repair. Effective security enforcement, required checks, permissions, product contracts and PR targets stay unchanged.
