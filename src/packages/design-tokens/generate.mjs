@@ -102,7 +102,7 @@ function main() {
       if (!fs.existsSync(destination) || fs.readFileSync(destination, "utf8") !== expected) {
         throw new Error(`${name} is out of date. Run node generate.mjs.`);
       }
-    } else if (!fs.existsSync(destination) || fs.readFileSync(destination, "utf8") !== expected) {
+    } else {
       fs.writeFileSync(destination, expected);
     }
   }
