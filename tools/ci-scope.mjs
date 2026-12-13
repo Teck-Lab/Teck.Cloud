@@ -8,15 +8,23 @@ const web =
   /^src\/(?:apps\/keycloak-theme\/(?:src\/|public\/|tailwind\.)|packages\/(?:ui|styles|design-tokens)\/)/;
 const platform =
   /^(?:deployment\/|src\/aspire\/|src\/apps\/keycloak-theme\/image\/|tests\/(?:e2e\/kubernetes|fixtures\/Identity\.)|\.github\/workflows\/ci\.yml$|nx\.json$)/;
+// Exercise the second configuration when the paths that distinguish the modes change.
+const modeSelection =
+  /^(?:src\/aspire\/Teck\.Cloud\.AppHost\/(?:KindHostingExtensions|KindIdentityHostingExtensions|StartupPreflight)\.cs|tests\/e2e\/kubernetes\/Kind\.E2ETests\/ClusterTests\.cs)$/;
 
 export function selectLanes(files, targets, baseRef) {
   const child = baseRef.startsWith("integration/");
   const changed = files.filter((file) => !documentation.test(file));
   const backend = changed.some((file) => !web.test(file) && !file.startsWith("deployment/"));
-  const infrastructure = changed.some((file) => platform.test(file));
-  const kubernetes = infrastructure || (!child && backend && targets.kubernetes.length > 0);
+  const kubernetes = changed.some((file) => platform.test(file));
+  const modes = [];
+  if (kubernetes && !child) modes.push("full");
+  if (kubernetes && (child || changed.some((file) => modeSelection.test(file)))) {
+    modes.push("sandbox");
+  }
   const aspire = targets.aspire.length > 0;
   const staticHandlers = backend && targets.static.length > 0;
+  const theme = targets.images.includes("keycloak-theme");
   return {
     child,
     incremental: child && backend,
@@ -28,8 +36,10 @@ export function selectLanes(files, targets, baseRef) {
     static: staticHandlers,
     aspire,
     kubernetes,
-    modes: kubernetes ? (child ? ["sandbox"] : ["full", "sandbox"]) : [],
-    images: backend || aspire || kubernetes || targets.images.length > 0,
+    modes,
+    theme,
+    identity: backend || aspire || kubernetes || theme,
+    images: targets.images.some((name) => name !== "keycloak-theme"),
   };
 }
 
@@ -54,7 +64,6 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     {
       images: affected("container:build"),
       aspire: affected("test:e2e"),
-      kubernetes: affected("test:kubernetes"),
       static: affected("verify:static"),
     },
     process.env.GITHUB_BASE_REF ?? "",
