@@ -80,6 +80,16 @@ test("reuses only reports whose test and transitive source inputs are unchanged"
       assert.deepEqual(cachedReport(...args(index)), value);
     }
     const secondRoot = path.join(parent, "second-checkout");
+    const cache = process.env.TECK_COVERAGE_CACHE_DIR;
+    for (const file of fs.readdirSync(cache)) {
+      const location = path.join(cache, file);
+      const entry = JSON.parse(fs.readFileSync(location, "utf8"));
+      if (entry.project !== projects[0]) continue;
+      entry.report = report("Core", true);
+      fs.writeFileSync(location, JSON.stringify(entry));
+      assert.equal(cachedReport(...args(0)), null);
+      saveReport(...args(0).slice(0, 2), reports[0], ...args(0).slice(2));
+    }
     fs.cpSync(root, secondRoot, { recursive: true });
     assert.deepEqual(cachedReport(secondRoot, ...args(2).slice(1)), reports[2]);
     assert.equal(

@@ -32,18 +32,19 @@ const sourceProjects = ["src/shared", "src/services"]
 const assemblies = sourceProjects.map(({ name }) => name).sort();
 assert(projects.length && assemblies.length, "Coverage scope must not be empty");
 const incremental = process.argv.includes("--incremental");
+const writeCache = incremental || process.argv.includes("--seed-cache");
 assert(
   !(incremental && process.argv.includes("--reports-only")),
   "Incremental coverage requires test execution",
 );
-const inputs = incremental ? coverageFiles(root) : [];
+const inputs = writeCache ? coverageFiles(root) : [];
 const projectFiles = projects.map((file) => path.relative(root, file).replaceAll("\\", "/"));
 if (!process.argv.includes("--reports-only")) {
   // Fixed, repository-owned output directory, never a user-supplied deletion path.
   fs.rmSync(output, { recursive: true, force: true });
   fs.mkdirSync(output, { recursive: true });
   execFileSync("dotnet", ["build", "Teck.Cloud.slnx", "-c", "Release"], { stdio: "inherit" });
-  const dotnetVersion = incremental
+  const dotnetVersion = writeCache
     ? execFileSync("dotnet", ["--version"], { encoding: "utf8" }).trim()
     : "";
   for (const project of projects) {
@@ -77,7 +78,7 @@ if (!process.argv.includes("--reports-only")) {
       ],
       { stdio: "inherit", timeout: 600_000 },
     );
-    if (incremental) {
+    if (writeCache) {
       const directory = path.join(output, path.basename(project, ".csproj"));
       const reports = files(directory, ".json").filter((file) =>
         path.basename(file).startsWith("coverage."),

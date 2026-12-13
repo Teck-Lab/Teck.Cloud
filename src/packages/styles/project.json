@@ -1,0 +1,14 @@
+{
+  "name": "styles",
+  "implicitDependencies": ["design-tokens"],
+  "sourceRoot": "src/packages/styles",
+  "tags": ["scope:shared", "type:lib", "platform:web"],
+  "targets": {
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "bunx --no-install biome check src/packages/styles"
+      }
+    }
+  }
+}

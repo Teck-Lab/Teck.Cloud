@@ -29,11 +29,22 @@ each successful test project's raw report in `~/.cache/teck-cloud-coverage-repor
 It reruns projects whose tests, transitive .NET project references, measured source,
 shared fixtures or build inputs changed, then merges fresh and reused reports before
 applying the same full baseline. A missing, invalid or unreadable cache entry reruns
-that test project. The first run still executes every project. CI continues to use
-`bun run coverage` for an independent full measurement; the cache does not replace
-the required CI gate. Set `TECK_COVERAGE_CACHE_DIR` to change the local cache path.
-Future TypeScript applications need their own actual test runner and coverage
-configuration; the current gate does not pretend to cover nonexistent apps.
+that test project. The first run still executes every project.
+Set `TECK_COVERAGE_CACHE_DIR` to change the local cache path.
+
+CI uses incremental measurement only for PRs targeting `integration/*`. Eligible
+main pushes execute all projects and seed the GitHub Actions report cache with
+`bun run coverage --seed-cache`. Main and parent PRs never rely on cached hits.
+Both paths enforce the full merged line and branch baseline. Cache misses cost
+time but cannot turn missing test evidence into a pass.
+
+For a structural refactor, compare full measurements on both revisions and identify
+removed statements and remaining untested behavior. Document any proposed policy
+migration for explicit review separately. A routine update cannot lower a baseline.
+
+The shared web controls use Bun for component coverage. Run `bun run nx run ui:test`
+and inspect `.artifacts/coverage-ui/lcov.info` in the fast job artifact. Keep these
+measurements separate from .NET assembly percentages.
 
 `bun run test:tooling` exercises report merging and rejection of missing assemblies,
 line regressions and branch regressions. Do not change measurement scope, build

@@ -4,9 +4,13 @@ import fs from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
-import { requiredJobs, verifyCiResults } from "./check-ci-results.mjs";
+import { requiredJobs, selectedJobs, verifyCiResults } from "./check-ci-results.mjs";
 
-const success = () => Object.fromEntries(requiredJobs.map((name) => [name, { result: "success" }]));
+function success() {
+  const results = Object.fromEntries(requiredJobs.map((name) => [name, { result: "success" }]));
+  results.scope.outputs = Object.fromEntries(selectedJobs.map((name) => [name, "true"]));
+  return results;
+}
 const workflow = parse(
   fs.readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"),
 );
@@ -22,19 +26,31 @@ test("required check preserves its name and includes every parallel lane", () =>
     [...requiredJobs].sort(),
   );
   for (const name of requiredJobs.filter((name) => name !== "scope")) {
-    assert.equal(workflow.jobs[name].needs, "scope");
+    assert.deepEqual(
+      workflow.jobs[name].needs,
+      ["fast", "images"].includes(name) ? "scope" : ["scope", "images"],
+    );
     assert.equal(workflow.jobs[name].env.NX_BASE, `\${{ needs.scope.outputs.base }}`);
     assert.equal(workflow.jobs[name].env.NX_HEAD, `\${{ needs.scope.outputs.head }}`);
   }
-  assert.deepEqual(workflow.jobs.kubernetes.strategy.matrix.mode, ["full", "sandbox"]);
+  assert.equal(
+    workflow.jobs.kubernetes.strategy.matrix.mode,
+    `\${{ fromJSON(needs.scope.outputs.modes) }}`,
+  );
   assert.equal(workflow.jobs.kubernetes.strategy["fail-fast"], false);
   assert.equal(workflow.jobs.kubernetes.env.TECK_KIND_MODE, `\${{ matrix.mode }}`);
 });
 
-test("gate accepts successful lanes, including a valid no-op affected selection", () => {
+test("gate permits only explicit skips, including when all optional jobs are unnecessary", () => {
   const results = success();
-  results.aspire.outputs = { affected: "[]" };
   verifyCiResults(results);
+  for (const name of selectedJobs) {
+    results.scope.outputs[name] = "false";
+    results[name].result = "skipped";
+  }
+  verifyCiResults(results);
+  delete results.scope.outputs.aspire;
+  assert.throws(() => verifyCiResults(results));
 });
 
 test("gate rejects every unsuccessful, absent and unexpected lane", () => {

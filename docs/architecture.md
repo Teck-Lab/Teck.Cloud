@@ -8,8 +8,7 @@ features deliberately from Teck.Monorepo, one verified feature at a time.
   add layers only for actual responsibilities.
 - src/services/gateway/<gateway>: customer/admin gateways.
 - src/packages/<package>: TypeScript package with its own package.json.
-  The design-tokens package owns the shared semantic light/dark palette; Keycloak consumes
-  its CSS, and future web/native apps consume its CSS or JavaScript exports.
+  The design-tokens package owns the shared semantic light/dark palette.
 - src/shared/<project>: narrowly scoped .NET library with its own csproj.
 - src/aspire/<project>: AppHost composition and service defaults.
 
@@ -17,6 +16,21 @@ Directories are reserved without manufacturing empty application projects. Share
 API clients, contracts and platform-independent logic deliberately. Keep web/native
 UI implementations separate where appropriate. App packages own their framework
 dependencies so mobile modules do not leak into web bundles.
+
+## Shared frontend packages
+
+- `@teck/design-tokens` owns the platform-neutral palette. Edit `tokens.json`.
+  The build generates CSS for web and JavaScript for native clients.
+- `@teck/styles` owns web typography, spacing, control dimensions and the
+  Tailwind preset. Import `@teck/styles/css` after any starter styles and
+  use `@teck/styles/tailwind` as a preset. Include the UI sources in content scanning.
+- `@teck/ui` provides source-only React DOM controls through its button, input
+  and card exports. Web apps compile the TSX and own page layouts, validation
+  and service interactions. React Native consumes the neutral tokens only.
+
+Keycloak is the first consumer. Its Docker build context and source fingerprint
+include all three packages. Declare workspace dependencies when adding another
+consumer and check Nx affected selection for each shared input.
 
 ## Service conventions
 
