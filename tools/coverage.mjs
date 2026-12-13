@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,7 +55,15 @@ if (!process.argv.includes("--reports-only")) {
   fs.rmSync(output, { recursive: true, force: true });
   fs.mkdirSync(output, { recursive: true });
   execFileSync("dotnet", ["build", "Teck.Cloud.slnx", "-c", "Release"], { stdio: "inherit" });
-  for (const project of projects) {
+  // The solution is built once. Each test process instruments its own bin directory.
+  const pending = projects.values();
+  const workers = await Promise.allSettled([runProjects(pending), runProjects(pending)]);
+  for (const worker of workers) {
+    if (worker.status === "rejected") throw worker.reason;
+  }
+}
+async function runProjects(pending) {
+  for (const project of pending) {
     const relative = path.relative(root, project).replaceAll("\\", "/");
     const cached = incremental
       ? cachedReport(root, relative, sourceProjects, projectFiles, inputs, dotnetVersion)
@@ -66,7 +75,8 @@ if (!process.argv.includes("--reports-only")) {
       console.log(`Reused coverage report for ${relative}`);
       continue;
     }
-    execFileSync(
+    console.log(`Running coverage for ${relative}`);
+    const child = spawn(
       "dotnet",
       [
         "run",
@@ -85,6 +95,8 @@ if (!process.argv.includes("--reports-only")) {
       ],
       { stdio: "inherit", timeout: 600_000 },
     );
+    const [code, signal] = await once(child, "close");
+    assert.equal(code, 0, `Coverage failed for ${relative} (${signal ?? code})`);
     if (writeCache) {
       const directory = path.join(output, path.basename(project, ".csproj"));
       const reports = files(directory, ".json").filter((file) =>

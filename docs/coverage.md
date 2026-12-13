@@ -1,7 +1,9 @@
 # Coverage enforcement
 
 `bun run coverage` builds Release and runs all .NET unit and integration projects
-with coverlet.MTP. It merges line/branch hits across suites instead of averaging
+with coverlet.MTP. Two workers take independent projects from the same queue.
+Each uses its own binaries and report directory. Both workers must finish
+successfully before the reports are merged. CI merges line/branch hits across suites instead of averaging
 percentages or adding duplicated lines. Scope is discovered from every source
 project under `src/shared` and `src/services`; a new uninstrumented assembly fails.
 Third-party assemblies, test fixtures and AppHost orchestration are outside that

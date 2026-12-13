@@ -6,16 +6,17 @@ so failed changes are not skipped. Without a successful baseline, select everyth
 
 The scope job resolves NX_BASE and NX_HEAD and uses the Nx graph and changed files
 to select jobs in `tools/ci-scope.mjs`. Fast checks start alongside image builds.
-Workspace configuration, formatting and tooling always run. The image job prepares
-one Keycloak candidate for the selected browser, integration, static Wolverine and
-KIND jobs. Static handler verification exercises generated paths independently.
+Workspace configuration, formatting and tooling always run. The Keycloak job
+prepares one candidate for browser, integration, static Wolverine and KIND jobs.
+These jobs can start while other affected images build. The final gate requires
+all selected image builds. Static handler verification exercises generated paths independently.
 
 | Change                                                | PR targeting integration/*                                               | PR targeting main, push to main or other target                           |
 | ----------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
 | Backend or shared build inputs                        | Affected build, architecture and application tests, incremental coverage | Affected build and application tests, full architecture and full coverage |
 | Shared web controls, styles or tokens only            | Affected components, image and identity browser                          | Same                                                                      |
-| Cluster, deployment, identity image or AppHost inputs | Sandbox KIND                                                             | Full and sandbox KIND                                                     |
-| Other backend changes affecting KIND                  | Defer to the parent PR                                                   | Both modes                                                                |
+| Cluster, deployment, identity image or AppHost inputs | Sandbox KIND                                                             | Full KIND                                                                 |
+| Cluster mode selection and mode-specific assertions   | Sandbox KIND                                                             | Full and sandbox KIND                                                     |
 | Documentation only                                    | Workspace checks and affected targets                                    | Same                                                                      |
 
 Use the target branch, never the source branch, to select child behavior. Mixed
@@ -25,7 +26,9 @@ suites in full. A push to main can reuse those reports for the identical merged
 Git tree after checking the baseline again. Manual CI runs use fresh tests.
 The fast job still runs
 affected component tests. UI-only changes skip Redis failover and cluster setup.
-Deployment changes explicitly select KIND even if Nx lacks a manifest edge.
+KIND selection uses platform paths, including identity fixtures, CI and Nx configuration.
+Deployment changes select KIND even if Nx lacks a manifest edge. An indirect
+dependency from KIND to ordinary service code alone does not start a cluster.
 CI supplies the Sentinel address and installs verified KIND, kubectl and Helm.
 Each selected matrix entry must succeed. The **Affected checks** gate rejects
 missing scope outputs, unexpected skips, failures and cancellations. Evidence
