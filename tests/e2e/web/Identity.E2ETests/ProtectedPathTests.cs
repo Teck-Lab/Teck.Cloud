@@ -270,8 +270,11 @@ public sealed class ProtectedPathTests
         var secret = await page.Locator("input[name=totpSecret]").InputValueAsync().ConfigureAwait(true);
         await page.Locator("input[name=totp]").FillAsync(KeycloakTotp.Create(secret)).ConfigureAwait(true);
         await page.Locator("input[name=userLabel]").FillAsync("isolated-acceptance").ConfigureAwait(true);
-        await page.Locator("#saveTOTPBtn").ClickAsync().ConfigureAwait(true);
-        await page.WaitForURLAsync(url => string.Equals(new Uri(url).AbsolutePath, "/enrolled", StringComparison.Ordinal)).ConfigureAwait(true);
+
+        // Subscribe before submitting so a fast redirect cannot outrun the navigation listener.
+        await Task.WhenAll(
+            page.WaitForURLAsync(url => string.Equals(new Uri(url).GetLeftPart(UriPartial.Path), redirect.AbsoluteUri, StringComparison.Ordinal)),
+            page.Locator("#saveTOTPBtn").ClickAsync()).ConfigureAwait(true);
         return secret;
     }
 
