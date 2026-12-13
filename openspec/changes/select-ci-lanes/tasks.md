@@ -1,0 +1,3 @@
+- [x] Select jobs before provisioning, preserving required gates and the main release boundary.
+- [x] Publish separate frontend coverage and reuse validated .NET reports on child branches.
+- [x] Record testing decisions in OpenSpec and mark scheduled regression as deferred.

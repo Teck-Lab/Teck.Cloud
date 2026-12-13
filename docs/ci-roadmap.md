@@ -21,6 +21,11 @@ working local implementation from GitHub activation and application-dependent wo
 
 ## Activation before relying on the gates
 
+- [ ] TODO — Nightly regression. Decide the runner budget and failure owner before
+      scheduling full unit, integration, browser and both KIND modes. Include
+      performance scenarios only with agreed workloads and thresholds. No nightly
+      regression workflow is enabled.
+
 - [ ] Complete the repository protections, feature configuration and successful-run evidence
       in [supply-chain.md](supply-chain.md). Local syntax/scanner/build success does not
       prove GitHub token permissions, feature configuration or branch protection.

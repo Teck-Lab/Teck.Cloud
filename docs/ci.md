@@ -4,31 +4,29 @@ GitHub Actions uses Nx's dependency graph, full Git history and nrwl/nx-set-shas
 PRs compare against their base; main compares against the last successful CI run
 so failed changes are not skipped. Without a successful baseline, select everything.
 
-A short baseline job resolves the shared NX_BASE/NX_HEAD once. The image job prepares
-one Keycloak candidate for all test runners. Fast checks, coverage, Aspire E2E and
-the two KIND modes then run on separate runners. Each job checks
-out full history and materializes the empty-tree object for first-run fallback.
-The matrix does not cancel its other mode when one fails.
+The scope job resolves NX_BASE and NX_HEAD and uses the Nx graph and changed files
+to select jobs in `tools/ci-scope.mjs`. Fast checks start alongside image builds.
+Workspace configuration, formatting and tooling always run. The image job prepares
+one Keycloak candidate for the selected browser, integration, static Wolverine and
+KIND jobs. Static handler verification exercises generated paths independently.
 
-Workspace format/config and tooling checks always run. Build, lint, typecheck,
-unit and architecture checks use affected selection. The fast lane intentionally
-runs affected unit tests for early feedback; the coverage lane runs the complete
-unit/integration set once on source changes to enforce the [coverage ratchet](coverage.md).
-Changes confined to Markdown, docs, deployment and GitHub configuration leave the
-coverage job green without running its build or tests. There is
-no additional integration lane repeating those real-container tests. Static
-Wolverine verification belongs to the fast lane. CI supplies the Sentinel address
-and installs pinned, checksum-verified KIND/kubectl/Helm in the Kubernetes jobs.
-Aspire and KIND verify infrastructure and the test-only identity BFF/gRPC journey.
-They do not claim a production business application. Browser-bearing integration
-and static-handler lanes install the pinned Playwright Chromium before execution;
-the Nx targets reuse the loaded candidate when its source fingerprint matches.
+| Change                                                | PR targeting integration/*                                               | PR targeting main, push to main or other target                            |
+| ----------------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| Backend or shared build inputs                        | Affected build, architecture and application tests, incremental coverage | Affected build and application tests, full architecture and fresh coverage |
+| Shared web controls, styles or tokens only            | Affected components, image and identity browser                          | Same                                                                       |
+| Cluster, deployment, identity image or AppHost inputs | Sandbox KIND                                                             | Full and sandbox KIND                                                      |
+| Other backend changes affecting KIND                  | Defer to the parent PR                                                   | Both modes                                                                 |
+| Documentation only                                    | Workspace checks and affected targets                                    | Same                                                                       |
 
-The final **Affected checks** job preserves the required-check name and requires
-every lane, including both KIND matrix entries, to succeed. Failure, cancellation
-or an unexpected skipped job cannot produce a green gate. All lanes use the same
-affected baseline; test jobs still succeed normally when Nx selects no targets.
-Evidence artifacts have distinct lane/mode names and upload even after failures.
+Use the target branch, never the source branch, to select child behavior. Mixed
+changes retain the applicable backend checks. The [coverage job](coverage.md)
+owns .NET unit and integration execution when selected. The fast job still runs
+affected component tests. UI-only changes skip Redis failover and cluster setup.
+Deployment changes explicitly select KIND even if Nx lacks a manifest edge.
+CI supplies the Sentinel address and installs verified KIND, kubectl and Helm.
+Each selected matrix entry must succeed. The **Affected checks** gate rejects
+missing scope outputs, unexpected skips, failures and cancellations. Evidence
+artifacts are named by job and mode. Security and publication gates still apply.
 
 Bun restores use the frozen lockfile. Every .NET CI restore uses locked mode,
 including CodeQL and the candidate builder; pack reuses the restored graph with
