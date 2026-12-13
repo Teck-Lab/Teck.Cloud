@@ -143,7 +143,7 @@ public sealed class ProtectedPathTests
         try
         {
             await page.GetByRole(AriaRole.Button, new() { Name = "Sign out", Exact = true }).ClickAsync().ConfigureAwait(true);
-            await page.WaitForURLAsync(new Uri(gateway, "/signed-out").ToString(), new() { WaitUntil = WaitUntilState.Commit }).ConfigureAwait(true);
+            await Assertions.Expect(page).ToHaveURLAsync(new Uri(gateway, "/signed-out").ToString(), new() { Timeout = 30000 }).ConfigureAwait(true);
             await Assertions.Expect(page.Locator("body")).ToHaveTextAsync("Signed out").ConfigureAwait(true);
         }
         catch (Exception error) when (error is PlaywrightException or TimeoutException)
