@@ -39,14 +39,21 @@ assert(
 );
 const inputs = writeCache ? coverageFiles(root) : [];
 const projectFiles = projects.map((file) => path.relative(root, file).replaceAll("\\", "/"));
+const dotnetVersion = writeCache
+  ? execFileSync("dotnet", ["--version"], { encoding: "utf8" }).trim()
+  : "";
+function cacheReport(relative, report) {
+  try {
+    saveReport(root, relative, report, sourceProjects, projectFiles, inputs, dotnetVersion);
+  } catch (error) {
+    console.warn(`Coverage cache unavailable for ${relative}: ${error.message}`);
+  }
+}
 if (!process.argv.includes("--reports-only")) {
   // Fixed, repository-owned output directory, never a user-supplied deletion path.
   fs.rmSync(output, { recursive: true, force: true });
   fs.mkdirSync(output, { recursive: true });
   execFileSync("dotnet", ["build", "Teck.Cloud.slnx", "-c", "Release"], { stdio: "inherit" });
-  const dotnetVersion = writeCache
-    ? execFileSync("dotnet", ["--version"], { encoding: "utf8" }).trim()
-    : "";
   for (const project of projects) {
     const relative = path.relative(root, project).replaceAll("\\", "/");
     const cached = incremental
@@ -84,19 +91,7 @@ if (!process.argv.includes("--reports-only")) {
         path.basename(file).startsWith("coverage."),
       );
       assert.equal(reports.length, 1, `Expected exactly one fresh coverage report for ${relative}`);
-      try {
-        saveReport(
-          root,
-          relative,
-          JSON.parse(fs.readFileSync(reports[0], "utf8")),
-          sourceProjects,
-          projectFiles,
-          inputs,
-          dotnetVersion,
-        );
-      } catch (error) {
-        console.warn(`Coverage cache unavailable for ${relative}: ${error.message}`);
-      }
+      cacheReport(relative, JSON.parse(fs.readFileSync(reports[0], "utf8")));
     }
   }
 }
@@ -133,5 +128,9 @@ if (process.argv.includes("--update-baseline")) {
     baseline,
     "Coverage improved or scope changed: run bun run coverage:update and include the raised baseline",
   );
+}
+if (writeCache && process.argv.includes("--reports-only")) {
+  // Imported reports must pass the complete current and previous baselines before caching.
+  for (const [index, report] of reports.entries()) cacheReport(projectFiles[index], report);
 }
 console.table(result);
