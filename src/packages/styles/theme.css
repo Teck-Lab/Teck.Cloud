@@ -1,0 +1,9 @@
+@import "@teck/design-tokens/css";
+
+:root {
+  --control-height: 2rem;
+  --control-padding: 0.75rem;
+  --font-sans:
+    ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol",
+    "Noto Color Emoji";
+}

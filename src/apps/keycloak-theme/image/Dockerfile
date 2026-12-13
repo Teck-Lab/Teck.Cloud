@@ -11,6 +11,8 @@ COPY package.json bun.lock ./
 COPY tsconfig.base.json ./
 COPY src/apps/keycloak-theme ./src/apps/keycloak-theme
 COPY src/packages/design-tokens ./src/packages/design-tokens
+COPY src/packages/styles ./src/packages/styles
+COPY src/packages/ui ./src/packages/ui
 RUN bun install --frozen-lockfile --ignore-scripts
 WORKDIR /source/src/apps/keycloak-theme
 RUN bun run typecheck && bun run build

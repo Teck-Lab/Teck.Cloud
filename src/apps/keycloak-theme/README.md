@@ -17,7 +17,7 @@ The image target builds the theme from source using the root frozen Bun lock and
 
 For a host-only JAR build, `bun nx run keycloak-theme:build:theme` additionally needs Java and Maven on PATH. Keycloakify internally invokes local npm/npx tooling; Bun remains the dependency owner. No global or floating Keycloakify install is used.
 
-The active light/dark palette comes from the shared design-token package in src/packages/design-tokens. Its generated CSS is imported after the pinned starter stylesheet, overriding the starter variables without editing upstream source. Change tokens.json and regenerate the package to update the login and native security pages together. Future web and React Native apps consume the same package; none exists yet in this repository.
+The theme build regenerates the semantic palette from `src/packages/design-tokens/tokens.json`. The app imports `@teck/styles/css` after the starter stylesheet and uses the shared Tailwind preset. The starter's button, input and card modules forward to `@teck/ui`. Preserve these three adaptations when refreshing the snapshot. Realm behavior and Keycloak-specific layout stay here.
 
 ## Ownership and upstream updates
 
