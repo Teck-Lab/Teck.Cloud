@@ -4,7 +4,7 @@
 
 - [ ] 1.1 Security reviewer: privately compare the historical redacted scans against the prior ignore-file changes and classify each finding. Keep real or unresolved cases with the credential and repository security owners, and verify remediation through the pinned scanner; publish only aggregate disposition.
 - [ ] 1.2 CI implementation owner: remove the verified BOM from `.gitleaksignore`; preserve existing scanner scope and enforcement. Resolve only verified remaining configuration defects or approved exact false positives. Check the full-history scan has no invalid-ignore warnings and no unresolved findings.
-- [ ] 1.3 CI implementation owner: run clean and deleted-marker synthetic controls using the candidate ignore configuration and the pinned scanner in a disposable local repository. Require exit 0 for the clean control and 1 for the historical marker.
+- [ ] 1.3 CI implementation owner: after approval, add the required `Verify synthetic history scan control` step to the existing hosted `Dependencies and secrets` job, after the unchanged production scan and before its unchanged audit upload. Run with the checked-out ignore bytes and pinned scanner in a disposable runner-temp repository with no remote. Require clean exit 0 with no findings, deleted-marker exit 1 with the expected synthetic finding, and no invalid-ignore warnings. Record sanitized proof on the exact signed repair PR run (PR head, tested SHA, ignore blob and attempt); Delivery repeats on the exact landing SHA. No fixture or reports are published.
 
 ## 2. Recover the identity image build from HTTP 429
 
