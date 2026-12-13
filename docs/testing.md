@@ -72,6 +72,11 @@ The Redis Sentinel E2E suite now boots the real Aspire AppHost and verifies prim
 
 ## Identity acceptance
 
+The browser journey provisions one Aspire stack. Separate browser contexts exercise
+customer and administrator access to the same records before tenant suspension.
+On logout failure, check the navigation status/path list and masked screenshot in
+the application job's TestResults. Never upload raw authentication traces.
+
 The native identity suite uses the same built Keycloak theme and realm in all
 three lanes. Testcontainers owns provider/store/event/MFA integration; Aspire owns
 the real browser BFF, token exchange, gRPC and scoped-persistence journey; KIND
