@@ -1,0 +1,7 @@
+<Project>
+  <Target Name="VerifyNuGetAudit" AfterTargets="Restore" Condition="'$(RequireNuGetAudit)' == 'true'">
+    <Message Importance="high" Text="NuGet audited $(RestoreProjectsAuditedCount) of $(RestoreProjectCount) projects." />
+    <Error Condition="'$(RestoreProjectCount)' == '' or '$(RestoreProjectCount)' == '0' or '$(RestoreProjectsAuditedCount)' != '$(RestoreProjectCount)'"
+           Text="NuGet did not audit every project in the solution." />
+  </Target>
+</Project>
