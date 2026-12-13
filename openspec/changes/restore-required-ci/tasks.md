@@ -8,7 +8,7 @@
 
 ## 2. Recover the identity image build from HTTP 429
 
-- [ ] 2.1 Identity image implementation owner: replace the same-endpoint retry in `src/apps/keycloak-theme/image/Dockerfile` with the image-scoped resolver; verify the generated theme JAR and preserve the pinned Guava verification. This can start independently of the finding classifications.
+- [x] 2.1 Identity image implementation owner: replace the same-endpoint retry in `src/apps/keycloak-theme/image/Dockerfile` with the image-scoped resolver; verify the generated theme JAR and preserve the pinned Guava verification. This can start independently of the finding classifications.
 - [ ] 2.2 Identity image implementation owner: run `Keycloak Maven proof` on the exact candidate. Require `primary-ok`, two `maven-429` builds, `guava-429`, `maven-checksum`, `guava-checksum`, `both-429`, and `maven-403` with endpoint, checksum, and Docker-local image evidence in the attempt-specific artifact. Require the dedicated single-member `proof.json` archive, verified by same-run download of the exact artifact ID and byte comparison.
 - [ ] 2.3 CI implementation owner: preserve Nx affected selection and exercise the scoped fallback for a resolver change that does not select `Kind.E2ETests`. On the hosted full KIND job, prove the exact candidate source tree, standard runner-local identity image build, and nonzero passing full-mode test count. Require the dedicated four-member KIND artifact, verified by same-run download of the exact artifact ID and byte comparison.
 
