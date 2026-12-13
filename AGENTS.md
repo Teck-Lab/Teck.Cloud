@@ -49,7 +49,11 @@ Before designing tests, read the relevant tests guidance below.
   to plan contracts and feasible verification before implementation. Confirm a
   proposed CI or runtime check can access its target artifact; CI-built images
   are not registry images unless a publication step supplies a digest.
-- Use Conventional Commits. Agent remote publication uses the configured GitHub
-  App MCP and verified signatures, never personal Git/gh credentials.
+- Use Conventional Commits and never publish with personal credentials as an agent.
+  Only an assigned child branch targeting the recorded integration branch may use
+  Multica managed Git with unsigned commits when the branch rules permit it.
+  Run the same preflight before pushing. Use GitHub App MCP for PRs, parent and
+  standalone publication, and approved child squash merges at the reviewed SHA.
+  Verify signatures on every commit introduced on the parent or proposed for main.
 - Runtime agent roles and orchestration skills belong in the host/plugin.
   Maintain these scoped rules using [the instruction map](docs/agent-instructions.md).
