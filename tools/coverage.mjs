@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,21 +33,37 @@ const sourceProjects = ["src/shared", "src/services"]
 const assemblies = sourceProjects.map(({ name }) => name).sort();
 assert(projects.length && assemblies.length, "Coverage scope must not be empty");
 const incremental = process.argv.includes("--incremental");
+const writeCache = incremental || process.argv.includes("--seed-cache");
 assert(
   !(incremental && process.argv.includes("--reports-only")),
   "Incremental coverage requires test execution",
 );
-const inputs = incremental ? coverageFiles(root) : [];
+const inputs = writeCache ? coverageFiles(root) : [];
 const projectFiles = projects.map((file) => path.relative(root, file).replaceAll("\\", "/"));
+const dotnetVersion = writeCache
+  ? execFileSync("dotnet", ["--version"], { encoding: "utf8" }).trim()
+  : "";
+function cacheReport(relative, report) {
+  try {
+    saveReport(root, relative, report, sourceProjects, projectFiles, inputs, dotnetVersion);
+  } catch (error) {
+    console.warn(`Coverage cache unavailable for ${relative}: ${error.message}`);
+  }
+}
 if (!process.argv.includes("--reports-only")) {
   // Fixed, repository-owned output directory, never a user-supplied deletion path.
   fs.rmSync(output, { recursive: true, force: true });
   fs.mkdirSync(output, { recursive: true });
   execFileSync("dotnet", ["build", "Teck.Cloud.slnx", "-c", "Release"], { stdio: "inherit" });
-  const dotnetVersion = incremental
-    ? execFileSync("dotnet", ["--version"], { encoding: "utf8" }).trim()
-    : "";
-  for (const project of projects) {
+  // The solution is built once. Each test process instruments its own bin directory.
+  const pending = projects.values();
+  const workers = await Promise.allSettled([runProjects(pending), runProjects(pending)]);
+  for (const worker of workers) {
+    if (worker.status === "rejected") throw worker.reason;
+  }
+}
+async function runProjects(pending) {
+  for (const project of pending) {
     const relative = path.relative(root, project).replaceAll("\\", "/");
     const cached = incremental
       ? cachedReport(root, relative, sourceProjects, projectFiles, inputs, dotnetVersion)
@@ -58,7 +75,8 @@ if (!process.argv.includes("--reports-only")) {
       console.log(`Reused coverage report for ${relative}`);
       continue;
     }
-    execFileSync(
+    console.log(`Running coverage for ${relative}`);
+    const child = spawn(
       "dotnet",
       [
         "run",
@@ -77,25 +95,15 @@ if (!process.argv.includes("--reports-only")) {
       ],
       { stdio: "inherit", timeout: 600_000 },
     );
-    if (incremental) {
+    const [code, signal] = await once(child, "close");
+    assert.equal(code, 0, `Coverage failed for ${relative} (${signal ?? code})`);
+    if (writeCache) {
       const directory = path.join(output, path.basename(project, ".csproj"));
       const reports = files(directory, ".json").filter((file) =>
         path.basename(file).startsWith("coverage."),
       );
       assert.equal(reports.length, 1, `Expected exactly one fresh coverage report for ${relative}`);
-      try {
-        saveReport(
-          root,
-          relative,
-          JSON.parse(fs.readFileSync(reports[0], "utf8")),
-          sourceProjects,
-          projectFiles,
-          inputs,
-          dotnetVersion,
-        );
-      } catch (error) {
-        console.warn(`Coverage cache unavailable for ${relative}: ${error.message}`);
-      }
+      cacheReport(relative, JSON.parse(fs.readFileSync(reports[0], "utf8")));
     }
   }
 }
@@ -132,5 +140,9 @@ if (process.argv.includes("--update-baseline")) {
     baseline,
     "Coverage improved or scope changed: run bun run coverage:update and include the raised baseline",
   );
+}
+if (writeCache && process.argv.includes("--reports-only")) {
+  // Imported reports must pass the complete current and previous baselines before caching.
+  for (const [index, report] of reports.entries()) cacheReport(projectFiles[index], report);
 }
 console.table(result);
