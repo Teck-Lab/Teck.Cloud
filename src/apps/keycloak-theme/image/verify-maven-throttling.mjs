@@ -283,7 +283,8 @@ async function listen(mode, evidence) {
       }
       if (
         upstream.statusCode !== 200 ||
-        (upstream.headers["content-encoding"] && upstream.headers["content-encoding"] !== "identity")
+        (upstream.headers["content-encoding"] &&
+          upstream.headers["content-encoding"] !== "identity")
       ) {
         upstream.destroy();
         fail(
@@ -370,7 +371,9 @@ function buildTrace(port) {
   const guavaMismatch = /^(?:[^\s]+\/)?guava-33\.7\.2-jre\.jar: FAILED$/;
 
   function onLine(line) {
-    if (/\bnetwork\.host\b.*(?:not allowed|not enabled|denied|forbidden|not supported)/i.test(line)) {
+    if (
+      /\bnetwork\.host\b.*(?:not allowed|not enabled|denied|forbidden|not supported)/i.test(line)
+    ) {
       trace.entitlementDenied = true;
     }
     const step = /^#(\d+) (.+)$/.exec(line);
@@ -430,7 +433,9 @@ async function inspectImage(tag, cleanup = false) {
     result.exit === 1 &&
     !id &&
     ["Error", "Error response from daemon"].some((prefix) =>
-      ["image", "object"].some((kind) => result.stderr.trim() === `${prefix}: No such ${kind}: ${tag}`),
+      ["image", "object"].some(
+        (kind) => result.stderr.trim() === `${prefix}: No such ${kind}: ${tag}`,
+      ),
     )
   ) {
     return null;
@@ -483,7 +488,10 @@ function assertScenario(evidence, build, trace) {
   requireProof(!build.signal && build.exit !== null, "docker-build-terminated");
   requireProof(!trace.entitlementDenied, "buildkit-host-network-entitlement-denied");
   requireProof(!evidence.fixtureIssue, evidence.fixtureIssue);
-  requireProof(evidence.firstEndpoint === "primary", "buildkit-loopback-primary-traffic-not-observed");
+  requireProof(
+    evidence.firstEndpoint === "primary",
+    "buildkit-loopback-primary-traffic-not-observed",
+  );
 
   if (positive) {
     requireProof(succeeded(build) && trace.resolverDone, "resolver-build-did-not-succeed");
@@ -503,7 +511,10 @@ function assertScenario(evidence, build, trace) {
 
   switch (mode) {
     case "primary-ok":
-      requireProof(primary.pom.ok200 > 0 && primary.guava.ok200 > 0, "primary-artifacts-not-observed");
+      requireProof(
+        primary.pom.ok200 > 0 && primary.guava.ok200 > 0,
+        "primary-artifacts-not-observed",
+      );
       break;
     case "maven-429":
       requireProof(
@@ -601,7 +612,9 @@ async function scenario(evidence) {
       if (ownsTag) {
         try {
           if (await inspectImage(tag, true)) {
-            const removed = await run("docker", ["image", "rm", "--no-prune", tag], { cleanup: true });
+            const removed = await run("docker", ["image", "rm", "--no-prune", tag], {
+              cleanup: true,
+            });
             requireProof(succeeded(removed), "fixture-image-untag-failed");
           }
         } catch (error) {
@@ -611,6 +624,22 @@ async function scenario(evidence) {
       }
     }
   }
+}
+
+async function writeFreshProof(proofDir, proofPath, proof) {
+  // Publish only a complete JSON file and never replace prior evidence.
+  const pendingProof = join(proofDir, `.proof-${randomUUID()}.tmp`);
+  let writeFailed = false;
+  try {
+    await writeFile(pendingProof, `${JSON.stringify(proof)}\n`, { flag: "wx", mode: 0o600 });
+    await link(pendingProof, proofPath);
+  } catch {
+    writeFailed = true;
+  }
+  await unlink(pendingProof).catch((error) => {
+    if (error.code !== "ENOENT") throw new ProofFailure("cannot-remove-proof-scratch-file");
+  });
+  if (writeFailed) throw new ProofFailure("cannot-write-fresh-proof-json");
 }
 
 async function main() {
@@ -682,18 +711,7 @@ async function main() {
   } finally {
     process.off("SIGINT", interrupt);
     process.off("SIGTERM", interrupt);
-    // Publish only a complete JSON file and never replace prior evidence.
-    const pendingProof = join(proofDir, `.proof-${randomUUID()}.tmp`);
-    try {
-      await writeFile(pendingProof, `${JSON.stringify(proof)}\n`, { flag: "wx", mode: 0o600 });
-      await link(pendingProof, proofPath);
-    } catch {
-      throw new ProofFailure("cannot-write-fresh-proof-json");
-    } finally {
-      await unlink(pendingProof).catch((error) => {
-        if (error.code !== "ENOENT") throw new ProofFailure("cannot-remove-proof-scratch-file");
-      });
-    }
+    await writeFreshProof(proofDir, proofPath, proof);
   }
   return proof.result === "pass" ? 0 : 1;
 }
