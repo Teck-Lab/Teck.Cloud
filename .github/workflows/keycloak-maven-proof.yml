@@ -1,0 +1,109 @@
+name: Keycloak Maven proof
+on:
+  pull_request:
+    paths:
+      - src/apps/keycloak-theme/image/**
+      - .github/workflows/keycloak-maven-proof.yml
+  push:
+    branches: [main]
+    paths:
+      - src/apps/keycloak-theme/image/**
+      - .github/workflows/keycloak-maven-proof.yml
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  maven-proof:
+    name: Keycloak Maven proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Record exact checkout
+        id: source
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ || "$sha" != "$EXPECTED_SHA" ]]; then
+            echo 'Maven proof requires the exact event source commit' >&2
+            exit 1
+          fi
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+          printf 'Maven proof checkout: %s\n' "$sha"
+      - name: Build and verify Maven fault scenarios
+        env:
+          TECK_MAVEN_PROOF_DIR: ${{ runner.temp }}/teck-maven-proof
+        run: node src/apps/keycloak-theme/image/verify-maven-throttling.mjs
+      - name: Require the Maven proof file
+        id: maven_proof_files
+        if: always()
+        run: |
+          proof="$RUNNER_TEMP/teck-maven-proof/proof.json"
+          if [[ ! -f "$proof" || ! -s "$proof" || -L "$proof" ]]; then
+            echo 'Missing or invalid Maven proof: proof.json' >&2
+            exit 1
+          fi
+      - name: Upload exact Maven proof
+        id: upload_maven_proof
+        if: always() && steps.maven_proof_files.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verification-keycloak-maven-${{ steps.source.outputs.sha }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/teck-maven-proof/proof.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Require one Maven proof artifact ID
+        id: maven_proof_artifact_id
+        if: always() && steps.upload_maven_proof.outcome == 'success'
+        env:
+          PROOF_ARTIFACT_ID: ${{ steps.upload_maven_proof.outputs.artifact-id }}
+        run: |
+          if [[ ! "$PROOF_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo 'Expected one uploaded proof artifact ID' >&2
+            exit 1
+          fi
+          readback="$RUNNER_TEMP/teck-maven-proof-readback"
+          if [[ -e "$readback" || -L "$readback" ]]; then
+            echo 'Maven proof read-back directory already exists' >&2
+            exit 1
+          fi
+      - name: Download exact Maven proof
+        id: download_maven_proof
+        if: always() && steps.upload_maven_proof.outcome == 'success' && steps.maven_proof_artifact_id.outcome == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ steps.upload_maven_proof.outputs.artifact-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/teck-maven-proof-readback
+      - name: Verify exact Maven proof
+        if: always() && steps.download_maven_proof.outcome == 'success'
+        env:
+          PROOF_ARTIFACT_ID: ${{ steps.upload_maven_proof.outputs.artifact-id }}
+        run: |
+          readback="$RUNNER_TEMP/teck-maven-proof-readback"
+          shopt -s nullglob dotglob
+          members=("$readback"/*)
+          proof="$readback/proof.json"
+          if [[ ! -d "$readback" || -L "$readback" || "${#members[@]}" -ne 1 ||
+            "${members[0]:-}" != "$proof" || ! -f "$proof" || ! -s "$proof" || -L "$proof" ]]; then
+            echo 'Expected exactly one regular, nonempty Maven proof member: proof.json' >&2
+            exit 1
+          fi
+          if ! cmp -s -- "$RUNNER_TEMP/teck-maven-proof/proof.json" "$proof"; then
+            echo 'Maven proof read-back differs from the generated proof.json' >&2
+            exit 1
+          fi
+          printf 'Verified Maven proof artifact %s: proof.json\n' "$PROOF_ARTIFACT_ID"

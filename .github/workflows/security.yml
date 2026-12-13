@@ -79,6 +79,142 @@ jobs:
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
           "$RUNNER_TEMP/gitleaks" git . --log-opts=--all --redact --report-format json --report-path .artifacts/security/secrets.json
+      - name: Verify synthetic history scan control
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_AFTER: ${{ github.event.after }}
+        run: |
+          set +x
+          set -u
+          exec 2>/dev/null
+          if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted ||
+                "${RUNNER_OS:-}" != Linux || "${RUNNER_ARCH:-}" != X64 ||
+                "${RUNNER_TEMP:-}" != /* || ! -d "$RUNNER_TEMP" ]]; then
+            echo '::error::Synthetic history scan control requires the GitHub-hosted Ubuntu runner'
+            exit 1
+          fi
+
+          umask 077
+          scratch=$(mktemp -d -- "$RUNNER_TEMP/gitleaks-control.XXXXXXXXXX") || {
+            echo '::error::Could not create private synthetic scan directory'
+            exit 1
+          }
+          stage=setup
+          cleanup() {
+            local status=$?
+            if ! rm -rf -- "$scratch"; then
+              echo '::error::Could not remove private synthetic scan directory'
+              exit 1
+            fi
+            if (( status != 0 )); then
+              printf '::error::Synthetic history scan control failed (%s)\n' "$stage"
+            fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          trap 'exit 1' HUP INT TERM
+          exec 2>"$scratch/control.log"
+
+          stage=provenance
+          cd "$GITHUB_WORKSPACE"
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ &&
+             "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          checkout=$(git rev-parse --verify HEAD)
+          [[ "$checkout" == "$GITHUB_SHA" ]]
+          checkout_tree=$(git rev-parse --verify 'HEAD^{tree}')
+          [[ -f .gitleaksignore && ! -L .gitleaksignore ]]
+          ignore_blob=$(git rev-parse --verify "$checkout:.gitleaksignore")
+          mkdir -- "$scratch/repo"
+          cp -- .gitleaksignore "$scratch/repo/.gitleaksignore"
+          git cat-file blob "$ignore_blob" | cmp -s -- "$scratch/repo/.gitleaksignore" -
+
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              [[ "$PR_BASE" =~ ^[0-9a-f]{40}$ && "$PR_HEAD" =~ ^[0-9a-f]{40}$ ]]
+              git cat-file -e "$PR_BASE^{commit}"
+              pr_head_tree=$(git rev-parse --verify "$PR_HEAD^{tree}")
+              pr_ignore_blob=$(git rev-parse --verify "$PR_HEAD:.gitleaksignore")
+              # Only the ignore bytes enter the control, not the rest of the tested merge tree.
+              [[ "$ignore_blob" == "$pr_ignore_blob" ]]
+              checkout_kind=pr-head
+              if [[ "$checkout" != "$PR_HEAD" ]]; then
+                parents=$(git show -s --format=%P "$checkout")
+                [[ "$parents" == "$PR_BASE $PR_HEAD" ]]
+                checkout_kind=pr-merge
+              fi
+              provenance="evidence=candidate source=$checkout_kind pr_head=$PR_HEAD pr_base=$PR_BASE pr_head_tree=$pr_head_tree"
+              ;;
+            push)
+              [[ "$GITHUB_REF" == refs/heads/main && "$PUSH_AFTER" == "$checkout" ]]
+              provenance="evidence=landing landing_sha=$checkout"
+              ;;
+            schedule|workflow_dispatch)
+              provenance="evidence=non-delivery"
+              ;;
+            *) exit 1 ;;
+          esac
+
+          stage=setup
+          scanner="$RUNNER_TEMP/gitleaks"
+          [[ -f "$scanner" && ! -L "$scanner" && -x "$scanner" ]]
+          cd "$scratch/repo"
+          isolated() {
+            env -i PATH=/usr/bin:/bin "HOME=$scratch" LC_ALL=C GIT_CONFIG_NOSYSTEM=1 "$@"
+          }
+          isolated git init --quiet --template= --initial-branch=control
+          remotes=$(isolated git remote)
+          [[ -z "$remotes" ]]
+          isolated git config user.name 'Synthetic Scan Control'
+          isolated git config user.email 'scan-control@example.invalid'
+
+          scan_history() {
+            local phase=$1 expected=$2 actual=0
+            isolated "$scanner" git . --log-opts=--all --redact --report-format json \
+              --report-path "$scratch/$phase.json" --no-color >"$scratch/$phase.log" 2>&1 || actual=$?
+            [[ "$actual" == "$expected" && -s "$scratch/$phase.json" ]]
+            # Exit 1 can also mean a scan error. Only the pinned scanner's expected summary may warn.
+            awk -v expected="$expected" '
+              /Invalid \.gitleaksignore entry|(^|[[:space:]])(ERR|FTL|PNC)[[:space:]]/ { bad = 1 }
+              /(^|[[:space:]])WRN[[:space:]]/ {
+                if (expected == 1 && /WRN leaks found: 1$/) summaries++
+                else bad = 1
+              }
+              expected == 0 && /(^|[[:space:]])INF no leaks found$/ { summaries++ }
+              END { exit (bad || summaries != 1) }
+            ' "$scratch/$phase.log"
+          }
+
+          stage=clean-history
+          printf '%s\n' 'Synthetic history scan control' > README.md
+          isolated git add -- README.md
+          isolated git commit --quiet -m 'Add clean control'
+          scan_history clean 0
+          jq -es 'length == 1 and .[0] == []' "$scratch/clean.json" >/dev/null
+
+          stage=deleted-marker-history
+          fixture=history-control.txt
+          # Sample without replacement to exceed the rule's entropy threshold without using an issued token.
+          isolated python3 -c 'import random, string; print("ghp_" + "".join(random.SystemRandom().sample(string.ascii_letters + string.digits, 36)))' > "$fixture"
+          isolated git add -- "$fixture"
+          isolated git commit --quiet -m 'Add synthetic control marker'
+          marker_commit=$(isolated git rev-parse --verify HEAD)
+          isolated git rm --quiet -- "$fixture"
+          isolated git commit --quiet -m 'Remove synthetic control marker'
+          isolated git merge-base --is-ancestor "$marker_commit" HEAD
+          tip_entry=$(isolated git ls-tree HEAD -- "$fixture")
+          [[ -z "$tip_entry" && ! -e "$fixture" && ! -L "$fixture" ]]
+          scan_history deleted 1
+          jq -es --arg file "$fixture" --arg commit "$marker_commit" '
+            length == 1 and (.[0] | type == "array" and length == 1 and
+              (.[0] | type == "object" and .RuleID == "github-pat" and .File == $file and
+               .Commit == $commit and .Secret == "REDACTED"))
+          ' "$scratch/deleted.json" >/dev/null
+
+          printf 'Synthetic history scan control: clean=pass count=0; deleted=pass rule=github-pat count=1\n'
+          printf 'Synthetic history scan provenance: %s event=%s checkout_sha=%s tested_tree=%s ignore_blob=%s run_id=%s attempt=%s\n' \
+            "$provenance" "$GITHUB_EVENT_NAME" "$checkout" "$checkout_tree" "$ignore_blob" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
