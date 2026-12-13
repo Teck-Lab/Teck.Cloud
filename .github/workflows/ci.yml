@@ -176,7 +176,8 @@ jobs:
         name: Install Chromium for Keycloak integration
         run: |
           dotnet build tests/integration/SharedKernel.Infrastructure.IntegrationTests/SharedKernel.Infrastructure.IntegrationTests.csproj -c Release --no-restore
-          pwsh tests/integration/SharedKernel.Infrastructure.IntegrationTests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+          # Use the hosted runner's system libraries without refreshing unrelated APT feeds.
+          pwsh tests/integration/SharedKernel.Infrastructure.IntegrationTests/bin/Release/net10.0/playwright.ps1 install chromium
       - name: Affected static Wolverine handlers
         run: bun run nx affected -t verify:static --parallel=1
       - name: Upload verification evidence
@@ -269,7 +270,7 @@ jobs:
           projects="$(bun run nx show projects --affected --with-target=test:e2e --json)"
           if printf '%s' "$projects" | jq -e 'index("Identity.E2ETests") != null' > /dev/null; then
             dotnet build tests/e2e/web/Identity.E2ETests/Identity.E2ETests.csproj -c Release --no-restore
-            pwsh tests/e2e/web/Identity.E2ETests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+            pwsh tests/e2e/web/Identity.E2ETests/bin/Release/net10.0/playwright.ps1 install chromium
           fi
       - name: Affected application E2E
         env:
