@@ -16,7 +16,7 @@ import {
 import { installMemoryIndexedDb, removeMemoryIndexedDb } from "@/checkout/testing/memory-indexeddb";
 import type {
   BasketActionResult,
-  BasketSaveInput,
+  BasketSubmission,
   BasketView,
   OfferView,
 } from "@/commerce/contracts";
@@ -69,7 +69,7 @@ function selectionBasket(
 }
 
 function createSave(results: BasketActionResult[]) {
-  const calls: BasketSaveInput[] = [];
+  const calls: BasketSubmission[] = [];
   const queue = [...results];
   const save: BasketSave = async (input) => {
     calls.push(input);
@@ -143,7 +143,7 @@ describe("basket page workspace", () => {
     expect(screen.getByText(/revision 1/)).toBeTruthy();
     expect(screen.queryByText(EMPTY_HINT)).toBeNull();
     expect(save.calls).toEqual([
-      { selection: { offerId: "shared", addOnCodes: [] }, expectedRevision: 0 },
+      { scope: SCOPE_A, selection: { offerId: "shared", addOnCodes: [] }, expectedRevision: 0 },
     ]);
 
     const proceed = screen.getByRole("button", {
@@ -192,6 +192,7 @@ describe("basket page workspace", () => {
 
     expect(await screen.findByText(/revision 2/)).toBeTruthy();
     expect(save.calls[0]).toEqual({
+      scope: SCOPE_A,
       selection: { offerId: "dedicated", addOnCodes: ["replicaReadAccess"] },
       expectedRevision: 1,
     });
@@ -201,6 +202,7 @@ describe("basket page workspace", () => {
 
     expect(await screen.findByText(/revision 3/)).toBeTruthy();
     expect(save.calls[1]).toEqual({
+      scope: SCOPE_A,
       selection: { offerId: "dedicated", addOnCodes: [] },
       expectedRevision: 2,
     });
@@ -245,6 +247,7 @@ describe("basket page workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear basket" }));
 
     expect(await screen.findByText(/Basket saved\. Current total Not set\./)).toBeTruthy();
+    expect(save.calls).toEqual([{ scope: SCOPE_A, selection: null, expectedRevision: 5 }]);
     expect(screen.getByText(/revision 6/)).toBeTruthy();
     expect(screen.getByText(EMPTY_HINT)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Proceed to checkout" })).toBeNull();
@@ -288,6 +291,7 @@ describe("basket page workspace", () => {
 
     expect(await screen.findByText(/revision 6/)).toBeTruthy();
     expect(save.calls[0]).toEqual({
+      scope: SCOPE_A,
       selection: { offerId: "dedicated", addOnCodes: [] },
       expectedRevision: 3,
     });
@@ -342,7 +346,7 @@ describe("basket page workspace", () => {
   test("checkout is unavailable while a basket write is in flight", async () => {
     const stub = createCheckoutGatewayStub();
     const pendingSave = Promise.withResolvers<BasketActionResult>();
-    const calls: BasketSaveInput[] = [];
+    const calls: BasketSubmission[] = [];
     const save: BasketSave = (input) => {
       calls.push(input);
       return pendingSave.promise;
@@ -358,7 +362,7 @@ describe("basket page workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save selection" }));
 
     expect(calls).toEqual([
-      { selection: { offerId: "dedicated", addOnCodes: [] }, expectedRevision: 2 },
+      { scope: SCOPE_A, selection: { offerId: "dedicated", addOnCodes: [] }, expectedRevision: 2 },
     ]);
     expect(screen.queryByRole("button", { name: "Proceed to checkout" })).toBeNull();
     expect(
@@ -412,6 +416,7 @@ describe("basket page workspace", () => {
       expect(save.calls).toHaveLength(1);
     });
     expect(save.calls[0]).toEqual({
+      scope: SCOPE_A,
       selection: { offerId: "dedicated", addOnCodes: ["replicaReadAccess"] },
       expectedRevision: 1,
     });

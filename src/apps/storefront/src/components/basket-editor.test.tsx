@@ -2,13 +2,15 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type {
   BasketActionResult,
-  BasketSaveInput,
+  BasketSubmission,
   BasketView,
   OfferView,
 } from "@/commerce/contracts";
 import { BasketEditor } from "./basket-editor";
 
 afterEach(cleanup);
+
+const scope = "catalog-display-scope";
 
 const catalog: OfferView[] = [
   {
@@ -40,8 +42,8 @@ const emptyBasket: BasketView = {
 };
 
 function createSave(result: BasketActionResult) {
-  const calls: BasketSaveInput[] = [];
-  const save = async (input: BasketSaveInput): Promise<BasketActionResult> => {
+  const calls: BasketSubmission[] = [];
+  const save = async (input: BasketSubmission): Promise<BasketActionResult> => {
     calls.push(input);
     return result;
   };
@@ -63,7 +65,13 @@ describe("basket editor", () => {
     });
 
     render(
-      <BasketEditor catalog={catalog} basket={emptyBasket} save={save} refreshHref="/basket" />,
+      <BasketEditor
+        catalog={catalog}
+        basket={emptyBasket}
+        scope={scope}
+        save={save}
+        refreshHref="/basket"
+      />,
     );
 
     fireEvent.click(screen.getByRole("radio", { name: /Dedicated PostgreSQL/ }));
@@ -72,6 +80,7 @@ describe("basket editor", () => {
 
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0]).toEqual({
+      scope,
       selection: {
         offerId: "dedicated",
         addOnCodes: ["replicaReadAccess"],
@@ -96,6 +105,7 @@ describe("basket editor", () => {
           revision: 2,
           total: { amountMinor: 1000, currency: "USD" },
         }}
+        scope={scope}
         save={save}
         refreshHref="/basket"
       />,
@@ -104,7 +114,7 @@ describe("basket editor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear basket" }));
 
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0]).toEqual({ selection: null, expectedRevision: 2 });
+    expect(calls[0]).toEqual({ scope, selection: null, expectedRevision: 2 });
     expect(await screen.findByText(/Basket saved\. Current total Not set\./)).toBeTruthy();
   });
 
@@ -122,6 +132,7 @@ describe("basket editor", () => {
           revision: 2,
           total: { amountMinor: 1000, currency: "USD" },
         }}
+        scope={scope}
         save={save}
         refreshHref="/basket"
       />,
@@ -145,7 +156,13 @@ describe("basket editor", () => {
     const { save } = createSave({ status: 422, code: "unsupported_option" });
 
     render(
-      <BasketEditor catalog={catalog} basket={emptyBasket} save={save} refreshHref="/catalog" />,
+      <BasketEditor
+        catalog={catalog}
+        basket={emptyBasket}
+        scope={scope}
+        save={save}
+        refreshHref="/catalog"
+      />,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Save selection" }));
@@ -160,7 +177,13 @@ describe("basket editor", () => {
     };
 
     render(
-      <BasketEditor catalog={catalog} basket={emptyBasket} save={save} refreshHref="/basket" />,
+      <BasketEditor
+        catalog={catalog}
+        basket={emptyBasket}
+        scope={scope}
+        save={save}
+        refreshHref="/basket"
+      />,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Save selection" }));

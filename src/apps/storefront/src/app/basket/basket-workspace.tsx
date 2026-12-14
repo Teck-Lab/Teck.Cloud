@@ -43,8 +43,8 @@ function CheckoutPanel({
         Checkout
       </h2>
       <p className="mt-2 text-sm text-muted-foreground">
-        Checkout opens on the configured payment provider. Payment is only confirmed when the order
-        later reports an active or pending state.
+        Checkout opens on the configured payment provider. Payment is only confirmed once the
+        provider accepts it and the order leaves pending payment.
       </p>
       {populated ? null : (
         <p className="mt-3 text-sm text-muted-foreground">
@@ -96,7 +96,7 @@ export function BasketWorkspace({
   return (
     <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
       {catalog.status === "ready" ? (
-        <BasketEditorView catalog={catalog.offers} authority={authority} />
+        <BasketEditorView catalog={catalog.offers} scope={scope} authority={authority} />
       ) : (
         <FailureNotice
           kind={catalog.kind}

@@ -61,6 +61,7 @@ export default async function BasketPage() {
       />
 
       <BasketWorkspace
+        key={identity.scope}
         catalog={catalog}
         basket={basket}
         scope={identity.scope}

@@ -69,8 +69,10 @@ export default async function CatalogPage() {
         aside={<TextLink href="/basket">Go to basket</TextLink>}
       />
       <BasketEditor
+        key={identity.scope}
         catalog={toOffers(catalogResult.value)}
         basket={toBasketView(basketResult.value)}
+        scope={identity.scope}
         save={putBasketAction}
         refreshHref="/catalog"
       />

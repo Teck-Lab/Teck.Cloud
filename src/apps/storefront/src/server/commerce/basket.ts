@@ -1,5 +1,5 @@
-import type { BasketActionResult, BasketSaveInput } from "@/commerce/contracts";
-import type { components } from "./api.generated";
+import type { BasketActionResult, BasketSubmission } from "@/commerce/contracts";
+import type { CommerceGateway } from "./gateway";
 import { toBasketView } from "./map";
 import {
   CommerceHttpError,
@@ -7,24 +7,29 @@ import {
   CommerceUnavailableError,
 } from "./problems";
 
-type Basket = components["schemas"]["Basket"];
+type BasketIdentity = { accessToken: string; scope: string };
 
 const ADD_ON_CODE_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const UINT32_MAX = 4294967295;
 
 export type BasketSaveDeps = {
-  putBasket: (input: BasketSaveInput) => Promise<Basket>;
+  getIdentity: () => Promise<BasketIdentity | null>;
+  putBasket: CommerceGateway["putBasket"];
 };
 
-export function validateBasketSaveInput(value: unknown): BasketSaveInput | null {
+function validateBasketSubmission(value: unknown): BasketSubmission | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return null;
   }
   const input = value as {
+    scope?: unknown;
     selection?: unknown;
     expectedRevision?: unknown;
   };
 
+  if (typeof input.scope !== "string" || input.scope.length === 0 || input.scope.length > 512) {
+    return null;
+  }
   if (
     typeof input.expectedRevision !== "number" ||
     !Number.isSafeInteger(input.expectedRevision) ||
@@ -35,7 +40,7 @@ export function validateBasketSaveInput(value: unknown): BasketSaveInput | null 
   }
 
   if (input.selection === null) {
-    return { selection: null, expectedRevision: input.expectedRevision };
+    return { scope: input.scope, selection: null, expectedRevision: input.expectedRevision };
   }
 
   const selection = input.selection;
@@ -71,6 +76,7 @@ export function validateBasketSaveInput(value: unknown): BasketSaveInput | null 
   }
 
   return {
+    scope: input.scope,
     selection: { offerId: candidate.offerId, addOnCodes },
     expectedRevision: input.expectedRevision,
   };
@@ -93,13 +99,30 @@ export async function performBasketSave(
   deps: BasketSaveDeps,
   value: unknown,
 ): Promise<BasketActionResult> {
-  const input = validateBasketSaveInput(value);
+  const input = validateBasketSubmission(value);
   if (input === null) {
     return { status: 400, code: "invalid_request" };
   }
 
+  let identity: BasketIdentity | null;
   try {
-    const basket = await deps.putBasket(input);
+    identity = await deps.getIdentity();
+  } catch {
+    return { status: 503, code: "dependency_unavailable" };
+  }
+
+  if (identity === null || identity.accessToken.trim().length === 0) {
+    return { status: 401, code: "unauthenticated" };
+  }
+  if (identity.scope !== input.scope) {
+    return { status: 403, code: "forbidden" };
+  }
+
+  try {
+    const basket = await deps.putBasket(identity.accessToken, {
+      selection: input.selection,
+      expectedRevision: input.expectedRevision,
+    });
     return { status: 200, basket: toBasketView(basket) };
   } catch (error) {
     return toBasketFailure(error);

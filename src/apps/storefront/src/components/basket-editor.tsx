@@ -6,14 +6,14 @@ import { Button } from "@teck/ui/components/button";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import type {
   BasketActionResult,
-  BasketSaveInput,
+  BasketSubmission,
   BasketView,
   OfferView,
 } from "@/commerce/contracts";
 import { formatMoney, tierLabel } from "@/commerce/contracts";
 import { TextLink } from "@/components/text-link";
 
-export type BasketSave = (input: BasketSaveInput) => Promise<BasketActionResult>;
+export type BasketSave = (input: BasketSubmission) => Promise<BasketActionResult>;
 
 export type BasketFeedback = {
   tone: "info" | "error";
@@ -27,7 +27,7 @@ export interface BasketAuthority {
   pending: boolean;
   readOnly: boolean;
   feedback: BasketFeedback | null;
-  saveSelection: (input: BasketSaveInput) => Promise<BasketActionResult | null>;
+  saveSelection: (input: BasketSubmission) => Promise<BasketActionResult | null>;
   clearFeedback: () => void;
 }
 
@@ -145,7 +145,7 @@ export function useBasketAuthority({
   }, []);
 
   const saveSelection = useCallback(
-    async (input: BasketSaveInput): Promise<BasketActionResult | null> => {
+    async (input: BasketSubmission): Promise<BasketActionResult | null> => {
       if (pendingRef.current) {
         return null;
       }
@@ -190,9 +190,11 @@ export function useBasketAuthority({
 
 export function BasketEditorView({
   catalog,
+  scope,
   authority,
 }: {
   catalog: OfferView[];
+  scope: string;
   authority: BasketAuthority;
 }) {
   const { basket, pending, readOnly, feedback } = authority;
@@ -251,6 +253,7 @@ export function BasketEditorView({
       return;
     }
     void authority.saveSelection({
+      scope,
       selection: { offerId, addOnCodes: visibleAddOnCodes },
       expectedRevision: basket.revision,
     });
@@ -260,7 +263,7 @@ export function BasketEditorView({
     if (disabled || basket.selection === null) {
       return;
     }
-    void authority.saveSelection({ selection: null, expectedRevision: basket.revision });
+    void authority.saveSelection({ scope, selection: null, expectedRevision: basket.revision });
   }
 
   return (
@@ -394,14 +397,16 @@ export function BasketEditorView({
 export function BasketEditor({
   catalog,
   basket,
+  scope,
   save,
   refreshHref,
 }: {
   catalog: OfferView[];
   basket: BasketView;
+  scope: string;
   save: BasketSave;
   refreshHref: string;
 }) {
   const authority = useBasketAuthority({ basket, save, refreshHref });
-  return <BasketEditorView catalog={catalog} authority={authority} />;
+  return <BasketEditorView catalog={catalog} scope={scope} authority={authority} />;
 }

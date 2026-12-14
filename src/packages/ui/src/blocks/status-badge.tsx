@@ -10,8 +10,8 @@ const statuses: Readonly<Record<string, StatusDescriptor>> = {
   pendingApproval: { label: "Approval pending", variant: "secondary" },
   pendingReadiness: { label: "Readiness pending", variant: "secondary" },
   active: { label: "Active", variant: "default" },
-  rejected: { label: "Rejected", variant: "destructive" },
-  failed: { label: "Failed", variant: "destructive" },
+  rejected: { label: "Rejected", variant: "destructive-subtle" },
+  failed: { label: "Failed", variant: "destructive-subtle" },
 };
 
 export interface StatusBadgeProps {

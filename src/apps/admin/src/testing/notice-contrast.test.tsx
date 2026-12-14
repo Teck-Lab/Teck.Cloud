@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { colors } from "@teck/design-tokens";
 import { Notice } from "@teck/ui/blocks/notice";
+import { StatusBadge } from "@teck/ui/blocks/status-badge";
 import { cleanup, render, screen } from "@testing-library/react";
 
 afterEach(cleanup);
@@ -87,6 +88,37 @@ describe("Notice contrast", () => {
       expect(contrastRatio(foreground, hslToRgb(palette.muted))).toBeGreaterThanOrEqual(
         AA_NORMAL_TEXT,
       );
+    }
+  });
+});
+
+describe("StatusBadge contrast", () => {
+  test("renders rejected and failed badges on the contrast-checked destructive tint", () => {
+    for (const [status, label] of [
+      ["rejected", "Rejected"],
+      ["failed", "Failed"],
+    ] as const) {
+      const { unmount } = render(<StatusBadge status={status} />);
+      const badge = screen.getByText(label);
+      expect(badge.className).toContain("border-destructive/50");
+      expect(badge.className).toContain("bg-destructive/10");
+      expect(badge.className).toContain("text-foreground");
+      unmount();
+    }
+  });
+
+  test("keeps rejected and failed badge text at AA contrast in both palettes", () => {
+    for (const scheme of ["light", "dark"] as const) {
+      const palette = colors[scheme];
+      const foreground = hslToRgb(palette.foreground);
+      for (const surface of ["background", "card"] as const) {
+        const tint = blend(
+          hslToRgb(palette.destructive),
+          hslToRgb(palette[surface]),
+          DESTRUCTIVE_TINT_ALPHA,
+        );
+        expect(contrastRatio(foreground, tint)).toBeGreaterThanOrEqual(AA_NORMAL_TEXT);
+      }
     }
   });
 });

@@ -6,7 +6,7 @@ import type { OrderDetailResult } from "@/server/commerce/orders";
 import { formatMoney, formatTimestamp, MESSAGES } from "@/server/commerce/types";
 import type { AdminOrderView } from "@/server/commerce/validate";
 import type { MutationAction } from "./action-state";
-import { DecisionForm } from "./decision-form";
+import { DecisionForm, type DecisionNotice } from "./decision-form";
 import { EvidenceForm } from "./evidence-form";
 
 export type DetailActions = {
@@ -69,6 +69,12 @@ const FINAL_APPROVAL_STATUSES: Readonly<Record<string, true>> = {
   rejected: true,
 };
 
+const EVIDENCE_ELIGIBLE_STATUSES: Readonly<Record<string, true>> = {
+  pendingReadiness: true,
+  active: true,
+  failed: true,
+};
+
 export type OrderMutationAvailability = {
   knownOrderStatus: boolean;
   knownApprovalStatus: boolean;
@@ -90,10 +96,9 @@ export function orderMutationAvailability(
   const canRecordEvidence =
     knownOrderStatus &&
     knownApprovalStatus &&
+    EVIDENCE_ELIGIBLE_STATUSES[order.status] === true &&
     order.approval.status === "approved" &&
-    order.payment.status === "paid" &&
-    order.status !== "rejected" &&
-    order.status !== "failed";
+    order.payment.status === "paid";
   return { knownOrderStatus, knownApprovalStatus, canDecide, canRecordEvidence };
 }
 
@@ -156,6 +161,14 @@ export function OrderDetailView({ result, actions }: OrderDetailViewProps) {
     order.fulfillment.failureCode === null
       ? "None recorded"
       : (labelFor(FAILURE_LABELS, order.fulfillment.failureCode) ?? order.fulfillment.failureCode);
+  const decisionNotice: DecisionNotice =
+    !knownOrderStatus || !knownApprovalStatus
+      ? "unknown"
+      : FINAL_APPROVAL_STATUSES[order.approval.status] === true
+        ? "final"
+        : order.status === "pendingPayment"
+          ? "pendingPayment"
+          : null;
   const tenantHref = `/orders?tenantId=${encodeURIComponent(tenantId)}`;
 
   return (
@@ -226,29 +239,14 @@ export function OrderDetailView({ result, actions }: OrderDetailViewProps) {
         </article>
       </div>
 
-      {!knownOrderStatus || !knownApprovalStatus ? (
-        <Notice tone="info">
-          This order uses a state this console version does not recognise. It is shown read-only;
-          reconcile it through the commerce gateway before acting.
-        </Notice>
-      ) : canDecide ? (
-        <article className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
-          <h2 className="text-sm font-medium text-foreground">Record decision</h2>
-          <p className="text-xs text-muted-foreground">
-            Approve or reject this paid order using its current revision {order.revision}.
-          </p>
-          <DecisionForm
-            tenantId={tenantId}
-            orderId={orderId}
-            revision={order.revision}
-            action={actions.decide}
-          />
-        </article>
-      ) : FINAL_APPROVAL_STATUSES[order.approval.status] === true ? (
-        <Notice tone="info">A final staff decision is recorded. This page cannot change it.</Notice>
-      ) : order.status === "pendingPayment" ? (
-        <Notice tone="info">A staff decision becomes available after payment is confirmed.</Notice>
-      ) : null}
+      <DecisionForm
+        tenantId={tenantId}
+        orderId={orderId}
+        revision={order.revision}
+        action={actions.decide}
+        canDecide={canDecide}
+        notice={decisionNotice}
+      />
 
       {canRecordEvidence ? (
         <article className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">

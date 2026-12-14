@@ -39,6 +39,10 @@ export type BasketSaveInput = {
   expectedRevision: number;
 };
 
+export type BasketSubmission = BasketSaveInput & {
+  scope: string;
+};
+
 export type BasketActionResult =
   | { status: 200; basket: BasketView }
   | { status: number; code?: string };

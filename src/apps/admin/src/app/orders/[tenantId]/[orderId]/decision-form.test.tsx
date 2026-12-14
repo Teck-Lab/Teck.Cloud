@@ -28,7 +28,16 @@ describe("DecisionForm", () => {
       message: "Enter a reason before recording a decision.",
     });
 
-    render(<DecisionForm tenantId={TENANT_ID} orderId={ORDER_ID} revision={4} action={action} />);
+    render(
+      <DecisionForm
+        tenantId={TENANT_ID}
+        orderId={ORDER_ID}
+        revision={4}
+        action={action}
+        canDecide
+        notice={null}
+      />,
+    );
 
     fireEvent.change(reasonField(), { target: { value: REASON } });
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
@@ -54,7 +63,14 @@ describe("DecisionForm", () => {
     });
 
     const { rerender } = render(
-      <DecisionForm tenantId={TENANT_ID} orderId={ORDER_ID} revision={4} action={action} />,
+      <DecisionForm
+        tenantId={TENANT_ID}
+        orderId={ORDER_ID}
+        revision={4}
+        action={action}
+        canDecide
+        notice={null}
+      />,
     );
 
     fireEvent.change(reasonField(), { target: { value: REASON } });
@@ -68,6 +84,8 @@ describe("DecisionForm", () => {
         orderId={REJECTED_ORDER_ID}
         revision={4}
         action={action}
+        canDecide
+        notice={null}
       />,
     );
 
@@ -76,5 +94,50 @@ describe("DecisionForm", () => {
     expect(
       (document.querySelector('input[name="orderId"]') as HTMLInputElement | null)?.value,
     ).toBe(REJECTED_ORDER_ID);
+  });
+
+  test("keeps a conflict notice visible when the order becomes final", async () => {
+    const { action, calls } = recordingAction({
+      status: "conflict",
+      message: "This order changed while you were reviewing it.",
+      current: {
+        revision: 5,
+        status: "pendingReadiness",
+        approvalStatus: "approved",
+      },
+    });
+
+    const { rerender } = render(
+      <DecisionForm
+        tenantId={TENANT_ID}
+        orderId={ORDER_ID}
+        revision={4}
+        action={action}
+        canDecide
+        notice={null}
+      />,
+    );
+
+    fireEvent.change(reasonField(), { target: { value: REASON } });
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(await screen.findByText(/Current revision 5/)).toBeTruthy();
+
+    rerender(
+      <DecisionForm
+        tenantId={TENANT_ID}
+        orderId={ORDER_ID}
+        revision={5}
+        action={action}
+        canDecide={false}
+        notice="final"
+      />,
+    );
+
+    expect(screen.getByText("This order changed while you were reviewing it.")).toBeTruthy();
+    expect(screen.getByText(/Current revision 5/)).toBeTruthy();
+    expect(screen.getByText(/A final staff decision is recorded/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
   });
 });

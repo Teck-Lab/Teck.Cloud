@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import {
   EVIDENCE_REFERENCE,
   makeAdminOrder,
@@ -91,6 +91,65 @@ describe("OrderDetailView", () => {
     expect(
       screen.getAllByText("Purchase order did not match the requesting organization.").length,
     ).toBeGreaterThan(0);
+  });
+
+  it("offers manual placement evidence recovery after a failed placement", () => {
+    const order = makeAdminOrder({
+      status: "failed",
+      revision: 5,
+      fulfillment: {
+        status: "failed",
+        placementId: PLACEMENT_ID,
+        evidenceReference: EVIDENCE_REFERENCE,
+        observedAt: "2026-11-23T20:20:00Z",
+        failureCode: "binding_mismatch",
+      },
+    });
+    render(<OrderDetailView result={okResult(order)} actions={actions} />);
+
+    expect(screen.getByLabelText("Placement UUID")).toBeDefined();
+    expect(screen.getByLabelText("Manual evidence reference")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Record evidence" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
+  });
+
+  it("keeps a decision conflict notice after the order is finalized", async () => {
+    const conflictAction: MutationAction = async () => ({
+      status: "conflict",
+      message: "This order changed while you were reviewing it.",
+      current: {
+        revision: 5,
+        status: "pendingReadiness",
+        approvalStatus: "approved",
+      },
+    });
+    const conflictActions: DetailActions = { decide: conflictAction, recordEvidence: idle };
+    const { rerender } = render(
+      <OrderDetailView result={okResult(makePendingApprovalOrder())} actions={conflictActions} />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Decision reason"), {
+      target: { value: "Representative verified the purchase order and tenant intent." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() =>
+      expect(screen.getByText("This order changed while you were reviewing it.")).toBeDefined(),
+    );
+    expect(screen.getByText(/Current revision 5/)).toBeDefined();
+
+    rerender(
+      <OrderDetailView
+        result={okResult(makeAdminOrder({ revision: 5 }))}
+        actions={conflictActions}
+      />,
+    );
+
+    expect(screen.getByText("This order changed while you were reviewing it.")).toBeDefined();
+    expect(screen.getByText(/Current revision 5/)).toBeDefined();
+    expect(screen.getByText(/A final staff decision is recorded/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
   });
 
   it("does not force payment or readiness when an order is already active", () => {
