@@ -1,0 +1,15 @@
+{
+  "platformOptions": {
+    "Coverlet": {
+      "exclude": "[coverlet.*]*,[Microsoft.VisualStudio.TestPlatform.*]*,[testhost*]*",
+      "excludeByAttribute": "ExcludeFromCodeCoverage,ExcludeFromCodeCoverageAttribute,GeneratedCodeAttribute,CompilerGeneratedAttribute",
+      "format": "json",
+      "includeTestAssembly": false,
+      "skipAutoProps": false,
+      "singleHit": false,
+      "useSourceLink": false,
+      "deterministicReport": false,
+      "excludeAssembliesWithoutSources": "None"
+    }
+  }
+}

@@ -52,6 +52,8 @@ export function imageSourceFingerprint(root = repositoryRoot) {
     "src/apps/keycloak-theme",
     "src/aspire/Teck.Cloud.AppHost/Identity/runtime.json",
     "src/packages/design-tokens",
+    "src/packages/styles",
+    "src/packages/ui",
     "tsconfig.base.json",
   ]);
 }

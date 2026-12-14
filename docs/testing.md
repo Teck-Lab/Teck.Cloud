@@ -1,7 +1,7 @@
 # Test layers
 
-See [test tooling](test-tooling.md) for Shouldly, NSubstitute, fixture generators
-and FastEndpoints fixtures.
+See [test tooling](test-tooling.md) for Shouldly, NSubstitute, fixture generators,
+FastEndpoints fixtures and MTP-compatible coverage conventions.
 
 | Layer               | Location                                | Nx target        | Environment                                          |
 | ------------------- | --------------------------------------- | ---------------- | ---------------------------------------------------- |
@@ -14,10 +14,10 @@ and FastEndpoints fixtures.
 Repository tooling tests are a separate Node.js lane, not an Nx test target. From
 the repository root, install the pinned workspace dependencies with
 `bun install --frozen-lockfile`, then run `bun run test:tooling`. This invokes
-Node's built-in `node:test` runner for `tools/*.test.mjs`; PR-title validation,
-CI workflow checks and service-layout checks are among its tests. CI runs this lane
-independently of `bun run test` (Nx project tests) and `bun test` (Bun's native
-test runner). Use the pinned Node and Bun versions from
+Node's built-in `node:test` runner for `tools/*.test.mjs`; coverage report merging,
+PR-title validation, CI workflow checks and service-layout checks are among its
+tests. CI runs this lane independently of `bun run test` (Nx project tests) and
+`bun test` (Bun's native test runner). Use the pinned Node and Bun versions from
 `.node-version` and `package.json`. The .NET xUnit/MTP guidance in [test tooling](test-tooling.md) does not apply to these scripts.
 
 Core and Infrastructure unit tests plus Persistence/Infrastructure integration
@@ -41,7 +41,7 @@ Aspire-generated chart cannot validate different repository manifests. Check the
 sandbox kernel/runtime supports the requested cluster features.
 
 Implement small RED/GREEN slices; run assembled journeys before acceptance. Capture
-comparable test and failure evidence. An infrastructure failure or zero tests
+comparable coverage and failure evidence. An infrastructure failure or zero tests
 is not behavioral RED. Unit/architecture targets are cacheable with complete inputs;
 live integration/E2E/Kubernetes tests default to no cache and bounded concurrency.
 Place assertions at the smallest real boundary that can expose the defect.
@@ -71,6 +71,11 @@ cache/idempotency isolation. Aspire E2E proves isolation through actual ingress.
 The Redis Sentinel E2E suite now boots the real Aspire AppHost and verifies primary-loss recovery. See [local Sentinel](redis-sentinel.md) for its advertised-host prerequisite; HTTP gateway output-cache tests remain focused Testcontainers integration tests.
 
 ## Identity acceptance
+
+The browser journey provisions one Aspire stack. Separate browser contexts exercise
+customer and administrator access to the same records before tenant suspension.
+On logout failure, check the navigation status/path list and masked screenshot in
+the application job's TestResults. Never upload raw authentication traces.
 
 The native identity suite uses the same built Keycloak theme and realm in all
 three lanes. Testcontainers owns provider/store/event/MFA integration; Aspire owns

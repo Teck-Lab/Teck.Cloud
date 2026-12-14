@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const requiredJobs = ["scope", "fast", "aspire", "kubernetes", "images"];
+export const selectedJobs = ["coverage", "static", "aspire", "kubernetes", "identity", "images"];
+export const requiredJobs = ["scope", "fast", ...selectedJobs];
 
 export function verifyCiResults(results) {
   assert(results && typeof results === "object" && !Array.isArray(results), "Missing CI results");
@@ -12,7 +13,13 @@ export function verifyCiResults(results) {
     "CI lanes are missing or unexpected",
   );
   for (const name of requiredJobs) {
-    assert.equal(results[name]?.result, "success", `Required CI lane ${name} did not succeed`);
+    const planned = selectedJobs.includes(name) ? results.scope.outputs?.[name] : "true";
+    assert(["true", "false"].includes(planned), `Missing CI selection for ${name}`);
+    assert.equal(
+      results[name]?.result,
+      planned === "true" ? "success" : "skipped",
+      `Unexpected CI result for ${name}`,
+    );
   }
 }
 

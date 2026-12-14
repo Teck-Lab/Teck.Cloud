@@ -20,7 +20,7 @@ Before designing tests, read the relevant tests guidance below.
 | Unit/integration/architecture/E2E           | [tests](tests/AGENTS.md), then the test lane's AGENTS.md     |
 | Kubernetes manifests                        | [deployment](deployment/AGENTS.md)                           |
 | GitHub workflows and dependency automation  | [GitHub](.github/AGENTS.md)                                  |
-| Repository scripts and tooling              | [tools](tools/AGENTS.md)                                     |
+| Repository scripts and coverage tooling     | [tools](tools/AGENTS.md)                                     |
 | Documentation and instruction maintenance   | [docs](docs/AGENTS.md)                                       |
 
 ## Repository-wide rules
@@ -36,8 +36,8 @@ Before designing tests, read the relevant tests guidance below.
   do not weaken analyzers or remove generated compilation inputs. Run
   bun run verify:dotnet-policy after changing packages, analyzers or C# policy.
 - Implement behavior with focused RED/GREEN tests, then verify the assembled
-  feature at its real boundary. Preserve real-boundary tests and the uninstrumented
-  integration suites; do not narrow tests or boundary evidence to conceal regressions.
+  feature at its real boundary. Preserve the [coverage ratchet](docs/coverage.md);
+  do not narrow tests or measurement to conceal regressions.
 - Tenant-owned work requires validated scope; no default-tenant or global fallback.
   Never commit credentials, expose secrets in telemetry, or bypass ownership/auth.
 - Before asserting existing behavior, trace inherited contracts, callers,
@@ -49,7 +49,11 @@ Before designing tests, read the relevant tests guidance below.
   to plan contracts and feasible verification before implementation. Confirm a
   proposed CI or runtime check can access its target artifact; CI-built images
   are not registry images unless a publication step supplies a digest.
-- Use Conventional Commits. Agent remote publication uses the configured GitHub
-  App MCP and verified signatures, never personal Git/gh credentials.
+- Use Conventional Commits and never publish with personal credentials as an agent.
+  Only an assigned child branch targeting the recorded integration branch may use
+  Multica managed Git with unsigned commits when the branch rules permit it.
+  Run the same preflight before pushing. Use GitHub App MCP for PRs, parent and
+  standalone publication, and approved child squash merges at the reviewed SHA.
+  Verify signatures on every commit introduced on the parent or proposed for main.
 - Runtime agent roles and orchestration skills belong in the host/plugin.
   Maintain these scoped rules using [the instruction map](docs/agent-instructions.md).

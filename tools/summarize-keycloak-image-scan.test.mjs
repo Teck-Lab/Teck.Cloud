@@ -729,9 +729,9 @@ function readWorkflow() {
   return parseYaml(fs.readFileSync(workflowFile, "utf8"));
 }
 
-function workflowStep(workflow, name) {
-  const steps = workflow?.jobs?.images?.steps;
-  assert.ok(Array.isArray(steps), "images job must contain steps");
+function workflowStep(workflow, name, job = "identity") {
+  const steps = workflow?.jobs?.[job]?.steps;
+  assert.ok(Array.isArray(steps), `${job} job must contain steps`);
   const step = steps.find((candidate) => candidate.name === name);
   assert.ok(step, `workflow must contain step ${name}`);
   return step;
@@ -2015,7 +2015,7 @@ test("K6 upload boundaries contain only the safe five files and never the raw re
     assert.equal(result.outputs.blocking_evidence, "false");
     const workflow = readWorkflow();
     const dedicated = workflowStep(workflow, "Upload Keycloak image scan evidence");
-    const broad = workflowStep(workflow, "Upload verification evidence");
+    const broad = workflowStep(workflow, "Upload verification evidence", "images");
     assert.equal(dedicated.with["if-no-files-found"], "error");
     assert.equal(dedicated.with["include-hidden-files"], true);
     assert.equal(dedicated.with["retention-days"], 7);
