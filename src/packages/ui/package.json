@@ -3,29 +3,26 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "sideEffects": false,
+  "license": "MIT",
   "exports": {
-    "./blocks/*": "./src/blocks/*.tsx",
-    "./components/*": "./src/components/*.tsx",
-    "./lib/*": "./src/lib/*.ts",
-    "./package.json": "./package.json"
+    "./button": "./button.tsx",
+    "./card": "./card.tsx",
+    "./input": "./input.tsx"
   },
   "dependencies": {
-    "@base-ui/react": "1.9.0",
-    "@tanstack/react-table": "8.21.3",
+    "@radix-ui/react-slot": "1.2.4",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "tailwind-merge": "3.6.0"
   },
   "peerDependencies": {
-    "react": ">=18.3.1 <20",
-    "react-dom": ">=18.3.1 <20"
+    "react": ">=18 <20"
   },
   "devDependencies": {
-    "@types/react": "19.3.3",
-    "@types/react-dom": "19.3.0",
-    "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "@types/react": "18.2.43",
+    "@types/react-dom": "18.3.7",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
   },
   "nx": {
     "includedScripts": []

@@ -1,6 +1,6 @@
 {
   "name": "ui",
-  "sourceRoot": "src/packages/ui/src",
+  "sourceRoot": "src/packages/ui",
   "tags": ["scope:shared", "type:lib", "platform:web"],
   "targets": {
     "typecheck": {
@@ -13,6 +13,13 @@
       "executor": "nx:run-commands",
       "options": {
         "command": "bunx --no-install biome check src/packages/ui"
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "outputs": ["{workspaceRoot}/.artifacts/coverage-ui"],
+      "options": {
+        "command": "bun test --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir=.artifacts/coverage-ui src/packages/ui"
       }
     }
   }

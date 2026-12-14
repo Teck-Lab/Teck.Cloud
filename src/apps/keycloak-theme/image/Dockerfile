@@ -11,18 +11,12 @@ COPY package.json bun.lock ./
 COPY tsconfig.base.json ./
 COPY src/apps/keycloak-theme ./src/apps/keycloak-theme
 COPY src/packages/design-tokens ./src/packages/design-tokens
-COPY src/packages/tailwind-config ./src/packages/tailwind-config
+COPY src/packages/styles ./src/packages/styles
+COPY src/packages/ui ./src/packages/ui
 RUN bun install --frozen-lockfile --ignore-scripts
 WORKDIR /source/src/apps/keycloak-theme
-# Keycloakify invokes Maven; retry one transient Central fetch and force a
-# fresh check for artifacts Maven may have marked missing on the first attempt.
-ENV MAVEN_ARGS=-U
-RUN bun run typecheck && bun run build && (bun run build:theme || (sleep 3 && bun run build:theme))
-RUN test -s dist_keycloak/teck-keycloak-theme.jar
-# Keycloak 26.8.2 bundles Guava 33.6.0-jre; replace its bytes with the upstream
-# fix for CVE-2026-102554. Quarkus references the original filename at runtime.
-RUN curl --fail --silent --show-error --location https://repo.maven.apache.org/maven2/com/google/guava/guava/33.7.2-jre/guava-33.7.2-jre.jar -o /source/guava-33.7.2-jre.jar && \
-    echo 'b530942257fb935f8b2cfaa5f8eb5bd59c555fd8e8d01b8ce98912e077ea606c  /source/guava-33.7.2-jre.jar' | sha256sum --check
+RUN bun run typecheck && bun run build
+RUN sh ./image/resolve-theme-artifacts.sh
 
 FROM quay.io/keycloak/keycloak:26.8.2-4@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43 AS keycloak-build
 COPY --from=theme --chown=keycloak:keycloak /source/guava-33.7.2-jre.jar /opt/keycloak/lib/lib/main/com.google.guava.guava-33.6.0-jre.jar

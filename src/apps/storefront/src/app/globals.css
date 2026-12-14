@@ -1,5 +1,5 @@
 @import "tailwindcss";
-@import "@teck/tailwind-config/web.css";
+@import "@teck/styles/web.css";
 
 @source "../../../../packages/ui/src";
 

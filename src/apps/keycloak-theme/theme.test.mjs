@@ -72,16 +72,17 @@ test("Keycloak image fingerprint changes for a preset-only edit", () => {
       "bun.lock",
       "package.json",
       "tsconfig.base.json",
-      "src/apps/keycloak-theme/theme.css",
+      "src/apps/keycloak-theme/src/main.tsx",
       "src/aspire/Teck.Cloud.AppHost/Identity/runtime.json",
       "src/packages/design-tokens/tokens.json",
-      "src/packages/tailwind-config/keycloak.mjs",
+      "src/packages/styles/tailwind.js",
+      "src/packages/ui/button.tsx",
     ]) {
       const file = join(root, path);
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, "placeholder");
     }
-    const preset = join(root, "src/packages/tailwind-config/keycloak.mjs");
+    const preset = join(root, "src/packages/styles/tailwind.js");
     writeFileSync(preset, 'export default { darkMode: "class" };\n');
     const initial = imageSourceFingerprint(root);
     writeFileSync(preset, 'export default { darkMode: "media" };\n');

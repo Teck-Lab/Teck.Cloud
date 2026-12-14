@@ -4,7 +4,8 @@
 !tsconfig.base.json
 !src/apps/keycloak-theme/**
 !src/packages/design-tokens/**
-!src/packages/tailwind-config/**
+!src/packages/styles/**
+!src/packages/ui/**
 **/node_modules
 **/dist
 **/dist_keycloak

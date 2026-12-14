@@ -38,7 +38,7 @@
       "includes": [
         "src/apps/admin/src/app/globals.css",
         "src/apps/storefront/src/app/globals.css",
-        "src/packages/tailwind-config/web.css"
+        "src/packages/styles/web.css"
       ],
       "css": { "parser": { "tailwindDirectives": true } }
     },

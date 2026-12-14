@@ -6,7 +6,7 @@
   "license": "MIT",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "vite build",
+    "build": "node ../../packages/design-tokens/generate.mjs && vite build",
     "build:theme": "keycloakify build"
   },
   "dependencies": {
@@ -18,8 +18,8 @@
     "@radix-ui/react-popover": "1.1.15",
     "@radix-ui/react-slot": "1.2.4",
     "@radix-ui/react-tooltip": "1.2.8",
-    "@teck/design-tokens": "workspace:*",
-    "@teck/tailwind-config": "workspace:*",
+    "@teck/styles": "workspace:*",
+    "@teck/ui": "workspace:*",
     "keycloakify": "11.16.4",
     "keycloak-js": "26.2.4",
     "lucide-react": "1.22.0",
