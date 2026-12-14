@@ -1,6 +1,7 @@
 using DotNet.Testcontainers.Containers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Npgsql;
 using SharedKernel.Core.MultiTenancy;
 using Shouldly;
 using Testcontainers.PostgreSql;
@@ -24,7 +25,10 @@ public sealed class HealthDependencyTests
         await using var rabbit = new RabbitMqBuilder("rabbitmq:4-alpine").Build();
         await using var redis = new RedisBuilder("redis:8-alpine").Build();
         await Task.WhenAll(database.StartAsync(cancellation), rabbit.StartAsync(cancellation), redis.StartAsync(cancellation)).ConfigureAwait(true);
-        using var host = MessagingTests.BuildHost(database.GetConnectionString(), rabbit.GetConnectionString(), redis.GetConnectionString(), builder => KeycloakHealthTests.Configure(builder, new KeycloakHealthTests.DiscoveryState()));
+
+        // A paused server cannot acknowledge cancellation. Bound the driver's waits in this fixture.
+        var postgres = new NpgsqlConnectionStringBuilder(database.GetConnectionString()) { Timeout = 5, CommandTimeout = 5 };
+        using var host = MessagingTests.BuildHost(postgres.ConnectionString, rabbit.GetConnectionString(), redis.GetConnectionString(), builder => KeycloakHealthTests.Configure(builder, new KeycloakHealthTests.DiscoveryState()));
         await using (var scope = host.Services.CreateAsyncScope())
         {
             scope.ServiceProvider.GetRequiredService<OperationContext>().Initialize(DataScope.Global);
@@ -45,8 +49,7 @@ public sealed class HealthDependencyTests
             ready.Entries.Keys.ShouldContain("postgres-messaging", StringComparer.Ordinal);
             foreach (var (container, name) in new (IContainer Container, string Name)[] { (redis, "redis"), (rabbit, "rabbitmq"), (database, "postgres-messaging") })
             {
-                // Keep the endpoint stable: Docker can remap random host ports after stop/start.
-                // Pausing simulates an unavailable dependency without changing client configuration.
+                // Pause to simulate an outage while preserving Docker's random host port.
                 await container.PauseAsync(cancellation).ConfigureAwait(true);
                 try
                 {

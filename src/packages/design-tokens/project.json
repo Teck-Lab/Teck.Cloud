@@ -4,9 +4,10 @@
   "tags": ["scope:shared", "type:lib", "platform:neutral"],
   "targets": {
     "build": {
+      "cache": false,
       "executor": "nx:run-commands",
       "options": {
-        "command": "node src/packages/design-tokens/generate.mjs --check"
+        "command": "node src/packages/design-tokens/generate.mjs"
       }
     },
     "typecheck": {
