@@ -4,9 +4,10 @@
 
 ## 1. TECCL-35 - Dependency and CI sync (Maintenance / Infrastructure / M / High)
 
+Use existing PR #72. Preserve the 63-file sync at `ca95ad50` with only the exact planning-history fingerprint described in the design. Keep the existing CI behavior. Investigate any inherited image reuse concerns separately only if authorized.
+
 - [ ] 1.1 Anders (senior helper for workflow/dependency coupling), with the security owner and Columbo, projects C from actual integration and current main using the exact path rules in design. Keep #46/#57 historical. Run locked restore, audit, policy, composed Keycloak build and native history proof S1/S2.
 - [ ] 1.2 After Hopper and Curie clear this package and Columbo dispatches, deliver one reviewed successor or independently verified no-op. Compare hosted and signed landed trees, and release only TECCL-36 at L. Upstream issues #44/#56 stay closed.
-- [ ] 1.3 Anders (senior helper for CI/runtime coupling) addresses P2 only on existing #72 after both plan gates. Add the producer sidecar, two opt-in consumers and assertions on actual running images, preserve local builds, run P2a-P2e, and bind passing native evidence to the exact amended head before signed landing L. Require proof of the named test and matching Docker engine image ID in each required compiled static pass and each selected Keycloak-bearing Aspire project; lane-wide success is insufficient.
 
 ## 2. TECCL-36 - Config and projected integration (Maintenance / Infrastructure / S / Medium)
 
