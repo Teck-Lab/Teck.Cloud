@@ -48,3 +48,6 @@ db89b19549ff48f1c116c1a8dd8f8c5e6869ddab:tools/verify-commerce-contract.mjs:gene
 99f10b1aeb62c0a7c606ba4a72525083cbcc155b:.github/workflows/ci.yml:generic-api-key:1595
 99f10b1aeb62c0a7c606ba4a72525083cbcc155b:.github/workflows/ci.yml:generic-api-key:1596
 b4185e6c722ccccd9ac8febba11fff860eefb286:openspec/changes/keycloak-ci/design.md:generic-api-key:33
+
+# TECCL-35: historical OpenSpec prose about missing or unexpected consumer keys.
+89aa9ef6d29b0b8277d2fc8f5831c4a9686b0df8:openspec/changes/commerce-atomic-dependency-sync/design.md:generic-api-key:71
