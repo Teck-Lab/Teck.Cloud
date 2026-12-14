@@ -67,18 +67,15 @@ public sealed partial class KeycloakEventIntegrationTests(KeycloakFixture fixtur
             (await reconciler.ReconcileAsync([Guid.Parse(fixture.OrganizationId), Guid.Parse(fixture.OrganizationId)], cancellation).ConfigureAwait(true)).ShouldBe(1);
             (await directory.Store.IsActiveAsync(fixture.OrganizationId, cancellation).ConfigureAwait(true)).ShouldBeFalse();
             await ControlBrokerAsync(rabbit, "start_app", cancellation).ConfigureAwait(true);
-            await VerifyLateUpdateAsync(database, rabbit, directory, cancellation).ConfigureAwait(true);
+            var late = Notice("UPDATE", time: 2);
+            await PublishAsync(rabbit.GetConnectionString(), Serialize(late), cancellation).ConfigureAwait(true);
+            await WaitHandledAsync(database.GetConnectionString(), late, cancellation).ConfigureAwait(true);
+            (await directory.Store.IsActiveAsync(fixture.OrganizationId, cancellation).ConfigureAwait(true)).ShouldBeFalse();
         }
         finally
         {
             await host.StopAsync(cancellation).ConfigureAwait(true);
         }
-
-#if VERIFY_STATIC_HANDLERS
-        fixture.CompleteStaticProof("static");
-#else
-        fixture.CompleteStaticProof("dynamic");
-#endif
     }
 
     private static async Task VerifyReconciliationRecoveryAsync(KeycloakTenantReconciler reconciler, KeycloakStoreClient directory, string organizationId, CancellationToken cancellation)
@@ -124,14 +121,6 @@ public sealed partial class KeycloakEventIntegrationTests(KeycloakFixture fixtur
         {
             await Task.Delay(40, deadline.Token).ConfigureAwait(false);
         }
-    }
-
-    private async Task VerifyLateUpdateAsync(PostgreSqlContainer database, RabbitMqContainer rabbit, KeycloakStoreClient directory, CancellationToken cancellation)
-    {
-        var late = Notice("UPDATE", time: 2);
-        await PublishAsync(rabbit.GetConnectionString(), Serialize(late), cancellation).ConfigureAwait(true);
-        await WaitHandledAsync(database.GetConnectionString(), late, cancellation).ConfigureAwait(true);
-        (await directory.Store.IsActiveAsync(fixture.OrganizationId, cancellation).ConfigureAwait(true)).ShouldBeFalse();
     }
 
     private KeycloakOrganizationNotice Notice(string operation, long time) => new(Guid.NewGuid(), time, "teck-local", "ORGANIZATION", operation, "organizations/" + fixture.OrganizationId);

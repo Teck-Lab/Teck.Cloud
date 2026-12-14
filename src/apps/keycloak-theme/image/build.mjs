@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repositoryRoot = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -88,46 +88,6 @@ function installedFingerprint(runtime, image) {
   return installed?.Config?.Labels?.[labelName] ?? installed?.Labels?.[labelName];
 }
 
-function resolvePrebuilt(runtime, options) {
-  const marker = process.env.TECK_CI_KEYCLOAK_PREBUILT;
-  const expected = process.env.TECK_CI_KEYCLOAK_IMAGE_ID;
-  const directory = process.env.TECK_CI_KEYCLOAK_PROOF_DIR;
-  if (marker === undefined && expected === undefined && directory === undefined) return false;
-  if (
-    marker !== "1" ||
-    !/^sha256:[0-9a-f]{64}$/.test(expected) ||
-    !directory ||
-    !isAbsolute(directory) ||
-    /[\r\n]/.test(directory) ||
-    !options.includes("--if-changed") ||
-    (runtime !== undefined && runtime !== "docker")
-  ) {
-    throw new Error("Prebuilt Keycloak requires complete activation and Docker --if-changed.");
-  }
-
-  const result = spawnSync(
-    "docker",
-    ["image", "inspect", "--format", "{{.Id}}", descriptor.image],
-    {
-      cwd: repositoryRoot,
-      encoding: "utf8",
-      shell: false,
-      timeout: 10_000,
-      killSignal: "SIGKILL",
-    },
-  );
-  if (result.error || result.status !== 0 || result.stdout !== `${expected}\n`) {
-    throw new Error(`Keycloak resolver could not confirm engine image ID ${expected}.`);
-  }
-  try {
-    writeFileSync(join(directory, `resolver-${process.pid}.txt`), result.stdout, { flag: "wx" });
-  } catch {
-    throw new Error("Cannot create Keycloak resolver receipt.");
-  }
-  console.log(`Keycloak resolver image ID: ${expected}`);
-  return true;
-}
-
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const options = process.argv.slice(2);
@@ -135,23 +95,21 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       throw new Error("Only --if-changed is supported.");
     }
     const runtime = process.env.ASPIRE_CONTAINER_RUNTIME;
-    if (!resolvePrebuilt(runtime, options)) {
-      const fingerprint = imageSourceFingerprint();
-      const { command, args } = imageBuildCommand(runtime, descriptor, fingerprint);
-      if (
-        options.includes("--if-changed") &&
-        installedFingerprint(command, descriptor.image) === fingerprint
-      ) {
-        console.log(`Keycloak image ${descriptor.image} matches source; build skipped.`);
-      } else {
-        const result = spawnSync(command, args, {
-          cwd: repositoryRoot,
-          stdio: "inherit",
-          shell: false,
-        });
-        if (result.error) throw result.error;
-        process.exitCode = result.status ?? 1;
-      }
+    const fingerprint = imageSourceFingerprint();
+    const { command, args } = imageBuildCommand(runtime, descriptor, fingerprint);
+    if (
+      options.includes("--if-changed") &&
+      installedFingerprint(command, descriptor.image) === fingerprint
+    ) {
+      console.log(`Keycloak image ${descriptor.image} matches source; build skipped.`);
+    } else {
+      const result = spawnSync(command, args, {
+        cwd: repositoryRoot,
+        stdio: "inherit",
+        shell: false,
+      });
+      if (result.error) throw result.error;
+      process.exitCode = result.status ?? 1;
     }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

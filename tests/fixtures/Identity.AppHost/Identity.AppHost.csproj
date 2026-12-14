@@ -10,7 +10,6 @@
     <PackageReference Include="Aspire.Hosting.Keycloak" />
     <ProjectReference Include="../Identity.TestHost/Identity.TestHost.csproj" />
     <Compile Include="../../../src/aspire/Teck.Cloud.AppHost/FoundationHostingExtensions.cs" Link="FoundationHostingExtensions.cs" />
-    <Compile Include="../../../src/aspire/Teck.Cloud.AppHost/KeycloakImageProof.cs" Link="KeycloakImageProof.cs" />
     <Compile Include="../../../src/aspire/Teck.Cloud.AppHost/RedisSentinelHostingExtensions.cs" Link="RedisSentinelHostingExtensions.cs" />
     <Content Include="../../../src/aspire/Teck.Cloud.AppHost/Redis/start.sh" Link="Redis/start.sh" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

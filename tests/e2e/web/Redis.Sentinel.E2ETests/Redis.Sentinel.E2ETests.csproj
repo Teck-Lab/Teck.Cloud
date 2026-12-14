@@ -13,6 +13,5 @@
     <PackageReference Include="Aspire.Hosting.Testing" />
     <ProjectReference Include="../../../../src/aspire/Teck.Cloud.AppHost/Teck.Cloud.AppHost.csproj" />
     <ProjectReference Include="../../../../src/shared/SharedKernel.Infrastructure/SharedKernel.Infrastructure.csproj" />
-    <Compile Include="../../../../src/aspire/Teck.Cloud.AppHost/KeycloakImageProof.cs" Link="KeycloakImageProof.cs" />
   </ItemGroup>
 </Project>
