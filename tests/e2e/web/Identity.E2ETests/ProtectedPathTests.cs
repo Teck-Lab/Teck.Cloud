@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -19,14 +20,7 @@ public sealed class ProtectedPathTests
     /// <returns>The assembled verification lifetime.</returns>
     /// <exception cref="InvalidOperationException">The shared container address is missing.</exception>
     [Fact]
-    public Task PkceGatewayGrpcAndPostgresPreserveTenantAndPermissionBoundaries() => RunAsync(includeAdministrator: true);
-
-    /// <summary>Ordinary browser sessions refresh, sign out and respect tenant suspension.</summary>
-    /// <returns>The independent assembled verification lifetime.</returns>
-    [Fact]
-    public Task OrdinarySessionsPreserveTenantIsolationRefreshLogoutAndSuspension() => RunAsync(includeAdministrator: false);
-
-    private static async Task RunAsync(bool includeAdministrator)
+    public async Task PkceGatewayGrpcAndPostgresPreserveTenantAndPermissionBoundaries()
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         deadline.CancelAfter(TimeSpan.FromMinutes(8));
@@ -63,27 +57,26 @@ public sealed class ProtectedPathTests
         await using var disposeBrowser = browser.ConfigureAwait(true);
         var alpha = await VerifyOrdinaryAsync(browser, gateway.BaseAddress!, provisioner).ConfigureAwait(true);
         await VerifyRowsAsync((await app.GetConnectionStringAsync("identity-db", deadline.Token).ConfigureAwait(true))!, provisioner, deadline.Token).ConfigureAwait(true);
-        if (!includeAdministrator)
-        {
-            await VerifySuspensionAsync(alpha, gateway.BaseAddress!, provisioner, deadline.Token).ConfigureAwait(true);
-            return;
-        }
 
-        var totpSecret = await EnrollAdminAsync(browser, identity.BaseAddress!, gateway.BaseAddress!, provisioner.UserPassword).ConfigureAwait(true);
-        var milliseconds = 30000 - (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() % 30000) + 1000;
-        await Task.Delay(TimeSpan.FromMilliseconds(milliseconds), deadline.Token).ConfigureAwait(true);
-        var administrator = await LoginAsync(browser, adminGateway.BaseAddress!, "platform", "admin-user", provisioner.UserPassword, totpSecret).ConfigureAwait(true);
-        var crossTenant = await administrator.Context.APIRequest.GetAsync(new Uri(adminGateway.BaseAddress!, "/api/admin/" + provisioner.BetaId + "/shared-key").ToString()).ConfigureAwait(true);
-        var assurance = await administrator.Context.APIRequest.GetAsync(new Uri(adminGateway.BaseAddress!, "/proof/assurance").ToString()).ConfigureAwait(true);
-        var exchanged = await administrator.Context.APIRequest.GetAsync(new Uri(adminGateway.BaseAddress!, "/proof/exchanged-assurance").ToString()).ConfigureAwait(true);
-        crossTenant.Status.ShouldBe(200, await assurance.TextAsync().ConfigureAwait(true) + " exchanged: " + await exchanged.TextAsync().ConfigureAwait(true));
-        (await crossTenant.TextAsync().ConfigureAwait(true)).ShouldBe("beta-value");
-        await VerifySuspensionAsync(alpha, gateway.BaseAddress!, provisioner, deadline.Token).ConfigureAwait(true);
-        var disabledAdminTarget = await administrator.Context.APIRequest.GetAsync(new Uri(adminGateway.BaseAddress!, "/api/admin/" + provisioner.AlphaId + "/shared-key").ToString()).ConfigureAwait(true);
-        disabledAdminTarget.Status.ShouldBe(403);
+        // The administrator reads the records just created. Suspend alpha once both sessions exist.
+        await VerifyAdministratorAsync(browser, identity.BaseAddress!, gateway.BaseAddress!, adminGateway.BaseAddress!, provisioner, alpha, deadline.Token).ConfigureAwait(true);
         await VerifyRowsAsync((await app.GetConnectionStringAsync("identity-db", deadline.Token).ConfigureAwait(true))!, provisioner, deadline.Token).ConfigureAwait(true);
-        await VerifyStaleAdministratorAsync(administrator, adminGateway.BaseAddress!, provisioner.BetaId, deadline.Token).ConfigureAwait(true);
-        await VerifyLogoutAsync(administrator, adminGateway.BaseAddress!, "platform").ConfigureAwait(true);
+    }
+
+    private static async Task VerifyAdministratorAsync(IBrowser browser, Uri identity, Uri gateway, Uri adminGateway, IdentityProvisioner provisioner, IPage alpha, CancellationToken cancellationToken)
+    {
+        var totpSecret = await EnrollAdminAsync(browser, identity, gateway, provisioner.UserPassword).ConfigureAwait(true);
+        var milliseconds = 30000 - (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() % 30000) + 1000;
+        await Task.Delay(TimeSpan.FromMilliseconds(milliseconds), cancellationToken).ConfigureAwait(true);
+        var administrator = await LoginAsync(browser, adminGateway, "platform", "admin-user", provisioner.UserPassword, totpSecret).ConfigureAwait(true);
+        var crossTenant = await administrator.Context.APIRequest.GetAsync(new Uri(adminGateway, "/api/admin/" + provisioner.BetaId + "/shared-key").ToString()).ConfigureAwait(true);
+        crossTenant.Status.ShouldBe(200);
+        (await crossTenant.TextAsync().ConfigureAwait(true)).ShouldBe("beta-value");
+        await VerifySuspensionAsync(alpha, gateway, provisioner, cancellationToken).ConfigureAwait(true);
+        var disabledAdminTarget = await administrator.Context.APIRequest.GetAsync(new Uri(adminGateway, "/api/admin/" + provisioner.AlphaId + "/shared-key").ToString()).ConfigureAwait(true);
+        disabledAdminTarget.Status.ShouldBe(403);
+        await VerifyStaleAdministratorAsync(administrator, adminGateway, provisioner.BetaId, cancellationToken).ConfigureAwait(true);
+        await VerifyLogoutAsync(administrator, adminGateway, "platform").ConfigureAwait(true);
     }
 
     private static async Task VerifyUntrustedClientAsync(IBrowser browser, Uri gateway, IdentityProvisioner provisioner)
@@ -136,8 +129,47 @@ public sealed class ProtectedPathTests
 
     private static async Task VerifyLogoutAsync(IPage page, Uri gateway, string organization)
     {
-        await page.GetByRole(AriaRole.Button, new() { Name = "Sign out", Exact = true }).ClickAsync().ConfigureAwait(true);
-        await page.WaitForURLAsync(new Uri(gateway, "/signed-out").ToString()).ConfigureAwait(true);
+        // Record only document paths and statuses. Raw Playwright traces contain OAuth and session secrets.
+        var navigation = new List<string>();
+        void RecordNavigation(object? sender, IResponse response)
+        {
+            if (sender == page && response.Request.IsNavigationRequest)
+            {
+                navigation.Add(string.Create(CultureInfo.InvariantCulture, $"{response.Status} {new Uri(response.Url).AbsolutePath}"));
+            }
+        }
+
+        page.Response += RecordNavigation;
+        try
+        {
+            await page.GetByRole(AriaRole.Button, new() { Name = "Sign out", Exact = true }).ClickAsync().ConfigureAwait(true);
+            await Assertions.Expect(page).ToHaveURLAsync(new Uri(gateway, "/signed-out").ToString(), new() { Timeout = 30000 }).ConfigureAwait(true);
+            await Assertions.Expect(page.Locator("body")).ToHaveTextAsync("Signed out").ConfigureAwait(true);
+        }
+        catch (Exception error) when (error is PlaywrightException or TimeoutException)
+        {
+            try
+            {
+                var directory = Path.Combine(AppContext.BaseDirectory, "TestResults");
+                _ = Directory.CreateDirectory(directory);
+                await File.WriteAllLinesAsync(Path.Combine(directory, organization + "-logout.txt"), navigation, TestContext.Current.CancellationToken).ConfigureAwait(true);
+                if (!page.IsClosed)
+                {
+                    _ = await page.ScreenshotAsync(new() { Path = Path.Combine(directory, organization + "-logout.png"), Mask = [page.Locator("input, textarea, pre, code")], Timeout = 3000 }).ConfigureAwait(true);
+                }
+            }
+            catch (Exception captureError) when (captureError is IOException or PlaywrightException or TimeoutException)
+            {
+                navigation.Add($"Capture failed: {captureError.GetType().Name}");
+            }
+
+            throw new InvalidOperationException($"Logout did not complete for {organization}. Redirects: {string.Join(", ", navigation)}", error);
+        }
+        finally
+        {
+            page.Response -= RecordNavigation;
+        }
+
         var cookies = await page.Context.CookiesAsync().ConfigureAwait(true);
         cookies.ShouldNotContain(cookie => cookie.Name.StartsWith(".AspNetCore.Cookies", StringComparison.Ordinal));
         _ = await page.GotoAsync(new Uri(gateway, "/login/" + organization).ToString()).ConfigureAwait(true);
@@ -238,8 +270,11 @@ public sealed class ProtectedPathTests
         var secret = await page.Locator("input[name=totpSecret]").InputValueAsync().ConfigureAwait(true);
         await page.Locator("input[name=totp]").FillAsync(KeycloakTotp.Create(secret)).ConfigureAwait(true);
         await page.Locator("input[name=userLabel]").FillAsync("isolated-acceptance").ConfigureAwait(true);
-        await page.Locator("#saveTOTPBtn").ClickAsync().ConfigureAwait(true);
-        await page.WaitForURLAsync(url => string.Equals(new Uri(url).AbsolutePath, "/enrolled", StringComparison.Ordinal)).ConfigureAwait(true);
+
+        // Subscribe before submitting so a fast redirect cannot outrun the navigation listener.
+        await Task.WhenAll(
+            page.WaitForURLAsync(url => string.Equals(new Uri(url).GetLeftPart(UriPartial.Path), redirect.AbsoluteUri, StringComparison.Ordinal)),
+            page.Locator("#saveTOTPBtn").ClickAsync()).ConfigureAwait(true);
         return secret;
     }
 

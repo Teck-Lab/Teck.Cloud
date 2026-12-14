@@ -1,0 +1,19 @@
+{
+  "name": "@teck/styles",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./css": {
+      "types": "./theme.css.d.ts",
+      "default": "./theme.css"
+    },
+    "./tailwind": "./tailwind.js"
+  },
+  "dependencies": {
+    "@teck/design-tokens": "workspace:*"
+  },
+  "nx": {
+    "includedScripts": []
+  }
+}

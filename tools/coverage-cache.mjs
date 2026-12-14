@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const cacheVersion = 1;
+const cacheVersion = 2;
 const cacheRoot = () =>
   process.env.TECK_COVERAGE_CACHE_DIR ??
   path.join(os.homedir(), ".cache", "teck-cloud-coverage-reports");
@@ -88,6 +88,7 @@ export function reportFingerprint(
     JSON.stringify({
       cacheVersion,
       project,
+      report,
       assemblies,
       projects,
       platform: process.platform,
