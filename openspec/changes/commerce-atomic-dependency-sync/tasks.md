@@ -9,10 +9,10 @@ Use existing PR #72. Preserve the 63-file sync at `ca95ad50` with only the exact
 - [ ] 1.1 Anders (senior helper for workflow/dependency coupling), with the security owner and Columbo, projects C from actual integration and current main using the exact path rules in design. Keep #46/#57 historical. Run locked restore, audit, policy, composed Keycloak build and native history proof S1/S2.
 - [ ] 1.2 After Hopper and Curie clear this package and Columbo dispatches, deliver one reviewed successor or independently verified no-op. Compare hosted and landed trees, and release only TECCL-36 at L. Upstream issues #44/#56 stay closed.
 
-## 2. TECCL-36 - Config and projected integration (Maintenance / Infrastructure / S / Medium)
+## 2. TECCL-36 - Config and history-ledger order reconciliation (Maintenance / Infrastructure / S / High)
 
-- [ ] 2.1 Lovelace (bounded implementation helper) starts after L. Copy only current reviewed main's `openspec/config.yaml` or record equal bytes. Require exact native and K tree proof S3.
-- [ ] 2.2 Verify a clean complete P39 on the real current draft #39 checkout with both gates. Columbo verifies M/K and the matching run again before backend release.
+- [ ] 2.1 Lovelace (senior helper for scan-coverage parity) starts from verified L; construct only the exact main config and order-only existing ledger described in design. Security owner checks private entry/comment parity, unchanged scanner inputs and exact full projection. Bind Hopper review and native checks to exact candidate and verify guarded squash K matches the tested tree.
+- [ ] 2.2 Columbo verifies fresh hosted #39 M2 at [M,K] against exact P39, both current required aggregates and applicable job evidence, then rechecks live pins and the frozen #42 before downstream release.
 
 ## 3. TECCL-12 - Backend Stage 2A (Feature / Commerce / XL / Critical)
 
