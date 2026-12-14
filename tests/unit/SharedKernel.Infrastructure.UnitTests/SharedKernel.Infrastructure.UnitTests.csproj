@@ -9,6 +9,7 @@
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="Shouldly" />
+    <PackageReference Include="coverlet.MTP" PrivateAssets="all" />
     <PackageReference Include="NSubstitute" />
     <PackageReference Include="AutoFixture" />
     <PackageReference Include="AutoFixture.AutoNSubstitute" />
@@ -18,5 +19,8 @@
     <PackageReference Include="NSubstitute.Analyzers.CSharp" PrivateAssets="all" />
     <ProjectReference Include="../../../src/shared/SharedKernel.Infrastructure/SharedKernel.Infrastructure.csproj" />
     <ProjectReference Include="../../../src/shared/Commerce.Contracts/Commerce.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Update="testconfig.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

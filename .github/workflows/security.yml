@@ -70,8 +70,7 @@ jobs:
         with:
           global-json-file: global.json
       - run: bun install --frozen-lockfile
-      - run: dotnet restore Teck.Cloud.slnx --locked-mode
-      - name: Audit all dependency severities
+      - name: Restore locked dependencies and audit all severities
         run: bun run security:audit
       - name: Scan Git history for secrets
         run: |

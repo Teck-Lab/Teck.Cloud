@@ -1,6 +1,8 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using MemoryPack;
 using NSubstitute;
+using SharedKernel.Core.Events;
 using SharedKernel.Infrastructure.Messaging;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
@@ -145,6 +147,79 @@ public sealed class MessagingSerializationTests
         decoded.ExpiresAt.ShouldBeNull();
     }
 
+    /// <summary>A domain event also marked as an integration contract is rejected before routing.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+    public async Task RouteIntegrationEventRejectsDualDomainIntegrationContract()
+    {
+        await using var options = new WolverineOptions();
+
+        var error = Should.Throw<InvalidOperationException>(() => options.RouteIntegrationEvent<DualContractEvent>("dual.exchange"));
+
+        error.Message.ShouldBe("Translate domain events into separate integration contracts.");
+    }
+
+    /// <summary>A JSON integration route rejects a contract that is also a domain event.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+    public async Task RouteJsonIntegrationEventRejectsDualDomainIntegrationContract()
+    {
+        await using var options = new WolverineOptions();
+
+        var error = Should.Throw<InvalidOperationException>(() => options.RouteJsonIntegrationEvent<DualContractEvent>("dual.exchange"));
+
+        error.Message.ShouldBe("Translate domain events into separate integration contracts.");
+    }
+
+    /// <summary>Explicit JSON options replace the default web profile for the routed exchange serializer.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+    public async Task RouteJsonIntegrationEventUsesExplicitJsonOptions()
+    {
+        await using var options = CreateFoundationOptions();
+        var jsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        };
+        options.RouteJsonIntegrationEvent<LicenseDesiredEvent>(CommerceMessaging.LicenseDesired, jsonOptions);
+        var serializer = CompileExchangeSerializer(options, CommerceMessaging.LicenseDesired);
+        var message = new LicenseDesiredEvent(
+            MessageId: Guid.NewGuid(),
+            OccurredAt: new DateTimeOffset(2026, 12, 5, 10, 11, 12, 345, TimeSpan.FromHours(2)),
+            TenantId: Guid.NewGuid(),
+            OrderId: Guid.NewGuid(),
+            SubscriptionId: Guid.NewGuid(),
+            Revision: 7,
+            Enabled: true,
+            Tier: CommerceMessaging.DedicatedTier,
+            AddOnCodes: ["audit", "backup"],
+            NotAfter: null);
+
+        var payload = serializer.Write(new Envelope(message));
+        using var document = JsonDocument.Parse(payload);
+        document.RootElement.TryGetProperty("notAfter", out _).ShouldBeFalse();
+        document.RootElement.GetProperty("messageId").GetGuid().ShouldBe(message.MessageId);
+    }
+
+    /// <summary>The required RabbitMQ broker rejects invalid inputs and accepts both AMQP schemes.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+    public async Task UseRequiredRabbitMqValidatesBrokerAndAcceptsAmqpSchemes()
+    {
+        await using (var options = new WolverineOptions())
+        {
+            _ = Should.Throw<ArgumentNullException>(() => options.UseRequiredRabbitMq(null!));
+            var error = Should.Throw<ArgumentException>(() => options.UseRequiredRabbitMq(new Uri("http://localhost:5672")));
+            error.Message.ShouldContain("RabbitMQ requires an amqp or amqps URI.");
+            options.UseRequiredRabbitMq(new Uri("amqp://localhost:5672"));
+        }
+
+        await using (var options = new WolverineOptions())
+        {
+            options.UseRequiredRabbitMq(new Uri("amqps://localhost:5672"));
+        }
+    }
+
     private static WolverineOptions CreateFoundationOptions()
     {
         var options = new WolverineOptions();
@@ -165,5 +240,14 @@ public sealed class MessagingSerializationTests
         _ = serializer.ShouldBeOfType<SystemTextJsonSerializer>();
         options.DefaultSerializer.ContentType.ShouldBe("binary/memorypack");
         return serializer;
+    }
+
+    private sealed class DualContractEvent : IDomainEvent, IIntegrationEvent
+    {
+        public Guid Id { get; } = Guid.NewGuid();
+
+        public DateTime CreatedOn { get; } = DateTime.UtcNow;
+
+        public IDictionary<string, string> MetaData { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
     }
 }

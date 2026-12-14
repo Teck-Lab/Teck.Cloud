@@ -28,14 +28,36 @@ rules:
     - Reuse existing capability paths and contracts; distinguish behavior changes from implementation details. State consumer and provider expectations for shared interfaces.
 
   design:
+    - For each acceptance criterion, identify existing evidence, the smallest missing test, and the defect it catches. Distinguish component, contract, integration, browser and cluster behavior. Justify a new E2E journey by the gap at lower layers. Use docs/ci.md for the actual target branch and state any coverage impact.
     - Explain the current boundary, chosen approach, alternatives rejected, dependencies, migration, rollback, and material risks. Trace each acceptance criterion to the proposed implementation and proof.
-    - Add a Verification plan section. For each acceptance criterion, name the check, execution surface (local, CI runner, or deployed environment), exact target revision or artifact, prerequisites and access, expected evidence, and when the check runs. Mark any currently unavailable proof as an open decision; do not silently substitute a weaker check.
-    - Verify that each proposed command, target, service, artifact, and environment exists in this repository or its configured CI before treating the plan as ready. Distinguish tests of source, tests using locally built candidate images, CI checks, and checks against a real deployment.
+    - For cross-service boundaries, authorization, tenant scope, persistence, concurrency, migrations, or public contracts, record the governing repository paths and the architecture decision before implementation. Resolve contradictions with existing instructions and contracts in this design.
+    - Add a Verification plan section. For each acceptance criterion, name the check, execution surface (local, CI runner, deployed environment, or GitHub), exact target revision or artifact, prerequisites and access, expected evidence, and when the check runs. Do not silently substitute weaker evidence for an unmet requirement.
+    - Verify on the selected execution surface that each proposed command, target, service, artifact, and environment exists and that the assigned owner and tools can access the proof. If evidence will be produced later, verify its producer and the path to retrieve the result; do not treat producer availability as evidence that the later gate passed. Distinguish tests of source, tests using locally built candidate images, CI checks, GitHub-native evidence, and checks against a real deployment.
     - CI-built images are runner-local unless a workflow actually publishes them. Do not prescribe pulling them from a registry or another machine without a published digest and working credentials. Use the existing CI result and artifacts for CI evidence; use a local build or an existing E2E lane for runtime proof where applicable.
+    - >-
+      Before planning a PR merge, read active rules for the actual target branch using the assigned GitHub MCP
+      repository_ruleset_read (get_rules_for_branch). On main, plan for the live merge method, signing,
+      up-to-date branch, required CI, and CodeQL gates. Use PR checks and Actions for exact-candidate CI evidence,
+      and GitHub's native ruleset enforcement for merge eligibility. Bind review and evidence to the repository,
+      PR number, target branch, and candidate head SHA. Immediately before merging, re-read those fields; stop on a
+      mismatch. Refresh the live rules and affected evidence for a changed target before reconsidering the merge,
+      even when the head is unchanged. For a required squash, use the merge MCP with squash and the expected head
+      SHA; that parameter guards the head, not the target. Read back the merged PR, target, and landing SHA.
+    - >-
+      Require only evidence called for by acceptance criteria or repository policy, and confirm the assigned
+      tools can actually return it. Do not add a manual Verified badge or historical no-bypass audit as a
+      routine gate. A missing field or denied read is not proof of compliance or of no rules. When required
+      evidence is due but unavailable, keep the dependent gate pending. Name the failed call or missing field,
+      propose the narrowest authorized access or tooling fix, and assign an agent to own recovery. Keep
+      independent work moving. Preserve governing workflow approvals and acceptance gates; GitHub merge
+      eligibility does not prove approvals or evidence outside GitHub. Escalate only decisions or permission
+      changes requiring human authority, not routine verification.
     - Resolve questions that would change the contract, design, or task breakdown before tasks are finalized. State remaining deferrable questions explicitly.
 
   tasks:
+    - Give each child a focused local check and name any assembled proof reserved for the parent PR. Reuse required CI results for the same revision. A job skipped by scope is not evidence that a behavior passed.
     - Group implementation, tests, and documentation with the behavior they support. Each tracked task must name a feasible verification method at the smallest real boundary that can expose its defect.
+    - For each independently assigned implementation slice, name its file or component boundary, dependencies, and technical risk. Mark a slice for senior implementation only when those risks require it; give a short reason. The execution owner chooses the named runtime helper in the Multica child brief.
     - Include negative and recovery checks for material security, tenancy, persistence, and messaging paths. Preserve the existing coverage ratchet and affected-project selection.
     - Use the verification surfaces and prerequisites established in design. Do not add a registry pull, deployment, or broad test run merely because a CI image build completed.
 
