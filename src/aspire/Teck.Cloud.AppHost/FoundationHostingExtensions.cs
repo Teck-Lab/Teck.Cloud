@@ -21,7 +21,7 @@ internal static class FoundationHostingExtensions
         var adminSecret = builder.AddParameter("keycloak-admin-gateway-secret", new GenerateParameterDefault { MinLength = 48, Special = false }, secret: true);
         using var runtime = JsonDocument.Parse(File.ReadAllText(Path.Combine(identityDirectory, "runtime.json")));
         var image = runtime.RootElement.GetProperty("image").GetString() ?? throw new InvalidOperationException("The Keycloak image is required.");
-        var dockerfile = runtime.RootElement.GetProperty("dockerfile").GetString() ?? throw new InvalidOperationException("The Keycloak Dockerfile is required.");
+        var proof = KeycloakImageProof.ReadEnvironment();
         var databaseEndpoint = postgres.GetEndpoint("tcp");
         var keycloak = builder.AddKeycloak("keycloak")
             .WithEnvironment("TECK_TENANT_READER_SECRET", readerSecret)
@@ -33,10 +33,22 @@ internal static class FoundationHostingExtensions
             .WithEnvironment("KC_DB_PASSWORD", postgres.Resource.PasswordParameter)
             .WithEnvironment("KC_HTTP_ENABLED", "true")
             .WithEnvironment("KC_HOSTNAME_STRICT", "false")
-            .WithRealmImport(Path.Combine(identityDirectory, "Realms"))
-            .WithDockerfile(Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..", "..", "..")), dockerfile)
-            .WaitFor(identityDatabase);
+            .WithRealmImport(Path.Combine(identityDirectory, "Realms"));
+        if (proof is null)
+        {
+            var dockerfile = runtime.RootElement.GetProperty("dockerfile").GetString() ?? throw new InvalidOperationException("The Keycloak Dockerfile is required.");
+            _ = keycloak.WithDockerfile(Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..", "..", "..")), dockerfile);
+        }
+
+        _ = keycloak.WaitFor(identityDatabase);
         _ = keycloak.WithAnnotation(new ContainerImageAnnotation { Image = image }, ResourceAnnotationMutationBehavior.Replace);
+        if (proof is not null)
+        {
+            var name = $"teck-ci-keycloak-{Guid.NewGuid():N}";
+            _ = keycloak.WithContainerName(name).WithImagePullPolicy(ImagePullPolicy.Never);
+            _ = builder.Eventing.Subscribe<ResourceReadyEvent>(keycloak.Resource, (_, ct) => proof.InspectRunningContainerAsync(name, ct));
+        }
+
         if (runtime.RootElement.GetProperty("optimized").GetBoolean())
         {
             _ = keycloak.WithArgs(context =>

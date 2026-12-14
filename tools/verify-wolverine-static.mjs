@@ -15,8 +15,12 @@ const handlerTests = [
 ];
 const testFilter = ["--", "--filter-class", ...handlerTests];
 
-function run(args) {
-  const result = spawnSync("dotnet", args, { cwd: root, env: environment, stdio: "inherit" });
+function run(args, pass) {
+  const env =
+    pass && environment.TECK_CI_KEYCLOAK_PREBUILT === "1"
+      ? { ...environment, TECK_CI_KEYCLOAK_STATIC_PASS: pass }
+      : environment;
+  const result = spawnSync("dotnet", args, { cwd: root, env, stdio: "inherit" });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`dotnet exited with ${result.status}`);
 }
@@ -28,12 +32,12 @@ if (path.relative(root, output) !== path.join(".artifacts", "wolverine-generated
 rmSync(output, { recursive: true, force: true });
 mkdirSync(output, { recursive: true });
 try {
-  run(["test", "--project", project, ...testFilter]);
+  run(["test", "--project", project, ...testFilter], "dynamic");
   const handlers = path.join(output, "WolverineHandlers");
   if (!readdirSync(handlers).some((name) => name.endsWith(".cs"))) {
     throw new Error("No generated handlers were produced.");
   }
-  run(["test", "--project", project, "-p:VerifyStaticHandlers=true", ...testFilter]);
+  run(["test", "--project", project, "-p:VerifyStaticHandlers=true", ...testFilter], "static");
 } finally {
   // Restore normal project assets for subsequent Nx builds.
   run(["restore", "Teck.Cloud.slnx"]);

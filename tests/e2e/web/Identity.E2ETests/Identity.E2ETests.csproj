@@ -9,5 +9,6 @@
     <ProjectReference Include="../../../fixtures/Identity.AppHost/Identity.AppHost.csproj" />
     <ProjectReference Include="../../../fixtures/Identity.TestHost/Identity.TestHost.csproj" />
     <Compile Include="../../../fixtures/Identity.Protocol/KeycloakTotp.cs" Link="KeycloakTotp.cs" />
+    <Compile Include="../../../../src/aspire/Teck.Cloud.AppHost/KeycloakImageProof.cs" Link="KeycloakImageProof.cs" />
   </ItemGroup>
 </Project>

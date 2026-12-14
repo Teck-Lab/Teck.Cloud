@@ -9,6 +9,7 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.Playwright;
 using Npgsql;
 using Shouldly;
+using Teck.Cloud.AppHost;
 using Xunit;
 
 namespace Identity.E2ETests;
@@ -36,6 +37,15 @@ public sealed class ProtectedPathTests
             app.ResourceNotifications.WaitForResourceHealthyAsync("keycloak", deadline.Token),
             app.ResourceNotifications.WaitForResourceHealthyAsync("identity-gateway", deadline.Token),
             app.ResourceNotifications.WaitForResourceHealthyAsync("identity-service", deadline.Token)).ConfigureAwait(true);
+        var proof = KeycloakImageProof.ReadEnvironment();
+        var observed = default(KeycloakImageProof.KeycloakImageObservation);
+        if (proof is not null)
+        {
+            var resource = builder.Resources.Single(item => string.Equals(item.Name, "keycloak", StringComparison.Ordinal));
+            var name = resource.Annotations.OfType<ContainerNameAnnotation>().Single().Name;
+            observed = await proof.InspectRunningContainerAsync(name, deadline.Token).ConfigureAwait(true);
+        }
+
         using var identity = app.CreateHttpClient("keycloak", "http");
         using var gateway = app.CreateHttpClient("identity-gateway", "http");
         using var adminGateway = app.CreateHttpClient("identity-admin-gateway", "http");
@@ -61,6 +71,7 @@ public sealed class ProtectedPathTests
         // The administrator reads the records just created. Suspend alpha once both sessions exist.
         await VerifyAdministratorAsync(browser, identity.BaseAddress!, gateway.BaseAddress!, adminGateway.BaseAddress!, provisioner, alpha, deadline.Token).ConfigureAwait(true);
         await VerifyRowsAsync((await app.GetConnectionStringAsync("identity-db", deadline.Token).ConfigureAwait(true))!, provisioner, deadline.Token).ConfigureAwait(true);
+        proof?.Complete("aspire-identity", observed);
     }
 
     private static async Task VerifyAdministratorAsync(IBrowser browser, Uri identity, Uri gateway, Uri adminGateway, IdentityProvisioner provisioner, IPage alpha, CancellationToken cancellationToken)

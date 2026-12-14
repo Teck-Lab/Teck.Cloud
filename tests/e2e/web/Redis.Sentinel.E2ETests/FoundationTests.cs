@@ -1,10 +1,12 @@
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Testing;
 using Npgsql;
 using RabbitMQ.Client;
 using Shouldly;
+using Teck.Cloud.AppHost;
 using Xunit;
 
 namespace Redis.Sentinel.E2ETests;
@@ -31,6 +33,15 @@ public sealed class FoundationTests
             app.ResourceNotifications.WaitForResourceHealthyAsync("postgres", deadline.Token),
             app.ResourceNotifications.WaitForResourceHealthyAsync("rabbitmq", deadline.Token),
             app.ResourceNotifications.WaitForResourceHealthyAsync("keycloak", deadline.Token)).ConfigureAwait(true);
+        var proof = KeycloakImageProof.ReadEnvironment();
+        var observed = default(KeycloakImageProof.KeycloakImageObservation);
+        if (proof is not null)
+        {
+            var resource = builder.Resources.Single(item => string.Equals(item.Name, "keycloak", StringComparison.Ordinal));
+            var name = resource.Annotations.OfType<ContainerNameAnnotation>().Single().Name;
+            observed = await proof.InspectRunningContainerAsync(name, deadline.Token).ConfigureAwait(true);
+        }
+
         await VerifyDatabaseAsync((await app.GetConnectionStringAsync("application-db", deadline.Token).ConfigureAwait(true))!, deadline.Token).ConfigureAwait(true);
         await VerifyBrokerAsync((await app.GetConnectionStringAsync("rabbitmq", deadline.Token).ConfigureAwait(true))!, deadline.Token).ConfigureAwait(true);
         using var client = app.CreateHttpClient("keycloak", "http");
@@ -38,6 +49,7 @@ public sealed class FoundationTests
         _ = discovery.ShouldNotBeNull();
         discovery.RootElement.GetProperty("issuer").GetString().ShouldEndWith("/realms/teck-local");
         discovery.RootElement.GetProperty("code_challenge_methods_supported").EnumerateArray().Select(item => item.GetString()).Contains("S256", StringComparer.Ordinal).ShouldBeTrue();
+        proof?.Complete("aspire-foundation", observed);
     }
 
     private static async Task VerifyDatabaseAsync(string configuration, CancellationToken cancellationToken)

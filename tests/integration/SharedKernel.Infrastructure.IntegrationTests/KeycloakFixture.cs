@@ -7,6 +7,7 @@ using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Configurations;
 using DotNet.Testcontainers.Networks;
 using SharedKernel.Infrastructure.Auth;
+using Teck.Cloud.AppHost;
 using Testcontainers.Keycloak;
 using Testcontainers.PostgreSql;
 using Xunit;
@@ -21,6 +22,8 @@ public sealed partial class KeycloakFixture : IAsyncLifetime
     private readonly KeycloakContainer _container;
     private readonly PostgreSqlContainer _database;
     private readonly HttpClient _http = new(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
+    private readonly KeycloakImageProof? _proof = KeycloakImageProof.ReadEnvironment();
+    private KeycloakImageProof.KeycloakImageObservation? _observation;
 
     /// <summary>Initializes a new instance of the <see cref="KeycloakFixture"/> class.</summary>
     public KeycloakFixture()
@@ -30,6 +33,11 @@ public sealed partial class KeycloakFixture : IAsyncLifetime
 
     internal KeycloakFixture(string? imageOverride, IReadOnlyDictionary<string, string>? environment)
     {
+        if (_proof is not null && imageOverride is not null)
+        {
+            throw new InvalidOperationException("A prebuilt Keycloak image cannot be overridden.");
+        }
+
         using var runtime = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Identity", "runtime.json")));
         var image = imageOverride ?? runtime.RootElement.GetProperty("image").GetString();
         var databasePassword = RandomNumberGenerator.GetHexString(48);
@@ -53,6 +61,11 @@ public sealed partial class KeycloakFixture : IAsyncLifetime
             .WithEnvironment("TECK_TENANT_READER_SECRET", TenantReaderSecret)
             .WithEnvironment("TECK_ADMIN_GATEWAY_SECRET", RandomNumberGenerator.GetHexString(48))
             .WithRealm(Path.Combine(AppContext.BaseDirectory, "Identity", "Realms", "teck-local-realm.json"));
+        if (_proof is not null)
+        {
+            keycloak = keycloak.WithImagePullPolicy(DotNet.Testcontainers.Images.PullPolicy.Never);
+        }
+
         if (runtime.RootElement.TryGetProperty("optimized", out var optimized) && optimized.GetBoolean())
         {
             keycloak = keycloak.WithCommand(new OverwriteEnumerable<string>(["start", "--optimized", "--import-realm"]));
@@ -89,6 +102,11 @@ public sealed partial class KeycloakFixture : IAsyncLifetime
         await Network.CreateAsync(deadline.Token).ConfigureAwait(false);
         await _database.StartAsync(deadline.Token).ConfigureAwait(false);
         await _container.StartAsync(deadline.Token).ConfigureAwait(false);
+        if (_proof is not null)
+        {
+            _observation = await _proof.InspectRunningContainerAsync(_container.Id, deadline.Token).ConfigureAwait(false);
+        }
+
         var fields = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["grant_type"] = "password",
@@ -108,6 +126,21 @@ public sealed partial class KeycloakFixture : IAsyncLifetime
         await _container.DisposeAsync().ConfigureAwait(false);
         await _database.DisposeAsync().ConfigureAwait(false);
         await Network.DisposeAsync().ConfigureAwait(false);
+    }
+
+    internal void CompleteStaticProof(string pass)
+    {
+        if (_proof is null)
+        {
+            return;
+        }
+
+        if (_observation is not { } observed || !string.Equals(pass, Environment.GetEnvironmentVariable("TECK_CI_KEYCLOAK_STATIC_PASS"), StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("Missing Keycloak observation or incorrect compiled Wolverine pass.");
+        }
+
+        _proof.Complete("static-" + pass, observed);
     }
 
     internal async Task<System.Net.Http.Headers.AuthenticationHeaderValue> AdminAuthorizationAsync(CancellationToken cancellationToken)

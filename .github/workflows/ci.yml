@@ -172,6 +172,11 @@ jobs:
         name: Load the shared Keycloak image
         if: env.COVERAGE_REUSED != 'true'
         run: docker load -i "$RUNNER_TEMP/identity/keycloak.tar"
+      - &activate-keycloak
+        name: Activate the loaded Keycloak image
+        run: |
+          proof_dir=$(mktemp -d "$RUNNER_TEMP/keycloak-proof.XXXXXXXX")
+          node tools/keycloak-image-proof.mjs activate "$RUNNER_TEMP/identity" "$proof_dir" "$GITHUB_ENV"
       - name: Materialize the first-run empty-tree baseline
         run: git hash-object -w -t tree --stdin < /dev/null
       - &integration-browser
@@ -183,6 +188,8 @@ jobs:
           pwsh tests/integration/SharedKernel.Infrastructure.IntegrationTests/bin/Release/net10.0/playwright.ps1 install chromium
       - name: Affected static Wolverine handlers
         run: bun run nx affected -t verify:static --parallel=1
+      - name: Verify both compiled Keycloak consumers
+        run: node tools/keycloak-image-proof.mjs verify "$TECK_CI_KEYCLOAK_PROOF_DIR" static
       - name: Upload verification evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -289,6 +296,7 @@ jobs:
         run: dotnet restore Teck.Cloud.slnx --locked-mode
       - *download-keycloak
       - *load-keycloak
+      - *activate-keycloak
       - name: Materialize the first-run empty-tree baseline
         run: git hash-object -w -t tree --stdin < /dev/null
       - name: Install browser when identity E2E is affected
@@ -298,17 +306,24 @@ jobs:
             dotnet build tests/e2e/web/Identity.E2ETests/Identity.E2ETests.csproj -c Release --no-restore
             pwsh tests/e2e/web/Identity.E2ETests/bin/Release/net10.0/playwright.ps1 install chromium
           fi
+      - name: Resolve the loaded Keycloak image for application E2E
+        run: bun run nx run keycloak-theme:container:build --skipNxCache
       - name: Affected application E2E
         env:
           IDENTITY_ONLY: ${{ needs.scope.outputs.web }}
         run: |
           TECK_REDIS_ADVERTISED_HOST="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')"
           export TECK_REDIS_ADVERTISED_HOST
+          set -o pipefail
+          bun run nx show projects --affected --with-target=test:e2e --json |
+            node tools/keycloak-image-proof.mjs expect-aspire "$TECK_CI_KEYCLOAK_PROOF_DIR" "$IDENTITY_ONLY"
           if [[ "$IDENTITY_ONLY" == true ]]; then
             bun run affected:e2e --exclude=Redis.Sentinel.E2ETests
           else
             bun run affected:e2e
           fi
+      - name: Verify selected Keycloak consumers
+        run: node tools/keycloak-image-proof.mjs verify "$TECK_CI_KEYCLOAK_PROOF_DIR" aspire
       - name: Upload verification evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -420,13 +435,20 @@ jobs:
             node src/apps/keycloak-theme/image/build.mjs
           fi
           test "$(docker inspect --format '{{index .Config.Labels "org.teck.cloud.source-sha256"}}' "$image")" = "$fingerprint"
+          sidecar="$RUNNER_TEMP/keycloak.image-id"
+          docker image inspect --format '{{.Id}}' "$image" > "$sidecar"
+          IFS= read -r image_id < "$sidecar"
+          [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ && $(wc -c < "$sidecar") -eq 72 ]]
+          printf 'Keycloak producer image ID: %s\n' "$image_id"
           docker save "$image" -o "$RUNNER_TEMP/keycloak.tar"
           echo "archive=keycloak-$kind-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Share the tested identity candidate
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.identity.outputs.archive }}
-          path: ${{ runner.temp }}/keycloak.tar
+          path: |
+            ${{ runner.temp }}/keycloak.tar
+            ${{ runner.temp }}/keycloak.image-id
           if-no-files-found: error
           retention-days: 7
 
