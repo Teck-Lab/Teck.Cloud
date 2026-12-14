@@ -51,9 +51,10 @@ Before designing tests, read the relevant tests guidance below.
   are not registry images unless a publication step supplies a digest.
 - Use Conventional Commits and never publish with personal credentials as an agent.
   Only an assigned child branch targeting the recorded integration branch may use
-  Multica managed Git with unsigned commits when the branch rules permit it.
+  Multica managed Git when the branch rules permit it.
   Run the same preflight before pushing. Use GitHub App MCP for PRs, parent and
   standalone publication, and approved child squash merges at the reviewed SHA.
-  Verify signatures on every commit introduced on the parent or proposed for main.
+  Confirm the landing SHA and required checks. Leave commit signing to GitHub
+  branch rules. Do not request a separate signature check.
 - Runtime agent roles and orchestration skills belong in the host/plugin.
   Maintain these scoped rules using [the instruction map](docs/agent-instructions.md).
