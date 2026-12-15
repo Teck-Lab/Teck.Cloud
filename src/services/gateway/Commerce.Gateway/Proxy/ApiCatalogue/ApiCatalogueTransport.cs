@@ -8,6 +8,8 @@ namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 /// <summary>Owns the generation-scoped HTTP handler and the TLS trust material bound to that generation.</summary>
 internal sealed class ApiCatalogueTransport : IDisposable
 {
+    private static readonly Oid ServerAuthenticationOid = new("1.3.6.1.5.5.7.3.1");
+
     private readonly Lock _gate = new();
     private X509Certificate2Collection? _roots;
     private X509Certificate2? _clientCertificate;
@@ -170,6 +172,7 @@ internal sealed class ApiCatalogueTransport : IDisposable
             var policy = customChain.ChainPolicy;
             policy.TrustMode = X509ChainTrustMode.CustomRootTrust;
             policy.CustomTrustStore.AddRange(roots);
+            _ = policy.ApplicationPolicy.Add(ServerAuthenticationOid);
             policy.RevocationMode = X509RevocationMode.NoCheck;
             policy.VerificationFlags = X509VerificationFlags.NoFlag;
             policy.DisableCertificateDownloads = true;

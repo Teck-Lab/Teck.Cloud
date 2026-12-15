@@ -75,11 +75,6 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         {"openapi":"3.1.0","info":{"title":"Orders","version":"1.0.0"},"x-teck-document-id":"orders-v1","x-fixture-marker":"held-refresh-bytes","paths":{"/v1/commerce/catalog":{"get":{"operationId":"getCommerceCatalog"}}}}
         """;
 
-    private const string HeldRefreshExternalOrdersDocumentTemplate =
-        """
-        {"openapi":"3.1.0","info":{"title":"Orders","version":"1.0.0"},"x-teck-document-id":"orders-v1","x-fixture-marker":"held-refresh-bytes","paths":{"/v1/commerce/catalog":{"get":{"operationId":"getCommerceCatalog","responses":{"200":{"description":"ok","content":{"application/json":{"schema":{"$ref":"__OBSERVER__held.json"}}}}}}}},"components":{"schemas":{"Escaped":{"type":"object","x-fixture-marker":"held-external-reference"}}}}
-        """;
-
     private const string RotatedTrustOrdersDocument =
         """
         {"openapi":"3.1.0","info":{"title":"Orders","version":"1.0.0"},"x-teck-document-id":"orders-v1","x-fixture-marker":"rotated-trust-bytes","paths":{"/v1/commerce/catalog":{"get":{"operationId":"getCommerceCatalog","responses":{"200":{"description":"ok","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Catalog"}}}}}}}},"components":{"schemas":{"Catalog":{"type":"object","x-fixture-marker":"rotated-local-reference"}}}}
@@ -842,7 +837,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
 
     /// <summary>
     /// A same-origin TLS trust rotation retires the old transport, the active generation validates the rotated root
-    /// on a new connection, and the held old refresh can neither publish nor fetch any external reference.
+    /// on a new connection, and the held old refresh can neither replace cached bytes nor extend their freshness.
     /// </summary>
     /// <returns>The verification task.</returns>
     [Fact]
@@ -857,7 +852,6 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             tls.Server,
             requireClientCertificate: false,
             cancellationToken);
-        await using var egress = await EgressObserver.StartAsync(cancellationToken);
         stub.Serve("orders-v1", OldTrustOrdersDocument);
         var mutableConfiguration = new CatalogueConfigurationProvider();
         mutableConfiguration.SetTrust(TrustFingerprint, tls.AuthorityPath);
@@ -894,7 +888,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
 
             clock.Advance(FreshWindow + TimeSpan.FromSeconds(1));
             var holdStarted = stub.HoldNextAsync("orders-v1");
-            stub.Serve("orders-v1", HeldRefreshExternalOrdersDocument(egress.Address));
+            stub.Serve("orders-v1", HeldRefreshOrdersDocument);
             var retiredRefresh = SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
 #pragma warning disable VSTHRD003 // The stub-owned hold is a test signal awaited under a bounded deadline.
             _ = await holdStarted.WaitAsync(TimeSpan.FromSeconds(10), TimeProvider.System, cancellationToken);
@@ -912,7 +906,6 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             activeBody.ShouldContain("#/components/schemas/Catalog");
             activeBody.ShouldNotContain(OldTrustOrderMarker);
             activeBody.ShouldNotContain(HeldRefreshOrderMarker);
-            activeBody.ShouldNotContain(egress.Address.AbsoluteUri);
             stub.BodyWrites.ShouldBe(2);
 
             var established = stub.Observations;
@@ -927,30 +920,47 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                 scalar.StatusCode.ShouldBe(HttpStatusCode.OK);
                 var scalarHtml = await scalar.Content.ReadAsStringAsync(cancellationToken);
                 scalarHtml.ShouldContain("orders-v1");
-                scalarHtml.ShouldNotContain(egress.Address.AbsoluteUri);
+                scalarHtml.ShouldNotContain(HeldRefreshOrderMarker);
             }
 
             var rendered = await GetDocumentTextAsync(client, "/openapi/orders-v1.json", cancellationToken);
             rendered.ShouldContain("rotated-local-reference");
             rendered.ShouldContain("#/components/schemas/Catalog");
-            egress.Requests.ShouldBe(0);
+            rendered.ShouldNotContain(HeldRefreshOrderMarker);
 
+            var timeHeldAfterRotation = TimeSpan.FromSeconds(30);
+            clock.Advance(timeHeldAfterRotation);
             stub.ReleaseHold();
             using var retired = await retiredRefresh;
             retired.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
             var retiredBody = await retired.Content.ReadAsStringAsync(cancellationToken);
-            retiredBody.ShouldContain("dependency_unavailable");
+            AssertSanitizedDependencyUnavailable(retiredBody, stub.Address);
             retiredBody.ShouldNotContain(HeldRefreshOrderMarker);
-            retiredBody.ShouldNotContain(egress.Address.AbsoluteUri);
             stub.BodyWrites.ShouldBe(3);
-            egress.Requests.ShouldBe(0);
 
-            var afterRelease = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
+            using var cached = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            cached.StatusCode.ShouldBe(HttpStatusCode.OK);
+            cached.Headers.Contains("Warning").ShouldBeFalse();
+            var afterRelease = await cached.Content.ReadAsByteArrayAsync(cancellationToken);
             afterRelease.AsSpan().SequenceEqual(activeBytes)
                 .ShouldBeTrue("the retired completion must not replace the active cache bytes");
             stub.Observations.Count.ShouldBe(3);
             stub.BodyWrites.ShouldBe(3);
-            egress.Requests.ShouldBe(0);
+
+            // The active entry will be 61 seconds old; a retired completion timestamped 30 seconds after the
+            // active fetch would still be fresh.
+            clock.Advance(FreshWindow - timeHeldAfterRotation + TimeSpan.FromSeconds(1));
+            using var refreshed = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            refreshed.StatusCode.ShouldBe(HttpStatusCode.OK);
+            refreshed.Headers.Contains("Warning").ShouldBeFalse();
+            var refreshedBytes = await refreshed.Content.ReadAsByteArrayAsync(cancellationToken);
+            refreshedBytes.AsSpan().SequenceEqual(activeBytes)
+                .ShouldBeTrue("the refresh after the active TTL must return the rotated bytes");
+            var afterExpiry = stub.Observations;
+            afterExpiry.Count.ShouldBe(4);
+            string.Equals(afterExpiry[3].ConnectionId, established[1].ConnectionId, StringComparison.Ordinal)
+                .ShouldBeFalse("the next refresh must not reuse the retired connection");
+            stub.BodyWrites.ShouldBe(4);
         }
         finally
         {
@@ -1421,6 +1431,48 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         }
     }
 
+    /// <summary>A trusted upstream leaf must also be valid for TLS server authentication.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+    public async Task CatalogueRejectsUpstreamCertificateWithoutServerAuthenticationPurpose()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var certificate = CreateCertificate();
+        using var tls = new UpstreamTlsMaterial();
+        await using var stub = await CatalogueStub.StartTlsAsync(
+            tls.WrongPurposeServer,
+            requireClientCertificate: false,
+            cancellationToken,
+            presentWrongPurposeCertificate: true);
+        stub.Serve("orders-v1", OrdersDocument);
+        var cataloguePort = FreePort.Next();
+        await using var application = BuildCatalogueHost(
+            "Testing",
+            stub.Address,
+            FreePort.Next(),
+            cataloguePort,
+            certificate.Path,
+            enabled: true,
+            CataloguePassword,
+            OrdersDocuments(stub.Address),
+            caCertificatePath: tls.AuthorityPath);
+        await application.StartAsync(cancellationToken);
+        try
+        {
+            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            using var response = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            AssertSanitizedDependencyUnavailable(body, stub.Address);
+            body.ShouldNotContain(tls.WrongPurposeServer.Thumbprint);
+            stub.Observations.ShouldBeEmpty();
+        }
+        finally
+        {
+            await application.StopAsync(CancellationToken.None);
+        }
+    }
+
     /// <summary>A loaded trust policy keeps the certificate bytes it hashed even if the source path changes.</summary>
     [Fact]
     public void TrustPolicySnapshotsMaterialAtLoad()
@@ -1546,15 +1598,27 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     }
 #pragma warning restore MA0051
 
+    private static void AssertSanitizedDependencyUnavailable(string body, Uri upstreamAddress)
+    {
+        using var problem = JsonDocument.Parse(body);
+        problem.RootElement.GetProperty("code").GetString().ShouldBe("dependency_unavailable");
+        problem.RootElement.GetProperty("detail").GetString()
+            .ShouldBe("A required dependency is temporarily unavailable; retry with backoff.");
+        body.ShouldNotContain(upstreamAddress.AbsoluteUri);
+    }
+
     private static void AssertCredentialsNotLogged(HostLogCapture logs)
     {
         var basicCredential = Convert.ToBase64String(Encoding.UTF8.GetBytes("catalogue:" + CataloguePassword));
+        var wrongBasicCredential = Convert.ToBase64String(
+            Encoding.UTF8.GetBytes("catalogue:" + WrongCataloguePassword));
         var messages = logs.AllMessages();
         messages.ShouldNotBeEmpty();
         messages.ShouldAllBe(message =>
             !message.Contains(CataloguePassword, StringComparison.Ordinal)
             && !message.Contains(WrongCataloguePassword, StringComparison.Ordinal)
-            && !message.Contains(basicCredential, StringComparison.Ordinal));
+            && !message.Contains(basicCredential, StringComparison.Ordinal)
+            && !message.Contains(wrongBasicCredential, StringComparison.Ordinal));
     }
 
     private static async Task AssertRejectedCredentialsAsync(HttpClient client, CancellationToken cancellationToken)
@@ -1816,12 +1880,6 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             observerAddress.AbsoluteUri,
             StringComparison.Ordinal);
 
-    private static string HeldRefreshExternalOrdersDocument(Uri observerAddress) =>
-        HeldRefreshExternalOrdersDocumentTemplate.Replace(
-            "__OBSERVER__",
-            observerAddress.AbsoluteUri,
-            StringComparison.Ordinal);
-
     private static List<string> BaseArguments(string environment, Uri stubAddress, int adminPort) =>
     [
         "--environment=" + environment,
@@ -1975,7 +2033,8 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         internal static async Task<CatalogueStub> StartTlsAsync(
             X509Certificate2 serverCertificate,
             bool requireClientCertificate,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool presentWrongPurposeCertificate = false)
         {
             var certificateSelection = new ServerCertificateSelection(serverCertificate);
             var builder = WebApplication.CreateBuilder();
@@ -1987,6 +2046,13 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                     _ = listen.UseHttps(https =>
                     {
                         https.ServerCertificateSelector = (_, _) => certificateSelection.Certificate;
+                        if (presentWrongPurposeCertificate)
+                        {
+                            // Present the leaf to the gateway instead of letting Kestrel reject its EKU first.
+                            https.OnAuthenticate = (_, options) =>
+                                options.ServerCertificateSelectionCallback = (_, _) => certificateSelection.Certificate;
+                        }
+
                         if (requireClientCertificate)
                         {
                             https.ClientCertificateMode = ClientCertificateMode.RequireCertificate;
@@ -2243,6 +2309,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             RotatedAuthorityPath = WriteCertificatePem(RotatedAuthority, "fixture-rotated-ca-");
             Server = CreateServerCertificate(Authority);
             RotatedServer = CreateServerCertificate(RotatedAuthority);
+            WrongPurposeServer = CreateServerCertificate(Authority, ClientAuthenticationOid);
             Client = CreateClientCertificate(Authority);
             ClientPath = WriteClientCertificate(Client, "fixture-client-");
         }
@@ -2254,6 +2321,8 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         internal X509Certificate2 Server { get; }
 
         internal X509Certificate2 RotatedServer { get; }
+
+        internal X509Certificate2 WrongPurposeServer { get; }
 
         internal X509Certificate2 Client { get; }
 
@@ -2269,6 +2338,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         {
             Server.Dispose();
             RotatedServer.Dispose();
+            WrongPurposeServer.Dispose();
             Client.Dispose();
             Authority.Dispose();
             RotatedAuthority.Dispose();
@@ -2300,7 +2370,9 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                 DateTimeOffset.UtcNow.AddDays(1));
         }
 
-        private static X509Certificate2 CreateServerCertificate(X509Certificate2 authority)
+        private static X509Certificate2 CreateServerCertificate(
+            X509Certificate2 authority,
+            string purposeOid = ServerAuthenticationOid)
         {
             using var key = RSA.Create(2048);
             var request = new CertificateRequest(
@@ -2320,7 +2392,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                 X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment,
                 critical: false));
             request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
-                [new Oid(ServerAuthenticationOid)],
+                [new Oid(purposeOid)],
                 critical: false));
             var notBefore = new DateTimeOffset(authority.NotBefore.ToUniversalTime(), TimeSpan.Zero).AddMinutes(1);
             var notAfter = new DateTimeOffset(authority.NotAfter.ToUniversalTime(), TimeSpan.Zero).AddMinutes(-1);
@@ -2328,7 +2400,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                 authority,
                 notBefore,
                 notAfter,
-                [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+                RandomNumberGenerator.GetBytes(16));
             return publicCertificate.CopyWithPrivateKey(key);
         }
 
