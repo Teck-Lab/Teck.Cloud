@@ -1,11 +1,11 @@
 # Shared design tokens
 
 tokens.json is the single source for the current light and dark semantic palette.
-Run node src/packages/design-tokens/generate.mjs after changing it. The generated
-tokens.css, tokens.css.d.ts, index.js and index.d.ts are committed; the Nx build target checks for
-drift without changing files.
+The Nx build and standalone Keycloak build automatically regenerate tokens.css,
+tokens.css.d.ts, index.js and index.d.ts. Commit those exports with tokens.json.
+Run `node src/packages/design-tokens/generate.mjs --check` to check for drift.
 
-Web apps import @teck/design-tokens/css once at their entry point. The Keycloak
+Web apps import @teck/styles/css once at their entry point. The Keycloak
 theme imports it after the pinned vendor stylesheet, so these variables override
 the starter defaults. Existing Tailwind color names use these CSS variables.
 

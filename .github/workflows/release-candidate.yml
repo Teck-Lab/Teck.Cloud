@@ -1,6 +1,6 @@
 name: Release candidate
 on:
-  workflow_run: # zizmor: ignore[dangerous-triggers] -- Only successful main push check runs are accepted. This workflow never checks out or executes their artifacts; it reads exact-SHA checks before using trusted default-branch action config.
+  workflow_run: # zizmor: ignore[dangerous-triggers] -- Only successful main push check runs are accepted. Only the exact main CI image is loaded, never executed.
     workflows: [CI, Security and quality]
     types: [completed]
 permissions: {}
@@ -15,6 +15,9 @@ jobs:
       github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    outputs:
+      ci-run: ${{ steps.gate.outputs.ci-run }}
+      archive: ${{ steps.gate.outputs.archive }}
     permissions:
       actions: read
       contents: write
@@ -28,9 +31,13 @@ jobs:
           SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           for workflow in ci.yml security.yml; do
-            conclusion=$(gh api --method GET "repos/$REPOSITORY/actions/workflows/$workflow/runs" \
+            run=$(gh api --method GET "repos/$REPOSITORY/actions/workflows/$workflow/runs" \
               -f head_sha="$SOURCE_SHA" -f branch=main -f per_page=20 \
-              --jq '[.workflow_runs[] | select(.event == "push")][0].conclusion // "pending"')
+              --jq '[.workflow_runs[] | select(.event == "push")][0]')
+            conclusion=$(jq -r '.conclusion // "pending"' <<< "$run")
+            if [[ "$workflow" == ci.yml ]]; then
+              ci_run=$(jq -r '.id' <<< "$run")
+            fi
             if [ "$conclusion" != success ]; then
               echo "$workflow has not passed for $SOURCE_SHA: $conclusion"
               echo 'publish=false' >> "$GITHUB_OUTPUT"
@@ -42,6 +49,13 @@ jobs:
             echo "Main advanced past $SOURCE_SHA; the newer commit will receive the RC."
             echo 'publish=false' >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          # Only newly built images need publication. Reused images already have provenance.
+          archive=$(gh api "repos/$REPOSITORY/actions/runs/$ci_run/artifacts?per_page=100" \
+            --jq '[.artifacts[] | select(.expired == false and (.name | test("^keycloak-(build|reuse)-[0-9]+$")))] | max_by(.id).name // empty')
+          if [[ "$archive" == keycloak-build-* ]]; then
+            echo "ci-run=$ci_run" >> "$GITHUB_OUTPUT"
+            echo "archive=$archive" >> "$GITHUB_OUTPUT"
           fi
           existing=$(gh api --method GET "repos/$REPOSITORY/releases" -f per_page=100 --paginate --slurp \
             | jq --arg sha "$SOURCE_SHA" '[.[][] | select(.prerelease and (.draft | not) and .target_commitish == $sha)] | length')
@@ -66,3 +80,50 @@ jobs:
           prerelease-identifier: rc
           publish: true
           commitish: ${{ github.event.workflow_run.head_sha }}
+
+  keycloak:
+    name: Publish tested Keycloak image
+    needs: release
+    if: needs.release.outputs.archive && github.sha == github.event.workflow_run.head_sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+      attestations: write
+      id-token: write
+    steps:
+      - name: Fetch the approved main run's image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.release.outputs.ci-run }}
+          name: ${{ needs.release.outputs.archive }}
+          path: ${{ runner.temp }}/identity
+      - name: Publish without executing the image or checking out code
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          image=$(docker load -i "$RUNNER_TEMP/identity/keycloak.tar" | sed -n 's/^Loaded image: //p')
+          [[ "$image" =~ ^localhost/teck/keycloak:[a-zA-Z0-9._-]+$ ]]
+          fingerprint=$(docker inspect --format '{{index .Config.Labels "org.teck.cloud.source-sha256"}}' "$image")
+          [[ "$fingerprint" =~ ^[a-f0-9]{64}$ ]]
+          registry="ghcr.io/${GITHUB_REPOSITORY,,}/keycloak"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag "$image" "$registry:$fingerprint"
+          docker push "$registry:$fingerprint" | tee "$RUNNER_TEMP/push.log"
+          digest=$(awk '$2 == "digest:" { print $3 }' "$RUNNER_TEMP/push.log")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "registry=$registry" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Published $registry@$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Attest the immutable image digest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.registry }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false

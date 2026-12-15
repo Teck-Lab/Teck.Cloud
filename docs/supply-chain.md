@@ -3,16 +3,19 @@
 ## Current scope
 
 The repository currently publishes GitHub release notes, prerelease tags and a
-stable draft. It does not publish application images or NuGet packages. The unused
-Foundation candidate and Reusable foundation build workflows were removed; no
-artifact attestation or SLSA Build Level 3 claim is active.
+stable draft. The release workflow also publishes the tested Keycloak image to
+`ghcr.io/teck-lab/teck.cloud/keycloak` when both main checks pass for the same
+source revision. Its separate publication job never checks out source or runs
+the image. It attests the registry digest with GitHub Actions. CI verifies the
+repository, main ref, release workflow, hosted runner and local source fingerprint
+on reuse. Image publication does not deploy a realm or change a running service.
 
 Security and quality runs CodeQL for C#, JavaScript/TypeScript and Actions. GitHub's
 managed CodeQL default setup is not configured. A successful CodeQL upload does
 not prove there are no alerts; configure code-scanning rules for the alert
 severities the repository intends to block.
 
-## Future artifact boundary
+## Other artifacts
 
 Add artifact builds when there is a real feed, registry or deployment consumer.
 The builder must select the exact reviewed source and produce immutable bytes.

@@ -1,0 +1,2 @@
+- [x] Consolidate the duplicate startup and exercise every existing assertion.
+- [ ] Verify logout at the real browser boundary and retain safe diagnostics.
