@@ -104,6 +104,100 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
             cancellationToken).ConfigureAwait(true);
     }
 
+    /// <summary>Equal update instants keep the customer order list ordered by canonical order id.</summary>
+    /// <returns>The tie-break assertion task.</returns>
+    [Fact]
+    public async Task CustomerOrderListTieBreaksEqualUpdatedAtByOrderId()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var seed = await SeedAsync(cancellationToken).ConfigureAwait(true);
+        await seed.RefreshAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        var seeded = seed.SeededOrders[seed.AccountC];
+        seeded.Length.ShouldBe(2);
+        var connectionString = seed.Stack.Postgres.Orders.ConnectionString;
+        _ = await CreateOlderCustomerOrderAsync(seed, cancellationToken).ConfigureAwait(true);
+        var tied = new DateTimeOffset(2099, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var originals = new (Guid Id, DateTimeOffset? UpdatedOn)[seeded.Length];
+        try
+        {
+            for (var index = 0; index < seeded.Length; index++)
+            {
+                originals[index] = (
+                    seeded[index],
+                    await Db.TimestampAsync(
+                        connectionString,
+                        """SELECT "UpdatedOn" FROM orders."Orders" WHERE "Id" = $1""",
+                        cancellationToken,
+                        seeded[index]).ConfigureAwait(true));
+            }
+
+            foreach (var orderId in seeded)
+            {
+                (await SetUpdatedOnAsync(connectionString, orderId, tied, cancellationToken).ConfigureAwait(true)).ShouldBe(1);
+            }
+
+            var response = await seed.CustomerHttp.GetAsync("/v1/commerce/orders?limit=2", seed.CustomerC, cancellationToken).ConfigureAwait(true);
+            response.Status.ShouldBe(HttpStatusCode.OK, response.Body);
+            var items = response.Json()["items"]!.AsArray();
+            items.Count.ShouldBe(2);
+            var returnedIds = items.Select(item => item!["orderId"]!.GetValue<string>()).ToArray();
+            var expectedIds = seeded.Select(orderId => orderId.ToString("D")).Order(StringComparer.Ordinal).ToArray();
+            returnedIds.ShouldBe(expectedIds);
+            items[0]!["updatedAt"]!.GetValue<string>().ShouldBe(items[1]!["updatedAt"]!.GetValue<string>());
+        }
+        finally
+        {
+            foreach (var (orderId, updatedOn) in originals)
+            {
+                if (orderId != Guid.Empty)
+                {
+                    _ = await SetUpdatedOnAsync(connectionString, orderId, updatedOn, CancellationToken.None).ConfigureAwait(true);
+                }
+            }
+        }
+    }
+
+    private static async Task<Guid> CreateOlderCustomerOrderAsync(CursorSeed seed, CancellationToken cancellationToken)
+    {
+        var connectionString = seed.Stack.Postgres.Orders.ConnectionString;
+        var older = new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var order = await CommerceFlow.CreatePayableOrderAsync(
+            seed.Stack,
+            seed.CustomerHttp,
+            seed.CustomerC,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        await BoundedWait.UntilAsync(
+            async probe => await Db.ScalarAsync(
+                connectionString,
+                """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 AND "CheckoutProviderSessionId" IS NOT NULL""",
+                probe,
+                order.OrderId).ConfigureAwait(true) == 1,
+            TimeSpan.FromSeconds(30),
+            "The extra customer order did not bind its provider session.",
+            cancellationToken).ConfigureAwait(true);
+        (await Db.ExecuteAsync(
+            connectionString,
+            """UPDATE orders."Orders" SET "CreatedAt" = $1, "UpdatedOn" = $1 WHERE "Id" = $2""",
+            cancellationToken,
+            older,
+            order.OrderId).ConfigureAwait(true)).ShouldBe(1);
+        return order.OrderId;
+    }
+
+    private static Task<int> SetUpdatedOnAsync(
+        string connectionString,
+        Guid orderId,
+        DateTimeOffset? updatedOn,
+        CancellationToken cancellationToken) =>
+        Db.ExecuteAsync(
+            connectionString,
+            """UPDATE orders."Orders" SET "UpdatedOn" = $1 WHERE "Id" = $2""",
+            cancellationToken,
+            updatedOn,
+            orderId);
+
     private static async Task AssertPositiveControlAsync(
         CommerceHttp client,
         string route,
@@ -296,7 +390,7 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
         var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffFull, cancellationToken).ConfigureAwait(true);
         using var customerHttp = new CommerceHttp(stack.CustomerGatewayAddress);
         using var adminHttp = new CommerceHttp(stack.AdminGatewayAddress);
-        await SeedOrdersAsync(stack, customerHttp, adminHttp, staffToken, cancellationToken).ConfigureAwait(true);
+        var created = await SeedOrdersAsync(stack, customerHttp, adminHttp, staffToken, cancellationToken).ConfigureAwait(true);
         var seed = new CursorSeed
         {
             Stack = stack,
@@ -309,12 +403,15 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
             AccountA = keycloak.CustomerA,
             AccountB = keycloak.CustomerB,
             AccountC = keycloak.CustomerC,
+            SeededOrders = created
+                .GroupBy(entry => entry.Account)
+                .ToDictionary(group => group.Key, group => group.Select(entry => entry.Checkout.OrderId).ToArray()),
         };
         await LoadScopesAsync(seed, cancellationToken).ConfigureAwait(true);
         return seed;
     }
 
-    private async Task SeedOrdersAsync(
+    private async Task<List<(CustomerAccount Account, Checkout Checkout)>> SeedOrdersAsync(
         CommerceStack stack,
         CommerceHttp customerHttp,
         CommerceHttp adminHttp,
@@ -364,6 +461,7 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
 
         await stack.RestartOrdersAsync(cancellationToken).ConfigureAwait(true);
         await WaitOrdersActiveAsync(stack, customerHttp, adminHttp, created, staffToken, cancellationToken).ConfigureAwait(true);
+        return created;
     }
 
     private async Task WaitOrdersActiveAsync(
@@ -424,6 +522,8 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
         internal required CustomerAccount AccountB { get; init; }
 
         internal required CustomerAccount AccountC { get; init; }
+
+        internal required Dictionary<CustomerAccount, Guid[]> SeededOrders { get; init; }
 
         internal ConcurrentDictionary<CustomerAccount, HashSet<Guid>> CustomerOrders { get; } = new();
 

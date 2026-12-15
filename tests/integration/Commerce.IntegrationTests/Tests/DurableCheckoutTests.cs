@@ -742,6 +742,62 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         miss.StatusCode.ShouldBe(StatusCode.NotFound);
     }
 
+    /// <summary>A renewal job stays pending when funding is refunded while a renewal invoice remains open.</summary>
+    /// <returns>The open-renewal reschedule assertion task.</returns>
+    [Fact]
+    public async Task RenewalJobReschedulesWhenFundingRefundLeavesOpenRenewal()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var order = await ProviderReconciliationLeaseTestHelpers.SettleOrderAsync(keycloak, stack, cancellationToken).ConfigureAwait(true);
+        await AwaitNoPendingVerificationAsync(stack, order.OrderId, cancellationToken).ConfigureAwait(true);
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        await using var dataSource = NpgsqlDataSource.Create(connectionString);
+        await BoundedWait.UntilAsync(
+            probe => ProviderReconciliationLeaseTestHelpers.HasPendingRenewalAsync(dataSource, order.OrderId, probe),
+            TimeSpan.FromSeconds(30),
+            "The paid order did not persist its renewal job.",
+            cancellationToken).ConfigureAwait(true);
+        var renewal = await ProviderReconciliationLeaseTestHelpers.ReadRenewalAsync(dataSource, order.OrderId, cancellationToken).ConfigureAwait(true);
+        var periodEnd = stack.Stripe.State(order.OrderId).PeriodEnd;
+        _ = periodEnd.ShouldNotBeNull();
+        stack.Stripe.OpenLatestRenewal(
+            order.OrderId,
+            periodEnd.Value,
+            periodEnd.Value.AddMonths(1),
+            periodEnd.Value,
+            periodEnd.Value.AddMonths(1));
+        stack.Stripe.SetRefunded(order.OrderId, refunded: true);
+        var scope = stack.Orders.Application.Services.CreateAsyncScope();
+        await using var scopeLifetime = scope.ConfigureAwait(true);
+        var billing = scope.ServiceProvider.GetRequiredService<ICommerceBilling>();
+        var facts = await new OrderWorkStore(dataSource).LoadAsync(order.TenantId, order.OrderId, cancellationToken).ConfigureAwait(true);
+        _ = facts.ShouldNotBeNull();
+        var snapshot = await billing.ReconcileAsync(ToBillingOrder(facts), cancellationToken).ConfigureAwait(true);
+        snapshot.Status.ShouldBe(BillingEvidenceStatus.Refunded);
+        snapshot.HasOpenRenewal.ShouldBeTrue();
+        var leaseToken = Guid.NewGuid();
+        (await ForgeJobLeaseAsync(stack, renewal.JobId, leaseToken, cancellationToken).ConfigureAwait(true)).ShouldBe(1);
+
+        var applied = await ProviderReconciliationLeaseTestHelpers.InvokeOrdersAsync(
+            stack,
+            order.TenantId,
+            new ApplyPaymentSnapshotCommand(order.TenantId, order.OrderId, renewal.JobId, leaseToken, snapshot) { RetrySeconds = 300 },
+            cancellationToken).ConfigureAwait(true);
+        applied.IsError.ShouldBeFalse();
+        applied.Value.ShouldBeTrue();
+        (await Db.ScalarAsync(
+            connectionString,
+            """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "Id" = $1 AND "Status" = 1 AND "LeaseToken" IS NULL AND "LeaseUntil" IS NULL AND "CompletedAt" IS NULL AND "DueAt" > now()""",
+            cancellationToken,
+            renewal.JobId).ConfigureAwait(true)).ShouldBe(1);
+        (await Db.TimestampAsync(
+            connectionString,
+            """SELECT "PaidThrough" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            order.OrderId).ConfigureAwait(true)).ShouldBeNull();
+    }
+
     /// <summary>A stale observation reschedules its own job and leaves receipts actionable.</summary>
     /// <returns>The stale-settlement assertion task.</returns>
     [Fact]
