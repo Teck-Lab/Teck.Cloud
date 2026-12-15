@@ -43,6 +43,12 @@ rules:
       mismatch. Refresh the live rules and affected evidence for a changed target before reconsidering the merge,
       even when the head is unchanged. For a required squash, use the merge MCP with squash and the expected head
       SHA; that parameter guards the head, not the target. Read back the merged PR, target, and landing SHA.
+      - >-
+        Plan each required check once. For a child PR into integration, compare the Git tree actually tested by
+        passing CI with the landed tree. Reuse those results when the trees and relevant inputs match. The
+        source branch SHA alone cannot establish what CI tested. If inputs changed, proof is missing or stale,
+        or acceptance requires a distinct post-merge check, verify only the affected requirements. Keep required
+        checks on the final parent PR and all mandatory branch rules.
     - >-
       Require only evidence called for by acceptance criteria or repository policy, and confirm the assigned
       tools can actually return it. Do not add a manual Verified badge or historical no-bypass audit as a
