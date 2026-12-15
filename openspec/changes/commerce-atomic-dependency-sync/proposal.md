@@ -12,4 +12,4 @@ No application or spec-level capability change.
 
 ## Impact
 
-Preserve branch targets, security controls, coverage, the independent web maintenance lane and the existing purchase contract.
+Route Storefront and Admin PR #29 to `integration/teccl-10-commerce` alongside backend PR #42. Verify both landings there before Stage 3. PR #39 is the sole Commerce integration PR into `main`. Preserve the existing security, coverage, web maintenance and purchase requirements.
