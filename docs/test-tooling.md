@@ -31,7 +31,11 @@ FastEndpoints.Testing requires xunit.v3.extensibility.core 4.0.3, so the xunit.v
 aligned to 4.0.3 throughout the solution. Keep Testcontainers modules on the same version.
 
 Do not copy the old VSTest adapter/SDK or coverlet.collector into MTP projects. coverlet.MTP
-provides the equivalent coverage integration for this runner. Microsoft.AspNetCore.TestHost
+provides the equivalent coverage integration for this runner. Projects that reference
+assemblies with explicit multi-segment `AssemblyName` values (for example
+`Teck.Cloud.Commerce.*`) commit an authoritative `testconfig.json` under
+`platformOptions.Coverlet`; otherwise coverlet.MTP's dynamic test-host exclusions collapse those
+names into a wildcard and silently skip the assemblies. Microsoft.AspNetCore.TestHost
 is already available through Microsoft.AspNetCore.Mvc.Testing. Do not use EF's InMemory
 provider to claim relational query, migration, transaction, constraint or tenancy correctness.
 
