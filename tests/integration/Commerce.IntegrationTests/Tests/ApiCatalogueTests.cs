@@ -177,26 +177,27 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         }
     }
 
-    /// <summary>Each configured major version is served byte-for-byte from its own binding.</summary>
+    /// <summary>Each configured major version is served byte-for-byte from its own binding and cluster origin.</summary>
     /// <returns>The verification task.</returns>
     [Fact]
     public async Task ServesEveryConfiguredDocumentVersionExactly()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var certificate = CreateCertificate();
-        await using var stub = await CatalogueStub.StartAsync(cancellationToken);
-        stub.Serve("orders-v1", OrdersDocument, OrdersETag);
-        stub.Serve("orders-v2", OrdersV2Document);
+        await using var ordersV1Stub = await CatalogueStub.StartAsync(cancellationToken);
+        ordersV1Stub.Serve("orders-v1", OrdersDocument, OrdersETag);
+        await using var ordersV2Stub = await CatalogueStub.StartAsync(cancellationToken);
+        ordersV2Stub.Serve("orders-v2", OrdersV2Document);
         var adminPort = FreePort.Next();
         var cataloguePort = FreePort.Next();
         var documents = new CatalogueDocument[]
         {
-            new("orders-v1", "orders", 1, "orders-v1", stub.Address, ["getCommerceCatalog"]),
-            new("orders-v2", "orders", 2, "orders-v2", stub.Address, ["getCommerceCatalogV2"]),
+            new("orders-v1", "orders", 1, "orders-v1", ordersV1Stub.Address, ["getCommerceCatalog"]),
+            new("orders-v2", "orders", 2, "orders-v2", ordersV2Stub.Address, ["getCommerceCatalogV2"]),
         };
         var application = BuildCatalogueHost(
             "Testing",
-            stub.Address,
+            ordersV1Stub.Address,
             adminPort,
             cataloguePort,
             certificate.Path,
@@ -222,9 +223,12 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             html.ShouldContain("orders-v1");
             html.ShouldContain("orders-v2");
 
-            stub.Observations.Select(observation => observation.Path).ShouldBe(
+            ordersV1Stub.Observations.Select(observation => observation.Path).ShouldBe(
             [
                 "/openapi/orders-v1.json",
+            ]);
+            ordersV2Stub.Observations.Select(observation => observation.Path).ShouldBe(
+            [
                 "/openapi/orders-v2.json",
             ]);
         }
