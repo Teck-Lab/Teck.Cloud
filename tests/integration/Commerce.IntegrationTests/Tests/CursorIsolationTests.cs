@@ -115,7 +115,13 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
         var seeded = seed.SeededOrders[seed.AccountC];
         seeded.Length.ShouldBe(2);
         var connectionString = seed.Stack.Postgres.Orders.ConnectionString;
-        _ = await CreateOlderCustomerOrderAsync(seed, cancellationToken).ConfigureAwait(true);
+        var movedOrderId = seed.SeededOrders[seed.AccountA][0];
+        var moved = await MoveOrderToCustomerAsync(
+            connectionString,
+            movedOrderId,
+            seed.AccountC,
+            new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            cancellationToken).ConfigureAwait(true);
         var tied = new DateTimeOffset(2099, 1, 1, 0, 0, 0, TimeSpan.Zero);
         var originals = new (Guid Id, DateTimeOffset? UpdatedOn)[seeded.Length];
         try
@@ -124,11 +130,7 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
             {
                 originals[index] = (
                     seeded[index],
-                    await Db.TimestampAsync(
-                        connectionString,
-                        """SELECT "UpdatedOn" FROM orders."Orders" WHERE "Id" = $1""",
-                        cancellationToken,
-                        seeded[index]).ConfigureAwait(true));
+                    await ReadUpdatedOnAsync(connectionString, seeded[index], cancellationToken).ConfigureAwait(true));
             }
 
             foreach (var orderId in seeded)
@@ -138,8 +140,10 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
 
             var response = await seed.CustomerHttp.GetAsync("/v1/commerce/orders?limit=2", seed.CustomerC, cancellationToken).ConfigureAwait(true);
             response.Status.ShouldBe(HttpStatusCode.OK, response.Body);
-            var items = response.Json()["items"]!.AsArray();
+            var page = response.Json();
+            var items = page["items"]!.AsArray();
             items.Count.ShouldBe(2);
+            _ = page["nextCursor"].ShouldNotBeNull();
             var returnedIds = items.Select(item => item!["orderId"]!.GetValue<string>()).ToArray();
             var expectedIds = seeded.Select(orderId => orderId.ToString("D")).Order(StringComparer.Ordinal).ToArray();
             returnedIds.ShouldBe(expectedIds);
@@ -154,37 +158,64 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
                     _ = await SetUpdatedOnAsync(connectionString, orderId, updatedOn, CancellationToken.None).ConfigureAwait(true);
                 }
             }
+
+            _ = await RestoreOrderPlacementAsync(connectionString, movedOrderId, moved, CancellationToken.None).ConfigureAwait(true);
         }
     }
 
-    private static async Task<Guid> CreateOlderCustomerOrderAsync(CursorSeed seed, CancellationToken cancellationToken)
+    private static Task<DateTimeOffset?> ReadUpdatedOnAsync(
+        string connectionString,
+        Guid orderId,
+        CancellationToken cancellationToken) =>
+        Db.TimestampAsync(
+            connectionString,
+            """SELECT "UpdatedOn" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            orderId);
+
+    private static async Task<OrderPlacement> MoveOrderToCustomerAsync(
+        string connectionString,
+        Guid orderId,
+        CustomerAccount account,
+        DateTimeOffset updatedOn,
+        CancellationToken cancellationToken)
     {
-        var connectionString = seed.Stack.Postgres.Orders.ConnectionString;
-        var older = new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
-        var order = await CommerceFlow.CreatePayableOrderAsync(
-            seed.Stack,
-            seed.CustomerHttp,
-            seed.CustomerC,
-            CommerceTestConfiguration.SharedOfferId,
-            [],
-            cancellationToken).ConfigureAwait(true);
-        await BoundedWait.UntilAsync(
-            async probe => await Db.ScalarAsync(
+        var original = new OrderPlacement(
+            (await Db.TextAsync(
                 connectionString,
-                """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 AND "CheckoutProviderSessionId" IS NOT NULL""",
-                probe,
-                order.OrderId).ConfigureAwait(true) == 1,
-            TimeSpan.FromSeconds(30),
-            "The extra customer order did not bind its provider session.",
-            cancellationToken).ConfigureAwait(true);
+                """SELECT "TenantId" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                orderId).ConfigureAwait(true)).ShouldNotBeNull(),
+            (await Db.TextAsync(
+                connectionString,
+                """SELECT "SubjectId" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                orderId).ConfigureAwait(true)).ShouldNotBeNull(),
+            await ReadUpdatedOnAsync(connectionString, orderId, cancellationToken).ConfigureAwait(true));
         (await Db.ExecuteAsync(
             connectionString,
-            """UPDATE orders."Orders" SET "CreatedAt" = $1, "UpdatedOn" = $1 WHERE "Id" = $2""",
+            """UPDATE orders."Orders" SET "TenantId" = $1, "SubjectId" = $2, "UpdatedOn" = $3 WHERE "Id" = $4""",
             cancellationToken,
-            older,
-            order.OrderId).ConfigureAwait(true)).ShouldBe(1);
-        return order.OrderId;
+            account.TenantId.ToString("D"),
+            account.SubjectId,
+            updatedOn,
+            orderId).ConfigureAwait(true)).ShouldBe(1);
+        return original;
     }
+
+    private static Task<int> RestoreOrderPlacementAsync(
+        string connectionString,
+        Guid orderId,
+        OrderPlacement original,
+        CancellationToken cancellationToken) =>
+        Db.ExecuteAsync(
+            connectionString,
+            """UPDATE orders."Orders" SET "TenantId" = $1, "SubjectId" = $2, "UpdatedOn" = $3 WHERE "Id" = $4""",
+            cancellationToken,
+            original.TenantId,
+            original.SubjectId,
+            original.UpdatedOn,
+            orderId);
 
     private static Task<int> SetUpdatedOnAsync(
         string connectionString,
@@ -543,4 +574,6 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
     }
 
     private sealed record Page(JsonObject[] Items, string? NextCursor);
+
+    private sealed record OrderPlacement(string TenantId, string SubjectId, DateTimeOffset? UpdatedOn);
 }

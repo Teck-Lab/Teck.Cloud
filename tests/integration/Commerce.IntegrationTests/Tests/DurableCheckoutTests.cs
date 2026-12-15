@@ -778,14 +778,25 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         snapshot.HasOpenRenewal.ShouldBeTrue();
         var leaseToken = Guid.NewGuid();
         (await ForgeJobLeaseAsync(stack, renewal.JobId, leaseToken, cancellationToken).ConfigureAwait(true)).ShouldBe(1);
-
+        const int retrySeconds = 300;
+        var before = DateTimeOffset.UtcNow;
         var applied = await ProviderReconciliationLeaseTestHelpers.InvokeOrdersAsync(
             stack,
             order.TenantId,
-            new ApplyPaymentSnapshotCommand(order.TenantId, order.OrderId, renewal.JobId, leaseToken, snapshot) { RetrySeconds = 300 },
+            new ApplyPaymentSnapshotCommand(order.TenantId, order.OrderId, renewal.JobId, leaseToken, snapshot) { RetrySeconds = retrySeconds },
             cancellationToken).ConfigureAwait(true);
+        var after = DateTimeOffset.UtcNow;
         applied.IsError.ShouldBeFalse();
         applied.Value.ShouldBeTrue();
+        var persistedDueAt = await Db.TimestampAsync(
+            connectionString,
+            """SELECT "DueAt" FROM orders."ReconciliationJobs" WHERE "Id" = $1""",
+            cancellationToken,
+            renewal.JobId).ConfigureAwait(true);
+        _ = persistedDueAt.ShouldNotBeNull();
+        persistedDueAt.Value.ShouldBeGreaterThanOrEqualTo(before.AddSeconds(retrySeconds - 1));
+        persistedDueAt.Value.ShouldBeLessThanOrEqualTo(after.AddSeconds(retrySeconds + 1));
+        persistedDueAt.Value.ShouldBeLessThan(renewal.DueAt);
         (await Db.ScalarAsync(
             connectionString,
             """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "Id" = $1 AND "Status" = 1 AND "LeaseToken" IS NULL AND "LeaseUntil" IS NULL AND "CompletedAt" IS NULL AND "DueAt" > now()""",

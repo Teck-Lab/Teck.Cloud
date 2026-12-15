@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Shouldly;
 using Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 using Xunit;
@@ -32,11 +33,22 @@ namespace Commerce.IntegrationTests.Tests;
 public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
 {
     private const string CataloguePassword = "fixture-catalogue-password";
+    private const string WrongCataloguePassword = "not-the-configured-password";
+    private const string BasicChallenge = "Basic realm=\"commerce-api-catalogue\"";
     private const string CertificatePassword = "fixture-certificate-password";
     private const string TrustFingerprint = "fixture-upstream-trust";
     private const string RotatedTrustFingerprint = "fixture-upstream-trust-rotated";
     private const string OrdersETag = "\"orders-v1-etag\"";
     private const string StaleWarning = "110 \"Response is stale\"";
+    private const string WrongDocumentIdMarker = "wrong-document-id-marker";
+    private const string XmlInvalidMarker = "invalid-xml-marker";
+    private const string HtmlInvalidMarker = "invalid-html-marker";
+    private const string MalformedJsonMarker = "invalid-json-marker";
+    private const string XmlOrdersDocument = "<openapi><info>" + XmlInvalidMarker + "</info></openapi>";
+    private const string HtmlOrdersDocument = "<!doctype html><html><body>" + HtmlInvalidMarker + "</body></html>";
+    private const string MalformedJsonOrdersDocument =
+        "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"" + MalformedJsonMarker;
+
     private const string UpstreamFailureMarker = "upstream-failure-body-marker";
     private const string ReaddedOrdersMarker = "readded-orders-bytes";
     private const string OldTrustOrderMarker = "old-trust-bytes";
@@ -152,9 +164,23 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         await using var stub = await CatalogueStub.StartAsync(cancellationToken);
         stub.Serve("orders-v1", OrdersDocument);
         stub.Serve("licensing-v1", LicensingDocument);
+        using var logs = new HostLogCapture();
         var adminPort = FreePort.Next();
         var cataloguePort = FreePort.Next();
-        var application = BuildCatalogueHost("Testing", stub.Address, adminPort, cataloguePort, certificate.Path, enabled: true, CataloguePassword);
+        var application = BuildCatalogueHost(
+            "Testing",
+            stub.Address,
+            adminPort,
+            cataloguePort,
+            certificate.Path,
+            enabled: true,
+            CataloguePassword,
+            configure: builder =>
+            {
+                _ = builder.Services.AddSingleton<ILoggerFactory>(_ => LoggerFactory.Create(logging => logging
+                    .SetMinimumLevel(LogLevel.Information)
+                    .AddProvider(logs)));
+            });
         await application.StartAsync(cancellationToken);
         try
         {
@@ -168,6 +194,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             observations.Count.ShouldBe(2);
             observations.ShouldAllBe(observation => observation.Authorization == null);
             observations.ShouldAllBe(observation => !observation.Path.Contains(CataloguePassword, StringComparison.Ordinal));
+            AssertCredentialsNotLogged(logs);
         }
         finally
         {
@@ -209,19 +236,21 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         {
             using var client = CreateClient(cataloguePort, certificate.Thumbprint);
             var ordersV1Body = await GetDocumentTextAsync(client, "/openapi/orders-v1.json", cancellationToken);
+            ordersV1Body.ShouldContain("\"title\":\"Orders\"");
+            ordersV1Body.ShouldContain("\"version\":\"1.0.0\"");
             ordersV1Body.ShouldContain("\"x-teck-document-id\":\"orders-v1\"");
+            ordersV1Body.ShouldNotContain("\"servers\"");
             ordersV1Body.ShouldNotContain("orders-v2");
-
             var ordersV2Body = await GetDocumentTextAsync(client, "/openapi/orders-v2.json", cancellationToken);
-            ordersV2Body.ShouldContain("\"x-teck-document-id\":\"orders-v2\"");
+            ordersV2Body.ShouldContain("\"title\":\"Orders v2\"");
             ordersV2Body.ShouldContain("\"version\":\"2.0.0\"");
+            ordersV2Body.ShouldContain("\"x-teck-document-id\":\"orders-v2\"");
+            ordersV2Body.ShouldNotContain("\"servers\"");
             ordersV2Body.ShouldNotContain("orders-v1");
-
             using var scalar = await SendAuthorizedAsync(client, HttpMethod.Get, "/scalar", cancellationToken);
             scalar.StatusCode.ShouldBe(HttpStatusCode.OK);
             var html = await scalar.Content.ReadAsStringAsync(cancellationToken);
-            html.ShouldContain("orders-v1");
-            html.ShouldContain("orders-v2");
+            html.ShouldContain("""{"title":"orders-v1","url":"openapi/orders-v1.json"},{"title":"orders-v2","url":"openapi/orders-v2.json"}""");
 
             ordersV1Stub.Observations.Select(observation => observation.Path).ShouldBe(
             [
@@ -329,7 +358,14 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             stale.Headers.GetValues("Warning").ShouldHaveSingleItem().ShouldBe(StaleWarning);
             Encoding.UTF8.GetString(staleBytes).ShouldNotContain(UpstreamFailureMarker);
 
-            clock.Advance(StaleWindow + TimeSpan.FromSeconds(1));
+            clock.Advance(StaleWindow - FreshWindow - TimeSpan.FromSeconds(2));
+            using var nearLimit = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            nearLimit.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var nearLimitBytes = await nearLimit.Content.ReadAsByteArrayAsync(cancellationToken);
+            nearLimitBytes.AsSpan().SequenceEqual(firstBytes).ShouldBeTrue();
+            nearLimit.Headers.GetValues("Warning").ShouldHaveSingleItem().ShouldBe(StaleWarning);
+
+            clock.Advance(TimeSpan.FromSeconds(2));
             using var unavailable = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             unavailable.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
             var unavailableBody = await unavailable.Content.ReadAsStringAsync(cancellationToken);
@@ -400,28 +436,56 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         }
     }
 
-    /// <summary>A cold cache with an invalid upstream document returns a sanitized dependency failure.</summary>
+    /// <summary>An invalid upstream document fails cold and keeps last good bytes when warm.</summary>
+    /// <param name="document">The invalid upstream document.</param>
+    /// <param name="marker">The marker that must never be served or leaked.</param>
     /// <returns>The verification task.</returns>
-    [Fact]
-    public async Task ReturnsSanitizedDependencyFailureForInvalidDocument()
+    [Theory]
+    [InlineData(InvalidOrdersDocument, WrongDocumentIdMarker)]
+    [InlineData(XmlOrdersDocument, XmlInvalidMarker)]
+    [InlineData(HtmlOrdersDocument, HtmlInvalidMarker)]
+    [InlineData(MalformedJsonOrdersDocument, MalformedJsonMarker)]
+    public async Task ReturnsSanitizedDependencyFailureForInvalidDocument(string document, string marker)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
         var certificate = CreateCertificate();
         await using var stub = await CatalogueStub.StartAsync(cancellationToken);
-        stub.Serve("orders-v1", InvalidOrdersDocument);
-        stub.Serve("licensing-v1", LicensingDocument);
+        stub.Serve("orders-v1", document);
         var adminPort = FreePort.Next();
         var cataloguePort = FreePort.Next();
-        var application = BuildCatalogueHost("Testing", stub.Address, adminPort, cataloguePort, certificate.Path, enabled: true, CataloguePassword);
+        var application = BuildCatalogueHost(
+            "Testing",
+            stub.Address,
+            adminPort,
+            cataloguePort,
+            certificate.Path,
+            enabled: true,
+            CataloguePassword,
+            timeProvider: clock);
         await application.StartAsync(cancellationToken);
         try
         {
             using var client = CreateClient(cataloguePort, certificate.Thumbprint);
-            using var response = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
-            response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
-            var body = await response.Content.ReadAsStringAsync(cancellationToken);
-            body.ShouldContain("dependency_unavailable");
-            body.ShouldNotContain("wrong-document-id-marker");
+            using var cold = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            cold.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+            var coldBody = await cold.Content.ReadAsStringAsync(cancellationToken);
+            coldBody.ShouldContain("dependency_unavailable");
+            coldBody.ShouldNotContain(marker);
+
+            stub.Serve("orders-v1", OrdersDocument);
+            var goodBytes = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
+            Encoding.UTF8.GetString(goodBytes).ShouldContain("\"x-teck-document-id\":\"orders-v1\"");
+
+            clock.Advance(FreshWindow + TimeSpan.FromSeconds(1));
+            stub.Serve("orders-v1", document);
+            using var warm = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            warm.StatusCode.ShouldBe(HttpStatusCode.OK);
+            warm.Headers.GetValues("Warning").ShouldHaveSingleItem().ShouldBe(StaleWarning);
+            var warmBytes = await warm.Content.ReadAsByteArrayAsync(cancellationToken);
+            warmBytes.AsSpan().SequenceEqual(goodBytes).ShouldBeTrue();
+            Encoding.UTF8.GetString(warmBytes).ShouldNotContain(marker);
+            stub.BodyWrites.ShouldBe(3);
         }
         finally
         {
@@ -1482,17 +1546,29 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     }
 #pragma warning restore MA0051
 
+    private static void AssertCredentialsNotLogged(HostLogCapture logs)
+    {
+        var basicCredential = Convert.ToBase64String(Encoding.UTF8.GetBytes("catalogue:" + CataloguePassword));
+        var messages = logs.AllMessages();
+        messages.ShouldNotBeEmpty();
+        messages.ShouldAllBe(message =>
+            !message.Contains(CataloguePassword, StringComparison.Ordinal)
+            && !message.Contains(WrongCataloguePassword, StringComparison.Ordinal)
+            && !message.Contains(basicCredential, StringComparison.Ordinal));
+    }
+
     private static async Task AssertRejectedCredentialsAsync(HttpClient client, CancellationToken cancellationToken)
     {
         using var missing = new HttpRequestMessage(HttpMethod.Get, "/openapi/orders-v1.json");
         using var missingResponse = await client.SendAsync(missing, cancellationToken);
         missingResponse.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-        missingResponse.Headers.WwwAuthenticate.ToString().ShouldBe("Basic realm=\"commerce-api-catalogue\"");
+        missingResponse.Headers.WwwAuthenticate.ToString().ShouldBe(BasicChallenge);
 
         using var wrong = new HttpRequestMessage(HttpMethod.Get, "/openapi/orders-v1.json");
-        AddBasic(wrong, "not-the-configured-password");
+        AddBasic(wrong, WrongCataloguePassword);
         using var wrongResponse = await client.SendAsync(wrong, cancellationToken);
         wrongResponse.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        wrongResponse.Headers.WwwAuthenticate.ToString().ShouldBe(BasicChallenge);
     }
 
     private static async Task AssertAcceptedDocumentsAsync(HttpClient client, CancellationToken cancellationToken)
