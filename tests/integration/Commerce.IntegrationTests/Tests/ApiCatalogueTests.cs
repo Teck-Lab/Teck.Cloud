@@ -186,6 +186,10 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             observations.ShouldAllBe(observation => observation.Authorization == null);
             observations.ShouldAllBe(observation => !observation.Path.Contains(CataloguePassword, StringComparison.Ordinal));
             AssertCredentialsNotLogged(logs);
+            logs.AllMessages().ShouldContain(message => message.StartsWith(
+                "Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue.ApiCatalogueListener|Information|"
+                + "The Commerce API catalogue listener is bound to ",
+                StringComparison.Ordinal));
         }
         finally
         {
