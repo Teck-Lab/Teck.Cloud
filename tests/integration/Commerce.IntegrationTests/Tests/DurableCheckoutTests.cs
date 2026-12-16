@@ -1203,6 +1203,39 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             cancellationToken,
             checkout.OrderId).ConfigureAwait(true)).ShouldBe(boundSession);
         stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
+
+        // Refresh the same expired binding after its stale checkout details have already been cleared.
+        (await ExecuteAsync(
+            stack,
+            """WITH requeued AS (UPDATE orders."ReconciliationJobs" SET "Status" = 1, "DueAt" = now(), "LeaseToken" = NULL, "LeaseUntil" = NULL, "CompletedAt" = NULL WHERE "OrderId" = $1 AND "Kind" = 1 AND "Status" = 2 AND "IsDeleted" = FALSE RETURNING 1) SELECT count(*) FROM requeued""",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
+        await BoundedWait.UntilAsync(
+            async probe => await Db.ScalarAsync(
+                connectionString,
+                """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 1 AND "Status" = 2""",
+                probe,
+                checkout.OrderId).ConfigureAwait(true) == 1,
+            TimeSpan.FromSeconds(90),
+            "The requeued checkout job did not complete the unchanged expired binding refresh.",
+            cancellationToken).ConfigureAwait(true);
+
+        (await Db.TextAsync(
+            connectionString,
+            """SELECT "CheckoutUrl" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBeNull();
+        (await Db.TimestampAsync(
+            connectionString,
+            """SELECT "CheckoutExpiresAt" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBeNull();
+        (await Db.TextAsync(
+            connectionString,
+            """SELECT "CheckoutProviderSessionId" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            checkout.OrderId).ConfigureAwait(true)).ShouldBe(boundSession);
+        stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(1);
     }
 
 #pragma warning restore MA0051

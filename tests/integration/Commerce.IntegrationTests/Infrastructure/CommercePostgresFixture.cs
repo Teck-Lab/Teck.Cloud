@@ -133,6 +133,8 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
     /// <summary>Gets the tenant-two fixture role connection string for the shared target.</summary>
     public string TenantTwoReadConnection => Connection(SharedTarget, "fixture_tenant_two", _tenantTwoPassword);
 
+    internal IReadOnlyList<string> ContainerIds => [_orders.Id, _licensing.Id, _shared.Id, _dedicated.Id, _standby.Id];
+
     private string StandbyScript => string.Join(
         '\n',
         "set -e",
@@ -230,18 +232,16 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
-        foreach (var container in new[] { _standby, _dedicated, _shared, _licensing, _orders })
+        try
         {
-            if (container is not null)
-            {
-                await container.DisposeAsync().ConfigureAwait(false);
-            }
+            await CommerceFixtureCleanup.DisposeAsync(_standby, _dedicated, _shared, _licensing, _orders, _network).ConfigureAwait(false);
         }
-
-        await _network.DisposeAsync().ConfigureAwait(false);
-        if (Directory.Exists(_tlsDirectory))
+        finally
         {
-            Directory.Delete(_tlsDirectory, recursive: true);
+            if (Directory.Exists(_tlsDirectory))
+            {
+                Directory.Delete(_tlsDirectory, recursive: true);
+            }
         }
     }
 

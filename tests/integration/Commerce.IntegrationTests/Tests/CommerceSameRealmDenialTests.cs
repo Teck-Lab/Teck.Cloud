@@ -317,25 +317,23 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
     public async Task InvalidEdgeConfigurationReloadClosesAdmissionBeforeAuthentication()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var ordersPort = FreePort.Next();
-        var identityPort = FreePort.Next();
-        using var ordersProbe = new TcpListener(IPAddress.Loopback, ordersPort);
-        using var identityProbe = new TcpListener(IPAddress.Loopback, identityPort);
+        using var ordersProbe = new TcpListener(IPAddress.Loopback, 0);
+        using var identityProbe = new TcpListener(IPAddress.Loopback, 0);
         ordersProbe.Start();
         identityProbe.Start();
+        var ordersOrigin = $"http://{ordersProbe.LocalEndpoint}";
+        var identityOrigin = $"http://{identityProbe.LocalEndpoint}";
         var arguments = new[]
         {
             "--environment=Testing",
             "--urls=http://127.0.0.1:0",
             "--Commerce:Transport=IsolatedDevelopment",
-            "--Commerce:Orders:HttpAddress=http://127.0.0.1:" + ordersPort.ToString(CultureInfo.InvariantCulture),
-            "--Commerce:Identity:ServerUrl=http://127.0.0.1:" + identityPort.ToString(CultureInfo.InvariantCulture),
+            "--Commerce:Orders:HttpAddress=" + ordersOrigin,
+            "--Commerce:Identity:ServerUrl=" + identityOrigin,
             "--Commerce:Identity:Realm=teck-local",
-            "--Commerce:Identity:PublicIssuer=http://127.0.0.1:"
-                + identityPort.ToString(CultureInfo.InvariantCulture) + "/realms/teck-local",
+            "--Commerce:Identity:PublicIssuer=" + identityOrigin + "/realms/teck-local",
             "--Commerce:Identity:Transport=IsolatedDevelopment",
-            "--Commerce:Identity:TokenEndpoint=http://127.0.0.1:"
-                + identityPort.ToString(CultureInfo.InvariantCulture) + "/realms/teck-local/protocol/openid-connect/token",
+            "--Commerce:Identity:TokenEndpoint=" + identityOrigin + "/realms/teck-local/protocol/openid-connect/token",
             "--Commerce:Identity:ClientId=" + CommerceAuth.AdminGatewayClientId,
             "--Commerce:Identity:ClientSecret=focused-admission-test-secret",
         };
@@ -361,9 +359,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             using var invalid = await SendBearerAsync(client, path, cancellationToken).ConfigureAwait(true);
             await AssertAdmissionClosedAsync(invalid, ordersProbe, identityProbe, cancellationToken).ConfigureAwait(true);
 
-            reloadable.Assign(
-                "Commerce:Orders:HttpAddress",
-                "http://127.0.0.1:" + FreePort.Next().ToString(CultureInfo.InvariantCulture));
+            reloadable.Assign("Commerce:Orders:HttpAddress", identityOrigin);
             configuration.Reload();
             using var changed = await SendBearerAsync(client, path, cancellationToken).ConfigureAwait(true);
             await AssertAdmissionClosedAsync(changed, ordersProbe, identityProbe, cancellationToken).ConfigureAwait(true);

@@ -37,15 +37,15 @@ public sealed class CommerceYarpLicenseContractTests(CommerceKeycloakFixture key
         var desired = await CommerceFlow.DesiredRevisionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
 
         await stack.Licensing.StopAsync(cancellationToken).ConfigureAwait(true);
-        await using var fake = await FakeLicensingServer.StartAsync(
-            stack.LicensingAddress,
-            new FakeCommerceScript().License(
-                checkout.OrderId.ToString("D"),
-                desired,
-                LicenseReply.Error(StatusCode.PermissionDenied, CommerceErrorCodes.Forbidden)),
-            cancellationToken).ConfigureAwait(true);
         try
         {
+            await using var fake = await FakeLicensingServer.StartAsync(
+                stack.LicensingBind,
+                new FakeCommerceScript().License(
+                    checkout.OrderId.ToString("D"),
+                    desired,
+                    LicenseReply.Error(StatusCode.PermissionDenied, CommerceErrorCodes.Forbidden)),
+                cancellationToken).ConfigureAwait(true);
             var response = await customer.GetAsync(
                 "/v1/commerce/orders/" + checkout.OrderId.ToString("D"),
                 customerToken,
@@ -57,8 +57,8 @@ public sealed class CommerceYarpLicenseContractTests(CommerceKeycloakFixture key
         }
         finally
         {
-            await fake.DisposeAsync().ConfigureAwait(true);
-            await stack.Licensing.StartAsync(cancellationToken).ConfigureAwait(true);
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await stack.Licensing.StartAsync(cleanup.Token).ConfigureAwait(true);
         }
     }
 
@@ -86,20 +86,20 @@ public sealed class CommerceYarpLicenseContractTests(CommerceKeycloakFixture key
         var desired = await CommerceFlow.DesiredRevisionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
 
         await stack.Licensing.StopAsync(cancellationToken).ConfigureAwait(true);
-        await using var fake = await FakeLicensingServer.StartAsync(
-            stack.LicensingAddress,
-            new FakeCommerceScript()
-                .License(
-                    checkout.OrderId.ToString("D"),
-                    desired,
-                    LicenseReply.Error(StatusCode.NotFound, CommerceErrorCodes.NotFound))
-                .License(
-                    checkout.OrderId.ToString("D"),
-                    desired,
-                    LicenseReply.Error(StatusCode.PermissionDenied, CommerceErrorCodes.Forbidden)),
-            cancellationToken).ConfigureAwait(true);
         try
         {
+            await using var fake = await FakeLicensingServer.StartAsync(
+                stack.LicensingBind,
+                new FakeCommerceScript()
+                    .License(
+                        checkout.OrderId.ToString("D"),
+                        desired,
+                        LicenseReply.Error(StatusCode.NotFound, CommerceErrorCodes.NotFound))
+                    .License(
+                        checkout.OrderId.ToString("D"),
+                        desired,
+                        LicenseReply.Error(StatusCode.PermissionDenied, CommerceErrorCodes.Forbidden)),
+                cancellationToken).ConfigureAwait(true);
             var response = await customer.GetAsync(
                 "/v1/commerce/orders/" + checkout.OrderId.ToString("D"),
                 customerToken,
@@ -111,8 +111,8 @@ public sealed class CommerceYarpLicenseContractTests(CommerceKeycloakFixture key
         }
         finally
         {
-            await fake.DisposeAsync().ConfigureAwait(true);
-            await stack.Licensing.StartAsync(cancellationToken).ConfigureAwait(true);
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await stack.Licensing.StartAsync(cleanup.Token).ConfigureAwait(true);
         }
     }
 }

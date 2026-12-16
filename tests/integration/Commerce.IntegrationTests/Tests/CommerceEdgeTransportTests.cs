@@ -178,7 +178,7 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
     [Fact]
     public async Task AdminHostComposesAcceptedIsolatedLoopbackProfile()
     {
-        var address = FreePort.Http(FreePort.Next());
+        var address = new Uri("http://127.0.0.1:1");
         var application = AdminGatewayHostApi.Build(HostArguments("Testing", "IsolatedDevelopment", address.AbsoluteUri));
         try
         {
@@ -877,16 +877,14 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
         private readonly RSA _signingKey = RSA.Create(2048);
         private readonly ConcurrentQueue<RecordedExchange> _exchanges = new();
 
-        private FakeCommerceIdentityService(WebApplication application, Uri baseAddress)
+        private FakeCommerceIdentityService(WebApplication application)
         {
             _application = application;
-            BaseAddress = baseAddress;
-            Issuer = new Uri(baseAddress, "realms/" + RealmName);
         }
 
-        internal Uri BaseAddress { get; }
+        internal Uri BaseAddress { get; private set; } = null!;
 
-        internal Uri Issuer { get; }
+        internal Uri Issuer => new(BaseAddress, "realms/" + RealmName);
 
         internal Uri TokenEndpoint => new(BaseAddress, "realms/" + RealmName + "/protocol/openid-connect/token");
 
@@ -897,29 +895,42 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
         /// <inheritdoc/>
         public async ValueTask DisposeAsync()
         {
-            await _application.StopAsync(CancellationToken.None).ConfigureAwait(false);
-            await _application.DisposeAsync().ConfigureAwait(false);
-            _signingKey.Dispose();
+            try
+            {
+                await CommerceFixtureCleanup.StopAndDisposeAsync(_application, CancellationToken.None).ConfigureAwait(false);
+            }
+            finally
+            {
+                _signingKey.Dispose();
+            }
         }
 
         internal static async Task<FakeCommerceIdentityService> StartAsync(CancellationToken cancellationToken)
         {
-            var port = FreePort.Next();
             var builder = WebApplication.CreateSlimBuilder();
             _ = builder.WebHost.ConfigureKestrel(options =>
-                options.Listen(IPAddress.Loopback, port, listen => listen.Protocols = HttpProtocols.Http1));
+                options.Listen(IPAddress.Loopback, 0, listen => listen.Protocols = HttpProtocols.Http1));
             var application = builder.Build();
-            var service = new FakeCommerceIdentityService(application, FreePort.Http(port));
-            service.Map();
+            FakeCommerceIdentityService? service = null;
             try
             {
+                service = new FakeCommerceIdentityService(application);
+                service.Map();
                 await application.StartAsync(cancellationToken).ConfigureAwait(false);
+                service.BaseAddress = BoundLoopback.Read(application, Uri.UriSchemeHttp);
                 return service;
             }
-            catch
+            catch (Exception failure)
             {
-                await application.DisposeAsync().ConfigureAwait(false);
-                service._signingKey.Dispose();
+                try
+                {
+                    await CommerceFixtureCleanup.AfterFailureAsync(failure, application).ConfigureAwait(false);
+                }
+                finally
+                {
+                    service?._signingKey.Dispose();
+                }
+
                 throw;
             }
         }
@@ -1118,40 +1129,36 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
         private readonly WebApplication _application;
         private readonly ConcurrentQueue<RecordedUpstreamRequest> _requests = new();
 
-        private FakeOrdersUpstream(WebApplication application, Uri address)
+        private FakeOrdersUpstream(WebApplication application)
         {
             _application = application;
-            Address = address;
         }
 
-        internal Uri Address { get; }
+        internal Uri Address { get; private set; } = null!;
 
         internal IReadOnlyList<RecordedUpstreamRequest> Requests => [.. _requests];
 
         /// <inheritdoc/>
-        public async ValueTask DisposeAsync()
-        {
-            await _application.StopAsync(CancellationToken.None).ConfigureAwait(false);
-            await _application.DisposeAsync().ConfigureAwait(false);
-        }
+        public async ValueTask DisposeAsync() =>
+            await CommerceFixtureCleanup.StopAndDisposeAsync(_application, CancellationToken.None).ConfigureAwait(false);
 
         internal static async Task<FakeOrdersUpstream> StartAsync(CancellationToken cancellationToken)
         {
-            var port = FreePort.Next();
             var builder = WebApplication.CreateSlimBuilder();
             _ = builder.WebHost.ConfigureKestrel(options =>
-                options.Listen(IPAddress.Loopback, port, listen => listen.Protocols = HttpProtocols.Http1));
+                options.Listen(IPAddress.Loopback, 0, listen => listen.Protocols = HttpProtocols.Http1));
             var application = builder.Build();
-            var upstream = new FakeOrdersUpstream(application, FreePort.Http(port));
-            application.Run(upstream.HandleAsync);
             try
             {
+                var upstream = new FakeOrdersUpstream(application);
+                application.Run(upstream.HandleAsync);
                 await application.StartAsync(cancellationToken).ConfigureAwait(false);
+                upstream.Address = BoundLoopback.Read(application, Uri.UriSchemeHttp);
                 return upstream;
             }
-            catch
+            catch (Exception failure)
             {
-                await application.DisposeAsync().ConfigureAwait(false);
+                await CommerceFixtureCleanup.AfterFailureAsync(failure, application).ConfigureAwait(false);
                 throw;
             }
         }
@@ -1196,11 +1203,8 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
         internal RpcRecorder Recorder { get; }
 
         /// <inheritdoc/>
-        public async ValueTask DisposeAsync()
-        {
-            await _application.StopAsync(CancellationToken.None).ConfigureAwait(false);
-            await _application.DisposeAsync().ConfigureAwait(false);
-        }
+        public async ValueTask DisposeAsync() =>
+            await CommerceFixtureCleanup.StopAndDisposeAsync(_application, CancellationToken.None).ConfigureAwait(false);
 
         internal static async Task<PrivateServiceAuthHarness> StartAsync(
             PrivateServiceAuthKind kind,
@@ -1208,10 +1212,9 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
             Guid tenantId,
             CancellationToken cancellationToken)
         {
-            var port = FreePort.Next();
             var builder = WebApplication.CreateSlimBuilder();
             _ = builder.WebHost.ConfigureKestrel(options =>
-                options.Listen(IPAddress.Loopback, port, listen => listen.Protocols = HttpProtocols.Http2));
+                options.Listen(IPAddress.Loopback, 0, listen => listen.Protocols = HttpProtocols.Http2));
             var authentication = new CommerceAuthOptions
             {
                 ServerUrl = identity.BaseAddress,
@@ -1236,20 +1239,20 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
                 ? builder.Services.AddCommerceOrdersServiceAuthV2(authentication)
                 : builder.Services.AddCommerceLicensingServiceAuthV2(authentication);
             var application = builder.Build();
-            _ = application.UseRouting();
-            _ = application.UseAuthentication();
-            _ = application.UseAuthorization();
-            _ = kind == PrivateServiceAuthKind.Orders
-                ? application.MapGrpcService<RecordingOrdersService>()
-                : application.MapGrpcService<RecordingLicensingService>();
             try
             {
+                _ = application.UseRouting();
+                _ = application.UseAuthentication();
+                _ = application.UseAuthorization();
+                _ = kind == PrivateServiceAuthKind.Orders
+                    ? application.MapGrpcService<RecordingOrdersService>()
+                    : application.MapGrpcService<RecordingLicensingService>();
                 await application.StartAsync(cancellationToken).ConfigureAwait(false);
-                return new PrivateServiceAuthHarness(application, FreePort.Http(port), recorder);
+                return new PrivateServiceAuthHarness(application, BoundLoopback.Read(application, Uri.UriSchemeHttp), recorder);
             }
-            catch
+            catch (Exception failure)
             {
-                await application.DisposeAsync().ConfigureAwait(false);
+                await CommerceFixtureCleanup.AfterFailureAsync(failure, application).ConfigureAwait(false);
                 throw;
             }
         }

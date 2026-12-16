@@ -18,6 +18,10 @@ internal sealed class CommerceStack : IAsyncDisposable
     private CommerceHost? _licensing;
     private CommerceHost? _customerGatewayHost;
     private CommerceHost? _adminGatewayHost;
+    private OwnedLoopbackListener? _ordersBind;
+    private OwnedLoopbackListener? _ordersHttpBind;
+    private OwnedLoopbackListener? _licensingBind;
+    private bool _disposed;
 
     private CommerceStack(
         CommerceKeycloakFixture keycloak,
@@ -31,11 +35,6 @@ internal sealed class CommerceStack : IAsyncDisposable
         Rabbit = new CommerceRabbitMqFixture();
         Redis = new CommerceRedisFixture();
         Stripe = new StripeProviderFixture();
-        OrdersAddress = FreePort.Http(FreePort.Next());
-        OrdersHttpAddress = FreePort.Http(FreePort.Next());
-        LicensingAddress = FreePort.Http(FreePort.Next());
-        CustomerGatewayAddress = FreePort.Http(FreePort.Next());
-        AdminGatewayAddress = FreePort.Http(FreePort.Next());
     }
 
     internal CommerceKeycloakFixture Keycloak { get; }
@@ -62,67 +61,53 @@ internal sealed class CommerceStack : IAsyncDisposable
 
     internal HostLogCapture LicensingLogs { get; } = new();
 
-    internal Uri OrdersAddress { get; }
+    internal Uri OrdersAddress { get; private set; } = null!;
 
-    internal Uri OrdersHttpAddress { get; }
+    internal Uri OrdersHttpAddress { get; private set; } = null!;
 
-    internal Uri LicensingAddress { get; }
+    internal Uri LicensingAddress { get; private set; } = null!;
 
-    internal Uri CustomerGatewayAddress { get; }
+    internal Uri CustomerGatewayAddress => _customerGatewayHost?.HttpAddress ?? throw new InvalidOperationException("The customer gateway has not started.");
 
-    internal Uri AdminGatewayAddress { get; }
+    internal Uri AdminGatewayAddress => _adminGatewayHost?.HttpAddress ?? throw new InvalidOperationException("The admin gateway has not started.");
+
+    internal OwnedLoopbackListener OrdersBind => _ordersBind ?? throw new InvalidOperationException("The Orders gRPC listener is not owned.");
+
+    internal OwnedLoopbackListener LicensingBind => _licensingBind ?? throw new InvalidOperationException("The Licensing listener is not owned.");
 
     internal CommerceHost Orders => _orders ?? throw new InvalidOperationException("Orders is not running.");
 
     internal CommerceHost Licensing => _licensing ?? throw new InvalidOperationException("Licensing is not running.");
 
     /// <inheritdoc/>
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (_adminGatewayHost is not null)
+        if (_disposed)
         {
-            await _adminGatewayHost.DisposeAsync().ConfigureAwait(false);
+            return ValueTask.CompletedTask;
         }
 
-        if (_customerGatewayHost is not null)
-        {
-            await _customerGatewayHost.DisposeAsync().ConfigureAwait(false);
-        }
-
-        if (_licensing is not null)
-        {
-            await _licensing.DisposeAsync().ConfigureAwait(false);
-        }
-
-        if (_orders is not null)
-        {
-            await _orders.DisposeAsync().ConfigureAwait(false);
-        }
-
-        await Stripe.DisposeAsync().ConfigureAwait(false);
-        await Redis.DisposeAsync().ConfigureAwait(false);
-        await Rabbit.DisposeAsync().ConfigureAwait(false);
-        await Postgres.DisposeAsync().ConfigureAwait(false);
+        _disposed = true;
+        return CommerceFixtureCleanup.DisposeAsync(
+            _adminGatewayHost,
+            _customerGatewayHost,
+            _licensing,
+            _orders,
+            _licensingBind,
+            _ordersHttpBind,
+            _ordersBind,
+            Stripe,
+            Redis,
+            Rabbit,
+            Postgres);
     }
 
     /// <summary>Starts only the disposable dependencies and reserves listener addresses; no host runs.</summary>
     /// <param name="keycloak">The shared disposable identity provider.</param>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The stack whose <see cref="CommerceTestConfiguration"/> arguments address the same dependencies.</returns>
-    internal static async Task<CommerceStack> StartDependenciesAsync(CommerceKeycloakFixture keycloak, CancellationToken cancellationToken)
-    {
-        var stack = new CommerceStack(keycloak, dataAccessWitness: null, tenantDirectoryOverride: null);
-        try
-        {
-            await stack.InitializeDependenciesAsync(cancellationToken).ConfigureAwait(false);
-            return stack;
-        }
-        catch
-        {
-            await stack.DisposeAsync().ConfigureAwait(false);
-            throw;
-        }
-    }
+    internal static Task<CommerceStack> StartDependenciesAsync(CommerceKeycloakFixture keycloak, CancellationToken cancellationToken) =>
+        StartDependencyFixturesAsync(keycloak, cancellationToken);
 
     internal static async Task<CommerceStack> StartAsync(
         CommerceKeycloakFixture keycloak,
@@ -131,8 +116,16 @@ internal sealed class CommerceStack : IAsyncDisposable
         ITenantDirectory? tenantDirectoryOverride = null)
     {
         var stack = new CommerceStack(keycloak, dataAccessWitness, tenantDirectoryOverride);
-        await stack.InitializeAsync(cancellationToken).ConfigureAwait(false);
-        return stack;
+        try
+        {
+            await stack.InitializeAsync(cancellationToken).ConfigureAwait(false);
+            return stack;
+        }
+        catch (Exception failure)
+        {
+            await CommerceFixtureCleanup.AfterFailureAsync(failure, stack).ConfigureAwait(false);
+            throw;
+        }
     }
 
     internal Task RestartOrdersAsync(CancellationToken cancellationToken) =>
@@ -241,28 +234,47 @@ internal sealed class CommerceStack : IAsyncDisposable
     internal Task<CommerceHost> StartAuxiliaryOrdersHostAsync(
         CancellationToken cancellationToken,
         int providerScanSeconds = 3600,
-        int providerRetrySeconds = 300)
-    {
-        var grpc = FreePort.Http(FreePort.Next());
-        var http = FreePort.Http(FreePort.Next());
-        var args = CommerceTestConfiguration.Orders(Keycloak, Postgres, Rabbit, Redis, Stripe, grpc, http, LicensingAddress)
-            .Append("--CommerceOrders:ProviderWork:ScanIntervalSeconds=" + providerScanSeconds.ToString(CultureInfo.InvariantCulture))
-            .Append("--CommerceOrders:ProviderWork:RetrySeconds=" + providerRetrySeconds.ToString(CultureInfo.InvariantCulture))
-            .ToArray();
-        return CommerceHost.StartAsync(BuildOrdersHost, args, http, grpc, cancellationToken);
-    }
+        int providerRetrySeconds = 300) =>
+        CommerceHost.StartAuxiliaryOrdersAsync(
+            BuildOrdersHost,
+            (grpc, http) =>
+            [
+                .. CommerceTestConfiguration.Orders(Keycloak, Postgres, Rabbit, Redis, Stripe, grpc, http, LicensingAddress),
+                "--CommerceOrders:ProviderWork:ScanIntervalSeconds=" + providerScanSeconds.ToString(CultureInfo.InvariantCulture),
+                "--CommerceOrders:ProviderWork:RetrySeconds=" + providerRetrySeconds.ToString(CultureInfo.InvariantCulture),
+            ],
+            cancellationToken);
 
     /// <summary>Starts the real Orders host with the same arguments as the full stack.</summary>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The start task.</returns>
+    /// <exception cref="InvalidOperationException">The Orders listener pair is not owned.</exception>
     internal async Task StartOrdersHostAsync(CancellationToken cancellationToken)
     {
-        _orders = await CommerceHost.StartAsync(
-            BuildOrdersHost,
-            CommerceTestConfiguration.Orders(Keycloak, Postgres, Rabbit, Redis, Stripe, OrdersAddress, OrdersHttpAddress, LicensingAddress),
-            OrdersHttpAddress,
-            OrdersAddress,
-            cancellationToken).ConfigureAwait(false);
+        if (_orders is not null)
+        {
+            await _orders.StartAsync(cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var grpc = OrdersBind;
+        var http = _ordersHttpBind ?? throw new InvalidOperationException("The Orders HTTP listener is not owned.");
+        try
+        {
+            _orders = await CommerceHost.StartAsync(
+                args => BuildOrdersHost(args, grpc, http),
+                CommerceTestConfiguration.Orders(Keycloak, Postgres, Rabbit, Redis, Stripe, OrdersAddress, OrdersHttpAddress, LicensingAddress),
+                OrdersHttpAddress,
+                OrdersAddress,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception failure)
+        {
+            _ordersBind = null;
+            _ordersHttpBind = null;
+            await CommerceFixtureCleanup.AfterFailureAsync(failure, http, grpc).ConfigureAwait(false);
+            throw;
+        }
     }
 
     /// <summary>Starts the real Licensing host with the same arguments as the full stack.</summary>
@@ -270,12 +282,28 @@ internal sealed class CommerceStack : IAsyncDisposable
     /// <returns>The start task.</returns>
     internal async Task StartLicensingHostAsync(CancellationToken cancellationToken)
     {
-        _licensing = await CommerceHost.StartAsync(
-            BuildLicensingHost,
-            LicensingArgs("K1", KeyRing.Initial()),
-            httpAddress: null,
-            grpcAddress: LicensingAddress,
-            cancellationToken).ConfigureAwait(false);
+        if (_licensing is not null)
+        {
+            await _licensing.StartAsync(cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var bind = LicensingBind;
+        try
+        {
+            _licensing = await CommerceHost.StartAsync(
+                args => BuildLicensingHost(args, bind),
+                LicensingArgs("K1", KeyRing.Initial()),
+                httpAddress: null,
+                grpcAddress: LicensingAddress,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception failure)
+        {
+            _licensingBind = null;
+            await CommerceFixtureCleanup.AfterFailureAsync(failure, bind).ConfigureAwait(false);
+            throw;
+        }
     }
 
     private static void AttachLogCapture(IServiceCollection services, HostLogCapture capture)
@@ -286,45 +314,72 @@ internal sealed class CommerceStack : IAsyncDisposable
             .AddProvider(capture)));
     }
 
-    private Task InitializeDependenciesAsync(CancellationToken cancellationToken) =>
-        Task.WhenAll(
-            Postgres.InitializeAsync().AsTask(),
-            Rabbit.InitializeAsync().AsTask(),
-            Redis.InitializeAsync().AsTask(),
-            Stripe.InitializeAsync().AsTask()).WaitAsync(cancellationToken);
-
-    private async Task InitializeAsync(CancellationToken cancellationToken)
+    private static async Task<CommerceStack> StartDependencyFixturesAsync(
+        CommerceKeycloakFixture keycloak, CancellationToken cancellationToken)
     {
+        var stack = new CommerceStack(keycloak, dataAccessWitness: null, tenantDirectoryOverride: null);
         try
         {
-            await InitializeDependenciesAsync(cancellationToken).ConfigureAwait(false);
-            await StartOrdersHostAsync(cancellationToken).ConfigureAwait(false);
-            await StartLicensingHostAsync(cancellationToken).ConfigureAwait(false);
-            _customerGatewayHost = await CommerceHost.StartAsync(
-                CustomerGatewayHostApi.Build,
-                CommerceTestConfiguration.CustomerGateway(Keycloak, CustomerGatewayAddress, OrdersHttpAddress),
-                httpAddress: CustomerGatewayAddress,
-                grpcAddress: null,
-                cancellationToken).ConfigureAwait(false);
-            _adminGatewayHost = await CommerceHost.StartAsync(
-                AdminGatewayHostApi.Build,
-                CommerceTestConfiguration.AdminGateway(Keycloak, AdminGatewayAddress, OrdersHttpAddress),
-                httpAddress: AdminGatewayAddress,
-                grpcAddress: null,
-                cancellationToken).ConfigureAwait(false);
+            await stack.InitializeDependenciesAsync(cancellationToken).ConfigureAwait(false);
+            await stack.BindListenersAsync(cancellationToken).ConfigureAwait(false);
+            return stack;
         }
-        catch
+        catch (Exception failure)
         {
-            await DisposeAsync().ConfigureAwait(false);
+            await CommerceFixtureCleanup.AfterFailureAsync(failure, stack).ConfigureAwait(false);
             throw;
         }
     }
 
-    private WebApplication BuildOrdersHost(string[] args)
+    private async Task InitializeDependenciesAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Task.WhenAll settles every start before failure observation so rollback never leaves an unobserved starter.
+        await Task.WhenAll(
+            Postgres.InitializeAsync().AsTask(),
+            Rabbit.InitializeAsync().AsTask(),
+            Redis.InitializeAsync().AsTask(),
+            Stripe.InitializeAsync().AsTask()).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    private async Task BindListenersAsync(CancellationToken cancellationToken)
+    {
+        _ordersBind = await OwnedLoopbackListener.AllocateAsync(cancellationToken).ConfigureAwait(false);
+        OrdersAddress = _ordersBind.Address;
+        _ordersHttpBind = await OwnedLoopbackListener.AllocateAsync(cancellationToken).ConfigureAwait(false);
+        OrdersHttpAddress = _ordersHttpBind.Address;
+        _licensingBind = await OwnedLoopbackListener.AllocateAsync(cancellationToken).ConfigureAwait(false);
+        LicensingAddress = _licensingBind.Address;
+    }
+
+    private async Task InitializeAsync(CancellationToken cancellationToken)
+    {
+        await InitializeDependenciesAsync(cancellationToken).ConfigureAwait(false);
+        await BindListenersAsync(cancellationToken).ConfigureAwait(false);
+        await StartOrdersHostAsync(cancellationToken).ConfigureAwait(false);
+        await StartLicensingHostAsync(cancellationToken).ConfigureAwait(false);
+        _customerGatewayHost = await CommerceHost.StartAsync(
+            CustomerGatewayHostApi.Build,
+            CommerceTestConfiguration.CustomerGateway(Keycloak, OrdersHttpAddress),
+            httpAddress: null,
+            grpcAddress: null,
+            cancellationToken).ConfigureAwait(false);
+        _adminGatewayHost = await CommerceHost.StartAsync(
+            AdminGatewayHostApi.Build,
+            CommerceTestConfiguration.AdminGateway(Keycloak, OrdersHttpAddress),
+            httpAddress: null,
+            grpcAddress: null,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private WebApplication BuildOrdersHost(string[] args, OwnedLoopbackListener grpc, OwnedLoopbackListener http)
     {
         _ = OrdersLogs.BeginStart();
         return OrdersHostApi.Build(args, services =>
         {
+            OwnedLoopbackListener.Attach(services, grpc, http);
             AttachLogCapture(services, OrdersLogs);
             CommerceStoreReadObserver.AttachOrders(services, OrdersStoreReads);
             if (DataAccessWitness is not null)
@@ -340,11 +395,12 @@ internal sealed class CommerceStack : IAsyncDisposable
         });
     }
 
-    private WebApplication BuildLicensingHost(string[] args)
+    private WebApplication BuildLicensingHost(string[] args, OwnedLoopbackListener bind)
     {
         _ = LicensingLogs.BeginStart();
         return LicensingHostApi.Build(args, services =>
         {
+            OwnedLoopbackListener.Attach(services, bind);
             AttachLogCapture(services, LicensingLogs);
             CommerceStoreReadObserver.AttachLicensing(services, LicensingStoreReads);
             if (DataAccessWitness is not null)
