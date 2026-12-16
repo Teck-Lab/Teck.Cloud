@@ -13,5 +13,5 @@
 
 ## 3. Prove the current Commerce repair candidate and finish delivery
 
-- [ ] 3.1 Coordination binds current PR #77 head, integration tip, and the actual GitHub merge commit, then reads both fresh native aggregate checks and the dependency audit on that candidate. If the event is absent, apply the interim locked audit and pending-evidence rule in design.md. Do not mutate PR #77 under this plan or use old runs as evidence.
+- [ ] 3.1 Coordination verifies the patched Commerce tip and assembled PR #77 merge tree. Use qualifying native checks if already available; otherwise execute the single authorized close/reopen at the recorded head and unchanged base target as specified in design.md. Record the two native run URLs, checkout SHA/tree, both aggregate conclusions and successful actual locked dependency audit. Interim local proof never clears this gate. Do not change branches, PR content or merge #77.
 - [ ] 3.2 With both landings and all required evidence recorded, close #78 as completed and use the native Delivery-to-Done route with auto-completion still off. Verify GitHub closure, the final Multica status and release of the existing dependency. Do not merge #77 or deploy.
