@@ -43,8 +43,12 @@ Commerce SHALL enforce the documented issuer, audience, authorized party, privil
 A qualifying broker outage and application restart SHALL preserve committed messages in the existing persisted format. Supported recovery SHALL deliver the original durable message, and duplicate delivery SHALL NOT apply a second business mutation.
 
 #### Scenario: Pending prior-version outbox and processed inbox survive change of version
-- **WHEN** the prior supported engine processes a durable inbox identity, then commits a separate pending outbox record during an outage, the application restarts at the candidate version with that persisted state, and the broker recovers and redelivers the previously processed identity
-- **THEN** the original pending message is processed with its identity and payload intact and the duplicate causes no additional business mutation.
+- **WHEN** the prior supported engine processes a durable inbox identity and commits a separate pending outbox record during an outage, the owning primaries are explicitly expanded, and the candidate then starts on the retained state and the recovered broker redelivers the previously processed identity
+- **THEN** the original pending message is processed with its identity and payload intact and the duplicate causes no additional business mutation. Existing dead letters remain readable and startup does not alter the schema.
+
+#### Scenario: The earlier engine resumes after the candidate has written durable state
+- **WHEN** the candidate is stopped after writing pending and handled messages and the earlier engine starts on the expanded stores with automatic schema changes disabled
+- **THEN** the earlier engine recovers the pending message and discards a duplicate without losing committed data, changing the schema or restoring an earlier snapshot.
 
 ### Requirement: Primary writes and independent replica reads
 
