@@ -249,7 +249,7 @@ test("wrong schema, types, unknown fields and mismatched receipt data are misses
     "{",
     "{}",
     "x".repeat(4097),
-    JSON.stringify(evidence).replace("{", '{"schema":1,'),
+    `{"schema":1,${JSON.stringify(evidence).slice(1)}`,
   ]) {
     assert.throws(() => fixture(data).verify());
   }
