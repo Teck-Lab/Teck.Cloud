@@ -10,6 +10,7 @@ Commerce's integration tests run many behaviors through one expensive stack. Spl
 - Deliver a dedicated Wolverine 7.x compatibility upgrade first. Verify static startup, retries, duplicate handling and recovery across broker outage and restart against real persisted state.
 - Map existing assertions to their replacement tests. Keep authorization, tenant isolation, independent/stale reads, primary-only migrations, architecture, security and line/branch coverage gates intact.
 - Keep two bounded heavy coverage workers; test that failures are reported without abandoning queued projects, and still fail CI.
+- Give agents earlier actionable failures and focused rerun commands without abandoning the queue. Integration-target PRs keep fast manifest, security and applicable application checks without KIND. Main-target PRs run KIND for affected deployment, platform and deployed-workload inputs; main pushes may reuse only equivalent successful PR evidence per selected mode. Manual sandbox/full/both runs remain independent of affected scope.
 - Compare repeat runs on equivalent Commerce scope, including elapsed time, container counts, CPU, peak memory and failures. Benchmark against 5-7 minutes without skipping checks.
 - Align Teck.Cloud guidance and separately tracked Teck.AiTools guidance. Preserve existing approval gates. No deployment, rollout or change to the Commerce release line.
 

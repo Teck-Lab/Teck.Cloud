@@ -12,11 +12,11 @@ The assembled system SHALL retain server-priced purchase and signed entitlement 
 
 #### Scenario: Shared purchase reaches a scoped signed entitlement
 - **WHEN** a scoped customer submits a shared-tier purchase without a replica, authoritative payment is established, and authorized approval and placement complete
-- **THEN** the committed price is the server price and the active signed entitlement identifies the correct customer, tenant and shared tier.
+- **THEN** the committed price is the server price, the owning customer can retrieve the order through scoped Orders HTTP, and the active signed entitlement identifies the tenant, order, subscription and shared tier.
 
 #### Scenario: Dedicated purchase with replica add-on reaches a scoped signed entitlement
 - **WHEN** a scoped customer submits a dedicated purchase with a replica add-on and completes the same authorized payment, approval and placement sequence
-- **THEN** the committed server price includes the add-on, the dedicated placement is correct, and the active signed entitlement preserves the corresponding identity and tier.
+- **THEN** the committed server price includes the add-on, the dedicated placement is correct, the owning customer can retrieve the order through scoped Orders HTTP, and the active signed entitlement identifies the tenant, order, subscription, dedicated tier and add-on.
 
 #### Scenario: Notification or unauthorized action cannot activate either tier
 - **WHEN** only a provider notification exists, or an unauthorized caller attempts an approval or placement action
@@ -34,6 +34,10 @@ Commerce SHALL enforce the documented issuer, audience, authorized party, privil
 - **WHEN** an authorized caller attempts to use a cursor from another tenant or a different customer subject, then separately requests its own scoped results
 - **THEN** no foreign records are returned and the valid request exposes only the permitted tenant and subject records.
 
+#### Scenario: Signed binding does not replace customer access control
+- **WHEN** another customer in the same tenant and a customer in a different tenant each request the owner's order
+- **THEN** neither caller can retrieve it; the signed entitlement retains the existing tenant/order/subscription binding without adding a customer subject claim.
+
 ### Requirement: Durable messages survive restart and outage
 
 A qualifying broker outage and application restart SHALL preserve committed messages in the existing persisted format. Supported recovery SHALL deliver the original durable message, and duplicate delivery SHALL NOT apply a second business mutation.
@@ -48,7 +52,7 @@ Migrations and writes SHALL target the owning primary; configured independent re
 
 #### Scenario: Standby is behind and catches up
 - **WHEN** the primary applies its migration and commits a tenant-scoped write while the independent read standby is paused
-- **THEN** the read path remains stale while replay is paused, exposes no other tenant's data and performs no write or migration on the standby; once replay resumes the scoped row becomes visible through the independent read path.
+- **THEN** the configured independent read path remains stale while replay is paused, exposes no other tenant's data and performs no write or migration on the standby; once replay resumes the scoped row becomes visible through that path. The existing behavior when no independent read endpoint is configured is unchanged.
 
 #### Scenario: A stale projection cannot authorize a revoked entitlement
 - **WHEN** an eligible projection is stale and the primary has advanced to an ineligible generation
