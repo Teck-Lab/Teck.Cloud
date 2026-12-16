@@ -11,5 +11,9 @@
     <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
     <Protobuf Include="orders.proto" GrpcServices="None" />
     <Protobuf Include="licensing.proto" GrpcServices="None" />
+    <Protobuf Include="../internal/v2/orders.proto" GrpcServices="None"
+              OutputDir="$(IntermediateOutputPath)internal-v2" />
+    <Protobuf Include="../internal/v2/licensing.proto" GrpcServices="None"
+              OutputDir="$(IntermediateOutputPath)internal-v2" />
   </ItemGroup>
 </Project>

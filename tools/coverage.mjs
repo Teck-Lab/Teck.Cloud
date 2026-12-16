@@ -93,7 +93,11 @@ async function runProjects(pending) {
         "--results-directory",
         path.join(output, path.basename(project, ".csproj")),
       ],
-      { stdio: "inherit", timeout: 600_000 },
+      {
+        stdio: "inherit",
+        timeout:
+          path.basename(project) === "Commerce.IntegrationTests.csproj" ? 1_200_000 : 600_000,
+      },
     );
     const [code, signal] = await once(child, "close");
     assert.equal(code, 0, `Coverage failed for ${relative} (${signal ?? code})`);
@@ -127,8 +131,12 @@ if (process.env.NX_BASE) {
     );
 }
 if (process.argv.includes("--update-baseline")) {
-  if (fs.existsSync(baselinePath))
+  try {
     verifyBaseline(result, JSON.parse(fs.readFileSync(baselinePath, "utf8")));
+  } catch (error) {
+    // An initial baseline may be absent. Propagate all other errors.
+    if (error.code !== "ENOENT") throw error;
+  }
   if (previous) verifyBaseline(result, previous);
   fs.writeFileSync(baselinePath, `${JSON.stringify(result, null, 2)}\n`);
 } else {

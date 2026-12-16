@@ -1,0 +1,61 @@
+using System.Text.Json.Nodes;
+using ErrorOr;
+using FastEndpoints;
+using SharedKernel.Core.MultiTenancy;
+using SharedKernel.Infrastructure.MultiTenancy;
+using Teck.Cloud.Commerce.Contracts;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Features.DecideOrder.V1;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
+using Teck.Cloud.Commerce.Orders.Domain.Common;
+using Wolverine;
+
+namespace Teck.Cloud.Commerce.Orders.Host.Http;
+
+/// <summary>Approves or rejects one order in an administrative tenant.</summary>
+/// <param name="bus">The application message bus.</param>
+/// <param name="operation">The established operation identity.</param>
+public sealed class DecideAdminCommerceOrderEndpoint(IMessageBus bus, OperationContext operation) : EndpointWithoutRequest
+{
+    /// <inheritdoc/>
+    public override void Configure()
+    {
+        Post("/v1/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}/decision");
+        Policies(CommerceAuth.OrdersDecidePolicy);
+        Options(builder => builder
+            .WithName("decideAdminCommerceOrder")
+            .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.OrdersDecidePolicy)));
+    }
+
+    /// <inheritdoc/>
+    public override async Task HandleAsync(CancellationToken ct)
+    {
+        var tenantId = Route<string>("tenantId")!;
+        var orderId = Route<Guid>("orderId");
+        var body = await JsonNode.ParseAsync(HttpContext.Request.Body, cancellationToken: ct).ConfigureAwait(false);
+        var decision = body?["decision"]?.GetValue<string>();
+        var reason = body?["reason"]?.GetValue<string>()?.Trim();
+        var revision = body?["expectedRevision"]?.GetValue<uint>();
+        if (decision is not ("approve" or "reject") ||
+            string.IsNullOrWhiteSpace(reason) || reason.Length > 512 || revision is not > 0)
+        {
+            _ = await Send.ResultAsync(CommerceHttpFailure.Result("invalid_request")).ConfigureAwait(false);
+            return;
+        }
+
+        var result = await bus.InvokeForTenantAsync<ErrorOr<AdminOrderDto>>(
+            tenantId,
+            new DecideOrderCommand(
+                tenantId,
+                orderId,
+                string.Equals(decision, "approve", StringComparison.Ordinal) ? Decision.Approve : Decision.Reject,
+                reason,
+                revision.Value,
+                operation.ActorId!),
+            ct).ConfigureAwait(false);
+        _ = await Send.ResultAsync(
+            result.IsError
+                ? CommerceHttpFailure.Result(result.FirstError.Code)
+                : Results.Json(CommerceAdminViews.ToAdminView(result.Value), CommerceHttpViews.WebJson))
+            .ConfigureAwait(false);
+    }
+}
