@@ -57,7 +57,7 @@ export interface paths {
         put?: never;
         /**
          * Record the final approve or reject decision
-         * @description Requires a trimmed nonblank `reason` of at most 512 characters and a matching `expectedRevision`. The first decision is final: with a matching revision `pending → approved` or `pending → rejected`; any later decision attempt is `409 invalid_transition`. The actor comes from the authenticated staff principal and is recorded with the server UTC time and order ID. The gateway passes the route's `orderId` as `DecideOrderRequest.order_id`. Orders resolves the target only within validated delegated tenant scope.
+         * @description Requires a trimmed nonblank `reason` of at most 512 characters and a matching `expectedRevision`. The first decision is final: with a matching revision `pending → approved` or `pending → rejected`; any later decision attempt is `409 invalid_transition`. The actor comes from the authenticated staff principal and is recorded with the server UTC time and order ID. The Orders HTTP host resolves the route's `orderId` as the mutation target within the validated delegated tenant scope. The v1 `DecideOrderRequest.order_id` name is historical compatible source; it is not a live dispatch.
          */
         post: operations["decideAdminCommerceOrder"];
         delete?: never;
@@ -77,7 +77,7 @@ export interface paths {
         put?: never;
         /**
          * Record manual placement evidence for internal verification
-         * @description Records a bounded nonsecret evidence reference for the order's tenant and tier. It is not proof and is never fetched. Verification is asynchronous and internal; this operation never returns a staff- or browser-supplied `ready` flag. Evidence can be recorded or re-recorded only while the order is approved and currently paid. Newest evidence gets a fresh revision even for the same placement; a result for an older revision never overwrites it. The gateway passes the route's `orderId` as `RecordPlacementEvidenceRequest.order_id`. Orders resolves the target only within validated delegated tenant scope.
+         * @description Records a bounded nonsecret evidence reference for the order's tenant and tier. It is not proof and is never fetched. Verification is asynchronous and internal; this operation never returns a staff- or browser-supplied `ready` flag. Evidence can be recorded or re-recorded only while the order is approved and currently paid. Newest evidence gets a fresh revision even for the same placement; a result for an older revision never overwrites it. The Orders HTTP host resolves the route's `orderId` as the mutation target within the validated delegated tenant scope. The v1 `RecordPlacementEvidenceRequest.order_id` name is historical compatible source; it is not a live dispatch.
          */
         post: operations["recordAdminPlacementEvidence"];
         delete?: never;
