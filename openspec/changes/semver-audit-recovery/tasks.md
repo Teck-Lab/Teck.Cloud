@@ -3,7 +3,7 @@
 ## 1. Patch and verify the default-branch candidate
 
 - [ ] 1.1 Coordination verifies Hopper's Plan Review and Curie's Plan Approval for the same OpenSpec revision and checks Sprint 1 placement on Project #6. Dispatch the standalone Security / Infrastructure / S / Medium work to the tooling `implementer`. No children.
-- [ ] 1.2 On `integration/teccl-52-semver-audit-recovery`, add the root scoped override `"semver@7": "7.8.6"`, regenerate `bun.lock` with pinned Bun `1.4.1`, and run the frozen install and both resolution assertions in design.md. Record exact base/tree, inventory, and installed Nx resolution. Do not publish unexpected scope or graph changes.
+- [x] 1.2 On `integration/teccl-52-semver-audit-recovery`, add the root scoped override `"semver@7": "7.8.6"`, regenerate `bun.lock` with pinned Bun `1.4.1`, and run the frozen install and both resolution assertions in design.md. Record exact base/tree, inventory, and installed Nx resolution. Do not publish unexpected scope or graph changes.
 - [ ] 1.3 Publish through GitHub App MCP and open `fix(deps): remediate locked semver audit failure (TECCL-52)` to `main`. Verify the Multica link, `Refs #78`, required attribution, and preserve the lead assignment. Hopper reviews the exact candidate. For criterion 1, capture successful `Affected checks`, `Security and quality gate`, the actual locked audit and tooling checks, and native CodeQL eligibility on the exact checkout. The lead signs off and squash-merges through GitHub with all gates current; Coordination verifies main landing SHA, blobs and normal push-main CI.
 
 ## 2. Carry only the main landing to Commerce integration
