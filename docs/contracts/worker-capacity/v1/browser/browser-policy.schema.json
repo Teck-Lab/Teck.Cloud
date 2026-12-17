@@ -112,6 +112,8 @@
         "streamActive",
         "streamsClosed",
         "grantInvalidated",
+        "cdpClientConnected",
+        "privateEgressActive",
         "state",
         "allocationOutcome",
         "cleanupOutcome",
@@ -123,17 +125,31 @@
         "operation": { "const": "stream" },
         "actor": { "const": "broker" },
         "condition": {
-          "const": "runOrEnrollmentAuthorityLostOrUnavailableDuringBoundedRevalidation"
+          "enum": [
+            "runOrEnrollmentAuthorityLostOrUnavailableDuringBoundedRevalidation",
+            "runOrEnrollmentOrTenantAuthorityLostWhilePrivateEgressActiveWithoutCdpClient"
+          ]
         },
         "decision": { "const": "deny" },
         "reason": { "const": "authority_lost_or_unavailable" },
         "streamActive": { "const": false },
         "streamsClosed": { "const": true },
         "grantInvalidated": { "const": true },
+        "cdpClientConnected": { "type": "boolean" },
+        "privateEgressActive": { "const": true },
         "state": { "const": "stopping" },
         "allocationOutcome": { "const": "allocated" },
         "cleanupOutcome": { "const": "pending" }
-      }
+      },
+      "if": {
+        "properties": {
+          "condition": {
+            "const": "runOrEnrollmentOrTenantAuthorityLostWhilePrivateEgressActiveWithoutCdpClient"
+          }
+        }
+      },
+      "then": { "properties": { "cdpClientConnected": { "const": false } } },
+      "else": { "properties": { "cdpClientConnected": { "const": true } } }
     },
     "dispatch": {
       "required": [
@@ -237,27 +253,24 @@
       ]
     },
     "signedMapping": {
-      "required": ["signedHookKey", "signedIssueMatches", "signedTargetMatches"],
+      "required": [
+        "signedHookKey",
+        "signedHookKeyMatches",
+        "signedActorMember",
+        "signedIssueMatches",
+        "signedTargetMatches"
+      ],
       "properties": {
+        "signedHookKey": { "enum": ["browser_inspect", "browser_revoke"] },
+        "signedHookKeyMatches": { "type": "boolean" },
+        "signedActorMember": { "type": "boolean" },
         "signedIssueMatches": { "type": "boolean" },
         "signedTargetMatches": { "type": "boolean" }
       },
-      "oneOf": [
-        {
-          "properties": {
-            "operation": { "const": "inspect" },
-            "signedHookKey": { "const": "browser_inspect" }
-          }
-        },
-        {
-          "properties": {
-            "operation": { "const": "revoke" },
-            "signedHookKey": { "const": "browser_revoke" }
-          }
-        }
-      ],
       "if": {
         "properties": {
+          "signedHookKeyMatches": { "const": true },
+          "signedActorMember": { "const": true },
           "signedIssueMatches": { "const": true },
           "signedTargetMatches": { "const": true }
         }

@@ -452,7 +452,10 @@ components:
         invocation_id: { $ref: "#/components/schemas/Uuid" }
         attempt: { const: 1 }
         occurred_at: { $ref: "#/components/schemas/Instant" }
-        hook_key: { enum: [browser_inspect, browser_revoke] }
+        hook_key:
+          type: string
+          pattern: "^[A-Za-z0-9._-]{1,128}$"
+          description: Signed host hook key; mapping must equal the route hook key.
         trigger: { enum: [ui, manual] }
         workspace_id: { $ref: "#/components/schemas/Uuid" }
         installation_id: { $ref: "#/components/schemas/Uuid" }
@@ -461,14 +464,13 @@ components:
           additionalProperties: false
           required: [type, id]
           properties:
-            type: { const: member }
+            type: { type: string, minLength: 1 }
             id: { $ref: "#/components/schemas/Uuid" }
         issue_id: { $ref: "#/components/schemas/Uuid" }
         input: { type: object }
     SignedBrowserInspectInvocation:
       $ref: "#/components/schemas/SignedMemberInvocation"
       properties:
-        hook_key: { const: browser_inspect }
         input:
           type: object
           additionalProperties: false
@@ -479,7 +481,6 @@ components:
     SignedBrowserRevokeInvocation:
       $ref: "#/components/schemas/SignedMemberInvocation"
       properties:
-        hook_key: { const: browser_revoke }
         input:
           type: object
           additionalProperties: false
@@ -497,6 +498,15 @@ components:
         outcome: { const: ok }
         session: { $ref: "#/components/schemas/BrowserSession" }
         grant: false
+    StopSessionOkResult:
+      allOf:
+        - $ref: "#/components/schemas/SessionOkResult"
+        - type: object
+          properties:
+            session:
+              properties:
+                state:
+                  not: { enum: [reserved, allocating, active] }
     CreateBrowserSessionResult:
       oneOf:
         - $ref: "#/components/schemas/SessionOkResult"
@@ -547,12 +557,12 @@ components:
               }
     ReleaseBrowserSessionResult:
       oneOf:
-        - $ref: "#/components/schemas/SessionOkResult"
+        - $ref: "#/components/schemas/StopSessionOkResult"
         - $ref: "#/components/schemas/BusinessProblem"
           properties: { code: { enum: [not_found, stale_revision] } }
     RevokeBrowserSessionResult:
       oneOf:
-        - $ref: "#/components/schemas/SessionOkResult"
+        - $ref: "#/components/schemas/StopSessionOkResult"
         - $ref: "#/components/schemas/BusinessProblem"
           properties: { code: { const: not_found } }
     BusinessProblem:
@@ -585,10 +595,12 @@ components:
         128 bits of cryptographic randomness, stores only a hash and compares in
         constant time. Endpoint suffix equals sessionId. Lifetime is positive, at
         most 300 seconds, and ends no later than session expiry. Revalidate exact
-        run and enrollment at each upgrade and at least every five seconds during
-        forwarding. Authority loss or uncertainty triggers the stop fence; rotation,
-        expiry and stop cut live connections as well as new handshakes. Example
-        values are fictional placeholders, not credentials.
+        run, enrollment and tenant authority at each upgrade and at least every
+        five seconds whenever the browser process or private egress route exists,
+        independent of any CDP client or forwarding activity. Authority loss or
+        uncertainty triggers the stop fence; rotation, expiry and stop cut live
+        connections as well as new handshakes. Example values are fictional
+        placeholders, not credentials.
       required: [grantId, audience, protocol, endpoint, token, issuedAt, expiresAt]
       properties:
         grantId:
