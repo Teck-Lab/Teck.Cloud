@@ -32,10 +32,19 @@ test("reuses only reports whose test and transitive source inputs are unchanged"
     execFileSync("git", ["init", "-q"], { cwd: root });
     put("Directory.Build.props", "<Project />");
     put("src/shared/Core/Core.csproj", "<Project />");
+    const contracts = "docs/contracts/commerce";
+    put(
+      "src/shared/Contracts/Contracts.csproj",
+      `<Project><Protobuf Include="../../../${contracts}/internal/v2/orders.proto" /></Project>`,
+    );
+    put(`${contracts}/internal/v2/orders.proto`, "original");
+    put(`${contracts}/v1/customer.openapi.yaml`, "original");
+    put(`${contracts}/v1/edge-topology.json`, "original");
+    put(`${contracts}/v1/README.md`, "original");
     put("src/shared/Core/Code.cs", "original");
     put(
       "src/shared/Infra/Infra.csproj",
-      '<Project><ProjectReference Include="../Core/Core.csproj" /></Project>',
+      '<Project><ProjectReference Include="../Core/Core.csproj" /><ProjectReference Include="../Contracts/Contracts.csproj" /></Project>',
     );
     put("src/shared/Infra/Code.cs", "original");
     put("src/shared/Persistence/Persistence.csproj", "<Project />");
@@ -48,7 +57,11 @@ test("reuses only reports whose test and transitive source inputs are unchanged"
     put("tests/assets/fixture.txt", "original");
     put(
       "tests/unit/InfraTests/InfraTests.csproj",
-      '<Project><ProjectReference Include="../../../src/shared/Infra/Infra.csproj" /></Project>',
+      `<Project>
+        <ProjectReference Include="../../../src/shared/Infra/Infra.csproj" />
+        <Content Include="../../../${contracts}/v1/*.openapi.yaml" />
+        <None Update="../../../${contracts}/v1/edge-topology.json" />
+      </Project>`,
     );
     put("tests/unit/InfraTests/Test.cs", "original");
     put(
@@ -79,6 +92,28 @@ test("reuses only reports whose test and transitive source inputs are unchanged"
       saveReport(...args(index).slice(0, 2), value, ...args(index).slice(2));
       assert.deepEqual(cachedReport(...args(index)), value);
     }
+    for (const invalid of [{}, report("Unknown"), { "Core.dll": {} }]) {
+      assert.throws(() => saveReport(...args(0).slice(0, 2), invalid, ...args(0).slice(2)));
+      assert.deepEqual(cachedReport(...args(0)), reports[0]);
+    }
+    for (const file of [
+      "internal/v2/orders.proto",
+      "v1/customer.openapi.yaml",
+      "v1/edge-topology.json",
+    ]) {
+      put(`${contracts}/${file}`, "changed");
+      assert.equal(cachedReport(...args(1)), null, file);
+      assert.deepEqual(cachedReport(...args(0)), reports[0]);
+      assert.deepEqual(cachedReport(...args(2)), reports[2]);
+      put(`${contracts}/${file}`, "original");
+    }
+    put(`${contracts}/v1/README.md`, "changed");
+    put(`${contracts}/v1/example.json`, "not linked");
+    put(`${contracts}/internal/v2/unrelated.proto`, "not linked");
+    assert.deepEqual(cachedReport(...args(1)), reports[1]);
+    put(`${contracts}/v1/admin.openapi.yaml`, "new linked input");
+    assert.equal(cachedReport(...args(1)), null);
+    fs.unlinkSync(path.join(root, contracts, "v1/admin.openapi.yaml"));
     const secondRoot = path.join(parent, "second-checkout");
     const cache = process.env.TECK_COVERAGE_CACHE_DIR;
     for (const file of fs.readdirSync(cache)) {
