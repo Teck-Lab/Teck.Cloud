@@ -1,0 +1,48 @@
+{
+  "checkedAt": "2026-12-01T12:00:10Z",
+  "request": {
+    "version": 1,
+    "enrollmentId": "10000000-0000-4000-8000-000000000007",
+    "purpose": "admission",
+    "scope": {
+      "installationId": "10000000-0000-4000-8000-000000000001",
+      "workspaceId": "10000000-0000-4000-8000-000000000002",
+      "issueId": "10000000-0000-4000-8000-000000000003",
+      "agentId": "10000000-0000-4000-8000-000000000012",
+      "runtimeId": "10000000-0000-4000-8000-000000000006",
+      "leaseId": "10000000-0000-4000-8000-000000000009",
+      "generation": 2
+    }
+  },
+  "response": {
+    "version": 1,
+    "enrollmentId": "10000000-0000-4000-8000-000000000007",
+    "purpose": "admission",
+    "scope": {
+      "installationId": "10000000-0000-4000-8000-000000000001",
+      "workspaceId": "10000000-0000-4000-8000-000000000002",
+      "issueId": "10000000-0000-4000-8000-000000000003",
+      "agentId": "10000000-0000-4000-8000-000000000012",
+      "runtimeId": "10000000-0000-4000-8000-000000000006",
+      "leaseId": "10000000-0000-4000-8000-000000000009",
+      "generation": 2
+    },
+    "observedAt": "2026-12-01T12:00:09Z",
+    "validUntil": "2026-12-01T12:00:39Z",
+    "snapshotConsistent": true,
+    "complete": true,
+    "truncated": false,
+    "admission": {
+      "eligible": true,
+      "reason": "free",
+      "agentLimit": 1,
+      "runtimeAgentLimit": null,
+      "runningTaskCount": 0,
+      "activeRuntimeTaskCount": 1,
+      "online": true,
+      "heartbeatAt": "2026-12-01T12:00:02Z",
+      "serializationFenceClear": true,
+      "cleanupClosed": true
+    }
+  }
+}

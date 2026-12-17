@@ -1,0 +1,411 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://api.teck.cloud/contracts/worker-capacity/v1/lease-result.schema.json",
+  "title": "Authorized v1 business results",
+  "description": "Use the operation-specific definition from OpenAPI. Preserve additive data; unknown state is display only. Reject unknown outcomes or codes.",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/lease_request"
+    },
+    {
+      "$ref": "#/$defs/lease_inspect"
+    },
+    {
+      "$ref": "#/$defs/lease_release"
+    },
+    {
+      "$ref": "#/$defs/lease_claim"
+    },
+    {
+      "$ref": "#/$defs/lease_record_receipt"
+    }
+  ],
+  "$defs": {
+    "lease_request": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ok"
+        },
+        {
+          "$ref": "#/$defs/problem",
+          "properties": {
+            "code": {
+              "enum": ["intent_conflict"]
+            }
+          }
+        }
+      ]
+    },
+    "lease_inspect": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ok"
+        },
+        {
+          "$ref": "#/$defs/problem",
+          "properties": {
+            "code": {
+              "enum": ["not_found"]
+            }
+          }
+        }
+      ]
+    },
+    "lease_release": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ok"
+        },
+        {
+          "$ref": "#/$defs/problem",
+          "properties": {
+            "code": {
+              "enum": ["not_found"]
+            }
+          }
+        }
+      ]
+    },
+    "lease_claim": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/claimOk"
+        },
+        {
+          "$ref": "#/$defs/problem",
+          "properties": {
+            "code": {
+              "enum": ["not_found", "not_ready", "stale_generation", "claim_consumed"]
+            }
+          }
+        }
+      ]
+    },
+    "lease_record_receipt": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ok"
+        },
+        {
+          "$ref": "#/$defs/problem",
+          "properties": {
+            "code": {
+              "enum": ["receipt_conflict"]
+            }
+          }
+        }
+      ]
+    },
+    "ok": {
+      "type": "object",
+      "required": ["version", "outcome", "lease"],
+      "properties": {
+        "handoff": false,
+        "target": false,
+        "submissionId": false,
+        "nativeIdempotencyKey": false,
+        "correlationMarker": false,
+        "agentId": false,
+        "runtimeId": false,
+        "workspaceId": false,
+        "tenantId": false,
+        "proof": false,
+        "callback_token": false,
+        "callback_url": false,
+        "version": {
+          "const": 1
+        },
+        "outcome": {
+          "const": "ok"
+        },
+        "lease": {
+          "$ref": "#/$defs/lease"
+        },
+        "code": false
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/extension"
+      }
+    },
+    "claimOk": {
+      "type": "object",
+      "required": ["version", "outcome", "lease", "handoff"],
+      "properties": {
+        "handoff": {
+          "$ref": "#/$defs/handoff"
+        },
+        "target": false,
+        "submissionId": false,
+        "nativeIdempotencyKey": false,
+        "correlationMarker": false,
+        "agentId": false,
+        "runtimeId": false,
+        "workspaceId": false,
+        "tenantId": false,
+        "proof": false,
+        "callback_token": false,
+        "callback_url": false,
+        "version": {
+          "const": 1
+        },
+        "outcome": {
+          "const": "ok"
+        },
+        "lease": {
+          "$ref": "#/$defs/lease",
+          "properties": {
+            "state": {
+              "const": "handoff_unconfirmed"
+            }
+          }
+        },
+        "code": false
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/extension"
+      }
+    },
+    "problem": {
+      "type": "object",
+      "required": ["version", "outcome", "code"],
+      "properties": {
+        "handoff": false,
+        "target": false,
+        "submissionId": false,
+        "nativeIdempotencyKey": false,
+        "correlationMarker": false,
+        "agentId": false,
+        "runtimeId": false,
+        "workspaceId": false,
+        "tenantId": false,
+        "proof": false,
+        "callback_token": false,
+        "callback_url": false,
+        "version": {
+          "const": 1
+        },
+        "outcome": {
+          "const": "problem"
+        },
+        "code": {
+          "enum": [
+            "intent_conflict",
+            "not_found",
+            "not_ready",
+            "stale_generation",
+            "claim_consumed",
+            "receipt_conflict"
+          ]
+        },
+        "lease": false
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/extension"
+      }
+    },
+    "lease": {
+      "type": "object",
+      "required": [
+        "leaseId",
+        "intentId",
+        "issueId",
+        "workerClass",
+        "generation",
+        "state",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "handoff": false,
+        "target": false,
+        "submissionId": false,
+        "nativeIdempotencyKey": false,
+        "correlationMarker": false,
+        "agentId": false,
+        "runtimeId": false,
+        "workspaceId": false,
+        "tenantId": false,
+        "proof": false,
+        "callback_token": false,
+        "callback_url": false,
+        "leaseId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "intentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "issueId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "workerClass": {
+          "const": "local-omp"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1,
+          "x-known-enum-values": [
+            "pending",
+            "ready",
+            "handoff_unconfirmed",
+            "delegated",
+            "released",
+            "cancelled"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "readyExpiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/extension"
+      },
+      "if": {
+        "properties": {
+          "state": {
+            "const": "ready"
+          }
+        }
+      },
+      "then": {
+        "required": ["readyExpiresAt"]
+      },
+      "else": {
+        "properties": {
+          "readyExpiresAt": false
+        }
+      }
+    },
+    "handoff": {
+      "type": "object",
+      "required": [
+        "submissionId",
+        "intentId",
+        "nativeIdempotencyKey",
+        "correlationMarker",
+        "target"
+      ],
+      "properties": {
+        "handoff": false,
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "submissionId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "nativeIdempotencyKey": {
+          "type": "string",
+          "pattern": "^\\S+$"
+        },
+        "correlationMarker": {
+          "type": "string",
+          "pattern": "^\\S+$"
+        },
+        "agentId": false,
+        "runtimeId": false,
+        "workspaceId": false,
+        "tenantId": false,
+        "proof": false,
+        "callback_token": false,
+        "callback_url": false,
+        "intentId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/extension"
+      }
+    },
+    "target": {
+      "type": "object",
+      "required": ["agentId", "runtimeId", "workspaceId", "issueId", "workerClass"],
+      "properties": {
+        "handoff": false,
+        "target": false,
+        "submissionId": false,
+        "nativeIdempotencyKey": false,
+        "correlationMarker": false,
+        "agentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "runtimeId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "workspaceId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tenantId": false,
+        "proof": false,
+        "callback_token": false,
+        "callback_url": false,
+        "issueId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "workerClass": {
+          "const": "local-omp"
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/extension"
+      }
+    },
+    "extension": {
+      "description": "Additive data must never smuggle authority or grant material, including inside arrays.",
+      "properties": {
+        "handoff": false,
+        "target": false,
+        "submissionId": false,
+        "nativeIdempotencyKey": false,
+        "correlationMarker": false,
+        "agentId": false,
+        "runtimeId": false,
+        "workspaceId": false,
+        "tenantId": false,
+        "proof": false,
+        "callback_token": false,
+        "callback_url": false
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/extension"
+      },
+      "items": {
+        "$ref": "#/$defs/extension"
+      }
+    },
+    "failure": {
+      "type": "object",
+      "required": ["error"],
+      "properties": {
+        "error": {
+          "const": "request_failed"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "hostId": "test-only-host",
+  "enrollmentId": "10000000-0000-4000-8000-000000000007",
+  "installationId": "10000000-0000-4000-8000-000000000001",
+  "workspaceId": "10000000-0000-4000-8000-000000000002",
+  "issueId": "10000000-0000-4000-8000-000000000003",
+  "agentId": "10000000-0000-4000-8000-000000000004",
+  "runId": "10000000-0000-4000-8000-000000000005",
+  "keyId": "test-only-leader-1",
+  "workerAgentId": "10000000-0000-4000-8000-000000000012",
+  "runtimeId": "10000000-0000-4000-8000-000000000006",
+  "publicKey": "Kag86CbWcYiBBk1l0tXGd56HwfPwbaMTh3CPHa6k4uA",
+  "allowedOperations": [
+    "lease_request",
+    "lease_inspect",
+    "lease_release",
+    "lease_claim",
+    "lease_record_receipt"
+  ],
+  "approvedSquad": "fixture-squad",
+  "approvedRole": "leader",
+  "leader": true,
+  "commentTriggered": false,
+  "issuedAt": "2026-12-01T11:59:00Z",
+  "expiresAt": "2026-12-01T12:10:00Z",
+  "revokedAt": null
+}
