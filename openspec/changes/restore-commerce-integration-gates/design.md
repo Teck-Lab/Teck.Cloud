@@ -4,6 +4,8 @@
 
 The starting Commerce target is `integration/teccl-10-commerce` at `5671023cb69a64302834317f3b56edac5fddfa9c`. The dependency-only candidate passed the locked audit, but two preflights found `Orders.Domain` at 80.201% line / 65.384% branch against 80.536% / 66.586% required. The exact target's frozen lock failed the Bun audit on `semver` 7.8.5 ([GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)). A test-only PR would retain the failing lock. PR #77's [coverage result](https://github.com/Teck-Lab/Teck.Cloud/actions/runs/49888763221/job/153744622002) is evidence for the missing replay path, not a prerequisite or a source of fixtures.
 
+The [December 15 Security and quality pass](https://github.com/Teck-Lab/Teck.Cloud/actions/runs/49666641390) identifies `5671023c` as its head, but is historical audit evidence. The [December 16 dependency audit on PR #77](https://github.com/Teck-Lab/Teck.Cloud/actions/runs/49888834727/job/153744263319) failed on head `a6fbfa98`; its lockfile matches the Commerce target, and the later locked audit reproduced the advisory on that exact target. Neither a historical pass nor #77's coverage pass replaces current native audit evidence for the combined candidate.
+
 ## Decisions and boundaries
 
 - **One candidate, one owner.** A standalone combined PR into the existing Commerce target preserves both controls. Do not retry either unchanged candidate, waive a gate, or open a second sync PR. The planning-only branch is `integration/teccl-54-commerce-coverage-plan`. The delivery head is `integration/teccl-54-commerce-coverage-repair`, created from the verified live target after approval via GitHub App MCP. The reviewed planning artifacts stay on the plan branch; the delivery diff is only the test, the two dependency files, and any required upward baseline. Use `Refs #84` and `Refs #78` because the PR does not target the default branch. The PR title or branch includes TECCL-54 for Multica association; include the required agent/requester attribution. No additional final PR to main.
@@ -14,6 +16,12 @@ The starting Commerce target is `integration/teccl-10-commerce` at `5671023cb69a
 | --- | --- | --- |
 | `package.json` | `446783ad9df7a33449c2b8cf3f0679e0310e4ae4` | `ddf51ea527a007a16874be940ad2ecc781f9774b` |
 | `bun.lock` | `9174c35befb3789e19ab4f8bf1834a0fc8b6f0dd` | `68554191d02f978fba311a3ed456c0f27a0aa523` |
+
+### Overlapping historical sync
+
+[PR #57](https://github.com/Teck-Lab/Teck.Cloud/pull/57) is open but its owning maintenance work explicitly retained it as historical, not a merge candidate; the replacement [PR #72](https://github.com/Teck-Lab/Teck.Cloud/pull/72) merged into Commerce integration. #57 head `5e0215f6bd69aa30ca6a0f07de150a02abdcb632` has an overlapping lock blob `9e49a8069a01f2b0dc22bc4d0681370887ecd613` with different workspace inputs; it is not the approved semver sync or a dependency. Do not edit, close, merge or incorporate #57.
+
+The implementation owner verifies the live base, both preimages and #57's GitHub state against the owning work's recorded disposition before publishing. Coordination rechecks this before the authorized squash and owns merge sequencing across the two issues. With #57 historical, the repair can proceed first without waiting. If #57 or another overlapping change lands first, the repair owner rechecks target preimages and applies the exact-copy/drift stop above; Coordination routes any required reconciliation back to Plan Review rather than overwriting target changes. If this repair lands first and the historical sync is later explicitly reactivated, the maintenance sync owner must reconcile on the patched integration tip, preserve the semver fix and workspace inputs, and obtain fresh exact-head checks and review in that work's own workflow before considering its delivery.
 
 ## Verification plan
 
