@@ -28,7 +28,7 @@ rules:
     - Reuse existing capability paths and contracts; distinguish behavior changes from implementation details. State consumer and provider expectations for shared interfaces.
 
   design:
-    - For each acceptance criterion, identify existing evidence, the smallest missing test, and the defect it catches. Distinguish component, contract, integration, browser and cluster behavior. Justify a new E2E journey by the gap at lower layers. Use docs/ci.md for the actual target branch and state any coverage impact.
+    - For each acceptance criterion, identify existing evidence, the smallest useful test at the smallest real boundary, and the defect it catches. Reuse existing framework fixtures. Distinguish component, contract, integration, assembled app and deployed behavior; justify E2E by what narrower layers cannot prove. Use the actual target branch policy in docs/ci.md and state any coverage impact.
     - Explain the current boundary, chosen approach, alternatives rejected, dependencies, migration, rollback, and material risks. Trace each acceptance criterion to the proposed implementation and proof.
     - For cross-service boundaries, authorization, tenant scope, persistence, concurrency, migrations, or public contracts, record the governing repository paths and the architecture decision before implementation. Resolve contradictions with existing instructions and contracts in this design.
     - Add a Verification plan section. For each acceptance criterion, name the check, execution surface (local, CI runner, deployed environment, or GitHub), exact target revision or artifact, prerequisites and access, expected evidence, and when the check runs. Do not silently substitute weaker evidence for an unmet requirement.
@@ -64,13 +64,13 @@ rules:
     - Give each child a focused local check and name any assembled proof reserved for the parent PR. Reuse required CI results for the same revision. A job skipped by scope is not evidence that a behavior passed.
     - Group implementation, tests, and documentation with the behavior they support. Each tracked task must name a feasible verification method at the smallest real boundary that can expose its defect.
     - For each independently assigned implementation slice, name its file or component boundary, dependencies, and technical risk. Mark a slice for senior implementation only when those risks require it; give a short reason. The execution owner chooses the named runtime helper in the Multica child brief.
-    - Include negative and recovery checks for material security, tenancy, persistence, and messaging paths. Preserve the existing coverage ratchet and affected-project selection.
+    - Include negative and recovery checks at the actual security, tenancy, persistence and messaging boundaries. For denied access, prove no protected data access, not just status. Preserve assertions, the coverage ratchet and affected-project selection; do not skip or narrow tests for timing or add a timing gate.
     - Use the verification surfaces and prerequisites established in design. Do not add a registry pull, deployment, or broad test run merely because a CI image build completed.
 
 operations:
   apply:
     guidance:
-      - Check the actual branch, available dependencies, baseline failures, and target commands before running the plan. Record which planned checks ran and any unavailable evidence.
+      - Check the actual branch, available dependencies, baseline failures, and target commands before running the plan. Record which planned checks ran and any unavailable evidence. Name the missing prerequisite, affected proof and recovery owner rather than substituting source, static or readiness evidence for runtime verification.
   archive:
     guidance:
       - Sync only accepted behavior into main specs; keep implementation-only details and transient CI evidence out of the behavior contract.

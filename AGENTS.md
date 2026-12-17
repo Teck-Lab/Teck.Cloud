@@ -35,9 +35,11 @@ Before designing tests, read the relevant tests guidance below.
   and tests. For C# or build-policy changes, read [quality](docs/dotnet-quality.md);
   do not weaken analyzers or remove generated compilation inputs. Run
   bun run verify:dotnet-policy after changing packages, analyzers or C# policy.
-- Implement behavior with focused RED/GREEN tests, then verify the assembled
-  feature at its real boundary. Preserve the [coverage ratchet](docs/coverage.md);
-  do not narrow tests or measurement to conceal regressions.
+- Start RED/GREEN with the smallest useful test at the
+  [smallest real boundary](docs/testing.md). Verify assembled behavior where a
+  narrower test cannot prove it. Preserve the [coverage ratchet](docs/coverage.md);
+  never skip or narrow tests or exclude coverage to meet a timing target or conceal
+  a regression.
 - Tenant-owned work requires validated scope; no default-tenant or global fallback.
   Never commit credentials, expose secrets in telemetry, or bypass ownership/auth.
 - Before asserting existing behavior, trace inherited contracts, callers,
