@@ -30,9 +30,9 @@ KIND selection uses platform paths, including identity fixtures, CI and Nx confi
 Deployment changes select KIND even if Nx lacks a manifest edge. An indirect
 dependency from KIND to ordinary service code alone does not start a cluster.
 CI supplies the Sentinel address and installs verified KIND, kubectl and Helm.
-Each selected matrix entry must succeed. The **Affected checks** gate rejects
-missing scope outputs, unexpected skips, failures and cancellations. Evidence
-artifacts are named by job and mode. Security and publication gates still apply.
+Each selected KIND matrix entry runs fresh and must succeed. The **Affected checks**
+gate rejects missing scope outputs, unexpected skips, failures and cancellations.
+Evidence artifacts are named by job and mode. Security and publication gates still apply.
 
 Bun restores use the frozen lockfile. Every .NET CI restore uses locked mode,
 including CodeQL and the candidate builder; pack reuses the restored graph with
@@ -44,6 +44,83 @@ container:build targets. Shared .NET/TS changes select their transitive consumer
 Declare graph edges for codegen, runtime contracts and E2E. Declare all external
 inputs such as deployment files and image build contexts. Avoid directory-only
 service discovery as the release selector.
+
+## Proposed Sprint 1 CI changes (pending workflow landing)
+
+[PR #81](https://github.com/Teck-Lab/Teck.Cloud/pull/81) proposes the changes in
+this section. The current main selection table and guidance above remain
+in force until that workflow lands. Verify the workflow and results at the
+candidate revision before claiming any mode ran or was reused.
+
+Keep two bounded coverage workers draining one project queue. The
+[proposed coverage worker failure handling](test-tooling.md#proposed-coverage-worker-failures)
+reports actionable failures and focused reruns before the final ordered result,
+without hiding failures or weakening the ratchet. In `fast`, move inexpensive
+workspace configuration, formatting and tooling checks before .NET restore.
+Keep independent jobs parallel.
+
+### Proposed KIND policy
+
+- **PR into `integration/*`:** No KIND. Keep the existing fast `kubernetes-manifests`
+  job in `security.yml` (render, Kubeconform, Kubescape and Kyverno), configuration,
+  dependency and security checks, and applicable app, static and coverage checks.
+  Static manifest checks do not prove live CRDs.
+- **PR into `main`:** Run `full` fresh for deployment, platform, cluster-test or
+  deployed-workload inputs. Run both `full` and `sandbox` fresh when sandbox
+  behavior or mode selection could change. Ordinary application code with no
+  deployed-input edge and prose-only changes select no KIND.
+- **Push to `main`:** Use the same affected-mode selection. For each selected mode,
+  reuse only verified, equivalent successful execution for that mode on a
+  same-repository PR targeting `main`; otherwise provision it fresh.
+- **`workflow_dispatch`:** Required `kind_mode` choice: `sandbox`, `full` (default),
+  or `both`. It overrides diff selection only for KIND and runs the chosen modes
+  fresh. It never replaces required PR or push checks.
+
+Select by target, not source branch. Use changed manifests and the exact image
+inputs of deployed workloads, including transitive dependencies and fixture
+lockfiles, rather than all changed images or AppHosts. Consider both old and
+new paths on deletes and renames. Select conservatively when deployment impact is
+uncertain; a failed scope calculation is not an empty scope. Other non-child PR
+targets retain conservative affected selection.
+CI supplies the Sentinel address and installs verified KIND, kubectl and Helm.
+For on-demand local sandbox proof, run `TECK_KIND_MODE=sandbox bun run test:kubernetes`.
+Local runs do not replace required CI. Nightly regression remains TODO in the
+[CI roadmap](ci-roadmap.md#activation-before-relying-on-the-gates).
+
+### Proposed reuse versus fresh execution
+
+On a push to `main`, verify evidence independently for each already-selected mode:
+
+- Correlate the landing SHA to one merged, same-repository PR targeting `main`.
+  Use GitHub-native metadata to verify the successful `ci.yml` PR run for its
+  final head, matching repository, workflow, event, PR and exact run attempt.
+  Require exactly one `Kubernetes E2E` matrix job for that mode and an actually
+  successful `Selected Kubernetes E2E` step.
+- Require one valid, unexpired success artifact for that run, attempt and mode,
+  backed by nonzero `Kind.E2ETests` results. Validate its fields against GitHub
+  and Git: verify the tested merge commit and its PR head/base, then require its
+  tree to equal the push tree. A matching PR head SHA or a claim in a receipt
+  alone is not proof of the tested tree.
+- Require the same runner image and equivalent inputs for that exact mode,
+  including the workflow, pinned tools, config, lockfiles and immutable image/chart
+  inputs. If an input cannot be resolved and compared, execute the mode fresh.
+
+Forks, direct pushes, stale, wrong-attempt, duplicate, malformed or missing
+evidence, failed lookups, and failed, cancelled or skipped test steps all require
+fresh execution. Lookup uses job-scoped read-only access. Reuse transfers evidence,
+not images: runner-local images are not published or pulled across machines for reuse.
+Record the mode and whether it executed or reused proof, with the tested tree and
+prior PR/run attempt on reuse. Do not claim a live result when evidence is unavailable.
+
+Every selected mode stays in the matrix and must succeed. A fresh execution's real
+failure propagates; a reused mode succeeds only after verification, not by skipping
+its job. **Affected checks** still rejects missing scope outputs, unexpected skips,
+failures and cancellations. Evidence is named by job and mode. The **Security and
+quality gate** and existing security, branch and publication rules still apply.
+
+Hosted same-tree KIND reuse is unverified: the tooling tests did not run a cluster
+or verify hosted reuse. On current main, selected modes run fresh until the
+workflow lands and hosted evidence establishes reuse.
 
 ## Publication boundary
 
