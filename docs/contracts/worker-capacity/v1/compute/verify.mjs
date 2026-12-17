@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "yaml";
 
@@ -13,7 +13,17 @@ const deletionProofs = new Map([
 ]);
 const candidates = ["cloudflare-sandboxes", "upstash-box"];
 const providerIds = [...deletionProofs.keys(), ...candidates];
+const providerRules = {
+  "oracle-arm": { modes: ["always_free"], controls: ["private-network", "bounded-ttl"] },
+  "docker-sandboxes": {
+    modes: ["included", "metered"],
+    controls: ["bounded-ttl", "no-public-ports"],
+  },
+  "github-codespaces": { modes: ["personal"], controls: ["no-public-ports", "bounded-ttl"] },
+};
+const dimensions = ["compute", "storage", "egress"];
 const overrun = "settlement_exceeds_reservation";
+const paidSpend = "paid_spend_incurred";
 const problemStatuses = {
   VALIDATION_FAILED: 400,
   UNAUTHENTICATED: 401,
@@ -250,30 +260,70 @@ function utcFraction(at) {
   return digits ? `.${digits}` : "";
 }
 
-function quoteExpiry(at, validityMinutes) {
+function plusMinutes(at, minutes) {
   const fraction = utcFraction(at);
-  return new Date(Date.parse(at) + validityMinutes * 60_000)
+  return new Date(Date.parse(at) + minutes * 60_000)
     .toISOString()
     .replace(/\.\d{3}Z$/, `${fraction}Z`);
 }
 
-function evaluate(input, label, checkOrder) {
+function quotaQuantity(quota, kind) {
+  return BigInt(quota.remainingByKind[kind] ?? "0");
+}
+
+function price(provider, label) {
+  const { rateStatus, includedQuota, costLines } = provider;
+  if (rateStatus !== "verified") return null;
+  let gross = 0n;
+  let included = 0n;
+  const quotaHold = {};
+  const canCredit =
+    includedQuota.reliedOn && includedQuota.status === "known" && includedQuota.coversConfiguration;
+  const ratesByKind = new Map();
+  for (const { kind, unit, quantity, rateMicrosPerUnit, costUnits } of costLines) {
+    // One normalized native unit and conservative rate per dimension.
+    const basis = [unit, rateMicrosPerUnit];
+    if (ratesByKind.has(kind)) compare(basis, ratesByKind.get(kind), `${label} ${kind} basis`);
+    else ratesByKind.set(kind, basis);
+    const units = BigInt(quantity);
+    const rate = BigInt(rateMicrosPerUnit);
+    const cost = units * rate;
+    compare(cost.toString(), costUnits, `${label} ${kind} cost line`);
+    gross += cost;
+    if (!canCredit || rate === 0n) continue;
+    const held = quotaHold[kind] ?? 0n;
+    const remaining = quotaQuantity(includedQuota, kind) - held;
+    let covered = units;
+    if (remaining < units) covered = remaining;
+    quotaHold[kind] = held + covered;
+    included += covered * rate;
+  }
+  return { gross, included, billable: gross - included, quotaHold };
+}
+
+function storagePricedThrough(lines, boundMinutes) {
+  const storage = lines.filter(({ kind }) => kind === "storage");
+  return (
+    storage.length > 0 &&
+    storage.every(({ storageBasis, quantity }) => {
+      if (!storageBasis || storageBasis.pricedThroughMinutes < boundMinutes) return false;
+      const { pricedThroughMinutes, maxUnits, billingWindowMinutes } = storageBasis;
+      return (
+        BigInt(quantity) * BigInt(billingWindowMinutes) >=
+        BigInt(maxUnits) * BigInt(pricedThroughMinutes)
+      );
+    })
+  );
+}
+
+function evaluate(input, label, checkOrder, pricing = price(input.provider, label)) {
   const { request, policy, provider, usage, evaluatedAt, existingQuoteExpiresAt } = input;
-  const { includedQuota, rateStatus, optIns } = provider;
+  const { includedQuota, rateStatus, optIns, runtimeDeadlineMinutes, cleanupDeadlineMinutes } =
+    provider;
   const { durationMinutes, providerId } = request;
+  const rules = Object.hasOwn(providerRules, providerId) ? providerRules[providerId] : null;
   compare(policy.paidAllowanceCostUnits, "0", `${label} kickoff paid allowance`);
-  const linesTotal = provider.costLines.reduce((total, line, index) => {
-    const cost = BigInt(line.quantity) * BigInt(line.rateMicrosPerUnit);
-    compare(cost.toString(), line.costUnits, `${label} cost line ${index + 1}`);
-    return total + cost;
-  }, 0n);
-  const gross = rateStatus === "verified" ? linesTotal : null;
-  const covered =
-    includedQuota.reliedOn && includedQuota.status === "known" && includedQuota.coversConfiguration
-      ? BigInt(includedQuota.coveredCostUnits)
-      : 0n;
-  const included = gross !== null && covered > gross ? gross : covered;
-  const billable = gross === null ? null : gross - included;
+  const { gross, included, billable } = pricing ?? { gross: null, billable: null };
   const concurrencyExceeded = (scope) =>
     usage[scope].activeLeases >= policy[scope].maxConcurrentLeases;
   const periodExceeded = (scope) => {
@@ -285,7 +335,8 @@ function evaluate(input, label, checkOrder) {
     );
   };
   const failures = {
-    provider_not_qualified: !deletionProofs.has(providerId) || provider.mode === "candidate",
+    provider_not_qualified: !rules,
+    provider_mode_invalid: rules && !rules.modes.includes(provider.mode),
     provider_not_allowlisted: !policy.allowedProviders.includes(providerId),
     repository_not_allowlisted: !policy.allowedRepositories.some((repo) =>
       isDeepStrictEqual(repo, request.repository),
@@ -296,12 +347,23 @@ function evaluate(input, label, checkOrder) {
     region_not_allowlisted:
       !provider.regionEligible || !policy.allowedRegions.includes(request.region),
     shape_not_allowlisted: !provider.shapeEligible || !policy.allowedShapes.includes(request.shape),
-    capability_unsupported: !request.requiredCapabilities.every((cap) =>
-      provider.capabilities.includes(cap),
+    capability_unsupported: [...(rules?.controls ?? []), ...request.requiredCapabilities].some(
+      (cap) => !provider.capabilities.includes(cap),
     ),
     opt_in_required:
-      provider.mode === "personal" && !(optIns.repositoryOwner && optIns.personalAccount),
-    provider_max_duration_exceeded: durationMinutes > provider.maxDurationMinutes,
+      providerId === "github-codespaces" && !(optIns.repositoryOwner && optIns.personalAccount),
+    provider_max_duration_exceeded:
+      durationMinutes > provider.maxDurationMinutes ||
+      (runtimeDeadlineMinutes !== null && durationMinutes > runtimeDeadlineMinutes),
+    execution_deadline_unbounded:
+      runtimeDeadlineMinutes === null ||
+      cleanupDeadlineMinutes === null ||
+      runtimeDeadlineMinutes > provider.maxDurationMinutes ||
+      provider.deletionControl !== "verified" ||
+      (rateStatus === "verified" &&
+        !storagePricedThrough(provider.costLines, durationMinutes + cleanupDeadlineMinutes)),
+    volume_cleanup_unverified:
+      provider.ownedPersistentVolumes > 0 && provider.volumeDisposalControl !== "verified",
     per_task_duration_exceeded: durationMinutes > policy.perTask.maxDurationMinutes,
     per_task_budget_exceeded: gross !== null && gross > BigInt(policy.perTask.maxCostUnits),
     workspace_concurrency_exceeded: concurrencyExceeded("workspace"),
@@ -315,6 +377,10 @@ function evaluate(input, label, checkOrder) {
       includedQuota.reliedOn &&
       (includedQuota.status === "uncertain" ||
         (includedQuota.status === "known" && !includedQuota.coversConfiguration)),
+    no_overage_control_required: includedQuota.reliedOn && provider.noOverageControl !== "verified",
+    scope_suspended: scopes.some(
+      (scope) => usage[scope].suspended || BigInt(usage[scope].periodBillableCostUnits) > 0n,
+    ),
     budgets_disabled: !policy.budgetsEnabled,
     paid_allowance_exceeded: billable !== null && billable > BigInt(policy.paidAllowanceCostUnits),
     quote_expired: existingQuoteExpiresAt && reached(evaluatedAt, existingQuoteExpiresAt),
@@ -322,6 +388,7 @@ function evaluate(input, label, checkOrder) {
   if (checkOrder) checkOrder(Object.keys(failures));
   const reasonCodes = Object.keys(failures).filter((code) => failures[code]);
   if (reasonCodes.length) return { allowed: false, reasonCodes, reservation: null };
+  const expiresAt = plusMinutes(evaluatedAt, durationMinutes);
   return {
     allowed: true,
     reasonCodes,
@@ -330,19 +397,30 @@ function evaluate(input, label, checkOrder) {
       includedCostUnits: included.toString(),
       billableCostUnits: billable.toString(),
       durationMinutes,
-      quoteExpiresAt: quoteExpiry(evaluatedAt, policy.quoteValidityMinutes),
+      quoteExpiresAt: plusMinutes(evaluatedAt, policy.quoteValidityMinutes),
+      expiresAt,
+      cleanupDeadlineAt: plusMinutes(expiresAt, cleanupDeadlineMinutes),
     },
   };
 }
 
-const pendingCleanup = { cleanup: "pending", settlement: "pending", settledCostUnits: null };
+const pendingCleanup = {
+  cleanup: "pending",
+  settlement: "pending",
+  settledCostUnits: null,
+  settledBillableCostUnits: null,
+};
 
-function applyEvidence(current, providerId, observation) {
+function applyEvidence(current, providerId, ownedVolumeCount, observation, label) {
   if (observation.freshness !== "authoritative") return current;
   const proof = observation.cleanup;
   let cleanup;
-  if (proof === deletionProofs.get(providerId)) cleanup = "confirmed";
-  else if (proof === "pending") cleanup = "pending";
+  if (proof === deletionProofs.get(providerId)) {
+    cleanup =
+      providerId === "docker-sandboxes" && ownedVolumeCount > 0 && !observation.ownedVolumesDisposed
+        ? "unconfirmed"
+        : "confirmed";
+  } else if (proof === "pending") cleanup = "pending";
   else if (
     proof === "stopped" ||
     proof === "failed" ||
@@ -350,23 +428,39 @@ function applyEvidence(current, providerId, observation) {
   )
     cleanup = "unconfirmed";
   else return current; // Evidence for a different provider cannot establish closure.
-  const settledCostUnits = observation.settledCostUnits ?? current.settledCostUnits;
+  const finalCost = (key) => {
+    if (current[key] !== null && observation[key] !== null)
+      compare(observation[key], current[key], `${label} immutable final ${key}`);
+    return current[key] ?? observation[key];
+  };
+  const settledCostUnits = finalCost("settledCostUnits");
+  const settledBillableCostUnits = finalCost("settledBillableCostUnits");
   return {
     cleanup: current.cleanup === "confirmed" ? "confirmed" : cleanup,
-    settlement: settledCostUnits === null ? "pending" : "confirmed",
+    settlement:
+      settledCostUnits !== null && settledBillableCostUnits !== null ? "confirmed" : "pending",
     settledCostUnits,
+    settledBillableCostUnits,
   };
 }
 
-function settlementOutcome({ cleanup, settlement, settledCostUnits }, gross) {
-  if (settlement !== "confirmed") return "release_pending";
-  if (BigInt(settledCostUnits) > gross) return "quarantined";
-  return cleanup === "confirmed" ? "released" : "release_pending";
+function settlementViolation(evidence, gross) {
+  const { settledCostUnits, settledBillableCostUnits } = evidence;
+  if (settledCostUnits !== null && BigInt(settledCostUnits) > gross) return overrun;
+  if (settledBillableCostUnits !== null && BigInt(settledBillableCostUnits) > 0n) return paidSpend;
+  return null;
+}
+
+function settlementOutcome(evidence, reasonCode) {
+  if (reasonCode) return "quarantined";
+  return evidence.settlement === "confirmed" && evidence.cleanup === "confirmed"
+    ? "released"
+    : "release_pending";
 }
 
 function verifyMatrix(rows) {
   for (const { id, input, expected } of indexed(rows, "cleanup matrix").values()) {
-    const { providerId, mode, reservedCostUnits, observation } = input;
+    const { providerId, mode, reservedCostUnits, ownedVolumeCount, observation } = input;
     const label = `cleanup row ${id}`;
     if (!deletionProofs.has(providerId) || mode === "candidate") {
       compare(
@@ -376,6 +470,8 @@ function verifyMatrix(rows) {
           cleanup: null,
           settlement: null,
           settledCostUnits: null,
+          settledBillableCostUnits: null,
+          scopeSuspended: false,
           entitlementFreed: false,
           reasonCode: "provider_not_qualified",
           ledgerReleases: 0,
@@ -385,8 +481,15 @@ function verifyMatrix(rows) {
       );
       continue;
     }
-    const evidence = applyEvidence(pendingCleanup, providerId, observation);
-    const state = settlementOutcome(evidence, BigInt(reservedCostUnits));
+    const evidence = applyEvidence(
+      pendingCleanup,
+      providerId,
+      ownedVolumeCount,
+      observation,
+      label,
+    );
+    const reasonCode = settlementViolation(evidence, BigInt(reservedCostUnits));
+    const state = settlementOutcome(evidence, reasonCode);
     compare(
       {
         state,
@@ -395,8 +498,10 @@ function verifyMatrix(rows) {
         entitlementFreed:
           providerId === "docker-sandboxes" &&
           mode === "included" &&
-          evidence.cleanup === "confirmed",
-        reasonCode: state === "quarantined" ? overrun : null,
+          observation.freshness === "authoritative" &&
+          observation.cleanup === "sandbox_removed",
+        reasonCode,
+        scopeSuspended: reasonCode !== null,
         ledgerReleases: Number(state === "released"),
       },
       expected,
@@ -412,18 +517,25 @@ function amend(snapshot, changes) {
   }
 }
 
+function providerPins({ accountId, mode, entitlementId }) {
+  return { accountId, mode, entitlementId };
+}
+
 function lifecycle(input) {
-  // Each target is a separate intent on the same scoped lease. These maps survive
-  // the simulated restart; only an in-flight allocation becomes ambiguous.
-  const quotes = new Map();
-  const latestQuote = new Map();
-  const allocations = new Map();
-  const usage = structuredClone(input.usage);
+  // Each target is a separate intent on the same authorized scoped lease.
+  let store = {
+    quotes: new Map(),
+    latestQuote: new Map(),
+    allocations: new Map(),
+    usage: structuredClone(input.usage),
+    provider: structuredClone(input.provider),
+  };
+  let clock = input.evaluatedAt;
   const counters = { vendorAllocateCalls: 0, vendorCleanupCalls: 0, ledgerReleases: 0 };
 
   function post(activeDelta, reservedDelta, settledDelta) {
     for (const scope of scopes) {
-      const usageScope = usage[scope];
+      const usageScope = store.usage[scope];
       usageScope.activeLeases += activeDelta;
       usageScope.periodReservedCostUnits = (
         BigInt(usageScope.periodReservedCostUnits) + reservedDelta
@@ -434,35 +546,99 @@ function lifecycle(input) {
     }
   }
 
-  function close(record, label, notAllocated = false) {
+  function suspend(billable = 0n) {
+    for (const scope of scopes) {
+      const usageScope = store.usage[scope];
+      usageScope.suspended = true;
+      usageScope.periodBillableCostUnits = (
+        BigInt(usageScope.periodBillableCostUnits) + billable
+      ).toString();
+    }
+  }
+
+  function adjustQuota(quota, kind, delta, label) {
+    const remaining = quotaQuantity(quota, kind) + delta;
+    requireThat(remaining >= 0n, `${label}: ${kind} quota underflow`);
+    quota.remainingByKind[kind] = remaining.toString();
+  }
+
+  function close(
+    record,
+    label,
+    {
+      unused = false,
+      releaseRequested = record.snapshot.releaseRequested,
+      evidence = record.snapshot,
+    } = {},
+  ) {
     const { snapshot, gross } = record;
     requireThat(
       !record.posted && snapshot.reservation === "held",
       `${label}: duplicate ledger release`,
     );
     requireThat(
-      notAllocated
-        ? ["allocating", "unknown"].includes(snapshot.state) && snapshot.vendorId === null
-        : settlementOutcome(snapshot, gross) === "released",
+      unused
+        ? snapshot.vendorId === null &&
+            ["reserved", "allocating", "unknown"].includes(snapshot.state)
+        : settlementOutcome(evidence, settlementViolation(evidence, gross)) === "released",
       `${label}: released before authoritative proof`,
     );
-    const settled = notAllocated ? 0n : BigInt(snapshot.settledCostUnits);
+    const settled = unused ? 0n : BigInt(evidence.settledCostUnits);
     amend(snapshot, {
+      cleanup: unused ? "not_required" : evidence.cleanup,
+      settlement: "confirmed",
+      settledCostUnits: settled.toString(),
+      settledBillableCostUnits: "0",
       state: "released",
       reservation: "released",
-      ...(notAllocated && {
-        cleanup: "not_required",
-        settlement: "confirmed",
-        settledCostUnits: "0",
-      }),
+      releaseRequested,
     });
     record.posted = true;
+    const { provider } = store;
+    if (unused && isDeepStrictEqual(record.pins, providerPins(provider))) {
+      for (const [kind, units] of Object.entries(record.quotaHold))
+        adjustQuota(provider.includedQuota, kind, units, label);
+    }
     post(-1, -gross, settled);
     counters.ledgerReleases++;
   }
 
+  function startCleanup(record, vendorId) {
+    amend(record.snapshot, { state: "release_pending", vendorId, releaseRequested: true });
+    record.cleanupCommand = { vendorId, dispatched: false };
+  }
+
+  function sendCleanup(record, label) {
+    const command = record.cleanupCommand;
+    if (!command || command.dispatched) return;
+    compare(command.vendorId, record.snapshot.vendorId, `${label} bound cleanup target`);
+    command.dispatched = true;
+    counters.vendorCleanupCalls++;
+  }
+
+  function requestRelease(record, label) {
+    const { snapshot } = record;
+    switch (snapshot.state) {
+      case "reserved":
+        requireThat(!record.dispatched, `${label}: cannot cancel a possibly sent allocation`);
+        close(record, label, { unused: true, releaseRequested: true });
+        break;
+      case "allocating":
+      case "unknown":
+        amend(snapshot, { releaseRequested: true });
+        break;
+      case "allocated":
+        startCleanup(record, snapshot.vendorId);
+        break;
+    }
+  }
+
   function transition(step, label) {
-    const { action, target, quoteId, at = input.evaluatedAt } = step;
+    const { action, target, quoteId, at = clock } = step;
+    requireThat(reached(at, clock), `${label}: time moved backwards`);
+    clock = at;
+    if (action === "restart") store = structuredClone(store);
+    const { allocations, latestQuote, quotes, usage, provider } = store;
     const record = allocations.get(target);
     const snapshot = record?.snapshot;
     const result = (outcome, allocation = null, reasonCodes = []) => ({
@@ -470,16 +646,32 @@ function lifecycle(input) {
       reasonCodes,
       allocation,
     });
-    const decisionAt = (expiry) =>
+    const decisionAt = (expiry, pricing) =>
       evaluate(
         {
           ...input,
+          provider,
           usage,
           evaluatedAt: at,
           existingQuoteExpiresAt: expiry,
         },
         label,
+        undefined,
+        pricing,
       );
+    if (action === "consumeSharedQuota") {
+      requireThat(
+        dimensions.includes(step.dimension) && step.quotaUnits !== undefined,
+        `${label}: missing quota consumption`,
+      );
+      adjustQuota(provider.includedQuota, step.dimension, -BigInt(step.quotaUnits), label);
+      return result("facts_updated");
+    }
+    if (action === "replaceProviderPins") {
+      requireThat(step.providerPins, `${label}: missing replacement pins`);
+      Object.assign(provider, step.providerPins);
+      return result("facts_updated");
+    }
     if (action === "quote") {
       requireThat(quoteId, `${label}: quote requires quoteId`);
       const previous = latestQuote.get(target);
@@ -490,7 +682,14 @@ function lifecycle(input) {
       const decision = decisionAt();
       if (!decision.allowed) return result("denied", null, decision.reasonCodes);
       requireThat(!quotes.has(quoteId), `${label}: reused quoteId ${quoteId}`);
-      const quote = { id: quoteId, target, expiry: decision.reservation.quoteExpiresAt };
+      const quote = {
+        id: quoteId,
+        target,
+        expiry: decision.reservation.quoteExpiresAt,
+        pins: providerPins(provider),
+        quota: structuredClone(provider.includedQuota),
+        noOverageControl: provider.noOverageControl,
+      };
       quotes.set(quoteId, quote);
       latestQuote.set(target, quote);
       return result("allowed");
@@ -506,8 +705,16 @@ function lifecycle(input) {
       if ([...allocations.values()].some((item) => item.snapshot.state !== "released")) {
         return result("INTENT_CONFLICT");
       }
-      const decision = decisionAt(quote.expiry);
+      if (!isDeepStrictEqual(quote.pins, providerPins(provider))) return result("QUOTE_MISMATCH");
+      const pricing = price(provider, label);
+      const decision = decisionAt(quote.expiry, pricing);
       if (!decision.allowed) return result("denied", null, decision.reasonCodes);
+      if (
+        !isDeepStrictEqual(quote.quota, provider.includedQuota) ||
+        quote.noOverageControl !== provider.noOverageControl
+      )
+        return result("QUOTE_MISMATCH");
+      const { expiresAt, cleanupDeadlineAt } = decision.reservation;
       const serial = allocations.size + 1;
       const reserved = {
         allocationId: `allocation_${serial}`,
@@ -515,6 +722,8 @@ function lifecycle(input) {
         operationId: `operation_${serial}`,
         vendorIdempotencyKey: `vendor_key_${serial}`,
         revision: "1",
+        expiresAt,
+        cleanupDeadlineAt,
         state: "reserved",
         reservation: "held",
         releaseRequested: false,
@@ -528,9 +737,16 @@ function lifecycle(input) {
         snapshot: reserved,
         quoteId,
         gross,
+        pins: quote.pins,
+        quotedQuota: quote.quota,
+        noOverageControl: quote.noOverageControl,
+        quotaHold: pricing.quotaHold,
+        ownedVolumeCount: provider.ownedPersistentVolumes,
         dispatched: false,
         posted: false,
       });
+      for (const [kind, units] of Object.entries(pricing.quotaHold))
+        adjustQuota(provider.includedQuota, kind, -units, label);
       post(1, gross, 0n);
       return result("accepted", reserved);
     }
@@ -541,6 +757,20 @@ function lifecycle(input) {
       BigInt(step.expectedRevision) !== BigInt(snapshot.revision)
     )
       return result("STALE_REVISION");
+    if (
+      ["dispatch", "expire", "restart", "timeout", "reconcile", "cleanupObservation"].includes(
+        action,
+      ) &&
+      reached(at, snapshot.expiresAt)
+    ) {
+      requestRelease(record, label);
+      if (
+        snapshot.reservation === "held" &&
+        snapshot.cleanup !== "confirmed" &&
+        reached(at, snapshot.cleanupDeadlineAt)
+      )
+        suspend();
+    }
     const ambiguous = snapshot.state === "allocating" || snapshot.state === "unknown";
     switch (action) {
       case "dispatch":
@@ -559,53 +789,63 @@ function lifecycle(input) {
         if (snapshot.state === "allocating") amend(snapshot, { state: "unknown" });
         break;
       case "release":
-        if (snapshot.state === "unknown") amend(snapshot, { releaseRequested: true });
-        if (snapshot.state === "allocated") {
-          amend(snapshot, { state: "release_pending", releaseRequested: true });
-          counters.vendorCleanupCalls++;
-        }
+        requestRelease(record, label);
         break;
       case "reconcile":
         requireThat(step.reconcileAs, `${label}: reconcile requires reconcileAs evidence`);
         if (step.reconcileAs === "allocated") {
           requireThat(step.vendorId, `${label}: allocated evidence requires vendorId`);
-          if (ambiguous) amend(snapshot, { state: "allocated", vendorId: step.vendorId });
-        } else if (ambiguous && step.reconcileAs === "not_allocated") close(record, label, true);
+          if (ambiguous) {
+            if (snapshot.releaseRequested) startCleanup(record, step.vendorId);
+            else amend(snapshot, { state: "allocated", vendorId: step.vendorId });
+          }
+        } else if (ambiguous && step.reconcileAs === "not_allocated")
+          close(record, label, { unused: true });
         break;
       case "cleanupObservation": {
         requireThat(step.observation, `${label}: cleanupObservation requires observation`);
-        if (snapshot.state !== "release_pending") break;
-        const previous = {
-          cleanup: snapshot.cleanup,
-          settlement: snapshot.settlement,
-          settledCostUnits: snapshot.settledCostUnits,
-        };
-        const evidence = applyEvidence(previous, input.request.providerId, step.observation);
-        const state = settlementOutcome(evidence, record.gross);
-        if (state === "released") {
-          // Final evidence and ledger release are one durable transition/revision.
-          Object.assign(snapshot, evidence);
-          close(record, label);
-        } else {
-          amend(snapshot, {
-            ...evidence,
-            state,
-            reasonCode: state === "quarantined" ? overrun : null,
-          });
+        if (!["release_pending", "quarantined"].includes(snapshot.state)) break;
+        const evidence = applyEvidence(
+          snapshot,
+          input.request.providerId,
+          record.ownedVolumeCount,
+          step.observation,
+          label,
+        );
+        if (evidence === snapshot) break;
+        const reasonCode = settlementViolation(evidence, record.gross);
+        const state = settlementOutcome(evidence, reasonCode);
+        if (reasonCode) {
+          const newBillable =
+            snapshot.settledBillableCostUnits === null && evidence.settledBillableCostUnits !== null
+              ? BigInt(evidence.settledBillableCostUnits)
+              : 0n;
+          suspend(newBillable);
         }
+        if (state === "released") close(record, label, { evidence });
+        else amend(snapshot, { ...evidence, state, reasonCode });
         break;
       }
+      case "expire":
       case "observe":
         break;
       default:
         throw new Error(`${label}: unexpected action ${action}`);
+    }
+    if (step.crashBeforeCleanupSend) {
+      requireThat(
+        record.cleanupCommand && !record.cleanupCommand.dispatched,
+        `${label}: no unsent cleanup command at simulated crash`,
+      );
+    } else {
+      sendCleanup(record, label);
     }
     return result("current", snapshot);
   }
 
   return (step, expected, label) => {
     const { vendorAllocateCalls, ledgerReleases } = counters;
-    const before = allocations.get(step.target)?.snapshot.reservation;
+    const before = store.allocations.get(step.target)?.snapshot.reservation;
     const actual = transition(step, label);
     if (step.action !== "dispatch") {
       compare(
@@ -614,13 +854,18 @@ function lifecycle(input) {
         `${label} unexpected vendor allocate`,
       );
     }
-    if (step.action === "timeout" || step.action === "restart") {
+    if (
+      (step.action === "timeout" || step.action === "restart") &&
+      before &&
+      actual.allocation?.state !== "released"
+    ) {
       compare(actual.allocation?.reservation, before, `${label} reservation retention`);
       compare(counters.ledgerReleases, ledgerReleases, `${label} ledger retention`);
     }
     const { usageInEachScope, ...expectedResult } = expected;
     compare({ ...actual, ...counters }, expectedResult, label);
-    for (const scope of scopes) compare(usage[scope], usageInEachScope, `${label} ${scope} usage`);
+    for (const scope of scopes)
+      compare(store.usage[scope], usageInEachScope, `${label} ${scope} usage`);
   };
 }
 
@@ -764,6 +1009,16 @@ function verifyOpenApi(api) {
   for (const name of ["ProviderId", "DecisionReason"]) {
     validate(api, schemas[name], "future_value", `${name} must accept future values`);
   }
+  compare(
+    schemas.CostLine.properties.kind["x-known-enum-values"],
+    dimensions,
+    "known cost dimensions",
+  );
+  compare(
+    schemas.Allocation.properties.reasonCode["x-known-enum-values"],
+    [overrun, paidSpend],
+    "known allocation reasons",
+  );
   return { paths: Object.keys(api.paths).length, operations: operations.length, responsesByCode };
 }
 
@@ -771,15 +1026,22 @@ function verifyWireExamples(api, input, decision) {
   const { schemas } = api.components;
   const { request, provider, evaluatedAt } = input;
   const { issueId, leaseId, intentId, providerId } = request;
-  const { grossCostUnits, includedCostUnits, billableCostUnits, durationMinutes, quoteExpiresAt } =
-    decision;
+  const {
+    grossCostUnits,
+    includedCostUnits,
+    billableCostUnits,
+    durationMinutes,
+    quoteExpiresAt,
+    expiresAt,
+    cleanupDeadlineAt,
+  } = decision;
   const selector = { issueId, leaseId, intentId };
   const additiveField = { futureField: true };
   const cost = {
     grossCostUnits,
     includedCostUnits,
     billableCostUnits,
-    lines: provider.costLines,
+    lines: provider.costLines.map(({ storageBasis, ...line }) => ({ ...line, ...additiveField })),
     ...additiveField,
   };
   const quote = {
@@ -805,6 +1067,8 @@ function verifyWireExamples(api, input, decision) {
       state: "held",
       durationMinutes,
       heldAt: evaluatedAt,
+      expiresAt,
+      cleanupDeadlineAt,
       releasedAt: null,
       cost,
       ...additiveField,
@@ -812,7 +1076,8 @@ function verifyWireExamples(api, input, decision) {
     cleanup: "pending",
     settlement: "pending",
     settledCostUnits: null,
-    reasonCode: null,
+    settledBillableCostUnits: null,
+    reasonCode: "future_reason",
     createdAt: evaluatedAt,
     updatedAt: evaluatedAt,
     lastObservedAt: null,
@@ -820,6 +1085,7 @@ function verifyWireExamples(api, input, decision) {
     ...additiveField,
   };
   const allowed = { reasonCodes: [], evaluatedAt, ...additiveField };
+  const denied = { ...allowed, outcome: "denied", reasonCodes: ["future_policy_reason"] };
   for (const [name, value] of Object.entries({
     QuoteRequest: request,
     AllocateRequest: { ...selector, quoteId: quote.quoteId },
@@ -829,6 +1095,29 @@ function verifyWireExamples(api, input, decision) {
   }))
     validate(api, schemas[name], value, `${name} wire probe`);
 
+  validate(api, schemas.QuoteDecision, { ...denied, quote: null }, "future decision reason probe");
+  validate(
+    api,
+    schemas.CostLine,
+    { ...cost.lines[0], kind: "future_dimension" },
+    "future cost dimension probe",
+  );
+  validate(
+    api,
+    schemas.Allocation,
+    {
+      ...allocation,
+      state: "quarantined",
+      reasonCode: paidSpend,
+      settlement: "confirmed",
+      settledCostUnits: "40000",
+      settledBillableCostUnits: "1",
+    },
+    "paid settlement wire probe",
+  );
+
+  const without = (object, key) =>
+    Object.fromEntries(Object.entries(object).filter(([name]) => name !== key));
   for (const [name, value] of [
     [
       "QuoteDecision",
@@ -842,10 +1131,19 @@ function verifyWireExamples(api, input, decision) {
       "AllocationDecision",
       { ...allowed, outcome: "accepted", allocation: { ...allocation, createdAt: "yesterday" } },
     ],
+    ["Allocation", without(allocation, "settledBillableCostUnits")],
+    ["Allocation", { ...allocation, settledBillableCostUnits: 1 }],
+    ["Allocation", { ...allocation, settlement: "confirmed" }],
+    ["Reservation", without(allocation.reservation, "expiresAt")],
+    ["Reservation", without(allocation.reservation, "cleanupDeadlineAt")],
+    ["Reservation", { ...allocation.reservation, cleanupDeadlineAt: "2026-12-17T10:00:00+00:00" }],
+    ["QuoteRequest", { ...request, tenantId: "untrusted" }],
+    ["AllocateRequest", { ...selector, quoteId: quote.quoteId, workspaceId: "untrusted" }],
+    ["AllocationActionRequest", { issueId, leaseId, workspaceId: "untrusted" }],
   ]) {
     requireThat(
       schemaIssue(api, schemas[name], value, name),
-      `${name}: accepted a non-UTC timestamp`,
+      `${name}: accepted an invalid wire probe`,
     );
   }
 }
@@ -901,6 +1199,7 @@ const officialReferences = {
     "/sandboxes/lifecycle/",
     "/subscription-billing/plans/docker-sandboxes/",
     "/sandboxes-cli/cloud/usage/",
+    "/sandboxes-cli/cloud/usage/#use-persistent-volumes",
     "/sandboxes-cli/cloud/lifetimes/",
     "/sandboxes/network-access/",
     "/sandboxes/credentials/",
@@ -978,8 +1277,9 @@ function verifyReadme(readme, reasonOrder, fixtureNames) {
     "zero paid allowance",
     'paidAllowanceCostUnits: "0"',
     "Future OMP smoke protocol and separate authorization",
-    "blocked the official Oracle domains",
-    "must be re-verified against those official pages before activation",
+    "The official Oracle pages were inaccessible in both the authoring and review",
+    "No fixed numeric Always Free allowance is asserted",
+    "re-verified against official pages during contract review before integration or activation",
     "node docs/contracts/worker-capacity/v1/compute/verify.mjs",
   ]) {
     requireThat(readme.includes(phrase), `README is missing ${phrase}`);
@@ -1006,13 +1306,9 @@ function verifyReadme(readme, reasonOrder, fixtureNames) {
     const anchor = decodeURIComponent(target.hash.slice(1));
     target.hash = "";
     target.search = "";
-    let path = target;
     try {
-      if (statSync(path).isDirectory() && anchor) {
-        path = new URL("README.md", new URL(`${path.href.replace(/\/$/, "")}/`));
-      }
-      if (anchor)
-        requireThat(headings(readFileSync(path, "utf8")).has(anchor), `missing heading #${anchor}`);
+      const content = readFileSync(target, "utf8");
+      if (anchor) requireThat(headings(content).has(anchor), `missing heading #${anchor}`);
     } catch (error) {
       throw new Error(`README link ${link}: ${error.message}`);
     }
@@ -1069,6 +1365,7 @@ function main() {
     checkOrder = undefined;
   };
   let allowed = 0;
+  const allowedModes = new Set();
   for (const [name, fixture] of fixtures) {
     if (fixture.kind !== "decisionBatch") continue;
     for (const { id, input, expected } of fixture.cases) {
@@ -1081,10 +1378,20 @@ function main() {
       compare(actual, expected, label);
       coveredProviders.add(resolved.request.providerId);
       for (const code of actual.reasonCodes) coveredCodes.add(code);
-      if (actual.allowed && ++allowed === 1) verifyWireExamples(api, resolved, actual.reservation);
+      if (actual.allowed) {
+        if (++allowed === 1) verifyWireExamples(api, resolved, actual.reservation);
+        allowedModes.add(`${resolved.request.providerId}/${resolved.provider.mode}`);
+      }
     }
   }
   compare([...coveredCodes].sort(), [...reasonOrder].sort(), "decision fixture reason coverage");
+  compare(
+    [...allowedModes].sort(),
+    Object.entries(providerRules)
+      .flatMap(([id, { modes }]) => modes.map((mode) => `${id}/${mode}`))
+      .sort(),
+    "allowed provider mode coverage",
+  );
   for (const providerId of providerIds) {
     requireThat(coveredProviders.has(providerId), `no decision fixture for ${providerId}`);
   }

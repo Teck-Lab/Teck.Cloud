@@ -33,6 +33,11 @@ paths:
       operationId: allocateCompute
       x-required-permission: worker-capacity.compute.allocate
       summary: Revalidate a quote and durably reserve before any vendor allocation call.
+      description: >-
+        After scope authorization, check the accepted intent first: replay matching parameters
+        or return INTENT_CONFLICT without looking up a different quote. For a first allocation,
+        an absent scoped quote or one bound to a different intent or lease is QUOTE_MISMATCH.
+        A matching quote cannot create a second live allocation for the same lease.
       requestBody:
         required: true
         content:
@@ -99,7 +104,11 @@ paths:
     post:
       operationId: releaseComputeAllocation
       x-required-permission: worker-capacity.compute.release
-      summary: Request cleanup idempotently; hold budget until cleanup and settlement are authoritative.
+      summary: Fence dispatch and request cleanup idempotently.
+      description: >-
+        Cancel a provably unsent reservation with zero settlement. Otherwise persist the
+        release request, including while allocation is ambiguous, and continue cleanup automatically
+        once the resource is bound. Hold budget until authoritative cleanup and settlement.
       requestBody:
         required: true
         content:
@@ -176,7 +185,10 @@ components:
               status: { const: 409 }
               code: { x-known-enum-values: [INTENT_CONFLICT] }
     AllocateConflict:
-      description: Changed intent, a second live allocation for a scoped lease, or a quote not matching the scope/intent.
+      description: >-
+        INTENT_CONFLICT for different accepted parameters or a second live allocation for the
+        scoped lease; QUOTE_MISMATCH for an absent or differently bound first-allocation quote,
+        changed provider pins, or changed quota facts that otherwise pass revalidation.
       content:
         application/problem+json:
           schema:
@@ -296,6 +308,7 @@ components:
       type: string
       x-known-enum-values:
         - provider_not_qualified
+        - provider_mode_invalid
         - provider_not_allowlisted
         - repository_not_allowlisted
         - branch_not_allowed
@@ -304,6 +317,8 @@ components:
         - capability_unsupported
         - opt_in_required
         - provider_max_duration_exceeded
+        - execution_deadline_unbounded
+        - volume_cleanup_unverified
         - per_task_duration_exceeded
         - per_task_budget_exceeded
         - workspace_concurrency_exceeded
@@ -314,6 +329,8 @@ components:
         - rate_unverified
         - included_quota_unknown
         - included_quota_uncertain
+        - no_overage_control_required
+        - scope_suspended
         - budgets_disabled
         - paid_allowance_exceeded
         - quote_expired
@@ -321,7 +338,10 @@ components:
       type: object
       required: [kind, unit, quantity, rateMicrosPerUnit, costUnits]
       properties:
-        kind: { type: string, x-known-enum-values: [compute, storage, egress] }
+        kind:
+          type: string
+          description: Billing dimension; native included quota of another kind cannot cover this line.
+          x-known-enum-values: [compute, storage, egress]
         unit: { type: string, minLength: 1 }
         quantity: { $ref: "#/components/schemas/Count" }
         rateMicrosPerUnit: { $ref: "#/components/schemas/CostUnits" }
@@ -404,12 +424,28 @@ components:
               reasonCodes: { minItems: 1 }
     Reservation:
       type: object
-      required: [reservationId, state, durationMinutes, heldAt, releasedAt, cost]
+      required:
+        [
+          reservationId,
+          state,
+          durationMinutes,
+          heldAt,
+          expiresAt,
+          cleanupDeadlineAt,
+          releasedAt,
+          cost,
+        ]
       properties:
         reservationId: { $ref: "#/components/schemas/OpaqueId" }
         state: { type: string, x-known-enum-values: [held, released] }
         durationMinutes: { $ref: "#/components/schemas/DurationMinutes" }
         heldAt: { $ref: "#/components/schemas/UtcTimestamp" }
+        expiresAt:
+          $ref: "#/components/schemas/UtcTimestamp"
+          description: Durable execution cutoff; expiry fences dispatch and triggers cleanup.
+        cleanupDeadlineAt:
+          $ref: "#/components/schemas/UtcTimestamp"
+          description: Durable deletion and cost bound. Its passage does not release the reservation.
         releasedAt:
           oneOf:
             - $ref: "#/components/schemas/UtcTimestamp"
@@ -433,6 +469,7 @@ components:
           cleanup,
           settlement,
           settledCostUnits,
+          settledBillableCostUnits,
           reasonCode,
           createdAt,
           updatedAt,
@@ -458,13 +495,23 @@ components:
         reservation: { $ref: "#/components/schemas/Reservation" }
         cleanup:
           { type: string, x-known-enum-values: [not_required, pending, confirmed, unconfirmed] }
-        settlement: { type: string, x-known-enum-values: [pending, confirmed] }
+        settlement:
+          type: string
+          description: Confirmed only when both final gross and final billable costs are authoritative.
+          x-known-enum-values: [pending, confirmed]
         settledCostUnits:
+          description: Authoritative final gross, including covered consumption; null if not yet known.
+          oneOf:
+            - $ref: "#/components/schemas/CostUnits"
+            - type: "null"
+        settledBillableCostUnits:
+          description: Authoritative final paid charge, independent of gross; null if not yet known.
           oneOf:
             - $ref: "#/components/schemas/CostUnits"
             - type: "null"
         reasonCode:
-          { type: [string, "null"], x-known-enum-values: [settlement_exceeds_reservation] }
+          type: [string, "null"]
+          x-known-enum-values: [settlement_exceeds_reservation, paid_spend_incurred]
         createdAt: { $ref: "#/components/schemas/UtcTimestamp" }
         updatedAt: { $ref: "#/components/schemas/UtcTimestamp" }
         lastObservedAt:
@@ -475,6 +522,13 @@ components:
           oneOf:
             - $ref: "#/components/schemas/UtcTimestamp"
             - type: "null"
+      if:
+        properties:
+          settlement: { const: confirmed }
+      then:
+        properties:
+          settledCostUnits: { $ref: "#/components/schemas/CostUnits" }
+          settledBillableCostUnits: { $ref: "#/components/schemas/CostUnits" }
     Problem:
       type: object
       required: [type, title, status, code]

@@ -10,8 +10,11 @@
         "observation": {
           "freshness": "authoritative",
           "cleanup": "stopped",
-          "settledCostUnits": "20"
-        }
+          "settledCostUnits": "20",
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": "0"
+        },
+        "ownedVolumeCount": 0
       },
       "expected": {
         "state": "release_pending",
@@ -21,7 +24,9 @@
         "settledCostUnits": "20",
         "entitlementFreed": false,
         "reasonCode": null,
-        "ledgerReleases": 0
+        "ledgerReleases": 0,
+        "settledBillableCostUnits": "0",
+        "scopeSuspended": false
       }
     },
     {
@@ -33,8 +38,11 @@
         "observation": {
           "freshness": "authoritative",
           "cleanup": "instance_deleted",
-          "settledCostUnits": null
-        }
+          "settledCostUnits": null,
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": null
+        },
+        "ownedVolumeCount": 0
       },
       "expected": {
         "state": "release_pending",
@@ -44,7 +52,9 @@
         "settledCostUnits": null,
         "entitlementFreed": false,
         "reasonCode": null,
-        "ledgerReleases": 0
+        "ledgerReleases": 0,
+        "settledBillableCostUnits": null,
+        "scopeSuspended": false
       }
     },
     {
@@ -56,8 +66,11 @@
         "observation": {
           "freshness": "authoritative",
           "cleanup": "instance_and_volumes_deleted",
-          "settledCostUnits": "100"
-        }
+          "settledCostUnits": "100",
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": "0"
+        },
+        "ownedVolumeCount": 0
       },
       "expected": {
         "state": "released",
@@ -67,7 +80,9 @@
         "settledCostUnits": "100",
         "entitlementFreed": false,
         "reasonCode": null,
-        "ledgerReleases": 1
+        "ledgerReleases": 1,
+        "settledBillableCostUnits": "0",
+        "scopeSuspended": false
       }
     },
     {
@@ -79,8 +94,11 @@
         "observation": {
           "freshness": "authoritative",
           "cleanup": "stopped",
-          "settledCostUnits": null
-        }
+          "settledCostUnits": null,
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": null
+        },
+        "ownedVolumeCount": 0
       },
       "expected": {
         "state": "release_pending",
@@ -90,7 +108,9 @@
         "settledCostUnits": null,
         "entitlementFreed": false,
         "reasonCode": null,
-        "ledgerReleases": 0
+        "ledgerReleases": 0,
+        "settledBillableCostUnits": null,
+        "scopeSuspended": false
       }
     },
     {
@@ -102,8 +122,11 @@
         "observation": {
           "freshness": "authoritative",
           "cleanup": "sandbox_removed",
-          "settledCostUnits": null
-        }
+          "settledCostUnits": null,
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": null
+        },
+        "ownedVolumeCount": 0
       },
       "expected": {
         "state": "release_pending",
@@ -113,7 +136,9 @@
         "settledCostUnits": null,
         "entitlementFreed": true,
         "reasonCode": null,
-        "ledgerReleases": 0
+        "ledgerReleases": 0,
+        "settledBillableCostUnits": null,
+        "scopeSuspended": false
       }
     },
     {
@@ -125,8 +150,11 @@
         "observation": {
           "freshness": "authoritative",
           "cleanup": "sandbox_removed",
-          "settledCostUnits": "25"
-        }
+          "settledCostUnits": "25",
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": "0"
+        },
+        "ownedVolumeCount": 0
       },
       "expected": {
         "state": "released",
@@ -136,7 +164,9 @@
         "settledCostUnits": "25",
         "entitlementFreed": true,
         "reasonCode": null,
-        "ledgerReleases": 1
+        "ledgerReleases": 1,
+        "settledBillableCostUnits": "0",
+        "scopeSuspended": false
       }
     },
     {
@@ -148,8 +178,11 @@
         "observation": {
           "freshness": "authoritative",
           "cleanup": "pending",
-          "settledCostUnits": null
-        }
+          "settledCostUnits": null,
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": null
+        },
+        "ownedVolumeCount": 0
       },
       "expected": {
         "state": "release_pending",
@@ -159,7 +192,9 @@
         "settledCostUnits": null,
         "entitlementFreed": false,
         "reasonCode": null,
-        "ledgerReleases": 0
+        "ledgerReleases": 0,
+        "settledBillableCostUnits": null,
+        "scopeSuspended": false
       }
     },
     {
@@ -171,8 +206,11 @@
         "observation": {
           "freshness": "authoritative",
           "cleanup": "stopped",
-          "settledCostUnits": null
-        }
+          "settledCostUnits": null,
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": null
+        },
+        "ownedVolumeCount": 0
       },
       "expected": {
         "state": "release_pending",
@@ -182,7 +220,9 @@
         "settledCostUnits": null,
         "entitlementFreed": false,
         "reasonCode": null,
-        "ledgerReleases": 0
+        "ledgerReleases": 0,
+        "settledBillableCostUnits": null,
+        "scopeSuspended": false
       }
     },
     {
@@ -194,8 +234,11 @@
         "observation": {
           "freshness": "authoritative",
           "cleanup": "sandbox_removed",
-          "settledCostUnits": "80"
-        }
+          "settledCostUnits": "80",
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": "0"
+        },
+        "ownedVolumeCount": 0
       },
       "expected": {
         "state": "released",
@@ -205,7 +248,9 @@
         "settledCostUnits": "80",
         "entitlementFreed": false,
         "reasonCode": null,
-        "ledgerReleases": 1
+        "ledgerReleases": 1,
+        "settledBillableCostUnits": "0",
+        "scopeSuspended": false
       }
     },
     {
@@ -217,8 +262,11 @@
         "observation": {
           "freshness": "authoritative",
           "cleanup": "sandbox_removed",
-          "settledCostUnits": "101"
-        }
+          "settledCostUnits": "101",
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": "0"
+        },
+        "ownedVolumeCount": 0
       },
       "expected": {
         "state": "quarantined",
@@ -228,7 +276,9 @@
         "settledCostUnits": "101",
         "entitlementFreed": false,
         "reasonCode": "settlement_exceeds_reservation",
-        "ledgerReleases": 0
+        "ledgerReleases": 0,
+        "settledBillableCostUnits": "0",
+        "scopeSuspended": true
       }
     },
     {
@@ -240,8 +290,11 @@
         "observation": {
           "freshness": "authoritative",
           "cleanup": "stopped",
-          "settledCostUnits": null
-        }
+          "settledCostUnits": null,
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": null
+        },
+        "ownedVolumeCount": 0
       },
       "expected": {
         "state": "release_pending",
@@ -251,7 +304,9 @@
         "settledCostUnits": null,
         "entitlementFreed": false,
         "reasonCode": null,
-        "ledgerReleases": 0
+        "ledgerReleases": 0,
+        "settledBillableCostUnits": null,
+        "scopeSuspended": false
       }
     },
     {
@@ -263,8 +318,11 @@
         "observation": {
           "freshness": "authoritative",
           "cleanup": "failed",
-          "settledCostUnits": null
-        }
+          "settledCostUnits": null,
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": null
+        },
+        "ownedVolumeCount": 0
       },
       "expected": {
         "state": "release_pending",
@@ -274,7 +332,9 @@
         "settledCostUnits": null,
         "entitlementFreed": false,
         "reasonCode": null,
-        "ledgerReleases": 0
+        "ledgerReleases": 0,
+        "settledBillableCostUnits": null,
+        "scopeSuspended": false
       }
     },
     {
@@ -286,8 +346,11 @@
         "observation": {
           "freshness": "authoritative",
           "cleanup": "codespace_deleted",
-          "settledCostUnits": null
-        }
+          "settledCostUnits": null,
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": null
+        },
+        "ownedVolumeCount": 0
       },
       "expected": {
         "state": "release_pending",
@@ -297,7 +360,9 @@
         "settledCostUnits": null,
         "entitlementFreed": false,
         "reasonCode": null,
-        "ledgerReleases": 0
+        "ledgerReleases": 0,
+        "settledBillableCostUnits": null,
+        "scopeSuspended": false
       }
     },
     {
@@ -309,8 +374,11 @@
         "observation": {
           "freshness": "authoritative",
           "cleanup": "codespace_deleted",
-          "settledCostUnits": "50"
-        }
+          "settledCostUnits": "50",
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": "0"
+        },
+        "ownedVolumeCount": 0
       },
       "expected": {
         "state": "released",
@@ -320,7 +388,9 @@
         "settledCostUnits": "50",
         "entitlementFreed": false,
         "reasonCode": null,
-        "ledgerReleases": 1
+        "ledgerReleases": 1,
+        "settledBillableCostUnits": "0",
+        "scopeSuspended": false
       }
     },
     {
@@ -332,8 +402,11 @@
         "observation": {
           "freshness": "stale",
           "cleanup": "codespace_deleted",
-          "settledCostUnits": "50"
-        }
+          "settledCostUnits": "50",
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": "0"
+        },
+        "ownedVolumeCount": 0
       },
       "expected": {
         "state": "release_pending",
@@ -343,7 +416,9 @@
         "settledCostUnits": null,
         "entitlementFreed": false,
         "reasonCode": null,
-        "ledgerReleases": 0
+        "ledgerReleases": 0,
+        "settledBillableCostUnits": null,
+        "scopeSuspended": false
       }
     },
     {
@@ -355,8 +430,11 @@
         "observation": {
           "freshness": "unavailable",
           "cleanup": "sandbox_removed",
-          "settledCostUnits": "0"
-        }
+          "settledCostUnits": "0",
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": "0"
+        },
+        "ownedVolumeCount": 0
       },
       "expected": {
         "state": "release_pending",
@@ -366,7 +444,9 @@
         "settledCostUnits": null,
         "entitlementFreed": false,
         "reasonCode": null,
-        "ledgerReleases": 0
+        "ledgerReleases": 0,
+        "settledBillableCostUnits": null,
+        "scopeSuspended": false
       }
     },
     {
@@ -378,8 +458,11 @@
         "observation": {
           "freshness": "unavailable",
           "cleanup": "pending",
-          "settledCostUnits": null
-        }
+          "settledCostUnits": null,
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": null
+        },
+        "ownedVolumeCount": 0
       },
       "expected": {
         "state": "denied",
@@ -389,7 +472,9 @@
         "settledCostUnits": null,
         "entitlementFreed": false,
         "reasonCode": "provider_not_qualified",
-        "ledgerReleases": 0
+        "ledgerReleases": 0,
+        "settledBillableCostUnits": null,
+        "scopeSuspended": false
       }
     },
     {
@@ -401,8 +486,11 @@
         "observation": {
           "freshness": "unavailable",
           "cleanup": "pending",
-          "settledCostUnits": null
-        }
+          "settledCostUnits": null,
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": null
+        },
+        "ownedVolumeCount": 0
       },
       "expected": {
         "state": "denied",
@@ -412,7 +500,177 @@
         "settledCostUnits": null,
         "entitlementFreed": false,
         "reasonCode": "provider_not_qualified",
-        "ledgerReleases": 0
+        "ledgerReleases": 0,
+        "settledBillableCostUnits": null,
+        "scopeSuspended": false
+      }
+    },
+    {
+      "id": "docker-removed-owned-volume-survives",
+      "input": {
+        "providerId": "docker-sandboxes",
+        "mode": "included",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "sandbox_removed",
+          "settledCostUnits": "25",
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": "0"
+        },
+        "ownedVolumeCount": 1
+      },
+      "expected": {
+        "state": "release_pending",
+        "reservation": "held",
+        "cleanup": "unconfirmed",
+        "settlement": "confirmed",
+        "settledCostUnits": "25",
+        "entitlementFreed": true,
+        "reasonCode": null,
+        "ledgerReleases": 0,
+        "settledBillableCostUnits": "0",
+        "scopeSuspended": false
+      }
+    },
+    {
+      "id": "docker-removed-with-owned-volume-disposal",
+      "input": {
+        "providerId": "docker-sandboxes",
+        "mode": "included",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "sandbox_removed",
+          "settledCostUnits": "25",
+          "ownedVolumesDisposed": true,
+          "settledBillableCostUnits": "0"
+        },
+        "ownedVolumeCount": 1
+      },
+      "expected": {
+        "state": "released",
+        "reservation": "released",
+        "cleanup": "confirmed",
+        "settlement": "confirmed",
+        "settledCostUnits": "25",
+        "entitlementFreed": true,
+        "reasonCode": null,
+        "ledgerReleases": 1,
+        "settledBillableCostUnits": "0",
+        "scopeSuspended": false
+      }
+    },
+    {
+      "id": "docker-metered-paid-within-gross-hold",
+      "input": {
+        "providerId": "docker-sandboxes",
+        "mode": "metered",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "sandbox_removed",
+          "settledCostUnits": "80",
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": "1"
+        },
+        "ownedVolumeCount": 0
+      },
+      "expected": {
+        "state": "quarantined",
+        "reservation": "held",
+        "cleanup": "confirmed",
+        "settlement": "confirmed",
+        "settledCostUnits": "80",
+        "entitlementFreed": false,
+        "reasonCode": "paid_spend_incurred",
+        "ledgerReleases": 0,
+        "settledBillableCostUnits": "1",
+        "scopeSuspended": true
+      }
+    },
+    {
+      "id": "docker-metered-overrun-and-paid",
+      "input": {
+        "providerId": "docker-sandboxes",
+        "mode": "metered",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "sandbox_removed",
+          "settledCostUnits": "101",
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": "2"
+        },
+        "ownedVolumeCount": 0
+      },
+      "expected": {
+        "state": "quarantined",
+        "reservation": "held",
+        "cleanup": "confirmed",
+        "settlement": "confirmed",
+        "settledCostUnits": "101",
+        "entitlementFreed": false,
+        "reasonCode": "settlement_exceeds_reservation",
+        "ledgerReleases": 0,
+        "settledBillableCostUnits": "2",
+        "scopeSuspended": true
+      }
+    },
+    {
+      "id": "codespace-final-gross-is-not-final-billable",
+      "input": {
+        "providerId": "github-codespaces",
+        "mode": "personal",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "codespace_deleted",
+          "settledCostUnits": "50",
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": null
+        },
+        "ownedVolumeCount": 0
+      },
+      "expected": {
+        "state": "release_pending",
+        "reservation": "held",
+        "cleanup": "confirmed",
+        "settlement": "pending",
+        "settledCostUnits": "50",
+        "entitlementFreed": false,
+        "reasonCode": null,
+        "ledgerReleases": 0,
+        "settledBillableCostUnits": null,
+        "scopeSuspended": false
+      }
+    },
+    {
+      "id": "codespace-final-paid-charge-with-gross-unknown",
+      "input": {
+        "providerId": "github-codespaces",
+        "mode": "personal",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "codespace_deleted",
+          "settledCostUnits": null,
+          "ownedVolumesDisposed": false,
+          "settledBillableCostUnits": "1"
+        },
+        "ownedVolumeCount": 0
+      },
+      "expected": {
+        "state": "quarantined",
+        "reservation": "held",
+        "cleanup": "confirmed",
+        "settlement": "pending",
+        "settledCostUnits": null,
+        "entitlementFreed": false,
+        "reasonCode": "paid_spend_incurred",
+        "ledgerReleases": 0,
+        "settledBillableCostUnits": "1",
+        "scopeSuspended": true
       }
     }
   ]

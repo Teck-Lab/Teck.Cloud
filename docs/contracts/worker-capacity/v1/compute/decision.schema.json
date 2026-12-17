@@ -17,7 +17,10 @@
     "utc": { "type": "string", "format": "date-time", "pattern": "Z$" },
     "uuid": { "type": "string", "format": "uuid" },
     "boolean": { "type": "boolean" },
-    "nullableText": { "type": ["string", "null"], "minLength": 1 },
+    "nullableText": {
+      "type": ["string", "null"],
+      "minLength": 1
+    },
     "nullableCost": {
       "oneOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }]
     },
@@ -96,9 +99,15 @@
             "quoteValidityMinutes"
           ],
           "properties": {
-            "perTask": { "required": ["maxDurationMinutes", "maxCostUnits"] },
-            "workspace": { "required": ["maxConcurrentLeases", "periodCapCostUnits"] },
-            "tenant": { "required": ["maxConcurrentLeases", "periodCapCostUnits"] }
+            "perTask": {
+              "required": ["maxDurationMinutes", "maxCostUnits"]
+            },
+            "workspace": {
+              "required": ["maxConcurrentLeases", "periodCapCostUnits"]
+            },
+            "tenant": {
+              "required": ["maxConcurrentLeases", "periodCapCostUnits"]
+            }
           }
         },
         "provider": {
@@ -111,16 +120,34 @@
             "maxDurationMinutes",
             "rateStatus",
             "costLines",
-            "includedQuota"
+            "includedQuota",
+            "accountId",
+            "entitlementId",
+            "noOverageControl",
+            "runtimeDeadlineMinutes",
+            "cleanupDeadlineMinutes",
+            "deletionControl",
+            "ownedPersistentVolumes",
+            "volumeDisposalControl"
           ],
           "properties": {
-            "optIns": { "required": ["repositoryOwner", "personalAccount"] },
+            "optIns": {
+              "required": ["repositoryOwner", "personalAccount"]
+            },
             "includedQuota": {
-              "required": ["reliedOn", "status", "coversConfiguration", "coveredCostUnits"]
+              "required": ["reliedOn", "status", "coversConfiguration", "remainingByKind"]
             }
           },
-          "if": { "properties": { "rateStatus": { "const": "verified" } } },
-          "then": { "properties": { "costLines": { "minItems": 1 } } }
+          "if": {
+            "properties": {
+              "rateStatus": { "const": "verified" }
+            }
+          },
+          "then": {
+            "properties": {
+              "costLines": { "minItems": 1 }
+            }
+          }
         },
         "usage": {
           "required": ["workspace", "tenant"],
@@ -178,7 +205,10 @@
       "additionalProperties": false,
       "properties": {
         "allowedProviders": { "$ref": "#/$defs/texts" },
-        "allowedRepositories": { "type": "array", "items": { "$ref": "#/$defs/repository" } },
+        "allowedRepositories": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/repository" }
+        },
         "allowedBranches": { "$ref": "#/$defs/texts" },
         "allowedBranchPrefixes": { "$ref": "#/$defs/texts" },
         "allowedRegions": { "$ref": "#/$defs/texts" },
@@ -210,7 +240,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "mode": { "enum": ["always_free", "included", "metered", "personal", "candidate"] },
+        "mode": {
+          "enum": ["always_free", "included", "metered", "personal", "candidate"]
+        },
         "regionEligible": { "$ref": "#/$defs/boolean" },
         "shapeEligible": { "$ref": "#/$defs/boolean" },
         "capabilities": { "$ref": "#/$defs/texts" },
@@ -223,7 +255,9 @@
           }
         },
         "maxDurationMinutes": { "$ref": "#/$defs/minutes" },
-        "rateStatus": { "enum": ["verified", "missing", "unverified"] },
+        "rateStatus": {
+          "enum": ["verified", "missing", "unverified"]
+        },
         "costLines": {
           "type": "array",
           "items": { "$ref": "#/$defs/costLine" }
@@ -233,10 +267,38 @@
           "additionalProperties": false,
           "properties": {
             "reliedOn": { "$ref": "#/$defs/boolean" },
-            "status": { "enum": ["known", "unknown", "uncertain"] },
+            "status": {
+              "enum": ["known", "unknown", "uncertain"]
+            },
             "coversConfiguration": { "$ref": "#/$defs/boolean" },
-            "coveredCostUnits": { "$ref": "#/$defs/count" }
+            "remainingByKind": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "compute": { "$ref": "#/$defs/count" },
+                "storage": { "$ref": "#/$defs/count" },
+                "egress": { "$ref": "#/$defs/count" }
+              }
+            }
           }
+        },
+        "accountId": { "$ref": "#/$defs/text" },
+        "entitlementId": { "$ref": "#/$defs/text" },
+        "noOverageControl": {
+          "enum": ["verified", "missing", "unverified"]
+        },
+        "runtimeDeadlineMinutes": {
+          "oneOf": [{ "$ref": "#/$defs/minutes" }, { "type": "null" }]
+        },
+        "cleanupDeadlineMinutes": {
+          "oneOf": [{ "$ref": "#/$defs/minutes" }, { "type": "null" }]
+        },
+        "deletionControl": {
+          "enum": ["verified", "missing", "unverified"]
+        },
+        "ownedPersistentVolumes": { "$ref": "#/$defs/nonnegative" },
+        "volumeDisposalControl": {
+          "enum": ["not_applicable", "verified", "missing", "unverified"]
         }
       }
     },
@@ -245,11 +307,23 @@
       "additionalProperties": false,
       "required": ["kind", "unit", "quantity", "rateMicrosPerUnit", "costUnits"],
       "properties": {
-        "kind": { "enum": ["compute", "storage", "egress"] },
+        "kind": {
+          "enum": ["compute", "storage", "egress"]
+        },
         "unit": { "$ref": "#/$defs/text" },
         "quantity": { "$ref": "#/$defs/count" },
         "rateMicrosPerUnit": { "$ref": "#/$defs/count" },
-        "costUnits": { "$ref": "#/$defs/count" }
+        "costUnits": { "$ref": "#/$defs/count" },
+        "storageBasis": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["maxUnits", "billingWindowMinutes", "pricedThroughMinutes"],
+          "properties": {
+            "maxUnits": { "$ref": "#/$defs/count" },
+            "billingWindowMinutes": { "$ref": "#/$defs/minutes" },
+            "pricedThroughMinutes": { "$ref": "#/$defs/minutes" }
+          }
+        }
       }
     },
     "usageProperties": {
@@ -262,7 +336,13 @@
     },
     "counters": {
       "$ref": "#/$defs/countersProperties",
-      "required": ["activeLeases", "periodReservedCostUnits", "periodSettledCostUnits"]
+      "required": [
+        "activeLeases",
+        "periodReservedCostUnits",
+        "periodSettledCostUnits",
+        "periodBillableCostUnits",
+        "suspended"
+      ]
     },
     "countersProperties": {
       "type": "object",
@@ -270,7 +350,9 @@
       "properties": {
         "activeLeases": { "$ref": "#/$defs/nonnegative" },
         "periodReservedCostUnits": { "$ref": "#/$defs/count" },
-        "periodSettledCostUnits": { "$ref": "#/$defs/count" }
+        "periodSettledCostUnits": { "$ref": "#/$defs/count" },
+        "periodBillableCostUnits": { "$ref": "#/$defs/count" },
+        "suspended": { "$ref": "#/$defs/boolean" }
       }
     },
     "decisionResult": {
@@ -293,14 +375,18 @@
         "includedCostUnits",
         "billableCostUnits",
         "durationMinutes",
-        "quoteExpiresAt"
+        "quoteExpiresAt",
+        "expiresAt",
+        "cleanupDeadlineAt"
       ],
       "properties": {
         "grossCostUnits": { "$ref": "#/$defs/count" },
         "includedCostUnits": { "$ref": "#/$defs/count" },
         "billableCostUnits": { "$ref": "#/$defs/count" },
         "durationMinutes": { "$ref": "#/$defs/minutes" },
-        "quoteExpiresAt": { "$ref": "#/$defs/utc" }
+        "quoteExpiresAt": { "$ref": "#/$defs/utc" },
+        "expiresAt": { "$ref": "#/$defs/utc" },
+        "cleanupDeadlineAt": { "$ref": "#/$defs/utc" }
       }
     },
     "lifecycle": {
@@ -319,7 +405,11 @@
             "properties": {
               "id": { "$ref": "#/$defs/text" },
               "input": { "$ref": "#/$defs/derivedInput" },
-              "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/step" } }
+              "steps": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "$ref": "#/$defs/step" }
+              }
             }
           }
         }
@@ -345,17 +435,111 @@
                 "restart",
                 "reconcile",
                 "release",
-                "cleanupObservation"
+                "cleanupObservation",
+                "expire",
+                "consumeSharedQuota",
+                "replaceProviderPins"
               ]
             },
             "target": { "$ref": "#/$defs/text" },
+            "crashBeforeCleanupSend": { "const": true },
             "quoteId": { "$ref": "#/$defs/text" },
             "at": { "$ref": "#/$defs/utc" },
             "expectedRevision": { "$ref": "#/$defs/count" },
-            "reconcileAs": { "enum": ["unknown", "allocated", "not_allocated"] },
+            "reconcileAs": {
+              "enum": ["unknown", "allocated", "not_allocated"]
+            },
             "vendorId": { "$ref": "#/$defs/text" },
-            "observation": { "$ref": "#/$defs/evidence" }
-          }
+            "observation": { "$ref": "#/$defs/evidence" },
+            "dimension": {
+              "enum": ["compute", "storage", "egress"]
+            },
+            "quotaUnits": { "$ref": "#/$defs/count" },
+            "providerPins": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["accountId", "mode", "entitlementId"],
+              "properties": {
+                "accountId": { "$ref": "#/$defs/text" },
+                "mode": {
+                  "enum": ["always_free", "included", "metered", "personal", "candidate"]
+                },
+                "entitlementId": { "$ref": "#/$defs/text" }
+              }
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "action": { "const": "quote" }
+                }
+              },
+              "then": {
+                "required": ["quoteId"]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "action": { "const": "allocate" }
+                }
+              },
+              "then": {
+                "required": ["quoteId"]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "action": { "const": "expire" }
+                }
+              },
+              "then": {
+                "required": ["at"]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "action": { "const": "consumeSharedQuota" }
+                }
+              },
+              "then": {
+                "required": ["dimension", "quotaUnits"]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "action": { "const": "replaceProviderPins" }
+                }
+              },
+              "then": {
+                "required": ["providerPins"]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "action": { "const": "reconcile" }
+                }
+              },
+              "then": {
+                "required": ["reconcileAs"]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "action": { "const": "cleanupObservation" }
+                }
+              },
+              "then": {
+                "required": ["observation"]
+              }
+            }
+          ]
         },
         "expected": { "$ref": "#/$defs/lifecycleResult" }
       }
@@ -400,7 +584,10 @@
         "cleanup",
         "settlement",
         "settledCostUnits",
-        "reasonCode"
+        "reasonCode",
+        "expiresAt",
+        "cleanupDeadlineAt",
+        "settledBillableCostUnits"
       ],
       "properties": {
         "allocationId": { "$ref": "#/$defs/text" },
@@ -409,13 +596,20 @@
         "vendorIdempotencyKey": { "$ref": "#/$defs/text" },
         "revision": { "$ref": "#/$defs/count" },
         "state": { "$ref": "#/$defs/state" },
-        "reservation": { "enum": ["held", "released"] },
+        "reservation": {
+          "enum": ["held", "released"]
+        },
         "releaseRequested": { "$ref": "#/$defs/boolean" },
         "vendorId": { "$ref": "#/$defs/nullableText" },
         "cleanup": { "$ref": "#/$defs/cleanup" },
         "settlement": { "$ref": "#/$defs/settlement" },
         "settledCostUnits": { "$ref": "#/$defs/nullableCost" },
-        "reasonCode": { "$ref": "#/$defs/nullableText" }
+        "reasonCode": {
+          "enum": [null, "settlement_exceeds_reservation", "paid_spend_incurred"]
+        },
+        "expiresAt": { "$ref": "#/$defs/utc" },
+        "cleanupDeadlineAt": { "$ref": "#/$defs/utc" },
+        "settledBillableCostUnits": { "$ref": "#/$defs/nullableCost" }
       }
     },
     "state": {
@@ -429,14 +623,26 @@
         "quarantined"
       ]
     },
-    "cleanup": { "enum": ["not_required", "pending", "confirmed", "unconfirmed"] },
-    "settlement": { "enum": ["pending", "confirmed"] },
+    "cleanup": {
+      "enum": ["not_required", "pending", "confirmed", "unconfirmed"]
+    },
+    "settlement": {
+      "enum": ["pending", "confirmed"]
+    },
     "evidence": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["freshness", "cleanup", "settledCostUnits"],
+      "required": [
+        "freshness",
+        "cleanup",
+        "settledCostUnits",
+        "settledBillableCostUnits",
+        "ownedVolumesDisposed"
+      ],
       "properties": {
-        "freshness": { "enum": ["authoritative", "stale", "unavailable"] },
+        "freshness": {
+          "enum": ["authoritative", "stale", "unavailable"]
+        },
         "cleanup": {
           "enum": [
             "pending",
@@ -448,7 +654,9 @@
             "codespace_deleted"
           ]
         },
-        "settledCostUnits": { "$ref": "#/$defs/nullableCost" }
+        "settledCostUnits": { "$ref": "#/$defs/nullableCost" },
+        "settledBillableCostUnits": { "$ref": "#/$defs/nullableCost" },
+        "ownedVolumesDisposed": { "$ref": "#/$defs/boolean" }
       }
     },
     "cleanupMatrix": {
@@ -469,14 +677,21 @@
               "input": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["providerId", "mode", "reservedCostUnits", "observation"],
+                "required": [
+                  "providerId",
+                  "mode",
+                  "reservedCostUnits",
+                  "observation",
+                  "ownedVolumeCount"
+                ],
                 "properties": {
                   "providerId": { "$ref": "#/$defs/text" },
                   "mode": {
                     "enum": ["always_free", "included", "metered", "personal", "candidate"]
                   },
                   "reservedCostUnits": { "$ref": "#/$defs/count" },
-                  "observation": { "$ref": "#/$defs/evidence" }
+                  "observation": { "$ref": "#/$defs/evidence" },
+                  "ownedVolumeCount": { "$ref": "#/$defs/nonnegative" }
                 }
               },
               "expected": {
@@ -490,17 +705,36 @@
                   "settledCostUnits",
                   "entitlementFreed",
                   "reasonCode",
-                  "ledgerReleases"
+                  "ledgerReleases",
+                  "settledBillableCostUnits",
+                  "scopeSuspended"
                 ],
                 "properties": {
-                  "state": { "oneOf": [{ "$ref": "#/$defs/state" }, { "const": "denied" }] },
-                  "reservation": { "enum": ["held", "released", null] },
-                  "cleanup": { "oneOf": [{ "$ref": "#/$defs/cleanup" }, { "type": "null" }] },
-                  "settlement": { "oneOf": [{ "$ref": "#/$defs/settlement" }, { "type": "null" }] },
+                  "state": {
+                    "oneOf": [{ "$ref": "#/$defs/state" }, { "const": "denied" }]
+                  },
+                  "reservation": {
+                    "enum": ["held", "released", null]
+                  },
+                  "cleanup": {
+                    "oneOf": [{ "$ref": "#/$defs/cleanup" }, { "type": "null" }]
+                  },
+                  "settlement": {
+                    "oneOf": [{ "$ref": "#/$defs/settlement" }, { "type": "null" }]
+                  },
                   "settledCostUnits": { "$ref": "#/$defs/nullableCost" },
                   "entitlementFreed": { "$ref": "#/$defs/boolean" },
-                  "reasonCode": { "$ref": "#/$defs/nullableText" },
-                  "ledgerReleases": { "$ref": "#/$defs/nonnegative" }
+                  "reasonCode": {
+                    "enum": [
+                      null,
+                      "settlement_exceeds_reservation",
+                      "paid_spend_incurred",
+                      "provider_not_qualified"
+                    ]
+                  },
+                  "ledgerReleases": { "$ref": "#/$defs/nonnegative" },
+                  "settledBillableCostUnits": { "$ref": "#/$defs/nullableCost" },
+                  "scopeSuspended": { "$ref": "#/$defs/boolean" }
                 }
               }
             }
@@ -514,7 +748,11 @@
       "required": ["kind", "examples", "scopeCases"],
       "properties": {
         "kind": { "const": "problemCatalog" },
-        "examples": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/problem" } },
+        "examples": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/problem" }
+        },
         "scopeCases": {
           "type": "array",
           "minItems": 1,
@@ -528,8 +766,12 @@
                 "additionalProperties": false,
                 "required": ["selector", "relation"],
                 "properties": {
-                  "selector": { "enum": ["issue", "lease", "allocation"] },
-                  "relation": { "enum": ["absent", "foreign"] }
+                  "selector": {
+                    "enum": ["issue", "lease", "allocation"]
+                  },
+                  "relation": {
+                    "enum": ["absent", "foreign"]
+                  }
                 }
               },
               "expected": { "$ref": "#/$defs/problem" }

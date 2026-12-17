@@ -29,7 +29,8 @@
       "type": "https://api.teck.cloud/problems/intent-conflict",
       "title": "Allocation intent conflict",
       "status": 409,
-      "code": "INTENT_CONFLICT"
+      "code": "INTENT_CONFLICT",
+      "detail": "The request conflicts with an accepted intent or an existing allocation for this lease."
     },
     {
       "type": "https://api.teck.cloud/problems/stale-revision",
@@ -41,7 +42,8 @@
       "type": "https://api.teck.cloud/problems/quote-mismatch",
       "title": "Quote does not match request",
       "status": 409,
-      "code": "QUOTE_MISMATCH"
+      "code": "QUOTE_MISMATCH",
+      "detail": "This quote cannot be used for the requested allocation."
     },
     {
       "type": "https://api.teck.cloud/problems/unavailable",

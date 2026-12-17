@@ -27,9 +27,8 @@ server from the authenticated lease context. `issueId`, `leaseId`, `intentId`, a
 IDs are selectors, not grants; bind all reads and writes to the validated scope and exact
 issue/lease. Do not query another scope or fall back to a global/default tenant. An
 absent or foreign issue, lease, or allocation returns the same scoped `404 not_found`
-problem (`code: NOT_FOUND`), with no protected output. A valid scoped quote with the
-wrong lease or intent, or an unknown quote in the caller's scope, gives the generic
-`QUOTE_MISMATCH` problem; do not resolve whether a quote exists outside that scope.
+problem (`code: NOT_FOUND`), with no protected output. Quote lookups and accepted-intent
+lookups are scoped too; neither may disclose records outside that scope.
 
 Selection uses only verified, fresh, scoped facts and a server-side allowlist. Select a
 single provider for the canonical intent. Never race providers or automatically fall
@@ -47,12 +46,19 @@ Each worst-case line is integer `quantity * rateMicrosPerUnit` after normalizing
 verified billing unit and rounding worst-case usage conservatively. Include compute,
 attached resources and any other chargeable exposure through deletion, including idle
 time, storage, and data transfer where applicable. Unbounded or unverified exposure
-is not an eligible rate/quota fact. Sum lines as `grossCostUnits`. Only verified known
-included coverage for the exact owning account, configuration and remaining quota
-reduces billable cost when zero-paid eligibility relies on that quota. Credit is
-capped at gross cost; `billableCostUnits = grossCostUnits - includedCostUnits`.
-No unknown coverage is credited. Distinct scopes that share an entitlement must not
-independently reserve the same remaining quota.
+is not an eligible rate/quota fact. Sum lines as `grossCostUnits`. Where zero-paid
+eligibility relies on included quota, credit only verified, known coverage for
+this exact provider account, entitlement, and configuration. Each cost-line `kind`
+(`compute`, `storage`, `egress`) has its own `includedQuota.remainingByKind` bucket
+in native units, normalized to the line's unit (one billing unit and conservative
+rate per kind). Missing means zero. Within each kind, credit at most the lesser of
+usage and remaining quantity, converted at the line rate. Sum the covered costs as
+`includedCostUnits`; `billableCostUnits = grossCostUnits - includedCostUnits`.
+Compute surplus cannot cover storage or egress; `coversConfiguration: false` or
+unknown or uncertain coverage credits nothing. Require a verified provider-side
+hard no-overage control for qualifying charges when relying on included quota. An
+adapter's own ledger or a point-in-time quota read cannot prevent outside consumers
+from exhausting shared quota between acceptance and dispatch.
 
 Kickoff has **zero paid allowance** (`paidAllowanceCostUnits: "0"`). Separate server
 limits are `perTask.maxDurationMinutes` and `perTask.maxCostUnits`,
@@ -62,37 +68,46 @@ for task and period caps, even for included capacity. Count each held lease once
 each applicable scope; evaluate period reserved + period settled + the new gross.
 Allocate atomically against both scopes' counters and any shared entitlement. Record
 the applicable accounting periods on the hold; time or period rollover does not clear
-ownership, concurrency, or unresolved exposure. A scope without enabled budgets denies.
+ownership, concurrency, unresolved exposure, or a scope suspension. Each scope also
+tracks `periodBillableCostUnits` independently of settled gross and a durable `suspended`
+flag. New counters start at zero and new scopes are not suspended. Admission denies if
+either scope has confirmed positive billable spend or is suspended. A scope without
+enabled budgets denies.
 
 Evaluate all applicable rules, in this order, without short-circuiting. If no verified
 rate exists, gross-dependent comparisons are not applicable (do not substitute zero).
 Return the exact ordered failing codes; an allow has an empty list, and a denial has
 no quote or reservation:
 
-| Order | Code                             | Failure condition                                                                                                         |
-| ----- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| 1     | `provider_not_qualified`         | Candidate or absent from the supported table                                                                              |
-| 2     | `provider_not_allowlisted`       | Provider not allowlisted for this scope                                                                                   |
-| 3     | `repository_not_allowlisted`     | Exact `(host, owner, name, repositoryId)` tuple not allowlisted                                                           |
-| 4     | `branch_not_allowed`             | No exact ref or explicitly configured prefix matches the canonical ref                                                    |
-| 5     | `region_not_allowlisted`         | Region not allowlisted or provider region ineligible                                                                      |
-| 6     | `shape_not_allowlisted`          | Shape not allowlisted or provider shape ineligible                                                                        |
-| 7     | `capability_unsupported`         | A required capability is not verified for this configuration                                                              |
-| 8     | `opt_in_required`                | A required opt-in is missing, including both repository-owner and personal-account opt-ins for personal Codespaces        |
-| 9     | `provider_max_duration_exceeded` | Request exceeds the provider maximum (720 minutes for Codespaces)                                                         |
-| 10    | `per_task_duration_exceeded`     | Request exceeds `perTask.maxDurationMinutes`                                                                              |
-| 11    | `per_task_budget_exceeded`       | Gross exceeds `perTask.maxCostUnits`                                                                                      |
-| 12    | `workspace_concurrency_exceeded` | Workspace active/held leases + 1 exceeds its limit                                                                        |
-| 13    | `tenant_concurrency_exceeded`    | Tenant active/held leases + 1 exceeds its limit                                                                           |
-| 14    | `workspace_period_cap_exceeded`  | Workspace period reserved + period settled + gross exceeds its cap                                                        |
-| 15    | `tenant_period_cap_exceeded`     | Tenant period reserved + period settled + gross exceeds its cap                                                           |
-| 16    | `rate_missing`                   | Rate card missing                                                                                                         |
-| 17    | `rate_unverified`                | Rate card not verified                                                                                                    |
-| 18    | `included_quota_unknown`         | Zero-paid eligibility relies on included quota and its status is unknown                                                  |
-| 19    | `included_quota_uncertain`       | Zero-paid eligibility relies on included quota that is either uncertain or known not to cover the requested configuration |
-| 20    | `budgets_disabled`               | Server budget policy disabled                                                                                             |
-| 21    | `paid_allowance_exceeded`        | Billable cost exceeds paid allowance, including positive billable cost where unknown coverage was not credited            |
-| 22    | `quote_expired`                  | Allocation revalidation at or after `quoteExpiresAt`                                                                      |
+| Order | Code                             | Failure condition                                                                                                                 |
+| ----- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | `provider_not_qualified`         | Candidate or absent from the supported table                                                                                      |
+| 2     | `provider_mode_invalid`          | Mode not supported for this provider                                                                                              |
+| 3     | `provider_not_allowlisted`       | Provider not allowlisted for this scope                                                                                           |
+| 4     | `repository_not_allowlisted`     | Exact `(host, owner, name, repositoryId)` tuple not allowlisted                                                                   |
+| 5     | `branch_not_allowed`             | No exact ref or explicitly configured prefix matches the canonical ref                                                            |
+| 6     | `region_not_allowlisted`         | Region not allowlisted or provider region ineligible                                                                              |
+| 7     | `shape_not_allowlisted`          | Shape not allowlisted or provider shape ineligible                                                                                |
+| 8     | `capability_unsupported`         | A mandatory server control or a caller-required capability is not verified                                                        |
+| 9     | `opt_in_required`                | Codespaces lacks either repository-owner or personal-account opt-in                                                               |
+| 10    | `provider_max_duration_exceeded` | Request exceeds the provider maximum or configured runtime deadline                                                               |
+| 11    | `execution_deadline_unbounded`   | Invalid or absent runtime/cleanup bound, unverified deletion control, or verified price lacking storage coverage through deletion |
+| 12    | `volume_cleanup_unverified`      | Allocation-owned persistent volumes have no verified disposal control                                                             |
+| 13    | `per_task_duration_exceeded`     | Request exceeds `perTask.maxDurationMinutes`                                                                                      |
+| 14    | `per_task_budget_exceeded`       | Gross exceeds `perTask.maxCostUnits`                                                                                              |
+| 15    | `workspace_concurrency_exceeded` | Workspace active/held leases + 1 exceeds its limit                                                                                |
+| 16    | `tenant_concurrency_exceeded`    | Tenant active/held leases + 1 exceeds its limit                                                                                   |
+| 17    | `workspace_period_cap_exceeded`  | Workspace period reserved + period settled + gross exceeds its cap                                                                |
+| 18    | `tenant_period_cap_exceeded`     | Tenant period reserved + period settled + gross exceeds its cap                                                                   |
+| 19    | `rate_missing`                   | Rate card missing                                                                                                                 |
+| 20    | `rate_unverified`                | Rate card not verified                                                                                                            |
+| 21    | `included_quota_unknown`         | Zero-paid eligibility relies on included quota and its status is unknown                                                          |
+| 22    | `included_quota_uncertain`       | Relied-on quota is uncertain or known not to cover the configuration                                                              |
+| 23    | `no_overage_control_required`    | Relied-on quota lacks verified hard no-overage control                                                                            |
+| 24    | `scope_suspended`                | Workspace or tenant is suspended or has confirmed positive billable spend                                                         |
+| 25    | `budgets_disabled`               | Server budget policy disabled                                                                                                     |
+| 26    | `paid_allowance_exceeded`        | Billable cost exceeds the zero paid allowance                                                                                     |
+| 27    | `quote_expired`                  | Allocation revalidation at or after `quoteExpiresAt`                                                                              |
 
 `quote` computes a scoped, intent-bound quote with `quoteExpiresAt = evaluatedAt +
 quoteValidityMinutes` from server policy; both timestamps are RFC 3339 UTC ending in
@@ -101,26 +116,70 @@ the same canonical intent do not create an allocation or extend a valid existing
 A fresh quote after expiry may be issued for the same unchanged intent before any
 allocation; it cannot rearm a previously allocated intent.
 
-`allocate` first checks for an existing scoped intent allocation. A replay of accepted
-parameters returns the same allocation current state even after quote expiry, release,
-or restart. A changed canonical intent or changed allocation parameters for an
-accepted intent returns `INTENT_CONFLICT`; it does not create work. Bind canonical
-parameters including scope, issue, lease, provider, repository, branch, region, shape,
-duration, and the set of required capabilities; normalize capability order before
-fingerprinting. For a first allocation, verify the quote binding and revalidate current
-policy, usage, quota, rates, and expiry. A denial, including `quote_expired`, creates
-no reservation and makes no vendor call. A distinct intent cannot acquire a second
-live allocation for the same scoped lease (`INTENT_CONFLICT`).
+After scope authorization, `allocate` uses this precedence:
+
+1. If this scoped intent already has an accepted allocation, matching accepted
+   `quoteId` and parameters replay its current snapshot, even after expiry, release,
+   or restart. Any difference returns `INTENT_CONFLICT` without looking up the quote.
+2. Otherwise resolve the quote only inside the authorized scope. A missing quote or
+   one bound to a different lease or intent returns the same generic `QUOTE_MISMATCH`.
+3. If another live (not `released`) allocation exists for the same scoped lease,
+   return `INTENT_CONFLICT`. Otherwise revalidate current policy, usage, provider
+   facts, quota, rates, and expiry. Changed provider identity pins return
+   `QUOTE_MISMATCH`. If quota has changed or been consumed, return the applicable
+   ordered decision reasons (including `paid_allowance_exceeded` when billable is
+   positive), or `QUOTE_MISMATCH` if revalidation would otherwise allow it.
+
+Bind canonical parameters including scope, issue, lease, provider, repository,
+branch, region, shape, duration, and the set of required capabilities; normalize
+capability order before fingerprinting. Pin the verified opaque `accountId`,
+provider mode, `entitlementId`, quota facts and `noOverageControl` to the quote and
+accepted operation; keep these server-side. Revalidate them at allocation and hold
+native units by kind atomically against the shared entitlement and both budget
+scopes. Do not silently substitute another account, mode, or entitlement. A denied
+or conflicting request creates no reservation and makes no vendor call. Do not
+return consumed quota to available capacity without authoritative quota evidence;
+provably unused holds can be returned.
 
 Persist the canonical fingerprint, scoped idempotency record, initial `reserved`
 allocation, and gross hold in one durable commit before any vendor allocation call.
 Use guarded durable transitions across replicas, not in-process locks. Retain the
 stable `allocationId`, adapter `operationId`, and vendor idempotency key before
 first dispatch. The vendor key is an opaque correlation identifier, not a credential.
-A dispatch marker is durable before the one vendor allocation request. After a
+A dispatch marker is durable before the one vendor allocation request. Only an
+unreleased, unexpired `reserved` allocation can win this transition. After a
 possible send, never reissue, even using the same key. Retain records through the
 retry/observation horizon and never expire unresolved ownership or resurrect a
 terminal intent on replay.
+
+### Execution and deletion bounds
+
+Server facts must give positive runtime and cleanup deadline minutes and verified
+`deletionControl` for the exact configuration. The request fits both the provider
+maximum (720 minutes for Codespaces) and `runtimeDeadlineMinutes`, which itself
+cannot exceed that maximum. The proposal's `expiresAt` is `evaluatedAt + durationMinutes`;
+`cleanupDeadlineAt` is `expiresAt + cleanupDeadlineMinutes`. On acceptance, compute
+these once from the allocation revalidation time (the durable `heldAt`); dispatch,
+observation, restart, and replay cannot extend them. The wire `Allocation` carries
+both deadlines in its `reservation`.
+
+Bound execution and access at `expiresAt`, including during service outage; revoke
+access and durably drive cleanup without a caller request at or after that time.
+Configure the provider cutoff for the absolute deadline (or less than the remaining
+runtime at dispatch if expressed as a relative TTL). Never grant access to a resource
+adopted after that cutoff.
+Use verified controls that bound execution and final deletion across restart, not
+an idle timeout, an in-memory timer, a best-effort delete call, or a retention setting.
+Price storage from the start of the reservation through `cleanupDeadlineAt`, including
+stopped time and storage on attached resources. Each storage line must cover at
+least request duration plus the cleanup window and conservatively round up the
+maximum storage over that time in the verified billing unit. The fixture
+`storageBasis` checks `quantity * billingWindowMinutes >= maxUnits * pricedThroughMinutes`;
+a configuration with no storage exposure must explicitly prove zero storage exposure.
+Apply conservative bounds to other chargeable exposure too. Deny when exposure
+during cleanup cannot be bounded. If the cleanup deadline is reached without
+authoritative deletion, suspend affected scopes and continue reconciling; the deadline
+never proves deletion, ends vendor charges, releases a hold, or clears a suspension.
 
 ## Authoritative lifecycle
 
@@ -143,63 +202,84 @@ accepted authoritative provider observation, or `null` if none.
 | `unknown`         | Vendor outcome ambiguous; hold across retries, releases, timeouts, and restarts. Reconcile by the recorded `operationId`, vendor idempotency key, and vendor ID if known; never issue a new allocation |
 | `release_pending` | Cleanup requested, awaiting both authoritative final cleanup and final settlement                                                                                                                      |
 | `released`        | Terminal. Final cleanup and final settlement recorded and hold released exactly once, or authoritative `not_allocated` and zero settlement established                                                 |
-| `quarantined`     | Invariant violation, e.g. `settlement_exceeds_reservation`. No automatic release or reuse; retain ownership and budget for operator reconciliation                                                     |
+| `quarantined`     | Confirmed gross overrun or paid spend. No automatic release or reuse; retain ownership and budget for operator reconciliation.                                                                         |
 
-An unknown allocation remains held even if release was requested. Record the
-request durably; after reconciliation adopts the resource, continue the pending
-release without treating it as permission for a second allocation. Authoritative
-`not_allocated` evidence must prove no allocation and no future effect or charge
-for that operation (not merely an empty list or a timeout); record `cleanup:
-not_required`, `settlement: confirmed`, `settledCostUnits: "0"` and release once.
-Cancellation before a provably undispatched operation can use the same zero-settlement
-path. Target cleanup only to the exact bound resource and use a durable cleanup
-request; reconcile ambiguous deletion instead of blindly resending it. Timeouts
-never recycle the hold.
+Release and dispatch are competing durable transitions. If release wins while
+`reserved`, cancel the provably unsent operation and release the hold and unused
+quota once, with no vendor call. If dispatch wins, release records its request while
+`allocating` or `unknown` and keeps the hold. Timeout or restart after possible send
+moves `allocating` to `unknown` without clearing the request. Authoritative adoption
+of the exact resource then binds `vendorId` and enters `release_pending` with one
+durable cleanup command in the same transition; it does not wait for a second
+release. Release against `allocated` enters the same cleanup path; release against
+`release_pending`, `released`, or `quarantined` is idempotent. Runtime expiry uses
+the same fence and cleanup path even if the vendor resource is not yet known.
+
+Authoritative `not_allocated` evidence must prove no allocation and no future effect
+or charge (not merely an empty list or a timeout). It and provably unsent cancellation
+close with `cleanup: not_required`, `settlement: confirmed`, and both `settledCostUnits`
+and `settledBillableCostUnits` set to `"0"`. Persist the cleanup command and its
+send marker against the exact bound resource. Recovery continues unsent cleanup or
+observes and reconciles ambiguous deletion; it must not blindly send cleanup twice.
+Timeouts never recycle the hold.
 
 Cleanup is `not_required`, `pending`, `confirmed`, or `unconfirmed`; settlement
 is independently `pending` or `confirmed`. A reported cost is final only with
 fresh, authoritative, operation-bound settlement evidence covering all cost lines,
-including delayed storage/egress charges. The settled amount is the authoritative
-final gross for the same accounting basis, including covered consumption, not
-merely the net invoice; zero billed does not imply zero gross. An authoritative
-settled amount above the reserved worst-case enters `quarantined` with
-`settlement_exceeds_reservation`, even if cleanup has completed. Otherwise only
-confirmation of both obligations atomically changes reservation `held` to `released`,
-decrements period reserved by the hold's gross, adds final settlement to period
-settled, and frees one concurrency slot in both scopes. Duplicate proofs and release
-requests do not post again. Keep the reservation record on the terminal allocation.
+including delayed storage/egress charges. `settledCostUnits` is final gross, including
+covered consumption, and `settledBillableCostUnits` is the independently confirmed
+final paid charge; either may be unknown (`null`). Zero billed does not imply zero
+gross. Settlement is `confirmed` only when both figures are authoritative.
 
-| Provider/mode                         | Final cleanup evidence (plus separate settlement to release)                                                       | Not proof                                                                  |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| `oracle-arm`                          | Exact instance **and** all attached block volumes deleted                                                          | Stopped, instance-only deletion, or unconfirmed volume cleanup             |
-| `docker-sandboxes` included           | Exact sandbox removed, including its filesystem/volumes; only authoritative removal frees the included entitlement | Stop, pause, timeout without deletion proof, or unavailable read           |
-| `docker-sandboxes` metered            | Exact sandbox removed, including its filesystem/volumes                                                            | Stop or pause, even if metered compute pauses                              |
-| `github-codespaces` personal          | Exact codespace deleted, ending storage accrual; confirm final compute and storage settlement separately           | Close, stop, idle timeout, or expiration/retention setting                 |
-| `cloudflare-sandboxes`, `upstash-box` | Not applicable: candidate denied before reservation, cleanup or settlement                                         | A lifecycle feature or available billing plan does not qualify a candidate |
+Gross above the hold quarantines the allocation with `settlement_exceeds_reservation`;
+a positive final paid charge quarantines with `paid_spend_incurred` even within the
+hold (gross overrun takes precedence when both apply). Act as soon as either final
+figure proves the violation. Keep the hold and suspend both scopes; post confirmed
+billable spend once to both scopes, including when it arrives after quarantine.
+Continue reconciling outstanding cleanup and billing facts. Otherwise, only confirmed
+cleanup and confirmed settlement with gross within the hold and zero paid charge
+atomically release the hold, move the final gross into period settled, and free one
+concurrency slot in each scope. Duplicate proofs and release requests do not post
+again. Keep the reservation record on the terminal allocation.
+
+| Provider/mode                         | Final cleanup evidence (plus separate settlement to release)                                                              | Not proof                                                                  |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `oracle-arm`                          | Exact instance **and** all attached block volumes deleted                                                                 | Stopped, instance-only deletion, or unconfirmed volume cleanup             |
+| `docker-sandboxes` included           | Exact sandbox removed and all allocation-owned persistent volumes disposed; sandbox removal alone frees the included slot | Stop, pause, timeout, or removal with surviving owned volumes              |
+| `docker-sandboxes` metered            | Exact sandbox removed and all allocation-owned persistent volumes disposed                                                | Stop, pause, or removal with surviving owned volumes                       |
+| `github-codespaces` personal          | Exact codespace deleted, ending storage accrual; confirm final compute and storage settlement separately                  | Close, stop, idle timeout, or expiration/retention setting                 |
+| `cloudflare-sandboxes`, `upstash-box` | Not applicable: candidate denied before reservation, cleanup or settlement                                                | A lifecycle feature or available billing plan does not qualify a candidate |
 
 For supported modes, stop, partial removal or failed verification leaves cleanup
 `unconfirmed`; in-progress cleanup remains `pending`. Stale or unavailable observations
 supply neither cleanup nor billing proof. Confirmed cleanup alone leaves the hold
-pending; confirmed cleanup and in-reservation final settlement release it once.
+pending; confirmed cleanup and in-reservation, zero-paid final settlement release it once.
 
 ## Provider eligibility and reference status
 
 “Supported” is a **contract-only** classification, not a live capability, account,
 quota, credential, or availability check. Unverified configuration remains ineligible.
 
-| Provider               | Status                                                                   | Activation conditions and cost/lifecycle limits                                                                                                                                                                                                                                                                                                                                                                               |
-| ---------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `oracle-arm`           | Supported, contract-only; references not reachable in authoring sandbox  | OCI Ampere A1 `VM.Standard.A1.Flex`; Always Free eligibility up to 4 OCPU/24 GB total per tenancy and shared included block-storage/egress quota. Verify configured region, shape, capacity and remaining entitlement. Account for chargeable shape/region, disk, egress and idle-resource costs. Idle Always Free resources may be reclaimed; assume neither availability nor Always Free eligibility beyond verified facts. |
-| `docker-sandboxes`     | Supported, contract-only; official docs checked 2026-12-17               | Included and metered **cloud** modes. Local sandboxes run on the user's machine with no Docker-metered compute and are ineligible for this remote adapter. Require scoped entitlement, bounded TTL, zero unapproved overage and no public ports.                                                                                                                                                                              |
-| `github-codespaces`    | Supported, contract-only; official docs checked 2026-12-17               | Personal Free/Pro only, with repository-owner and personal-account opt-ins, exact repository ID, allowed branch and machine/shape, verified capacity and compute **and** storage quota.                                                                                                                                                                                                                                       |
-| `cloudflare-sandboxes` | Candidate, ineligible; official docs source checked 2026-12-17           | Workers Paid plan required; separate authorization and future OMP smoke required.                                                                                                                                                                                                                                                                                                                                             |
-| `upstash-box`          | Candidate, ineligible; official `upstash/docs` source checked 2026-12-17 | Box/EphemeralBox not eligible; separate authorization and future OMP smoke required. Pricing page was not fetched.                                                                                                                                                                                                                                                                                                            |
+| Provider               | Status                                                                             | Activation conditions and cost/lifecycle limits                                                                                                                                                                                                                                      |
+| ---------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `oracle-arm`           | Supported, contract-only; official references inaccessible in authoring and review | Mode `always_free`; verify scoped OCI Ampere A1 `VM.Standard.A1.Flex` region, shape, capacity and remaining entitlement, including attached block-storage, egress and idle-resource costs. Mandatory: `private-network`, `bounded-ttl`.                                              |
+| `docker-sandboxes`     | Supported, contract-only; official docs checked 2026-12-17                         | Modes `included` and `metered` in **cloud** only, never local. Verify scoped entitlement and zero overage. Mandatory: `bounded-ttl`, `no-public-ports`.                                                                                                                              |
+| `github-codespaces`    | Supported, contract-only; official docs checked 2026-12-17                         | Mode `personal` (Free/Pro) only. Both repository-owner and personal-account opt-ins apply to any Codespaces request, regardless of proposed mode. Verify exact repository ID, branch, machine, capacity, compute **and** storage quota. Mandatory: `no-public-ports`, `bounded-ttl`. |
+| `cloudflare-sandboxes` | Candidate, ineligible; official docs source checked 2026-12-17                     | Workers Paid plan required; separate authorization and future OMP smoke required.                                                                                                                                                                                                    |
+| `upstash-box`          | Candidate, ineligible; official `upstash/docs` source checked 2026-12-17           | Box/EphemeralBox not eligible; separate authorization and future OMP smoke required. Pricing page was not fetched.                                                                                                                                                                   |
+
+The mode allowlist and mandatory controls are server policy, even when the caller's
+`requiredCapabilities` is empty. Caller requirements may add to these controls,
+never replace them. The candidate mode does not qualify a provider.
 
 ### Oracle ARM
 
-The authoring sandbox blocked the official Oracle domains (HTTP 403/certificate
-failure). The reference claims above are based on the known official documentation
-structure and **must be re-verified against those official pages before activation**:
+The official Oracle pages were inaccessible in both the authoring and review
+sandboxes. No fixed numeric Always Free allowance is asserted. Admission requires
+fresh facts scoped to the exact quote's A1 shape, region, remaining tenancy entitlement,
+attached block-storage and egress, and idle-resource cost bounds. Do not assume capacity,
+eligibility, or continued availability of idle resources. These references **must be
+re-verified against official pages during contract review before integration or activation**:
 [Always Free Resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm),
 [OCI Free Tier](https://www.oracle.com/cloud/free/), and
 [compute pricing](https://www.oracle.com/cloud/compute/pricing/).
@@ -212,9 +292,17 @@ idle waiting; default TTL is 1h. `sbx +` includes one cloud sandbox per account 
 extra compute charge (`--type included`), with service-selected CPU/memory and no
 deadline by default. Require an explicit bounded `--ttl` in both modes; do not allow
 `--ttl none`. `--on-timeout stop|delete` selects the timeout action, but only confirmed
-removal clears the included slot. Stopping pauses compute and preserves filesystem and
-volumes; removal deletes the filesystem. Maintenance can pause or move a sandbox
-without notice. Publishing a port creates a public HTTPS URL and is prohibited in
+removal clears the included slot. Stopping pauses compute and preserves the sandbox
+filesystem. Removing the sandbox deletes its filesystem but is not proof of disposal
+of independent cloud persistent volumes. Exclude allocation-owned persistent volumes
+unless disposal is verified and storage is priced through disposal; require evidence
+that all owned volumes were disposed in addition to sandbox removal before cleanup
+is confirmed. The included slot and budget hold are separate. Metered cloud is
+eligible only where verified coverage and an enforceable no-overage control (or no
+paid exposure) make the worst-case billable amount zero. Fixture rates and coverage,
+including the metered allow, describe hypothetical verified facts, not a Docker offer.
+Maintenance can pause or move a sandbox without notice. Publishing a port creates a
+public HTTPS URL and is prohibited in
 kickoff. Inference/model credits are a separate prepaid balance: inference must be
 disabled or separately authorized; this contract does not price it. Fair use may
 restrict or charge excessive pulls, data transfer, or storage. Deny unverified
@@ -223,6 +311,7 @@ fair-use exposure; require a verified enforceable cap before allowing that usage
 References: [overview](https://docs.docker.com/sandboxes/),
 [local and cloud](https://docs.docker.com/sandboxes/local-and-cloud/),
 [lifecycle](https://docs.docker.com/sandboxes/lifecycle/),
+[persistent volumes](https://docs.docker.com/sandboxes-cli/cloud/usage/#use-persistent-volumes),
 [billing](https://docs.docker.com/subscription-billing/plans/docker-sandboxes/),
 [usage](https://docs.docker.com/sandboxes-cli/cloud/usage/),
 [lifetimes](https://docs.docker.com/sandboxes-cli/cloud/lifetimes/),
@@ -346,7 +435,7 @@ stable problems, and README links. Fixtures: [allows](example-decisions-allowed.
 [denials](example-decisions-denied.json), [lifecycle](example-lifecycle-reservation.json),
 [cleanup and settlement](example-cleanup-settlement.json), and [problems](example-problems.json).
 Reference status is based on official Docker, GitHub, Cloudflare and Upstash docs
-or sources consulted for the brief; Oracle official domains were blocked and need
-re-verification before activation. Link checks do not fetch external pages. Review
+or sources consulted for the brief; Oracle official pages need re-verification before
+integration or activation. Link checks do not fetch external pages. Review
 of the exact revision and this verifier do not establish live qualification,
 authorization, runtime behavior, quota, or actual vendor costs.

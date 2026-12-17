@@ -7,7 +7,9 @@
         "base": "oracle-always-free",
         "overrides": {
           "request": { "providerId": "cloudflare-sandboxes" },
-          "policy": { "allowedProviders": ["cloudflare-sandboxes"] },
+          "policy": {
+            "allowedProviders": ["cloudflare-sandboxes"]
+          },
           "provider": { "mode": "candidate" }
         }
       },
@@ -23,7 +25,9 @@
         "base": "oracle-always-free",
         "overrides": {
           "request": { "providerId": "upstash-box" },
-          "policy": { "allowedProviders": ["upstash-box"] },
+          "policy": {
+            "allowedProviders": ["upstash-box"]
+          },
           "provider": { "mode": "candidate" }
         }
       },
@@ -37,7 +41,11 @@
       "id": "provider-not-in-scope",
       "input": {
         "base": "oracle-always-free",
-        "overrides": { "policy": { "allowedProviders": [] } }
+        "overrides": {
+          "policy": {
+            "allowedProviders": []
+          }
+        }
       },
       "expected": {
         "allowed": false,
@@ -70,15 +78,25 @@
       "id": "branch-near-prefix-is-not-a-match",
       "input": {
         "base": "docker-scoped-included",
-        "overrides": { "request": { "branch": "refs/heads/tasks-old/demo" } }
+        "overrides": {
+          "request": { "branch": "refs/heads/tasks-old/demo" }
+        }
       },
-      "expected": { "allowed": false, "reasonCodes": ["branch_not_allowed"], "reservation": null }
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["branch_not_allowed"],
+        "reservation": null
+      }
     },
     {
       "id": "oracle-region-not-in-policy",
       "input": {
         "base": "oracle-always-free",
-        "overrides": { "policy": { "allowedRegions": [] } }
+        "overrides": {
+          "policy": {
+            "allowedRegions": []
+          }
+        }
       },
       "expected": {
         "allowed": false,
@@ -90,7 +108,9 @@
       "id": "shape-in-policy-but-provider-ineligible",
       "input": {
         "base": "oracle-always-free",
-        "overrides": { "provider": { "shapeEligible": false } }
+        "overrides": {
+          "provider": { "shapeEligible": false }
+        }
       },
       "expected": {
         "allowed": false,
@@ -103,7 +123,9 @@
       "input": {
         "base": "oracle-always-free",
         "overrides": {
-          "request": { "requiredCapabilities": ["private-network", "hardware-enclave"] }
+          "request": {
+            "requiredCapabilities": ["private-network", "hardware-enclave"]
+          }
         }
       },
       "expected": {
@@ -116,17 +138,33 @@
       "id": "codespaces-missing-owner-opt-in",
       "input": {
         "base": "codespaces-personal-included",
-        "overrides": { "provider": { "optIns": { "repositoryOwner": false } } }
+        "overrides": {
+          "provider": {
+            "optIns": { "repositoryOwner": false }
+          }
+        }
       },
-      "expected": { "allowed": false, "reasonCodes": ["opt_in_required"], "reservation": null }
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["opt_in_required"],
+        "reservation": null
+      }
     },
     {
       "id": "codespaces-missing-personal-opt-in",
       "input": {
         "base": "codespaces-personal-included",
-        "overrides": { "provider": { "optIns": { "personalAccount": false } } }
+        "overrides": {
+          "provider": {
+            "optIns": { "personalAccount": false }
+          }
+        }
       },
-      "expected": { "allowed": false, "reasonCodes": ["opt_in_required"], "reservation": null }
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["opt_in_required"],
+        "reservation": null
+      }
     },
     {
       "id": "codespaces-over-twelve-hours",
@@ -152,10 +190,17 @@
                 "unit": "GB-month",
                 "quantity": "1",
                 "rateMicrosPerUnit": "70000",
-                "costUnits": "70000"
+                "costUnits": "70000",
+                "storageBasis": {
+                  "maxUnits": "32",
+                  "billingWindowMinutes": 40320,
+                  "pricedThroughMinutes": 751
+                }
               }
             ],
-            "includedQuota": { "coveredCostUnits": "2410000" }
+            "includedQuota": {
+              "remainingByKind": { "compute": "13", "storage": "1" }
+            }
           }
         }
       },
@@ -169,7 +214,11 @@
       "id": "task-duration-limit",
       "input": {
         "base": "oracle-always-free",
-        "overrides": { "policy": { "perTask": { "maxDurationMinutes": 59 } } }
+        "overrides": {
+          "policy": {
+            "perTask": { "maxDurationMinutes": 59 }
+          }
+        }
       },
       "expected": {
         "allowed": false,
@@ -181,7 +230,11 @@
       "id": "zero-billable-still-counts-toward-task-budget",
       "input": {
         "base": "oracle-always-free",
-        "overrides": { "policy": { "perTask": { "maxCostUnits": "62499" } } }
+        "overrides": {
+          "policy": {
+            "perTask": { "maxCostUnits": "62499" }
+          }
+        }
       },
       "expected": {
         "allowed": false,
@@ -194,7 +247,10 @@
       "input": {
         "base": "oracle-always-free",
         "overrides": {
-          "usage": { "workspace": { "activeLeases": 1 }, "tenant": { "activeLeases": 1 } }
+          "usage": {
+            "workspace": { "activeLeases": 1 },
+            "tenant": { "activeLeases": 1 }
+          }
         }
       },
       "expected": {
@@ -207,7 +263,11 @@
       "id": "tenant-last-slot-held-by-other-workspaces",
       "input": {
         "base": "oracle-always-free",
-        "overrides": { "usage": { "tenant": { "activeLeases": 2 } } }
+        "overrides": {
+          "usage": {
+            "tenant": { "activeLeases": 2 }
+          }
+        }
       },
       "expected": {
         "allowed": false,
@@ -220,17 +280,23 @@
       "input": {
         "base": "oracle-always-free",
         "overrides": {
-          "policy": { "workspace": { "maxConcurrentLeases": 2 } },
+          "policy": {
+            "workspace": { "maxConcurrentLeases": 2 }
+          },
           "usage": {
             "workspace": {
               "activeLeases": 1,
               "periodReservedCostUnits": "40000",
-              "periodSettledCostUnits": "22501"
+              "periodSettledCostUnits": "22501",
+              "periodBillableCostUnits": "0",
+              "suspended": false
             },
             "tenant": {
               "activeLeases": 1,
               "periodReservedCostUnits": "40000",
-              "periodSettledCostUnits": "22501"
+              "periodSettledCostUnits": "22501",
+              "periodBillableCostUnits": "0",
+              "suspended": false
             }
           }
         }
@@ -246,8 +312,12 @@
       "input": {
         "base": "oracle-always-free",
         "overrides": {
-          "policy": { "tenant": { "periodCapCostUnits": "9007199254803492" } },
-          "usage": { "tenant": { "periodSettledCostUnits": "9007199254740993" } }
+          "policy": {
+            "tenant": { "periodCapCostUnits": "9007199254803492" }
+          },
+          "usage": {
+            "tenant": { "periodSettledCostUnits": "9007199254740993" }
+          }
         }
       },
       "expected": {
@@ -260,17 +330,32 @@
       "id": "missing-rate-card",
       "input": {
         "base": "oracle-always-free",
-        "overrides": { "provider": { "rateStatus": "missing", "costLines": [] } }
+        "overrides": {
+          "provider": {
+            "rateStatus": "missing",
+            "costLines": []
+          }
+        }
       },
-      "expected": { "allowed": false, "reasonCodes": ["rate_missing"], "reservation": null }
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["rate_missing"],
+        "reservation": null
+      }
     },
     {
       "id": "unverified-rate-card-with-no-safe-gross",
       "input": {
         "base": "oracle-always-free",
-        "overrides": { "provider": { "rateStatus": "unverified" } }
+        "overrides": {
+          "provider": { "rateStatus": "unverified" }
+        }
       },
-      "expected": { "allowed": false, "reasonCodes": ["rate_unverified"], "reservation": null }
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["rate_unverified"],
+        "reservation": null
+      }
     },
     {
       "id": "unknown-included-quota-is-not-credited",
@@ -278,11 +363,7 @@
         "base": "oracle-always-free",
         "overrides": {
           "provider": {
-            "includedQuota": {
-              "status": "unknown",
-              "coversConfiguration": false,
-              "coveredCostUnits": "0"
-            }
+            "includedQuota": { "status": "unknown", "coversConfiguration": false }
           }
         }
       },
@@ -297,7 +378,9 @@
       "input": {
         "base": "docker-scoped-included",
         "overrides": {
-          "provider": { "includedQuota": { "status": "uncertain", "coveredCostUnits": "0" } }
+          "provider": {
+            "includedQuota": { "status": "uncertain" }
+          }
         }
       },
       "expected": {
@@ -310,7 +393,11 @@
       "id": "known-quota-for-another-configuration",
       "input": {
         "base": "oracle-always-free",
-        "overrides": { "provider": { "includedQuota": { "coversConfiguration": false } } }
+        "overrides": {
+          "provider": {
+            "includedQuota": { "coversConfiguration": false }
+          }
+        }
       },
       "expected": {
         "allowed": false,
@@ -322,15 +409,27 @@
       "id": "budgets-disabled-even-with-covered-compute",
       "input": {
         "base": "oracle-always-free",
-        "overrides": { "policy": { "budgetsEnabled": false } }
+        "overrides": {
+          "policy": { "budgetsEnabled": false }
+        }
       },
-      "expected": { "allowed": false, "reasonCodes": ["budgets_disabled"], "reservation": null }
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["budgets_disabled"],
+        "reservation": null
+      }
     },
     {
       "id": "one-unit-docker-metered-overage",
       "input": {
-        "base": "docker-scoped-included",
-        "overrides": { "provider": { "includedQuota": { "coveredCostUnits": "63999" } } }
+        "base": "docker-scoped-metered-covered",
+        "overrides": {
+          "provider": {
+            "includedQuota": {
+              "remainingByKind": { "compute": "29", "storage": "1" }
+            }
+          }
+        }
       },
       "expected": {
         "allowed": false,
@@ -347,7 +446,11 @@
           "existingQuoteExpiresAt": "2026-12-17T10:05:00Z"
         }
       },
-      "expected": { "allowed": false, "reasonCodes": ["quote_expired"], "reservation": null }
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["quote_expired"],
+        "reservation": null
+      }
     },
     {
       "id": "collect-all-applicable-reasons-in-normative-order",
@@ -361,7 +464,10 @@
             "costLines": [],
             "includedQuota": { "status": "unknown" }
           },
-          "policy": { "perTask": { "maxDurationMinutes": 45 }, "budgetsEnabled": false },
+          "policy": {
+            "perTask": { "maxDurationMinutes": 45 },
+            "budgetsEnabled": false
+          },
           "evaluatedAt": "2026-12-17T10:06:00Z",
           "existingQuoteExpiresAt": "2026-12-17T10:05:00Z"
         }
@@ -377,6 +483,307 @@
           "budgets_disabled",
           "quote_expired"
         ],
+        "reservation": null
+      }
+    },
+    {
+      "id": "missing-no-overage-control",
+      "input": {
+        "base": "docker-scoped-included",
+        "overrides": {
+          "provider": { "noOverageControl": "missing" }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["no_overage_control_required"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "unverified-no-overage-control",
+      "input": {
+        "base": "docker-scoped-metered-covered",
+        "overrides": {
+          "provider": { "noOverageControl": "unverified" }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["no_overage_control_required"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "scope-confirmed-billable-even-without-suspension-flag",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": {
+          "usage": {
+            "tenant": { "periodBillableCostUnits": "1" }
+          }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["scope_suspended"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "scope-suspended-without-billable-spend",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": {
+          "usage": {
+            "workspace": { "suspended": true }
+          }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["scope_suspended"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "codespaces-runtime-limit-is-lower-than-provider-max",
+      "input": {
+        "base": "codespaces-personal-included",
+        "overrides": {
+          "provider": { "runtimeDeadlineMinutes": 119 }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["provider_max_duration_exceeded"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "missing-runtime-deadline",
+      "input": {
+        "base": "codespaces-personal-included",
+        "overrides": {
+          "provider": { "runtimeDeadlineMinutes": null }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["execution_deadline_unbounded"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "missing-cleanup-deadline",
+      "input": {
+        "base": "codespaces-personal-included",
+        "overrides": {
+          "provider": { "cleanupDeadlineMinutes": null }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["execution_deadline_unbounded"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "runtime-deadline-exceeds-provider-max",
+      "input": {
+        "base": "codespaces-personal-included",
+        "overrides": {
+          "provider": { "runtimeDeadlineMinutes": 721 }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["execution_deadline_unbounded"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "unverified-deletion-control",
+      "input": {
+        "base": "codespaces-personal-included",
+        "overrides": {
+          "provider": { "deletionControl": "unverified" }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["execution_deadline_unbounded"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "storage-not-priced-through-deletion",
+      "input": {
+        "base": "codespaces-personal-included",
+        "overrides": {
+          "provider": { "cleanupDeadlineMinutes": 31 }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["execution_deadline_unbounded"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "storage-horizon-with-insufficient-quantity",
+      "input": {
+        "base": "codespaces-personal-included",
+        "overrides": {
+          "provider": {
+            "costLines": [
+              {
+                "kind": "compute",
+                "unit": "2-core-hour",
+                "quantity": "2",
+                "rateMicrosPerUnit": "180000",
+                "costUnits": "360000"
+              },
+              {
+                "kind": "storage",
+                "unit": "GB-month",
+                "quantity": "0",
+                "rateMicrosPerUnit": "70000",
+                "costUnits": "0",
+                "storageBasis": {
+                  "maxUnits": "32",
+                  "billingWindowMinutes": 40320,
+                  "pricedThroughMinutes": 150
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["execution_deadline_unbounded"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "docker-mandatory-ttl-is-not-caller-selected",
+      "input": {
+        "base": "docker-scoped-included",
+        "overrides": {
+          "request": {
+            "requiredCapabilities": []
+          },
+          "provider": {
+            "capabilities": ["no-public-ports"]
+          }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["capability_unsupported"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "docker-mandatory-private-ingress-is-not-caller-selected",
+      "input": {
+        "base": "docker-scoped-metered-covered",
+        "overrides": {
+          "request": {
+            "requiredCapabilities": []
+          },
+          "provider": {
+            "capabilities": ["bounded-ttl"]
+          }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["capability_unsupported"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "codespaces-wrong-mode-cannot-bypass-opt-ins",
+      "input": {
+        "base": "codespaces-personal-included",
+        "overrides": {
+          "request": {
+            "requiredCapabilities": []
+          },
+          "provider": {
+            "mode": "included",
+            "optIns": { "repositoryOwner": false, "personalAccount": false }
+          }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["provider_mode_invalid", "opt_in_required"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "docker-owned-volume-disposal-not-verified",
+      "input": {
+        "base": "docker-scoped-included",
+        "overrides": {
+          "provider": {
+            "ownedPersistentVolumes": 1,
+            "volumeDisposalControl": "unverified"
+          }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["volume_cleanup_unverified"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "surplus-compute-cannot-cover-missing-egress-bucket",
+      "input": {
+        "base": "docker-scoped-metered-covered",
+        "overrides": {
+          "provider": {
+            "includedQuota": {
+              "remainingByKind": { "compute": "60" }
+            },
+            "costLines": [
+              {
+                "kind": "compute",
+                "unit": "minute",
+                "quantity": "30",
+                "rateMicrosPerUnit": "2000",
+                "costUnits": "60000"
+              },
+              {
+                "kind": "storage",
+                "unit": "storage-unit",
+                "quantity": "1",
+                "rateMicrosPerUnit": "4000",
+                "costUnits": "4000",
+                "storageBasis": {
+                  "maxUnits": "1",
+                  "billingWindowMinutes": 60,
+                  "pricedThroughMinutes": 45
+                }
+              },
+              {
+                "kind": "egress",
+                "unit": "egress-unit",
+                "quantity": "1",
+                "rateMicrosPerUnit": "1",
+                "costUnits": "1"
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["paid_allowance_exceeded"],
         "reservation": null
       }
     }
