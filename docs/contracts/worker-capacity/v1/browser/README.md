@@ -232,10 +232,12 @@ acknowledgement or ambiguous provider error means `unknown`, not failure.
 Proof of no browser allocation is not proof of no charge. **v1 is restricted to
 zero-vendor-spend local Chromium**; every metered or paid provider remains
 ineligible for v1 regardless of allowance, so no metered attempt can occur
-under this contract. A future major version that admits a metered provider
-must first define an explicit stop state for confirmed non-allocation with
-unresolved billing and retain its hold; v1 never frees a reservation or reuses
-budget without settlement or proven no liability.
+under this contract. V1 wire schemas enforce `providerId` null or
+`local-chromium` and `maxSpendMinor: 0`; a remote-provider or positive-spend
+session or grant fails validation. A future major version that admits a
+metered provider must first define an explicit stop state for confirmed
+non-allocation with unresolved billing and retain its hold; v1 never frees a
+reservation or reuses budget without settlement or proven no liability.
 
 ### State and settlement
 
@@ -479,7 +481,10 @@ siblings. These synthetic examples prove neither runtime behavior nor authority.
   successes exclude known pre-stop states while preserving additive
   properties. The grant body must pass `GrantBrowserSessionResult` and
   **fail all four non-grant result schemas**. Unrelated additive success
-  fields remain valid.
+  fields remain valid. The [forbidden remote-provider grant](example-forbidden-grant-remote-provider.json)
+  must **fail** `GrantBrowserSessionResult` (remote provider and positive
+  vendor spend are ineligible in v1); a local-Chromium snapshot with positive
+  `maxSpendMinor` must also fail.
 - Validate each [problem catalog](example-problems.json) entry as `Problem`.
   Validate all 44 [decisions](example-decisions.json) together against the
   [policy schema](browser-policy.schema.json). Check scenario IDs, conditions,

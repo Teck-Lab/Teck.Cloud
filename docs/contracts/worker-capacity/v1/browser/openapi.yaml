@@ -617,9 +617,10 @@ components:
         run, enrollment and tenant authority at each upgrade and at least every
         five seconds whenever a browser process or any egress route (publicWeb or
         privateDevOrigin) exists, independent of any CDP client or forwarding
-        activity. Authority or route-approval loss or uncertainty triggers the
-        stop fence; rotation, expiry and stop cut live
-        connections as well as new handshakes. Example values are fictional
+        activity. Authority or route-approval loss or uncertainty triggers the stop
+        fence; rotation, expiry and stop cut live connections as well as new
+        handshakes. v1 grants require an active
+        local-chromium session with maxSpendMinor 0. Example values are fictional
         placeholders, not credentials.
       required: [grantId, audience, protocol, endpoint, token, issuedAt, expiresAt]
       properties:
@@ -686,7 +687,11 @@ components:
             - type: "null"
         providerId:
           type: [string, "null"]
-          enum: [null, cloudflare-browser-run, browserbase, kernel, browserless, local-chromium]
+          enum: [null, local-chromium]
+          description: >-
+            v1 admits only zero-vendor-spend local Chromium. Null before provider
+            selection or when no provider is allocated; remote or metered providers
+            remain ineligible and require a future major version.
         allocationOutcome:
           type: string
           enum: [none, allocated, unknown]
@@ -847,7 +852,9 @@ components:
       properties:
         reservationId: { type: string, pattern: "^bres_[A-Za-z0-9_-]+$" }
         currency: { type: string, pattern: "^[A-Z]{3}$" }
-        maxSpendMinor: { type: integer, minimum: 0 }
+        maxSpendMinor:
+          const: 0
+          description: v1 zero-vendor-spend local Chromium only.
         reservedDurationSeconds: { type: integer, minimum: 1 }
         state: { type: string, enum: [reserved, committed, settling, settled, releasedUnallocated] }
     Problem:
