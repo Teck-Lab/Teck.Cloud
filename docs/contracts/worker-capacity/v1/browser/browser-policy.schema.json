@@ -55,10 +55,11 @@
             "properties": { "state": { "enum": ["stopping", "closed"] } }
           },
           "then": {
-            "required": ["egressRouteWithdrawn", "existingFlowsClosed"],
+            "required": ["egressRouteWithdrawn", "existingFlowsClosed", "allEgressBlocked"],
             "properties": {
               "egressRouteWithdrawn": { "const": true },
               "existingFlowsClosed": { "const": true },
+              "allEgressBlocked": { "const": true },
               "grantInvalidated": { "const": true },
               "fallbackEligible": { "const": false }
             }
@@ -114,6 +115,7 @@
         "grantInvalidated",
         "cdpClientConnected",
         "privateEgressActive",
+        "routeApprovalCurrent",
         "state",
         "allocationOutcome",
         "cleanupOutcome",
@@ -127,16 +129,18 @@
         "condition": {
           "enum": [
             "runOrEnrollmentAuthorityLostOrUnavailableDuringBoundedRevalidation",
-            "runOrEnrollmentOrTenantAuthorityLostWhilePrivateEgressActiveWithoutCdpClient"
+            "runOrEnrollmentOrTenantAuthorityLostWhilePrivateEgressActiveWithoutCdpClient",
+            "privateRouteOriginApprovalWithdrawnOrUnverifiableDuringBoundedRevalidation"
           ]
         },
         "decision": { "const": "deny" },
-        "reason": { "const": "authority_lost_or_unavailable" },
+        "reason": { "enum": ["authority_lost_or_unavailable", "route_approval_lost"] },
         "streamActive": { "const": false },
         "streamsClosed": { "const": true },
         "grantInvalidated": { "const": true },
         "cdpClientConnected": { "type": "boolean" },
         "privateEgressActive": { "const": true },
+        "routeApprovalCurrent": { "type": "boolean" },
         "state": { "const": "stopping" },
         "allocationOutcome": { "const": "allocated" },
         "cleanupOutcome": { "const": "pending" }
@@ -144,12 +148,38 @@
       "if": {
         "properties": {
           "condition": {
-            "const": "runOrEnrollmentOrTenantAuthorityLostWhilePrivateEgressActiveWithoutCdpClient"
+            "enum": [
+              "runOrEnrollmentOrTenantAuthorityLostWhilePrivateEgressActiveWithoutCdpClient",
+              "privateRouteOriginApprovalWithdrawnOrUnverifiableDuringBoundedRevalidation"
+            ]
           }
         }
       },
       "then": { "properties": { "cdpClientConnected": { "const": false } } },
-      "else": { "properties": { "cdpClientConnected": { "const": true } } }
+      "else": { "properties": { "cdpClientConnected": { "const": true } } },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "condition": {
+                "const": "privateRouteOriginApprovalWithdrawnOrUnverifiableDuringBoundedRevalidation"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "reason": { "const": "route_approval_lost" },
+              "routeApprovalCurrent": { "const": false }
+            }
+          },
+          "else": {
+            "properties": {
+              "reason": { "const": "authority_lost_or_unavailable" },
+              "routeApprovalCurrent": { "const": true }
+            }
+          }
+        }
+      ]
     },
     "dispatch": {
       "required": [

@@ -328,8 +328,14 @@ revocation, expiry or inability to freshly establish authority, synchronously
 invalidate grants, refuse upgrades, stop forwarding, close existing streams,
 block all browser egress for both `publicWeb` and `privateDevOrigin`, withdraw
 the private egress route where present, close or block existing flows and enter
-the stop fence below, retaining holds. Record `terminalRun` for a terminal run
-or `policyViolation` for lost authority unless another cause already won.
+the stop fence below, retaining holds. At the same bounded interval (at least
+every five seconds, independent of CDP attachment) revalidate current route,
+policy and origin approval for every existing flow; withdrawal, change or
+inability to freshly verify approval triggers the same stop fence, blocking new
+connections and closing existing flows even when run and enrollment remain
+valid and without waiting for a new grant. Record `terminalRun` for a terminal
+run or `policyViolation` for lost authority or route approval unless another
+cause already won.
 
 Release checks `expectedRevision` for a new stop and persists `reasonCode`
 unchanged: `taskCompleted`, `taskReleased`, `taskFailed` or `taskCancelled`.
@@ -468,15 +474,17 @@ siblings. These synthetic examples prove neither runtime behavior nor authority.
   **fail all four non-grant result schemas**. Unrelated additive success
   fields remain valid.
 - Validate each [problem catalog](example-problems.json) entry as `Problem`.
-  Validate all 42 [decisions](example-decisions.json) together against the
+  Validate all 43 [decisions](example-decisions.json) together against the
   [policy schema](browser-policy.schema.json). Check scenario IDs, conditions,
   signed hook-key/actor/issue/target mapping facts and reasons, including the
   wrong-actor, actual-revoke-envelope-on-inspect-route 403 cases,
-  disconnected-CDP private-egress authority-loss case and publicWeb cleanup
-  unknown case. For each HTTP case, resolve `responseFixture`
+  disconnected-CDP private-egress authority-loss case, private-route approval
+  withdrawal case, publicWeb cleanup unknown case and explicit
+  all-egress-blocked stop facts. For each HTTP case, resolve `responseFixture`
   or use `response` and validate against the **operation and status** in OpenAPI.
   Reject cross-operation fixtures and codes, bridge grant delivery, missing
-  stop-fence facts or released holds before settlement. Check identity, revision,
+  stop-fence facts (including separate `allEgressBlocked` evidence), route
+  approval loss, or released holds before settlement. Check identity, revision,
   clock order, grant bounds, redaction and recorded state against each snapshot.
   `allocationAttempts` counts dispatches for the intent including retries.
   `fallback`, `dispatch` and `stream` are broker decisions, not HTTP operations;

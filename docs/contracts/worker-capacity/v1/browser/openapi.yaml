@@ -615,9 +615,10 @@ components:
         constant time. Endpoint suffix equals sessionId. Lifetime is positive, at
         most 300 seconds, and ends no later than session expiry. Revalidate exact
         run, enrollment and tenant authority at each upgrade and at least every
-        five seconds whenever the browser process or private egress route exists,
-        independent of any CDP client or forwarding activity. Authority loss or
-        uncertainty triggers the stop fence; rotation, expiry and stop cut live
+        five seconds whenever a browser process or any egress route (publicWeb or
+        privateDevOrigin) exists, independent of any CDP client or forwarding
+        activity. Authority or route-approval loss or uncertainty triggers the
+        stop fence; rotation, expiry and stop cut live
         connections as well as new handshakes. Example values are fictional
         placeholders, not credentials.
       required: [grantId, audience, protocol, endpoint, token, issuedAt, expiresAt]
