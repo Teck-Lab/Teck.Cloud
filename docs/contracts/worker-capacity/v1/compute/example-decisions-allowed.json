@@ -1,0 +1,291 @@
+{
+  "kind": "decisionBatch",
+  "cases": [
+    {
+      "id": "oracle-always-free",
+      "input": {
+        "request": {
+          "issueId": "11000000-0000-4000-8000-000000000001",
+          "leaseId": "lease_oracle",
+          "intentId": "21000000-0000-4000-8000-000000000001",
+          "providerId": "oracle-arm",
+          "repository": {
+            "host": "github.com",
+            "owner": "demo",
+            "name": "worker",
+            "repositoryId": "8101"
+          },
+          "branch": "refs/heads/main",
+          "region": "us-ashburn-1",
+          "shape": "VM.Standard.A1.Flex",
+          "durationMinutes": 60,
+          "requiredCapabilities": ["private-network", "bounded-ttl"]
+        },
+        "policy": {
+          "allowedProviders": ["oracle-arm"],
+          "allowedRepositories": [
+            { "host": "github.com", "owner": "demo", "name": "worker", "repositoryId": "8101" }
+          ],
+          "allowedBranches": ["refs/heads/main"],
+          "allowedBranchPrefixes": [],
+          "allowedRegions": ["us-ashburn-1"],
+          "allowedShapes": ["VM.Standard.A1.Flex"],
+          "perTask": { "maxDurationMinutes": 90, "maxCostUnits": "62500" },
+          "workspace": { "maxConcurrentLeases": 1, "periodCapCostUnits": "125000" },
+          "tenant": { "maxConcurrentLeases": 2, "periodCapCostUnits": "250000" },
+          "budgetsEnabled": true,
+          "paidAllowanceCostUnits": "0",
+          "quoteValidityMinutes": 5
+        },
+        "provider": {
+          "mode": "always_free",
+          "regionEligible": true,
+          "shapeEligible": true,
+          "capabilities": ["private-network", "bounded-ttl"],
+          "optIns": { "repositoryOwner": false, "personalAccount": false },
+          "maxDurationMinutes": 120,
+          "rateStatus": "verified",
+          "costLines": [
+            {
+              "kind": "compute",
+              "unit": "minute",
+              "quantity": "60",
+              "rateMicrosPerUnit": "1000",
+              "costUnits": "60000"
+            },
+            {
+              "kind": "storage",
+              "unit": "disk-unit",
+              "quantity": "4",
+              "rateMicrosPerUnit": "500",
+              "costUnits": "2000"
+            },
+            {
+              "kind": "egress",
+              "unit": "egress-unit",
+              "quantity": "2",
+              "rateMicrosPerUnit": "250",
+              "costUnits": "500"
+            }
+          ],
+          "includedQuota": {
+            "reliedOn": true,
+            "status": "known",
+            "coversConfiguration": true,
+            "coveredCostUnits": "62500"
+          }
+        },
+        "usage": {
+          "workspace": {
+            "activeLeases": 0,
+            "periodReservedCostUnits": "0",
+            "periodSettledCostUnits": "0"
+          },
+          "tenant": {
+            "activeLeases": 0,
+            "periodReservedCostUnits": "0",
+            "periodSettledCostUnits": "0"
+          }
+        },
+        "evaluatedAt": "2026-12-17T10:00:00Z"
+      },
+      "expected": {
+        "allowed": true,
+        "reasonCodes": [],
+        "reservation": {
+          "grossCostUnits": "62500",
+          "includedCostUnits": "62500",
+          "billableCostUnits": "0",
+          "durationMinutes": 60,
+          "quoteExpiresAt": "2026-12-17T10:05:00Z"
+        }
+      }
+    },
+    {
+      "id": "docker-scoped-included",
+      "input": {
+        "request": {
+          "issueId": "11000000-0000-4000-8000-000000000002",
+          "leaseId": "lease_docker",
+          "intentId": "21000000-0000-4000-8000-000000000002",
+          "providerId": "docker-sandboxes",
+          "repository": {
+            "host": "github.com",
+            "owner": "demo",
+            "name": "worker",
+            "repositoryId": "8101"
+          },
+          "branch": "refs/heads/tasks/demo",
+          "region": "cloud-eligible",
+          "shape": "included",
+          "durationMinutes": 30,
+          "requiredCapabilities": ["bounded-ttl", "no-public-ports"]
+        },
+        "policy": {
+          "allowedProviders": ["docker-sandboxes"],
+          "allowedRepositories": [
+            { "host": "github.com", "owner": "demo", "name": "worker", "repositoryId": "8101" }
+          ],
+          "allowedBranches": [],
+          "allowedBranchPrefixes": ["refs/heads/tasks/"],
+          "allowedRegions": ["cloud-eligible"],
+          "allowedShapes": ["included"],
+          "perTask": { "maxDurationMinutes": 60, "maxCostUnits": "70000" },
+          "workspace": { "maxConcurrentLeases": 1, "periodCapCostUnits": "150000" },
+          "tenant": { "maxConcurrentLeases": 2, "periodCapCostUnits": "300000" },
+          "budgetsEnabled": true,
+          "paidAllowanceCostUnits": "0",
+          "quoteValidityMinutes": 3
+        },
+        "provider": {
+          "mode": "included",
+          "regionEligible": true,
+          "shapeEligible": true,
+          "capabilities": ["bounded-ttl", "no-public-ports"],
+          "optIns": { "repositoryOwner": false, "personalAccount": false },
+          "maxDurationMinutes": 60,
+          "rateStatus": "verified",
+          "costLines": [
+            {
+              "kind": "compute",
+              "unit": "minute",
+              "quantity": "30",
+              "rateMicrosPerUnit": "2000",
+              "costUnits": "60000"
+            },
+            {
+              "kind": "storage",
+              "unit": "storage-unit",
+              "quantity": "1",
+              "rateMicrosPerUnit": "4000",
+              "costUnits": "4000"
+            }
+          ],
+          "includedQuota": {
+            "reliedOn": true,
+            "status": "known",
+            "coversConfiguration": true,
+            "coveredCostUnits": "64000"
+          }
+        },
+        "usage": {
+          "workspace": {
+            "activeLeases": 0,
+            "periodReservedCostUnits": "0",
+            "periodSettledCostUnits": "0"
+          },
+          "tenant": {
+            "activeLeases": 0,
+            "periodReservedCostUnits": "0",
+            "periodSettledCostUnits": "0"
+          }
+        },
+        "evaluatedAt": "2026-12-17T10:01:00Z"
+      },
+      "expected": {
+        "allowed": true,
+        "reasonCodes": [],
+        "reservation": {
+          "grossCostUnits": "64000",
+          "includedCostUnits": "64000",
+          "billableCostUnits": "0",
+          "durationMinutes": 30,
+          "quoteExpiresAt": "2026-12-17T10:04:00Z"
+        }
+      }
+    },
+    {
+      "id": "codespaces-personal-included",
+      "input": {
+        "request": {
+          "issueId": "11000000-0000-4000-8000-000000000003",
+          "leaseId": "lease_codespace",
+          "intentId": "21000000-0000-4000-8000-000000000003",
+          "providerId": "github-codespaces",
+          "repository": {
+            "host": "github.com",
+            "owner": "demo",
+            "name": "worker",
+            "repositoryId": "8101"
+          },
+          "branch": "refs/heads/main",
+          "region": "us-east",
+          "shape": "2-core",
+          "durationMinutes": 120,
+          "requiredCapabilities": ["no-public-ports"]
+        },
+        "policy": {
+          "allowedProviders": ["github-codespaces"],
+          "allowedRepositories": [
+            { "host": "github.com", "owner": "demo", "name": "worker", "repositoryId": "8101" }
+          ],
+          "allowedBranches": ["refs/heads/main"],
+          "allowedBranchPrefixes": [],
+          "allowedRegions": ["us-east"],
+          "allowedShapes": ["2-core"],
+          "perTask": { "maxDurationMinutes": 180, "maxCostUnits": "1000000" },
+          "workspace": { "maxConcurrentLeases": 1, "periodCapCostUnits": "2000000" },
+          "tenant": { "maxConcurrentLeases": 2, "periodCapCostUnits": "3000000" },
+          "budgetsEnabled": true,
+          "paidAllowanceCostUnits": "0",
+          "quoteValidityMinutes": 10
+        },
+        "provider": {
+          "mode": "personal",
+          "regionEligible": true,
+          "shapeEligible": true,
+          "capabilities": ["no-public-ports"],
+          "optIns": { "repositoryOwner": true, "personalAccount": true },
+          "maxDurationMinutes": 720,
+          "rateStatus": "verified",
+          "costLines": [
+            {
+              "kind": "compute",
+              "unit": "2-core-hour",
+              "quantity": "2",
+              "rateMicrosPerUnit": "180000",
+              "costUnits": "360000"
+            },
+            {
+              "kind": "storage",
+              "unit": "GB-month",
+              "quantity": "1",
+              "rateMicrosPerUnit": "70000",
+              "costUnits": "70000"
+            }
+          ],
+          "includedQuota": {
+            "reliedOn": true,
+            "status": "known",
+            "coversConfiguration": true,
+            "coveredCostUnits": "430000"
+          }
+        },
+        "usage": {
+          "workspace": {
+            "activeLeases": 0,
+            "periodReservedCostUnits": "0",
+            "periodSettledCostUnits": "0"
+          },
+          "tenant": {
+            "activeLeases": 0,
+            "periodReservedCostUnits": "0",
+            "periodSettledCostUnits": "0"
+          }
+        },
+        "evaluatedAt": "2026-12-17T10:02:00Z"
+      },
+      "expected": {
+        "allowed": true,
+        "reasonCodes": [],
+        "reservation": {
+          "grossCostUnits": "430000",
+          "includedCostUnits": "430000",
+          "billableCostUnits": "0",
+          "durationMinutes": 120,
+          "quoteExpiresAt": "2026-12-17T10:12:00Z"
+        }
+      }
+    }
+  ]
+}

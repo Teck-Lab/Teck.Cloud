@@ -1,0 +1,384 @@
+{
+  "kind": "decisionBatch",
+  "cases": [
+    {
+      "id": "cloudflare-candidate",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": {
+          "request": { "providerId": "cloudflare-sandboxes" },
+          "policy": { "allowedProviders": ["cloudflare-sandboxes"] },
+          "provider": { "mode": "candidate" }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["provider_not_qualified"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "upstash-candidate",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": {
+          "request": { "providerId": "upstash-box" },
+          "policy": { "allowedProviders": ["upstash-box"] },
+          "provider": { "mode": "candidate" }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["provider_not_qualified"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "provider-not-in-scope",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": { "policy": { "allowedProviders": [] } }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["provider_not_allowlisted"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "same-repo-name-different-id",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": {
+          "request": {
+            "repository": {
+              "host": "github.com",
+              "owner": "demo",
+              "name": "worker",
+              "repositoryId": "9999"
+            }
+          }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["repository_not_allowlisted"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "branch-near-prefix-is-not-a-match",
+      "input": {
+        "base": "docker-scoped-included",
+        "overrides": { "request": { "branch": "refs/heads/tasks-old/demo" } }
+      },
+      "expected": { "allowed": false, "reasonCodes": ["branch_not_allowed"], "reservation": null }
+    },
+    {
+      "id": "oracle-region-not-in-policy",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": { "policy": { "allowedRegions": [] } }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["region_not_allowlisted"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "shape-in-policy-but-provider-ineligible",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": { "provider": { "shapeEligible": false } }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["shape_not_allowlisted"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "missing-capability",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": {
+          "request": { "requiredCapabilities": ["private-network", "hardware-enclave"] }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["capability_unsupported"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "codespaces-missing-owner-opt-in",
+      "input": {
+        "base": "codespaces-personal-included",
+        "overrides": { "provider": { "optIns": { "repositoryOwner": false } } }
+      },
+      "expected": { "allowed": false, "reasonCodes": ["opt_in_required"], "reservation": null }
+    },
+    {
+      "id": "codespaces-missing-personal-opt-in",
+      "input": {
+        "base": "codespaces-personal-included",
+        "overrides": { "provider": { "optIns": { "personalAccount": false } } }
+      },
+      "expected": { "allowed": false, "reasonCodes": ["opt_in_required"], "reservation": null }
+    },
+    {
+      "id": "codespaces-over-twelve-hours",
+      "input": {
+        "base": "codespaces-personal-included",
+        "overrides": {
+          "request": { "durationMinutes": 721 },
+          "policy": {
+            "perTask": { "maxDurationMinutes": 800, "maxCostUnits": "3000000" },
+            "workspace": { "periodCapCostUnits": "3000000" }
+          },
+          "provider": {
+            "costLines": [
+              {
+                "kind": "compute",
+                "unit": "2-core-hour",
+                "quantity": "13",
+                "rateMicrosPerUnit": "180000",
+                "costUnits": "2340000"
+              },
+              {
+                "kind": "storage",
+                "unit": "GB-month",
+                "quantity": "1",
+                "rateMicrosPerUnit": "70000",
+                "costUnits": "70000"
+              }
+            ],
+            "includedQuota": { "coveredCostUnits": "2410000" }
+          }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["provider_max_duration_exceeded"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "task-duration-limit",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": { "policy": { "perTask": { "maxDurationMinutes": 59 } } }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["per_task_duration_exceeded"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "zero-billable-still-counts-toward-task-budget",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": { "policy": { "perTask": { "maxCostUnits": "62499" } } }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["per_task_budget_exceeded"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "workspace-last-slot-held",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": {
+          "usage": { "workspace": { "activeLeases": 1 }, "tenant": { "activeLeases": 1 } }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["workspace_concurrency_exceeded"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "tenant-last-slot-held-by-other-workspaces",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": { "usage": { "tenant": { "activeLeases": 2 } } }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["tenant_concurrency_exceeded"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "workspace-period-counts-reserved-and-settled",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": {
+          "policy": { "workspace": { "maxConcurrentLeases": 2 } },
+          "usage": {
+            "workspace": {
+              "activeLeases": 1,
+              "periodReservedCostUnits": "40000",
+              "periodSettledCostUnits": "22501"
+            },
+            "tenant": {
+              "activeLeases": 1,
+              "periodReservedCostUnits": "40000",
+              "periodSettledCostUnits": "22501"
+            }
+          }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["workspace_period_cap_exceeded"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "tenant-period-cost-is-exact-beyond-js-safe-integers",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": {
+          "policy": { "tenant": { "periodCapCostUnits": "9007199254803492" } },
+          "usage": { "tenant": { "periodSettledCostUnits": "9007199254740993" } }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["tenant_period_cap_exceeded"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "missing-rate-card",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": { "provider": { "rateStatus": "missing", "costLines": [] } }
+      },
+      "expected": { "allowed": false, "reasonCodes": ["rate_missing"], "reservation": null }
+    },
+    {
+      "id": "unverified-rate-card-with-no-safe-gross",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": { "provider": { "rateStatus": "unverified" } }
+      },
+      "expected": { "allowed": false, "reasonCodes": ["rate_unverified"], "reservation": null }
+    },
+    {
+      "id": "unknown-included-quota-is-not-credited",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": {
+          "provider": {
+            "includedQuota": {
+              "status": "unknown",
+              "coversConfiguration": false,
+              "coveredCostUnits": "0"
+            }
+          }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["included_quota_unknown", "paid_allowance_exceeded"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "uncertain-entitlement-is-not-credited",
+      "input": {
+        "base": "docker-scoped-included",
+        "overrides": {
+          "provider": { "includedQuota": { "status": "uncertain", "coveredCostUnits": "0" } }
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["included_quota_uncertain", "paid_allowance_exceeded"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "known-quota-for-another-configuration",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": { "provider": { "includedQuota": { "coversConfiguration": false } } }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["included_quota_uncertain", "paid_allowance_exceeded"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "budgets-disabled-even-with-covered-compute",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": { "policy": { "budgetsEnabled": false } }
+      },
+      "expected": { "allowed": false, "reasonCodes": ["budgets_disabled"], "reservation": null }
+    },
+    {
+      "id": "one-unit-docker-metered-overage",
+      "input": {
+        "base": "docker-scoped-included",
+        "overrides": { "provider": { "includedQuota": { "coveredCostUnits": "63999" } } }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": ["paid_allowance_exceeded"],
+        "reservation": null
+      }
+    },
+    {
+      "id": "quote-expires-at-evaluation-boundary",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": {
+          "evaluatedAt": "2026-12-17T10:05:00Z",
+          "existingQuoteExpiresAt": "2026-12-17T10:05:00Z"
+        }
+      },
+      "expected": { "allowed": false, "reasonCodes": ["quote_expired"], "reservation": null }
+    },
+    {
+      "id": "collect-all-applicable-reasons-in-normative-order",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": {
+          "request": { "branch": "refs/heads/unapproved" },
+          "provider": {
+            "regionEligible": false,
+            "rateStatus": "missing",
+            "costLines": [],
+            "includedQuota": { "status": "unknown" }
+          },
+          "policy": { "perTask": { "maxDurationMinutes": 45 }, "budgetsEnabled": false },
+          "evaluatedAt": "2026-12-17T10:06:00Z",
+          "existingQuoteExpiresAt": "2026-12-17T10:05:00Z"
+        }
+      },
+      "expected": {
+        "allowed": false,
+        "reasonCodes": [
+          "branch_not_allowed",
+          "region_not_allowlisted",
+          "per_task_duration_exceeded",
+          "rate_missing",
+          "included_quota_unknown",
+          "budgets_disabled",
+          "quote_expired"
+        ],
+        "reservation": null
+      }
+    }
+  ]
+}

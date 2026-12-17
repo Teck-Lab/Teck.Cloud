@@ -1,0 +1,109 @@
+{
+  "kind": "problemCatalog",
+  "examples": [
+    {
+      "type": "https://api.teck.cloud/problems/validation",
+      "title": "Request validation failed",
+      "status": 400,
+      "code": "VALIDATION_FAILED"
+    },
+    {
+      "type": "https://api.teck.cloud/problems/unauthenticated",
+      "title": "Authentication required",
+      "status": 401,
+      "code": "UNAUTHENTICATED"
+    },
+    {
+      "type": "https://api.teck.cloud/problems/forbidden",
+      "title": "Operation not permitted",
+      "status": 403,
+      "code": "FORBIDDEN"
+    },
+    {
+      "type": "https://api.teck.cloud/problems/not-found",
+      "title": "Resource not found",
+      "status": 404,
+      "code": "NOT_FOUND"
+    },
+    {
+      "type": "https://api.teck.cloud/problems/intent-conflict",
+      "title": "Allocation intent conflict",
+      "status": 409,
+      "code": "INTENT_CONFLICT"
+    },
+    {
+      "type": "https://api.teck.cloud/problems/stale-revision",
+      "title": "Allocation revision is stale",
+      "status": 409,
+      "code": "STALE_REVISION"
+    },
+    {
+      "type": "https://api.teck.cloud/problems/quote-mismatch",
+      "title": "Quote does not match request",
+      "status": 409,
+      "code": "QUOTE_MISMATCH"
+    },
+    {
+      "type": "https://api.teck.cloud/problems/unavailable",
+      "title": "Service unavailable",
+      "status": 503,
+      "code": "SERVICE_UNAVAILABLE"
+    }
+  ],
+  "scopeCases": [
+    {
+      "input": { "selector": "issue", "relation": "absent" },
+      "expected": {
+        "type": "https://api.teck.cloud/problems/not-found",
+        "title": "Resource not found",
+        "status": 404,
+        "code": "NOT_FOUND"
+      }
+    },
+    {
+      "input": { "selector": "issue", "relation": "foreign" },
+      "expected": {
+        "type": "https://api.teck.cloud/problems/not-found",
+        "title": "Resource not found",
+        "status": 404,
+        "code": "NOT_FOUND"
+      }
+    },
+    {
+      "input": { "selector": "lease", "relation": "absent" },
+      "expected": {
+        "type": "https://api.teck.cloud/problems/not-found",
+        "title": "Resource not found",
+        "status": 404,
+        "code": "NOT_FOUND"
+      }
+    },
+    {
+      "input": { "selector": "lease", "relation": "foreign" },
+      "expected": {
+        "type": "https://api.teck.cloud/problems/not-found",
+        "title": "Resource not found",
+        "status": 404,
+        "code": "NOT_FOUND"
+      }
+    },
+    {
+      "input": { "selector": "allocation", "relation": "absent" },
+      "expected": {
+        "type": "https://api.teck.cloud/problems/not-found",
+        "title": "Resource not found",
+        "status": 404,
+        "code": "NOT_FOUND"
+      }
+    },
+    {
+      "input": { "selector": "allocation", "relation": "foreign" },
+      "expected": {
+        "type": "https://api.teck.cloud/problems/not-found",
+        "title": "Resource not found",
+        "status": 404,
+        "code": "NOT_FOUND"
+      }
+    }
+  ]
+}

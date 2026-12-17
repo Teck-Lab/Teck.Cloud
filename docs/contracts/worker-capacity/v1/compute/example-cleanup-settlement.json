@@ -1,0 +1,419 @@
+{
+  "kind": "cleanupSettlementMatrix",
+  "rows": [
+    {
+      "id": "oracle-stopped-even-with-final-billing",
+      "input": {
+        "providerId": "oracle-arm",
+        "mode": "always_free",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "stopped",
+          "settledCostUnits": "20"
+        }
+      },
+      "expected": {
+        "state": "release_pending",
+        "reservation": "held",
+        "cleanup": "unconfirmed",
+        "settlement": "confirmed",
+        "settledCostUnits": "20",
+        "entitlementFreed": false,
+        "reasonCode": null,
+        "ledgerReleases": 0
+      }
+    },
+    {
+      "id": "oracle-instance-deletion-is-not-volume-deletion",
+      "input": {
+        "providerId": "oracle-arm",
+        "mode": "always_free",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "instance_deleted",
+          "settledCostUnits": null
+        }
+      },
+      "expected": {
+        "state": "release_pending",
+        "reservation": "held",
+        "cleanup": "unconfirmed",
+        "settlement": "pending",
+        "settledCostUnits": null,
+        "entitlementFreed": false,
+        "reasonCode": null,
+        "ledgerReleases": 0
+      }
+    },
+    {
+      "id": "oracle-deleted-and-settled-at-reservation",
+      "input": {
+        "providerId": "oracle-arm",
+        "mode": "always_free",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "instance_and_volumes_deleted",
+          "settledCostUnits": "100"
+        }
+      },
+      "expected": {
+        "state": "released",
+        "reservation": "released",
+        "cleanup": "confirmed",
+        "settlement": "confirmed",
+        "settledCostUnits": "100",
+        "entitlementFreed": false,
+        "reasonCode": null,
+        "ledgerReleases": 1
+      }
+    },
+    {
+      "id": "docker-included-stop-does-not-free-entitlement",
+      "input": {
+        "providerId": "docker-sandboxes",
+        "mode": "included",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "stopped",
+          "settledCostUnits": null
+        }
+      },
+      "expected": {
+        "state": "release_pending",
+        "reservation": "held",
+        "cleanup": "unconfirmed",
+        "settlement": "pending",
+        "settledCostUnits": null,
+        "entitlementFreed": false,
+        "reasonCode": null,
+        "ledgerReleases": 0
+      }
+    },
+    {
+      "id": "docker-included-removal-frees-entitlement-but-not-budget",
+      "input": {
+        "providerId": "docker-sandboxes",
+        "mode": "included",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "sandbox_removed",
+          "settledCostUnits": null
+        }
+      },
+      "expected": {
+        "state": "release_pending",
+        "reservation": "held",
+        "cleanup": "confirmed",
+        "settlement": "pending",
+        "settledCostUnits": null,
+        "entitlementFreed": true,
+        "reasonCode": null,
+        "ledgerReleases": 0
+      }
+    },
+    {
+      "id": "docker-included-removal-and-final-billing",
+      "input": {
+        "providerId": "docker-sandboxes",
+        "mode": "included",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "sandbox_removed",
+          "settledCostUnits": "25"
+        }
+      },
+      "expected": {
+        "state": "released",
+        "reservation": "released",
+        "cleanup": "confirmed",
+        "settlement": "confirmed",
+        "settledCostUnits": "25",
+        "entitlementFreed": true,
+        "reasonCode": null,
+        "ledgerReleases": 1
+      }
+    },
+    {
+      "id": "docker-metered-delete-in-progress",
+      "input": {
+        "providerId": "docker-sandboxes",
+        "mode": "metered",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "pending",
+          "settledCostUnits": null
+        }
+      },
+      "expected": {
+        "state": "release_pending",
+        "reservation": "held",
+        "cleanup": "pending",
+        "settlement": "pending",
+        "settledCostUnits": null,
+        "entitlementFreed": false,
+        "reasonCode": null,
+        "ledgerReleases": 0
+      }
+    },
+    {
+      "id": "docker-metered-stop-is-not-removal",
+      "input": {
+        "providerId": "docker-sandboxes",
+        "mode": "metered",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "stopped",
+          "settledCostUnits": null
+        }
+      },
+      "expected": {
+        "state": "release_pending",
+        "reservation": "held",
+        "cleanup": "unconfirmed",
+        "settlement": "pending",
+        "settledCostUnits": null,
+        "entitlementFreed": false,
+        "reasonCode": null,
+        "ledgerReleases": 0
+      }
+    },
+    {
+      "id": "docker-metered-removal-and-final-billing",
+      "input": {
+        "providerId": "docker-sandboxes",
+        "mode": "metered",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "sandbox_removed",
+          "settledCostUnits": "80"
+        }
+      },
+      "expected": {
+        "state": "released",
+        "reservation": "released",
+        "cleanup": "confirmed",
+        "settlement": "confirmed",
+        "settledCostUnits": "80",
+        "entitlementFreed": false,
+        "reasonCode": null,
+        "ledgerReleases": 1
+      }
+    },
+    {
+      "id": "docker-metered-removal-with-cost-overrun",
+      "input": {
+        "providerId": "docker-sandboxes",
+        "mode": "metered",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "sandbox_removed",
+          "settledCostUnits": "101"
+        }
+      },
+      "expected": {
+        "state": "quarantined",
+        "reservation": "held",
+        "cleanup": "confirmed",
+        "settlement": "confirmed",
+        "settledCostUnits": "101",
+        "entitlementFreed": false,
+        "reasonCode": "settlement_exceeds_reservation",
+        "ledgerReleases": 0
+      }
+    },
+    {
+      "id": "codespace-stopped-still-accrues-storage",
+      "input": {
+        "providerId": "github-codespaces",
+        "mode": "personal",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "stopped",
+          "settledCostUnits": null
+        }
+      },
+      "expected": {
+        "state": "release_pending",
+        "reservation": "held",
+        "cleanup": "unconfirmed",
+        "settlement": "pending",
+        "settledCostUnits": null,
+        "entitlementFreed": false,
+        "reasonCode": null,
+        "ledgerReleases": 0
+      }
+    },
+    {
+      "id": "codespace-delete-failed",
+      "input": {
+        "providerId": "github-codespaces",
+        "mode": "personal",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "failed",
+          "settledCostUnits": null
+        }
+      },
+      "expected": {
+        "state": "release_pending",
+        "reservation": "held",
+        "cleanup": "unconfirmed",
+        "settlement": "pending",
+        "settledCostUnits": null,
+        "entitlementFreed": false,
+        "reasonCode": null,
+        "ledgerReleases": 0
+      }
+    },
+    {
+      "id": "codespace-deleted-but-storage-billing-unsettled",
+      "input": {
+        "providerId": "github-codespaces",
+        "mode": "personal",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "codespace_deleted",
+          "settledCostUnits": null
+        }
+      },
+      "expected": {
+        "state": "release_pending",
+        "reservation": "held",
+        "cleanup": "confirmed",
+        "settlement": "pending",
+        "settledCostUnits": null,
+        "entitlementFreed": false,
+        "reasonCode": null,
+        "ledgerReleases": 0
+      }
+    },
+    {
+      "id": "codespace-deleted-and-compute-and-storage-settled",
+      "input": {
+        "providerId": "github-codespaces",
+        "mode": "personal",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "authoritative",
+          "cleanup": "codespace_deleted",
+          "settledCostUnits": "50"
+        }
+      },
+      "expected": {
+        "state": "released",
+        "reservation": "released",
+        "cleanup": "confirmed",
+        "settlement": "confirmed",
+        "settledCostUnits": "50",
+        "entitlementFreed": false,
+        "reasonCode": null,
+        "ledgerReleases": 1
+      }
+    },
+    {
+      "id": "stale-deletion-and-billing-do-not-count",
+      "input": {
+        "providerId": "github-codespaces",
+        "mode": "personal",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "stale",
+          "cleanup": "codespace_deleted",
+          "settledCostUnits": "50"
+        }
+      },
+      "expected": {
+        "state": "release_pending",
+        "reservation": "held",
+        "cleanup": "pending",
+        "settlement": "pending",
+        "settledCostUnits": null,
+        "entitlementFreed": false,
+        "reasonCode": null,
+        "ledgerReleases": 0
+      }
+    },
+    {
+      "id": "unavailable-read-does-not-free-included-entitlement",
+      "input": {
+        "providerId": "docker-sandboxes",
+        "mode": "included",
+        "reservedCostUnits": "100",
+        "observation": {
+          "freshness": "unavailable",
+          "cleanup": "sandbox_removed",
+          "settledCostUnits": "0"
+        }
+      },
+      "expected": {
+        "state": "release_pending",
+        "reservation": "held",
+        "cleanup": "pending",
+        "settlement": "pending",
+        "settledCostUnits": null,
+        "entitlementFreed": false,
+        "reasonCode": null,
+        "ledgerReleases": 0
+      }
+    },
+    {
+      "id": "cloudflare-is-a-candidate-not-a-reservation",
+      "input": {
+        "providerId": "cloudflare-sandboxes",
+        "mode": "candidate",
+        "reservedCostUnits": "0",
+        "observation": {
+          "freshness": "unavailable",
+          "cleanup": "pending",
+          "settledCostUnits": null
+        }
+      },
+      "expected": {
+        "state": "denied",
+        "reservation": null,
+        "cleanup": null,
+        "settlement": null,
+        "settledCostUnits": null,
+        "entitlementFreed": false,
+        "reasonCode": "provider_not_qualified",
+        "ledgerReleases": 0
+      }
+    },
+    {
+      "id": "upstash-is-a-candidate-not-a-reservation",
+      "input": {
+        "providerId": "upstash-box",
+        "mode": "candidate",
+        "reservedCostUnits": "0",
+        "observation": {
+          "freshness": "unavailable",
+          "cleanup": "pending",
+          "settledCostUnits": null
+        }
+      },
+      "expected": {
+        "state": "denied",
+        "reservation": null,
+        "cleanup": null,
+        "settlement": null,
+        "settledCostUnits": null,
+        "entitlementFreed": false,
+        "reasonCode": "provider_not_qualified",
+        "ledgerReleases": 0
+      }
+    }
+  ]
+}
