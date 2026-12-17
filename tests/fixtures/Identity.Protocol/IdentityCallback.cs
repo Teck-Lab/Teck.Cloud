@@ -71,7 +71,7 @@ internal sealed class IdentityCallback : IAsyncDisposable
             {
                 using var response = await client.GetAsync(callback, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
-                return !deadline.IsCancellationRequested && response.StatusCode == HttpStatusCode.OK ? Readiness.Ready : Readiness.Unknown;
+                return response.StatusCode == HttpStatusCode.OK ? Readiness.Ready : Readiness.NotReady;
             }
             catch (HttpRequestException exception) when (!deadline.IsCancellationRequested &&
                 exception.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionRefused })
