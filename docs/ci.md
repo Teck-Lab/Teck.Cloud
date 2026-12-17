@@ -65,10 +65,15 @@ Keep independent jobs parallel.
   job in `security.yml` (render, Kubeconform, Kubescape and Kyverno), configuration,
   dependency and security checks, and applicable app, static and coverage checks.
   Static manifest checks do not prove live CRDs.
-- **PR into `main`:** Run `full` fresh for deployment, platform, cluster-test or
-  deployed-workload inputs. Run both `full` and `sandbox` fresh when sandbox
-  behavior or mode selection could change. Ordinary application code with no
-  deployed-input edge and prose-only changes select no KIND.
+- **PR into `main`:** Run `full` fresh for deployment, platform, cluster-test,
+  shared-build or deployed-image inputs. Run both `full` and `sandbox` fresh only
+  when a changed path matches the explicit mode-selection list in candidate #81
+  `tools/ci-scope.mjs` (CI scope and workflow, ambient identity manifests,
+  AppHost kind/startup files, and the named cluster, platform and identity proof
+  tests) or is a matched platform path containing `sandbox`; ordinary selected
+  platform inputs such as `KindCommonPlatform.cs` run `full` only. Ordinary
+  application code with no deployed-input edge and prose-only changes select no
+  KIND. A passing `full` run is not proof that `sandbox` ran.
 - **Push to `main`:** Use the same affected-mode selection. For each selected mode,
   reuse only verified, equivalent successful execution for that mode on a
   same-repository PR targeting `main`; otherwise provision it fresh.

@@ -5,10 +5,11 @@ adding/changing a suite. Follow the child AGENTS.md for the lane being edited.
 
 - Unit and architecture: test. Integration: test:integration. Application E2E:
   test:e2e. Deployed Kubernetes: test:kubernetes. Use repository Nx/Bun commands.
-- Work RED/GREEN at the smallest real boundary that exposes the defect. Use
-  Aspire only for assembled application E2E and KIND only for deployed behavior.
-  Do not use mocks or projections as proof of durable delivery, authorization,
-  tenant isolation or replica behavior.
+- Work RED/GREEN at the smallest real boundary that exposes the defect. Never
+  boot Aspire in the service-integration lane. Use Aspire for assembled
+  application E2E and for the Aspire/KIND disposable cluster in Kubernetes E2E;
+  use KIND only for deployed behavior. Do not use mocks or projections as proof
+  of durable delivery, authorization, tenant isolation or replica behavior.
 - Reuse xUnit v3 fixtures and their async lifecycle, Shouldly for assertions,
   NSubstitute at unit-test interface boundaries, and the existing fixture generators.
   Keep assertion-relevant IDs/permissions/time/boundaries explicit; local seeds
