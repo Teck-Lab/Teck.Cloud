@@ -17,9 +17,13 @@ The service SHALL expose request, inspect, and release through the Multica issue
 - **WHEN** a caller supplies an issue or lease outside the authorized issue (including another issue in the same tenant), invokes claim or receipt from a different turn of the same agent, or presents invalid, stale or replayed proof
 - **THEN** the operation cannot expose protected lease data, create or change work, or provide a handoff grant.
 
-#### Scenario: A business refusal reaches both clients
-- **WHEN** an authorized request has a stale generation, conflicts with an existing intent, requests a missing scoped lease, attempts to reclaim a consumed claim, or attempts to claim before readiness
-- **THEN** the panel and agent tool receive the corresponding versioned business result, distinguishable from a generic auth/transport failure, without granting handoff.
+#### Scenario: A shared business refusal reaches both clients
+- **WHEN** an actor authorized to inspect the fixture issue requests a missing lease in that scope through the panel or the agent tool
+- **THEN** both surfaces report the versioned `not_found` business result, distinguishable from generic auth or transport failure, without disclosing any other scope.
+
+#### Scenario: Claim refusals stay on the authorized leader tool
+- **WHEN** the authorized leader turn calls claim before readiness, with a stale generation, or after the claim was consumed
+- **THEN** the leader tool reports the corresponding `not_ready`, `stale_generation`, or `claim_consumed` business result without a grant. The panel exposes no claim action, and a caller lacking claim authority receives only a generic safe failure without protected output.
 
 ### Requirement: One native handoff per lease
 A handoff SHALL require fresh authoritative evidence that the matching runtime and eligible agent can admit work, an exclusive logical lease and a single-use handoff claim bound to the exact authorized leader turn. Multica SHALL own the resulting assignment and all native attempts. The same intent MUST NOT trigger a second managed native submission after retry or an ambiguous acknowledgement.
@@ -49,4 +53,8 @@ The service SHALL recover requests, lease ownership, and pending work after rest
 
 #### Scenario: Parent attempt failed but a native retry is still open
 - **WHEN** the initial or any subsequent attempt is terminal but a related native retry is queued, deferred, dispatched, running, waiting for a local directory, or may still be created
-- **THEN** release cannot recycle that held slot, including after service restart. The service frees the slot only after authoritative closure of the complete lineage, without stopping the runtime or disrupting any other active run.
+- **THEN** release cannot recycle that held slot, including after service restart or even after a visible successor ends if further retry creation is unresolved.
+
+#### Scenario: A native retry completes a proven closed lineage
+- **WHEN** Multica commits a failed attempt and its native retry together, the retry completes, and authoritative evidence establishes that this lineage has no remaining retry, delivery, follow-up, or cleanup obligation
+- **THEN** the service releases the held slot once, including after service restart, without a second managed handoff or disruption to other work.
