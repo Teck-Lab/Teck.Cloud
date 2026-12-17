@@ -1,0 +1,36 @@
+{
+  "kind": "revokeBrowserSessionResult",
+  "body": {
+    "version": 1,
+    "outcome": "ok",
+    "session": {
+      "sessionId": "bsess_demo_04",
+      "revision": "5",
+      "state": "stopping",
+      "createdAt": "2026-12-17T12:00:00Z",
+      "updatedAt": "2026-12-17T12:02:20Z",
+      "expiresAt": "2026-12-17T12:15:00Z",
+      "stoppedAt": null,
+      "providerId": "local-chromium",
+      "allocationOutcome": "allocated",
+      "cleanupOutcome": "unknown",
+      "budgetReservation": {
+        "reservationId": "bres_demo_04",
+        "currency": "USD",
+        "maxSpendMinor": 0,
+        "reservedDurationSeconds": 900,
+        "state": "settling"
+      },
+      "network": { "mode": "publicWeb", "originRef": null },
+      "downloads": "deny",
+      "stopReasonCode": "operatorRevoked",
+      "diagnostics": [
+        {
+          "code": "PUBLIC_EGRESS_BLOCKED_CLEANUP_UNCONFIRMED",
+          "severity": "warning",
+          "occurredAt": "2026-12-17T12:02:20Z"
+        }
+      ]
+    }
+  }
+}
