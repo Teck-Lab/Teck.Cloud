@@ -136,7 +136,7 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            _ = await Page.GotoAsync(url).WaitAsync(cancellationToken).ConfigureAwait(false);
+            _ = await RunBrowserActionAsync(() => Page.GotoAsync(url), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (IsBrowserFailure(exception))
         {
@@ -161,32 +161,39 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         var boundary = StartNavigationBoundary(newAttempt: false);
         try
         {
-            await Page.Locator("input[name=username], input[name=password]").First.WaitForAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
-            if (await Page.Locator("input[name=password]").CountAsync().WaitAsync(cancellationToken).ConfigureAwait(false) == 0)
+            var username = Page.Locator("input[name=username]");
+            var password = Page.Locator("input[name=password]");
+            var submit = Page.Locator("button[type=submit]").First;
+            await RunBrowserActionAsync(() => Page.Locator("input[name=username], input[name=password]").First.WaitForAsync(), cancellationToken).ConfigureAwait(false);
+            if (await RunBrowserActionAsync(password.CountAsync, cancellationToken).ConfigureAwait(false) == 0)
             {
-                await Page.Locator("input[name=username]").FillAsync(_username).WaitAsync(cancellationToken).ConfigureAwait(false);
+                boundary = StartNavigationBoundary(newAttempt: false);
+                await RunBrowserActionAsync(() => username.FillAsync(_username), cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
-                await Page.Locator("button[type=submit]").First.ClickAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+                await RunBrowserActionAsync(() => submit.ClickAsync(), cancellationToken).ConfigureAwait(false);
             }
 
             if (organizationAlias is not null)
             {
-                var chooser = await Page.WaitForFunctionAsync("() => window.kcContext?.pageId === 'select-organization.ftl'").WaitAsync(cancellationToken).ConfigureAwait(false);
+                var chooser = await RunBrowserActionAsync(
+                    () => Page.WaitForFunctionAsync("() => window.kcContext?.pageId === 'select-organization.ftl'"), cancellationToken).ConfigureAwait(false);
                 await chooser.DisposeAsync().ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 string.Equals(new Uri(Page.Url).AbsolutePath, "/mfa-callback", StringComparison.Ordinal).ShouldBeFalse();
-                await Page.GetByText(organizationAlias, new PageGetByTextOptions { Exact = true }).ClickAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+                boundary = StartNavigationBoundary(newAttempt: false);
+                await RunBrowserActionAsync(() => Page.GetByText(organizationAlias, new PageGetByTextOptions { Exact = true }).ClickAsync(), cancellationToken).ConfigureAwait(false);
             }
 
-            await Page.Locator("input[name=password]").WaitForAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
-            if (await Page.Locator("input[name=username]").CountAsync().WaitAsync(cancellationToken).ConfigureAwait(false) > 0)
+            await RunBrowserActionAsync(() => password.WaitForAsync(), cancellationToken).ConfigureAwait(false);
+            boundary = StartNavigationBoundary(newAttempt: false);
+            if (await RunBrowserActionAsync(username.CountAsync, cancellationToken).ConfigureAwait(false) > 0)
             {
-                await Page.Locator("input[name=username]").FillAsync(_username).WaitAsync(cancellationToken).ConfigureAwait(false);
+                await RunBrowserActionAsync(() => username.FillAsync(_username), cancellationToken).ConfigureAwait(false);
             }
 
-            await Page.Locator("input[name=password]").FillAsync(_password).WaitAsync(cancellationToken).ConfigureAwait(false);
+            await RunBrowserActionAsync(() => password.FillAsync(_password), cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            await Page.Locator("button[type=submit]").First.ClickAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+            await RunBrowserActionAsync(() => submit.ClickAsync(), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (IsBrowserFailure(exception))
         {
@@ -204,7 +211,7 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         var boundary = CurrentNavigationBoundary();
         try
         {
-            await Page.WaitForURLAsync("**/mfa-callback?**").WaitAsync(cancellationToken).ConfigureAwait(false);
+            await RunBrowserActionAsync(() => Page.WaitForURLAsync("**/mfa-callback?**"), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (IsBrowserFailure(exception))
         {
@@ -233,9 +240,9 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         var boundary = StartNavigationBoundary(newAttempt: false);
         try
         {
-            await Page.Locator("input[name=" + field + "]").FillAsync(value).WaitAsync(cancellationToken).ConfigureAwait(false);
+            await RunBrowserActionAsync(() => Page.Locator("input[name=" + field + "]").FillAsync(value), cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            await Page.Locator("#kc-login").ClickAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+            await RunBrowserActionAsync(() => Page.Locator("#kc-login").ClickAsync(), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (IsBrowserFailure(exception))
         {
@@ -280,6 +287,80 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         {
             // Playwright may report a navigation before its frame is available.
             return null;
+        }
+    }
+
+    private async Task RunBrowserActionAsync(Func<Task> start, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var action = start();
+        try
+        {
+            await action.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)
+        {
+            _ = exception;
+        }
+
+        await ClosePageForCancellationAsync().ConfigureAwait(false);
+        try
+        {
+            await action.ConfigureAwait(false);
+        }
+        catch (Exception actionException)
+        {
+            _ = actionException;
+        }
+
+        throw new OperationCanceledException(cancellationToken);
+    }
+
+    private async Task<T> RunBrowserActionAsync<T>(Func<Task<T>> start, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var action = start();
+        try
+        {
+            return await action.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)
+        {
+            _ = exception;
+        }
+
+        await ClosePageForCancellationAsync().ConfigureAwait(false);
+        try
+        {
+            _ = await action.ConfigureAwait(false);
+        }
+        catch (Exception actionException)
+        {
+            _ = actionException;
+        }
+
+        throw new OperationCanceledException(cancellationToken);
+    }
+
+    private async Task ClosePageForCancellationAsync()
+    {
+        // Canceling the .NET wait leaves the Playwright action running until its page is closed.
+        try
+        {
+            await Page.CloseAsync().ConfigureAwait(false);
+        }
+        catch (Exception pageCloseException)
+        {
+            _ = pageCloseException;
+            try
+            {
+                await Context.CloseAsync().ConfigureAwait(false);
+            }
+            catch (Exception contextCloseException)
+            {
+                _ = contextCloseException;
+            }
         }
     }
 
