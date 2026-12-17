@@ -1,8 +1,9 @@
 # Test tooling and generated data
 
 For .NET test projects, use xUnit v3 on Microsoft Testing Platform (MTP). Shouldly is
-the assertion API for both existing and new .NET tests. xUnit supplies test attributes,
-fixtures and lifecycle; use Shouldly for assertions. These packages are test dependencies,
+the assertion API for both existing and new .NET tests. Use xUnit fixtures and async
+lifecycle for setup and teardown before adding custom orchestration. Reuse the
+existing fixture and Testcontainers patterns. These packages are test dependencies,
 never service runtime dependencies. Repository tooling tests are a separate Node.js lane;
 see [test layers](testing.md#test-layers).
 
@@ -94,9 +95,10 @@ expressions so null-conditional access cannot skip an assertion.
 
 ApiTests uses FastEndpoints.Testing AppFixture/TestBase with Shouldly while retaining explicit
 public URLs to verify route contracts. The fixture uses DisableWafCache to keep its lifecycle
-isolated from independently configured hosts. For service fixtures, start Testcontainers in
-PreSetupAsync and dispose owned resources in the matching fixture lifecycle. Host reuse is
-allowed only when test state and container ownership are isolated correctly.
+isolated from independently configured hosts. Start dependencies before the host in the
+framework's setup hook (such as PreSetupAsync or xUnit's async fixture initialization).
+Dispose only owned resources in the matching teardown. Share hosts only with isolated state
+and clear ownership; do not introduce a parallel lifecycle or sleep for readiness.
 
 Typed FastEndpoints HTTP helpers are useful for ordinary endpoint tests. Keep explicit URL
 checks for externally consumed contracts. Factory.Create endpoint unit tests do not execute
@@ -120,6 +122,27 @@ when comparing before/after coverage. Do not invent a non-regression claim from 
 snapshot. The [coverage ratchet](coverage.md) now merges full unit/integration
 coverage and rejects missing assemblies, lower measurements and lowered baselines.
 Use its canonical commands and policy rather than an ad hoc single-suite comparison.
+
+### Proposed coverage worker failures
+
+[PR #81](https://github.com/Teck-Lab/Teck.Cloud/pull/81) proposes this failure handling
+for `bun run coverage` and `bun run coverage:incremental`. The current main runner
+and [coverage guidance](coverage.md) remain authoritative until it lands. The
+`bun run coverage:update` command and baseline update policy are unchanged.
+
+Two bounded workers drain one project queue. Report a required project's failure
+as soon as it finishes: include the repo-relative project path, available MTP test
+names and the startup error, exit code, signal or report error. Give a focused rerun
+from the repo root: `dotnet test --project <repo-relative-csproj> -c Release`.
+Add MTP filters after `--` only when the failing class and method are known reliably.
+That rerun is diagnostic, not a substitute for required coverage.
+
+A project failure must not stop either worker from draining later work. Retain
+final diagnostics in original queue order, then fail the top-level command if any
+required project failed. Never merge partial coverage or fill in a failed, missing,
+duplicate or invalid report with stale output. Incremental reuse requires a valid
+report with matching inputs; failed projects cannot seed the cache. External
+cancellation stops intake and terminates owned processes; it is not a passing run.
 
 ## References
 
