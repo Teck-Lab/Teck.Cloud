@@ -6,7 +6,7 @@ On Commerce integration, the expired checkout binding replay misses the existing
 
 ## What Changes
 
-- **A. Regression coverage:** Add one deterministic test of the existing expired checkout replay and commit only ratchet-required upward baseline adjustments.
+- **A. Regression coverage:** Test the existing expired checkout replay and make customer and admin order-list continuation coverage deterministic. Commit only ratchet-required upward baseline adjustments.
 - **B. Dependency sync:** Carry the exact, already-landed `package.json` and `bun.lock` fix from main into Commerce integration, without unrelated resolution changes.
 - **C. Delivery:** Verify both gates on one candidate and record the integration landing SHA and evidence. Keep the existing Commerce PR #77 and its reconciliation outside this change.
 
