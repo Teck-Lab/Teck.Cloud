@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
+import { addedPackages, checkAdvisories, scope, selectImages } from "./security-scope.mjs";
+
+const base = "a".repeat(40);
+const head = "b".repeat(40);
+const child = { event: "pull_request", target: "integration/work", base, head };
+const readWorkflow = (name) =>
+  parse(readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), "utf8"));
+
+test("PR scope follows the target and fails closed on missing revisions", () => {
+  for (const target of ["integration/work", "feature", "main-copy"]) {
+    const result = scope({ ...child, target }, ["README.md"]);
+    assert.equal(result.full, false);
+    assert.equal(result.history, `${base}..${head}`);
+    assert.equal(result.manifests, false);
+    assert.equal(result.config, false);
+  }
+  for (const event of ["push", "workflow_dispatch", "schedule", "pull_request"]) {
+    const result = scope({ event, target: "main", base, head }, []);
+    assert(result.full && result.manifests && result.config);
+    assert.equal(
+      result.history,
+      event === "schedule" || event === "workflow_dispatch" ? "--all" : "HEAD",
+    );
+  }
+  assert.throws(() => scope({ ...child, base: "" }, []));
+  assert.throws(() => scope({ ...child, head: "--all" }, []));
+  assert.throws(() => scope({ ...child, target: "" }, []));
+  assert.throws(() => scope({ event: "unexpected" }, []));
+});
+
+test("the PR planner checks both merge parents and ignores inherited resolutions", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "teck-pr-scope-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const env = {
+    ...process.env,
+    GITHUB_EVENT_NAME: "pull_request",
+    GITHUB_BASE_REF: child.target,
+    GITHUB_OUTPUT: join(cwd, "outputs"),
+  };
+  const run = (cmd, ...args) =>
+    execFileSync(cmd, args, { cwd, env, encoding: "utf8", stdio: "pipe" }).trim();
+  const git = (...args) =>
+    run("git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args);
+  git("init", "--quiet");
+  const commit = (text, ...parents) => {
+    writeFileSync(join(cwd, "bun.lock"), text);
+    git("add", "bun.lock");
+    return git(
+      "commit-tree",
+      git("write-tree"),
+      "-m",
+      "fixture",
+      ...parents.flatMap((id) => ["-p", id]),
+    );
+  };
+  const lock = '{"packages":{"old":["old@1.2.3"],},}';
+  env.BASE_SHA = commit(lock);
+  env.HEAD_SHA = commit(`// changed formatting\n${lock}`, env.BASE_SHA);
+  git("update-ref", "HEAD", commit(`${lock}\n`, env.BASE_SHA, env.HEAD_SHA));
+  const helper = fileURLToPath(new URL("./security-scope.mjs", import.meta.url));
+  run(process.execPath, helper, "plan");
+  const outputs = readFileSync(env.GITHUB_OUTPUT, "utf8").split("\n");
+  assert(outputs.includes("full=false"));
+  assert(outputs.includes(`history=${env.BASE_SHA}..${env.HEAD_SHA}`));
+  assert.match(run("bun", helper, "audit"), /New npm versions: \[\]/);
+  env.HEAD_SHA = env.BASE_SHA;
+  assert.throws(() => run(process.execPath, helper, "plan"), /Unexpected checkout head/);
+});
+
+test("manifest inputs and deletions select all checks for the deployment", () => {
+  for (const file of [
+    "deployment/local/identity/kustomization.yaml",
+    "deployment/policies/removed",
+    ".github/workflows/security.yml",
+    "tools/security-scope.mjs",
+  ]) {
+    const result = scope(child, [file]);
+    assert(result.manifests && result.config);
+  }
+  assert(scope(child, ["src/app/Dockerfile"]).config);
+  assert(scope(child, ["infra/main.tf"]).config);
+  assert(!scope(child, ["src/app/App.cs"]).config);
+  assert.deepEqual(selectImages(["Identity.TestHost"]), ["Identity.TestHost"]);
+  assert.throws(() => selectImages(["unknown"]));
+  assert.throws(() => selectImages([], true));
+});
+
+test("delta includes transitive and scoped packages, excludes inherited versions and project references", () => {
+  const old = { packages: { a: ["a@1.2.3"], b: ["@org/b@1.0.0"] } };
+  const current = {
+    packages: { ...old.packages, b: ["@org/b@1.0.1"], c: ["app@workspace:src/app"] },
+  };
+  assert.deepEqual(addedPackages("npm", old, current), ["@org/b@1.0.1"]);
+  const nuget = (resolved) => ({
+    dependencies: {
+      net10: {
+        Test: { type: "Transitive", resolved },
+        Library: { type: "Project" },
+        Other: { type: "CentralTransitive", resolved: "1.0.0" },
+      },
+    },
+  });
+  assert.deepEqual(addedPackages("nuget", nuget("1.0.0"), nuget("1.1.0")), ["Test@1.1.0"]);
+  assert.deepEqual(addedPackages("nuget", undefined, nuget("1.1.0")).sort(), [
+    "Other@1.0.0",
+    "Test@1.1.0",
+  ]);
+  assert.throws(() => addedPackages("nuget", undefined, {}));
+  assert.throws(() => addedPackages("npm", undefined, { packages: { bad: ["???"] } }));
+});
+
+test("advisory lookup rejects findings, malformed reports and unavailable feeds", async () => {
+  const items = ["@org/a@1.2.3", "b@2.0.0"];
+  await checkAdvisories("npm", items, async (url) => {
+    assert.equal(url.searchParams.get("affects"), items.join(","));
+    return Response.json([]);
+  });
+  for (const response of [
+    Response.json([{ ghsa_id: "GHSA-test" }]),
+    Response.json({}),
+    new Response("", { status: 403 }),
+  ]) {
+    await assert.rejects(checkAdvisories("npm", items, async () => response));
+  }
+});
+
+test("weekly runs stay independent from pushes and each scanner is required", () => {
+  const security = readWorkflow("security");
+  assert.deepEqual(security.on.schedule, [{ cron: "23 5 * * 1" }]);
+  assert.match(security.concurrency.group, /github.event_name/);
+  assert.deepEqual(security.on.push.branches, ["main"]);
+  assert.equal(security.jobs.codeql.if, undefined);
+  assert.equal(security.jobs["dependency-review"].if, "github.event_name == 'pull_request'");
+  assert.equal(security.jobs.dependencies.needs, "scope");
+  assert.equal(security.jobs["secrets-scan"].needs, "scope");
+  for (const id of [
+    "scope",
+    "dependencies",
+    "secrets-scan",
+    "images",
+    "configuration",
+    "kubernetes-manifests",
+  ]) {
+    assert(security.jobs.gate.needs.includes(id));
+    assert(!security.jobs[id]["continue-on-error"]);
+  }
+  assert.equal(readWorkflow("ci").env.TECK_DELTA_AUDIT, security.env.TECK_DELTA_AUDIT);
+  assert.match(security.env.TECK_DELTA_AUDIT, /github.base_ref != 'main'/);
+});

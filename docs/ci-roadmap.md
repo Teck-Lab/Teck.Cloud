@@ -10,9 +10,10 @@ working local implementation from GitHub activation and application-dependent wo
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | Affected CI                  | Nx transitive graph; build/lint/typecheck/unit; full unit/integration coverage ratchet; affected Aspire and KIND E2E |
 | Repository release notes     | Release Drafter stable draft, CI-gated RCs and manual stable GitHub release; no application artifact publication     |
-| Dependency and secret audits | All-severity NuGet/Bun audit and redacted full-history Gitleaks                                                      |
+| Dependency and secret audits | Full audits and candidate history for main. Weekly and manual Gitleaks runs scan all fetched refs                    |
+| Candidate image scanning     | Trivy checks affected builds on intermediate PRs and all builds on main, weekly and manual runs                      |
 | Code scanning                | CodeQL C#, JS/TS and Actions with extended queries                                                                   |
-| PR dependency delta          | Dependency Review blocks low-and-higher vulnerabilities; full lockfile audits remain necessary                       |
+| PR dependency delta          | Dependency Review on every PR plus new Bun and NuGet lockfile resolutions on intermediate PRs                        |
 | Configuration scan           | Trivy blocks high/critical misconfigurations, retains SARIF; scans source, excludes generated outputs                |
 | Kubernetes manifests         | Rendered local overlay: Kubeconform built-ins, Kubescape NSA high/critical posture, tested Kyverno workload policy   |
 | Workflow quality             | Checksum-pinned Actionlint, pinned Zizmor, Conventional Commit squash-title validation with tests                    |

@@ -24,7 +24,10 @@ silently moving the repository to .NET 11.
   setup and is not reintroduced. SDK analyzers come from the pinned SDK; do not
   add the full Roslyn compiler/workspace packages just to run analysis.
 - NuGet audits direct and transitive dependencies. Do not suppress audit warnings
-  or downgrade a dependency merely to make restore pass.
+  or downgrade a dependency merely to make restore pass. On PRs targeting a
+  branch other than `main`, CI leaves NU1901 through NU1904 visible as warnings
+  and separately blocks vulnerable new lockfile resolutions. Explicit full
+  audits, main builds and local builds retain the strict policy.
 
 The old monorepo's global analyzer-disable floor, test warning relaxations and
 exclusion of *.g.cs from compilation are deliberately not carried forward.

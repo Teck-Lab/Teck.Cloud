@@ -162,12 +162,33 @@ a concrete requirement.
 
 ## Security
 
-Security CI runs on PRs, main and weekly. It audits all NuGet dependencies including
-transitives, Bun's lockfile and Git history with checksum-pinned Gitleaks. Dependency
-findings at any severity and secret findings fail their job. The locked NuGet
-restore audits every project and fails on missing audit coverage or feed errors.
-The security-audits artifact includes nuget.log, bun.json and stderr logs.
-Failed dependency checks also print both output streams in the job log.
+Security CI selects checks by PR **target**. The scheduled scan runs once a week
+on Monday at 05:23 UTC. Pushes and scheduled runs have independent concurrency groups.
+
+| Trigger                            | Gitleaks history                    | Dependency checks                                   | Images and manifests                                        |
+| ---------------------------------- | ----------------------------------- | --------------------------------------------------- | ----------------------------------------------------------- |
+| PR into a branch other than `main` | Commits unique to the PR            | Dependency Review and new Bun and NuGet resolutions | Nx-affected images and deployment checks when inputs change |
+| PR into `main`                     | Full merge candidate history        | Dependency Review and full audits                   | All                                                         |
+| Push to `main`                     | Full history of the pushed revision | Full audits                                         | All                                                         |
+| Weekly or manual                   | All fetched refs                    | Full audits                                         | All                                                         |
+
+For intermediate PRs, `tools/security-scope.mjs` checks the merge parents against
+the event, compares each changed lockfile to the target revision and checks newly
+resolved direct and transitive versions against GitHub's advisory database.
+Inherited NuGet vulnerability warnings remain visible during builds. A missing
+comparison base, a failed lookup or a new advisory at any severity fails the gate.
+Configuration changes trigger a repository configuration scan. Deployment and
+security policy changes also trigger the rendered manifest checks.
+
+Full audits check the entire Bun lockfile and all NuGet projects, including
+transitive dependencies. Findings at any severity, missing NuGet audit coverage
+and feed errors fail the audit. The `security-audits` artifact contains nuget.log,
+bun.json and stderr logs. The independent Gitleaks job blocks on secret findings
+and stores redacted results in `security-secrets`.
+
+Trivy scans locally built candidate images and blocks on fixable high or critical
+vulnerabilities. The `security-images` artifact contains per-image reports.
+Every new Nx `container:build` target needs an entry in `tools/security-scope.mjs`.
 CodeQL scans C#, JavaScript/TypeScript and Actions with the extended
 security suite and uploads findings. C# is built under tracing, including generated
 code. There is no personal token or publication credential in these jobs.
@@ -188,7 +209,6 @@ override keeps transitive minimatch instances on 11.0.8 for GHSA-g3hv-75wg-m249.
 The Nx glob regression tests cover project selection, cached file matching,
 generator tree globs and release branch matching; retain them through upgrades.
 Return to aligned stable Nx packages when their minimatch integration is available.
-The affected image lane builds candidates without a Keycloak-specific Trivy scan.
 
 ## Additional gates and provenance
 
