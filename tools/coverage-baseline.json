@@ -1,14 +1,62 @@
 {
+  "AdminGateway.Host": {
+    "line": 82.352,
+    "branch": 100
+  },
+  "Commerce.Gateway": {
+    "line": 87.558,
+    "branch": 71.851
+  },
+  "CustomerGateway.Host": {
+    "line": 73.913,
+    "branch": 100
+  },
+  "Orders.Application": {
+    "line": 90.325,
+    "branch": 73.14
+  },
+  "Orders.Domain": {
+    "line": 80.536,
+    "branch": 66.586
+  },
+  "Orders.Host": {
+    "line": 86.968,
+    "branch": 64.495
+  },
+  "Orders.Infrastructure": {
+    "line": 81.994,
+    "branch": 68.543
+  },
   "SharedKernel.Core": {
     "line": 60.759,
-    "branch": 65.384
+    "branch": 67.307
   },
   "SharedKernel.Infrastructure": {
-    "line": 92.99,
-    "branch": 76.777
+    "line": 94.766,
+    "branch": 79.464
   },
   "SharedKernel.Persistence": {
-    "line": 86,
-    "branch": 80.645
+    "line": 89.548,
+    "branch": 82.812
+  },
+  "Teck.Cloud.Commerce.Contracts": {
+    "line": 54.094,
+    "branch": 58.522
+  },
+  "Teck.Cloud.Commerce.Licensing.Application": {
+    "line": 92.361,
+    "branch": 71.014
+  },
+  "Teck.Cloud.Commerce.Licensing.Domain": {
+    "line": 87.5,
+    "branch": 54.347
+  },
+  "Teck.Cloud.Commerce.Licensing.Host": {
+    "line": 91.355,
+    "branch": 68.888
+  },
+  "Teck.Cloud.Commerce.Licensing.Infrastructure": {
+    "line": 83.507,
+    "branch": 57.017
   }
 }
