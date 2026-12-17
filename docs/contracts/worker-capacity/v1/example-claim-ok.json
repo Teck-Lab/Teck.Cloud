@@ -14,7 +14,7 @@
   "handoff": {
     "submissionId": "10000000-0000-4000-8000-000000000010",
     "intentId": "10000000-0000-4000-8000-000000000008",
-    "nativeIdempotencyKey": "fixture-k-v5tRqnwp4bke",
+    "nativeIdempotencyKey": "fixture-idem-ok",
     "correlationMarker": "fixture-m-3u7JhLRhR5L0",
     "target": {
       "agentId": "10000000-0000-4000-8000-000000000012",
