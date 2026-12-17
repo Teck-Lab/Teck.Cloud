@@ -60,9 +60,14 @@ paths:
       operationId: inspectBrowserSession
       summary: Inspect via an authorized signed member invocation
       description: >-
-        Match signed browser_inspect, member, issue_id to input.issueId and
-        input.sessionId to the exact path target. Authorize inspect on that issue
-        before lookup; a mapping mismatch gives generic 403, not not_found.
+        Authenticate the raw SignedMemberInvocation and verify signed hook_key and
+        member actor against this route before destination input validation. A
+        wrong hook or non-member actor gives generic 403 even when the payload is
+        a valid sibling-hook envelope. Only after that mapping validate input
+        against SignedBrowserInspectInput (400 if malformed), then match issue_id
+        to input.issueId and input.sessionId to the exact path target; authorize
+        inspect on that issue before lookup. Issue/target mismatch gives generic
+        403, not not_found.
       security:
         - hostSignature: []
       x-business-problems: [not_found]
@@ -77,7 +82,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/SignedBrowserInspectInvocation"
+              $ref: "#/components/schemas/SignedMemberInvocation"
       responses:
         "200":
           $ref: "#/components/responses/InspectResult"
@@ -202,11 +207,16 @@ paths:
       operationId: revokeBrowserSession
       summary: Revoke in the authorized issue without a revision precondition
       description: >-
-        Match signed browser_revoke, member, issue_id to input.issueId and
-        input.sessionId to the exact path target. Authorize revoke before lookup;
-        a mapping mismatch gives generic 403. Synchronously invalidate all grants
-        and cut private egress even when stopping or closed. Return current state,
-        not a cleanup guarantee.
+        Authenticate the raw SignedMemberInvocation and verify signed hook_key and
+        member actor against this route before destination input validation. A
+        wrong hook or non-member actor gives generic 403 even when the payload is
+        a valid sibling-hook envelope. Only after that mapping validate input
+        against SignedBrowserRevokeInput (400 if malformed), then match issue_id
+        to input.issueId and input.sessionId to the exact path target; authorize
+        revoke before lookup. Issue/target mismatch gives generic 403.
+        Synchronously invalidate all grants and block all browser egress (public
+        and private) with open flows closed even when stopping or closed. Return
+        current state, not a cleanup guarantee.
       security:
         - hostSignature: []
       x-business-problems: [not_found]
@@ -221,7 +231,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/SignedBrowserRevokeInvocation"
+              $ref: "#/components/schemas/SignedMemberInvocation"
       responses:
         "200":
           description: Current redacted state or revoke refusal
@@ -431,6 +441,11 @@ components:
       properties:
         issueId: { $ref: "#/components/schemas/Uuid" }
     SignedMemberInvocation:
+      description: >-
+        Raw signed host envelope for both browser member routes. Structural
+        validation keeps the top-level envelope closed; hook_key/actor mapping
+        runs before destination-specific input validation so a valid sibling-hook
+        envelope still returns generic 403 on the wrong route.
       type: object
       additionalProperties: false
       required:
@@ -468,27 +483,31 @@ components:
             id: { $ref: "#/components/schemas/Uuid" }
         issue_id: { $ref: "#/components/schemas/Uuid" }
         input: { type: object }
+    SignedBrowserInspectInput:
+      type: object
+      additionalProperties: false
+      required: [issueId, sessionId]
+      properties:
+        issueId: { $ref: "#/components/schemas/Uuid" }
+        sessionId: { $ref: "#/components/schemas/SessionId" }
+    SignedBrowserRevokeInput:
+      type: object
+      additionalProperties: false
+      required: [issueId, sessionId, reasonCode]
+      properties:
+        issueId: { $ref: "#/components/schemas/Uuid" }
+        sessionId: { $ref: "#/components/schemas/SessionId" }
+        reasonCode: { enum: [operatorRevoked, policyViolation, budgetExceeded] }
     SignedBrowserInspectInvocation:
       $ref: "#/components/schemas/SignedMemberInvocation"
       properties:
-        input:
-          type: object
-          additionalProperties: false
-          required: [issueId, sessionId]
-          properties:
-            issueId: { $ref: "#/components/schemas/Uuid" }
-            sessionId: { $ref: "#/components/schemas/SessionId" }
+        hook_key: { const: browser_inspect }
+        input: { $ref: "#/components/schemas/SignedBrowserInspectInput" }
     SignedBrowserRevokeInvocation:
       $ref: "#/components/schemas/SignedMemberInvocation"
       properties:
-        input:
-          type: object
-          additionalProperties: false
-          required: [issueId, sessionId, reasonCode]
-          properties:
-            issueId: { $ref: "#/components/schemas/Uuid" }
-            sessionId: { $ref: "#/components/schemas/SessionId" }
-            reasonCode: { enum: [operatorRevoked, policyViolation, budgetExceeded] }
+        hook_key: { const: browser_revoke }
+        input: { $ref: "#/components/schemas/SignedBrowserRevokeInput" }
     SessionOkResult:
       type: object
       additionalProperties: true

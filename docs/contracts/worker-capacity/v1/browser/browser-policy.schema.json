@@ -325,6 +325,13 @@
                 "cleanupOutcome": { "const": "unknown" }
               }
             },
+            {
+              "properties": {
+                "operation": { "const": "revoke" },
+                "responseFixture": { "const": "example-session-public-web-cleanup-unknown.json" },
+                "cleanupOutcome": { "const": "unknown" }
+              }
+            },
             { "$ref": "#/$defs/release" }
           ]
         }

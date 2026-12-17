@@ -53,26 +53,34 @@ interpolate a path, sign a rewritten body or send a second invocation.
    minutes of skew. Atomically reject exact replays with a durable fingerprint
    across replicas and restarts through the full acceptance window, including
    future skew. Invocation and delivery IDs are provenance, not business keys.
-2. Validate the closed `SignedBrowserInspectInvocation` or
-   `SignedBrowserRevokeInvocation` in [OpenAPI](openapi.yaml) for structural
-   shape and closed input fields. Reject duplicate keys at any depth, unknown
-   fields, config and callback fields with 400 `VALIDATION_FAILED`. Never use
-   config as authority or redeem, store or log callbacks. Require the header
-   installation to equal signed `installation_id`; resolve it with the pinned
-   host and signed `workspace_id` through `ITenantDirectory` as above.
-3. After authentication and structural validation, require by semantic mapping
-   the route's `hook_key` (`browser_inspect` or `browser_revoke`), an enabled
-   `ui` or `manual` trigger, a signed `member` actor, signed
+2. Authenticate the POST and validate the closed top-level
+   `SignedMemberInvocation` envelope in [OpenAPI](openapi.yaml): version,
+   invocation_id, attempt, occurred_at, hook_key pattern, ui/manual trigger,
+   workspace_id, installation_id, actor shape and issue_id, with `input` as an
+   object. Reject duplicate keys at any depth, unknown top-level fields, config
+   and callback fields with 400 `VALIDATION_FAILED`. Never use config as
+   authority or redeem, store or log callbacks. Require the header installation
+   to equal signed `installation_id`; resolve it with the pinned host and signed
+   `workspace_id` through `ITenantDirectory` as above. Do not apply
+   destination-specific input validation yet.
+3. After authentication and top-level structural validation, map the signed
+   `hook_key` and actor to the destination **before** destination input
+   validation: require `hook_key` equal to the route (`browser_inspect` or
+   `browser_revoke`) and a signed `member` actor. A wrong hook key or
+   non-member actor is an authenticated binding mismatch and gives one generic
+   403 `RESOURCE_NOT_VISIBLE` before lookup, even when the payload is a valid
+   sibling-hook envelope (for example, a genuine `browser_revoke` envelope
+   presented to the inspect route). Only after that hook/actor match, validate
+   closed `input` against `SignedBrowserInspectInput` or
+   `SignedBrowserRevokeInput` (400 on malformed input), then require signed
    `issue_id == input.issueId` and exact `input.sessionId == {sessionId}`.
    Check even an internally projected path. Authorize the signed member for
    **inspect** or **revoke**, respectively, on that managed issue before any
    protected lookup. Visibility alone is not permission. Map only verified
    `{tenantId, workspaceId, issueId, sessionId, actor: member, invocation provenance}`
    to the internal operation, plus signed `input.reasonCode` for revoke.
-   Wrong hook key, non-member actor, issue mismatch or target mismatch is an
-   authenticated binding mismatch and gives one generic 403
-   `RESOURCE_NOT_VISIBLE` before lookup without protected output; it is not a
-   schema error. Invalid or replayed authentication gives 401. The host
+   Issue or target mismatch also gives that generic 403 before lookup without
+   protected output. Invalid or replayed authentication gives 401. The host
    discards non-2xx bodies; show only a safe failure, never treat it as a
    business result.
 
@@ -305,22 +313,23 @@ forwarding on existing connections synchronously**, closing those streams.
 Grant expiry alone does not extend or release the session.
 
 At admission, issuance and **every upgrade**, and at least every five seconds
-whenever a browser process or private egress route exists—whether or not a CDP
-client is attached or forwarding—revalidate the exact live run and active
-enrollment with the authoritative observer and launch broker. The periodic
-check is broker-owned and never suspended by CDP disconnect, grant expiry or
-inactivity. Bound evidence age to five seconds absolute from source-request
-start, or less if authority expires sooner. Never keep a private egress route
-or existing private flow alive past that bound while waiting for refresh.
-Tenant freshness is a separate five-second check and cannot establish run
-authority; a fresh tenant never substitutes for exact-run authority. A grant's
-TTL alone never authorizes forwarding or keeps a private route alive. On a
-changed or terminal run, revocation, expiry or inability to freshly establish
-authority, synchronously invalidate grants, refuse upgrades, stop forwarding,
-close existing streams, withdraw the private egress route, close or block its
-existing flows and enter the stop fence below, retaining holds. Record
-`terminalRun` for a terminal run or `policyViolation` for lost authority unless
-another cause already won.
+whenever a browser process or any egress route (`publicWeb` or
+`privateDevOrigin`) exists—whether or not a CDP client is attached or
+forwarding—revalidate the exact live run and active enrollment with the
+authoritative observer and launch broker. The periodic check is broker-owned
+and never suspended by CDP disconnect, grant expiry or inactivity. Bound
+evidence age to five seconds absolute from source-request start, or less if
+authority expires sooner. Never keep any browser egress or existing flow alive
+past that bound while waiting for refresh. Tenant freshness is a separate
+five-second check and cannot establish run authority; a fresh tenant never
+substitutes for exact-run authority. A grant's TTL alone never authorizes
+forwarding or keeps an egress route alive. On a changed or terminal run,
+revocation, expiry or inability to freshly establish authority, synchronously
+invalidate grants, refuse upgrades, stop forwarding, close existing streams,
+block all browser egress for both `publicWeb` and `privateDevOrigin`, withdraw
+the private egress route where present, close or block existing flows and enter
+the stop fence below, retaining holds. Record `terminalRun` for a terminal run
+or `policyViolation` for lost authority unless another cause already won.
 
 Release checks `expectedRevision` for a new stop and persists `reasonCode`
 unchanged: `taskCompleted`, `taskReleased`, `taskFailed` or `taskCancelled`.
@@ -331,13 +340,14 @@ a revision. Always invalidate synchronously for an authorized in-scope revoke,
 even if already stopping or closed.
 
 **Stop fence.** Before and independently of browser process cleanup, every stop
-must synchronously invalidate grants, close CDP streams, withdraw the task's
-private egress route and close or block its existing private flows. Cutting
-CDP alone does not stop browser traffic, and a disconnected CDP client never
-pauses authority revalidation or keeps private egress live. Never restore the
-route while stopping, terminal or cleanup is unknown. If withdrawal or flow
-blocking cannot be confirmed, fail closed, retain holds and do not report stop
-completion.
+must synchronously invalidate grants, close CDP streams, block all browser
+traffic for both `publicWeb` and `privateDevOrigin`, withdraw the task's
+private egress route where present and close or block existing browser flows.
+Cutting CDP alone does not stop browser traffic, and a disconnected CDP client
+never pauses authority revalidation or keeps either egress mode live. Never
+restore any route while stopping, terminal or cleanup is unknown. If blocking,
+withdrawal or flow closure cannot be confirmed, fail closed, retain holds and
+do not report stop completion.
 
 Trigger the fence at hard expiry (`expiry`), on an authoritative terminal run
 (`terminalRun`), server policy or budget violation, or `providerTerminated`.
@@ -429,35 +439,41 @@ siblings. These synthetic examples prove neither runtime behavior nor authority.
   and [signed revoke](example-request-revoke.json). The latter two are envelope
   bodies, not replayable deliveries. With valid fresh authentication, match
   `issue_id` to `input.issueId` and `input.sessionId` to path `bsess_demo_01`;
-  change only the path to `bsess_demo_02`, mismatch the signed issue, use the
-  wrong hook key or use a non-member actor and expect one generic 403 before
-  lookup (the structural schema deliberately admits those authenticated
-  mapping mismatches). Reject a wrong trigger, extra fields or queries as 400.
+  change only the path to `bsess_demo_02`, mismatch the signed issue, use a
+  non-member actor or send the actual signed revoke envelope to the inspect
+  route and expect one generic 403 before lookup (hook/actor mapping runs before
+  destination input validation). A request that matches hook/actor but has a
+  malformed destination input, wrong trigger, extra fields or query fails
+  structural/input validation with 400.
   [Forbidden create](example-forbidden-create-request.json)
   must fail `CreateBrowserSessionRequest`.
-- Ten operation-specific result bodies: create [active](example-session-active.json),
+- Eleven operation-specific result bodies: create [active](example-session-active.json),
   [allocation unknown](example-session-allocating-unknown.json),
   [unallocated](example-session-unallocated.json) and [failed](example-session-unallocated-failure.json);
   [inspect](example-session-inspect-redacted.json); [grant](example-session-grant.json);
-  [revoke with cleanup unknown](example-session-revoked-unknown-cleanup.json);
+  revoke [with private cleanup unknown](example-session-revoked-unknown-cleanup.json)
+  and [publicWeb cleanup unknown](example-session-public-web-cleanup-unknown.json);
   release [cancelled](example-session-release-stopping-task-cancelled.json),
   [cleanup confirmed but unsettled](example-session-stopping-cleanup-confirmed-unsettled.json)
   and [expiry settled](example-session-expired-closed.json). Revoke and release
-  are alternative histories. For release repeat with revision `4`, reason
-  `taskReleased` and fresh proof: the first cause stays `taskCancelled` and
-  total cleanup dispatches stay one. Reject confirmed cleanup on unknown
-  allocation or `closed` with unsettled billing. The active snapshot must
-  **fail** `ReleaseBrowserSessionResult` and `RevokeBrowserSessionResult`;
-  accepted stop successes exclude known pre-stop states while preserving
-  additive properties. The grant body must pass `GrantBrowserSessionResult`
-  and **fail all four non-grant result schemas**. Unrelated additive success
+  are alternative histories. Both stop results require blocking `publicWeb`
+  and `privateDevOrigin` traffic with unknown cleanup still holding the slot
+  and reservation. For release repeat with revision `4`, reason `taskReleased`
+  and fresh proof: the first cause stays `taskCancelled` and total cleanup
+  dispatches stay one. Reject confirmed cleanup on unknown allocation or
+  `closed` with unsettled billing. The active snapshot must **fail**
+  `ReleaseBrowserSessionResult` and `RevokeBrowserSessionResult`; accepted stop
+  successes exclude known pre-stop states while preserving additive
+  properties. The grant body must pass `GrantBrowserSessionResult` and
+  **fail all four non-grant result schemas**. Unrelated additive success
   fields remain valid.
 - Validate each [problem catalog](example-problems.json) entry as `Problem`.
-  Validate all 41 [decisions](example-decisions.json) together against the
+  Validate all 42 [decisions](example-decisions.json) together against the
   [policy schema](browser-policy.schema.json). Check scenario IDs, conditions,
   signed hook-key/actor/issue/target mapping facts and reasons, including the
-  wrong-actor and wrong-hook 403 cases and disconnected-CDP private-egress
-  authority-loss case. For each HTTP case, resolve `responseFixture`
+  wrong-actor, actual-revoke-envelope-on-inspect-route 403 cases,
+  disconnected-CDP private-egress authority-loss case and publicWeb cleanup
+  unknown case. For each HTTP case, resolve `responseFixture`
   or use `response` and validate against the **operation and status** in OpenAPI.
   Reject cross-operation fixtures and codes, bridge grant delivery, missing
   stop-fence facts or released holds before settlement. Check identity, revision,
