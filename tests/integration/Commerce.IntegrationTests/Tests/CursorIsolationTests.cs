@@ -189,10 +189,13 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
             [],
             cancellationToken).ConfigureAwait(true);
         leading.OrderId.ShouldNotBe(other.OrderId);
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+
+        // A late checkout binding save could overwrite the timestamps this test sets.
+        await WaitForCommittedCheckoutBindingsAsync(connectionString, leading.OrderId, other.OrderId, cancellationToken).ConfigureAwait(true);
 
         const string customerRoute = "/v1/commerce/orders";
         var adminRoute = "/v1/admin/commerce/tenants/" + keycloak.TenantTwoId.ToString("D") + "/orders";
-        var connectionString = stack.Postgres.Orders.ConnectionString;
         var leadingUpdatedOn = new DateTimeOffset(2030, 1, 2, 0, 0, 0, TimeSpan.Zero);
         (await SetUpdatedOnAsync(connectionString, leading.OrderId, leadingUpdatedOn, cancellationToken).ConfigureAwait(true)).ShouldBe(1);
         (await SetUpdatedOnAsync(connectionString, other.OrderId, leadingUpdatedOn.AddDays(-1), cancellationToken).ConfigureAwait(true)).ShouldBe(1);
@@ -210,6 +213,22 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
         await AssertTwoPageContinuationAsync(stack, customerHttp, customerRoute, customerToken, leading.OrderId, other.OrderId, cancellationToken).ConfigureAwait(true);
         await AssertTwoPageContinuationAsync(stack, adminHttp, adminRoute, staffToken, leading.OrderId, other.OrderId, cancellationToken).ConfigureAwait(true);
     }
+
+    private static Task WaitForCommittedCheckoutBindingsAsync(
+        string connectionString,
+        Guid leadingOrderId,
+        Guid otherOrderId,
+        CancellationToken cancellationToken) =>
+        BoundedWait.UntilAsync(
+            async probe => await Db.ScalarAsync(
+                connectionString,
+                """SELECT count(*) FROM orders."Orders" WHERE "Id" IN ($1, $2) AND "CheckoutUrl" IS NOT NULL AND btrim("CheckoutUrl") <> ''""",
+                probe,
+                leadingOrderId,
+                otherOrderId).ConfigureAwait(true) == 2,
+            TimeSpan.FromSeconds(30),
+            $"Nonblank checkout URLs were not committed for both orders ({leadingOrderId:D}, {otherOrderId:D}).",
+            cancellationToken);
 
     private static Task<DateTimeOffset?> ReadUpdatedOnAsync(
         string connectionString,
