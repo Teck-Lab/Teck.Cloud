@@ -4,9 +4,11 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import {
   extractWorkloadImages,
+  imageContentIdentity,
   inputsFingerprint,
   manifestImageReferences,
   materialReferences,
+  probeImageIdentity,
   readArchive,
   resolveMaterial,
   verifyKindResult,
@@ -306,11 +308,18 @@ test("require actual passing cluster execution, never a successful empty or skip
     assert.throws(() => check(tests));
 });
 
+const probe = {
+  Os: "linux",
+  Architecture: "amd64",
+  RootFS: { Type: "layers", Layers: [`sha256:${hash("base")}`, `sha256:${hash("browser")}`] },
+  Config: { User: "app", Labels: { vendor: "teck", version: "1" }, Cmd: ["run", "--browser"] },
+};
 const inputs = {
   mode: "full",
   testedTree,
   imageId: `sha256:${hash("image")}`,
   source: hash("source"),
+  probeImageId: imageContentIdentity(probe),
 };
 const proxyEnv = {
   KGW_DEFAULT_IMAGE_REGISTRY: "registry.example/kgateway",
@@ -346,6 +355,122 @@ function fakeRender({ name }) {
   if (name === "openbao-operator") return renderDeployment("openbao-operator-controller", baoEnv);
   return renderDeployment(name);
 }
+
+test("probe identity ignores rebuild metadata and key order, not layers, platform or runtime config", () => {
+  const id = imageContentIdentity({ ...probe, Id: "first", Created: "yesterday" });
+  assert.match(id, /^sha256:[a-f0-9]{64}$/);
+  assert.equal(
+    imageContentIdentity({
+      ...probe,
+      Id: "second",
+      Created: "today",
+      RepoTags: ["other:local"],
+      Config: { Cmd: probe.Config.Cmd, Labels: { version: "1", vendor: "teck" }, User: "app" },
+    }),
+    id,
+  );
+  for (const change of [
+    { Os: "windows" },
+    { Architecture: "arm64" },
+    { RootFS: { ...probe.RootFS, Layers: probe.RootFS.Layers.toReversed() } },
+    { Config: { ...probe.Config, User: "root" } },
+    { Config: { ...probe.Config, Cmd: probe.Config.Cmd.toReversed() } },
+  ]) {
+    assert.notEqual(imageContentIdentity({ ...probe, ...change }), id);
+  }
+});
+
+test("unverified platform, filesystem or config cannot identify a probe", () => {
+  for (const change of [
+    { Os: "" },
+    { Architecture: 64 },
+    { RootFS: null },
+    { RootFS: { ...probe.RootFS, Type: "unknown" } },
+    { RootFS: { Type: "layers", Layers: [] } },
+    { RootFS: { Type: "layers", Layers: [...probe.RootFS.Layers, "sha256:bad"] } },
+    { Config: null },
+    { Config: [] },
+  ]) {
+    assert.throws(() => imageContentIdentity({ ...probe, ...change }));
+  }
+});
+
+test("record inspects the existing probe; reuse rebuilds without cache before inspection", () => {
+  const tag = "localhost/teck/identity-cluster-probe:local";
+  const dockerfile = "tests/fixtures/Identity.ClusterProbe/Dockerfile";
+  const calls = [];
+  const run = (...args) => {
+    calls.push(args);
+    if (args[1][0] === "image") return Buffer.from(JSON.stringify([probe]));
+  };
+  assert.equal(probeImageIdentity({ runtime: "docker", run }), inputs.probeImageId);
+  assert.deepEqual(calls, [["docker", ["image", "inspect", tag]]]);
+  calls.length = 0;
+  assert.equal(probeImageIdentity({ runtime: "podman", build: true, run }), inputs.probeImageId);
+  assert.deepEqual(calls, [
+    [
+      "podman",
+      ["build", "--no-cache", "-f", dockerfile, "-t", tag, "."],
+      { timeout: 600000, maxBuffer: 16 * 1024 * 1024 },
+    ],
+    ["podman", ["image", "inspect", tag]],
+  ]);
+});
+
+test("probe inspection rejects ambiguous or missing images and never uses a stale build", () => {
+  const runtime = "docker";
+  for (const output of ["", "{", "[]", JSON.stringify(probe), JSON.stringify([probe, probe])]) {
+    assert.throws(() => probeImageIdentity({ runtime, run: () => output }));
+  }
+  const run = (_, args) => {
+    if (args[0] === "build") throw Error("build failed");
+    return JSON.stringify([probe]);
+  };
+  assert.throws(() => probeImageIdentity({ runtime, build: true, run }), /build failed/);
+  assert.throws(() => probeImageIdentity({ runtime: "other", run }), /docker or podman/);
+});
+
+test("a matching KIND receipt is reusable only with the same verified browser image", () => {
+  const fingerprint = (probeImageId) =>
+    inputsFingerprint({ ...inputs, probeImageId }, hash, fakeRender);
+  const recorded = { ...evidence, inputsSha256: fingerprint(inputs.probeImageId) };
+  const { verify } = fixture(JSON.stringify(recorded));
+  assert.deepEqual(
+    verify({}, () => fingerprint(inputs.probeImageId)),
+    recorded,
+  );
+  const changed = imageContentIdentity({
+    ...probe,
+    RootFS: {
+      Type: "layers",
+      Layers: [probe.RootFS.Layers[0], `sha256:${hash("updated browser")}`],
+    },
+  });
+  assert.notEqual(fingerprint(changed), recorded.inputsSha256);
+  assert.throws(() => verify({}, () => fingerprint(changed)));
+  assert.throws(() => verify({}, () => fingerprint(undefined)), /probe image identity/);
+});
+
+test("missing or malformed probe identity fails before resolving any external materials", () => {
+  for (const probeImageId of [undefined, null, "sha256:abc", hash("tag"), [inputs.probeImageId]]) {
+    assert.throws(
+      () => inputsFingerprint({ ...inputs, probeImageId }, hash, () => assert.fail("rendered")),
+      /probe image identity/,
+    );
+  }
+});
+
+test("a mismatched receipt is rejected before rebuilding the probe", () => {
+  const { verify } = fixture(JSON.stringify({ ...evidence, runnerImage: "wrong" }));
+  let built = false;
+  assert.throws(() =>
+    verify({}, () => {
+      built = true;
+      return inputsSha256;
+    }),
+  );
+  assert.equal(built, false);
+});
 
 test("canonical inputs include mode-specific charts, mutable image digests, node, tools and Keycloak source", () => {
   const { node, oci, urls } = materialReferences("full");

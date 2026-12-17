@@ -11,10 +11,14 @@ const workflow = ".github/workflows/ci.yml";
 const appHost = "src/aspire/Teck.Cloud.AppHost";
 const suite = "tests/e2e/kubernetes/Kind.E2ETests";
 const openbaoManifest = `${suite}/PlatformManifests/openbao.yaml`;
+const probeImage = "localhost/teck/identity-cluster-probe:local";
+const probeDockerfile = "tests/fixtures/Identity.ClusterProbe/Dockerfile";
+const defaultRuntime = () => process.env.ASPIRE_CONTAINER_RUNTIME ?? "docker";
 const filename = "kind-evidence.json";
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 const gitId = (value) => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 const digest = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const imageDigest = (value) => typeof value === "string" && /^sha256:[a-f0-9]{64}$/.test(value);
 const positive = (value) => Number.isSafeInteger(value) && value > 0;
 const read = (file) => fs.readFileSync(file, "utf8");
 const output = (name, value) => fs.appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`);
@@ -325,12 +329,57 @@ export function resolveMaterial(ref, timeout = 10000) {
   return sha256(manifest);
 }
 
-export function inputsFingerprint(
+function canonicalJson(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const fields = Object.keys(value)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`);
+  return `{${fields.join(",")}}`;
+}
+
+// Image IDs include build timestamps. Bind the ordered filesystem layers and
+// runtime configuration instead, including the browser and its OS dependencies.
+export function imageContentIdentity({
+  Os: os,
+  Architecture: architecture,
+  RootFS,
+  Config: config,
+}) {
+  for (const field of [os, architecture]) {
+    assert(typeof field === "string" && /^[a-z0-9][a-z0-9_-]*$/.test(field));
+  }
+  assert.equal(RootFS?.Type, "layers");
+  const layers = RootFS.Layers;
+  assert(Array.isArray(layers) && layers.length > 0 && layers.every(imageDigest));
+  assert(config !== null && typeof config === "object" && !Array.isArray(config));
+  return `sha256:${sha256(canonicalJson({ os, architecture, layers, config }))}`;
+}
+
+export function probeImageIdentity({
+  build = false,
+  run = command,
+  runtime = defaultRuntime(),
+} = {}) {
+  assert(
+    runtime === "docker" || runtime === "podman",
+    "ASPIRE_CONTAINER_RUNTIME must be docker or podman.",
+  );
+  if (build) {
+    run(runtime, ["build", "--no-cache", "-f", probeDockerfile, "-t", probeImage, "."], {
+      timeout: 600000,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+  }
+  return imageContentIdentity(only(JSON.parse(run(runtime, ["image", "inspect", probeImage]))));
+}
+
+function materialSnapshot(
   { mode, testedTree, imageId, source },
   resolve = resolveMaterial,
   render = defaultRender,
 ) {
-  assert(gitId(testedTree) && digest(source) && /^sha256:[a-f0-9]{64}$/.test(imageId));
+  assert(gitId(testedTree) && digest(source) && imageDigest(imageId));
   const deadline = performance.now() + 240000;
   const remaining = (limit) => {
     const time = Math.floor(deadline - performance.now());
@@ -365,7 +414,17 @@ export function inputsFingerprint(
   ).trim();
   assert(pins);
   remaining(1);
-  return sha256(JSON.stringify({ mode, testedTree, pins, node, source, imageId, resolved }));
+  return { mode, testedTree, pins, node, source, imageId, resolved };
+}
+
+const materialFingerprint = (snapshot) => sha256(JSON.stringify(snapshot));
+const fullFingerprint = (snapshot, probeImageId) =>
+  sha256(JSON.stringify({ ...snapshot, probeImageId }));
+
+export function inputsFingerprint(inputs, resolve, render) {
+  const { probeImageId } = inputs;
+  assert(imageDigest(probeImageId), "Missing or invalid probe image identity");
+  return fullFingerprint(materialSnapshot(inputs, resolve, render), probeImageId);
 }
 
 function receipt({
@@ -517,6 +576,7 @@ export function verifyMerge(context, api, download, fingerprint, now = Date.now(
     job.steps.filter((step) => step.name === `Upload KIND evidence ${sha256(data)}`),
   );
   assert(succeeded(upload) && upload.number > record.number);
+  const json = data.toString();
   const expected = receipt({
     repository,
     pullRequest,
@@ -528,10 +588,11 @@ export function verifyMerge(context, api, download, fingerprint, now = Date.now(
     runId,
     runAttempt,
     runnerImage,
-    inputsSha256: fingerprint(),
+    inputsSha256: JSON.parse(json).inputsSha256,
   });
-  // Canonical bytes also reject duplicate keys and unexpected fields/types.
-  assert.equal(data.toString(), JSON.stringify(expected));
+  // Reject malformed or unrelated receipts before rebuilding the probe.
+  assert.equal(json, JSON.stringify(expected));
+  assert.equal(expected.inputsSha256, fingerprint());
   return expected;
 }
 
@@ -582,8 +643,7 @@ function main(action, env) {
   const testedTree = git("rev-parse", "HEAD^{tree}");
   assert(sha === testedSha && /^[\w.-]+\/[\w.-]+$/.test(repository));
   const runnerImage = [env.RUNNER_OS, env.RUNNER_ARCH, env.ImageOS, env.ImageVersion].join("-");
-  const fingerprint = (source = imageSourceFingerprint()) =>
-    inputsFingerprint({ mode, testedTree, imageId, source });
+  const materials = { mode, testedTree, imageId };
   if (action === "reuse") {
     const gh = (resource, options) =>
       command("gh", ["api", `repos/${repository}/${resource}`], options);
@@ -595,7 +655,12 @@ function main(action, env) {
           gh(`actions/artifacts/${artifact.id}/zip`, { maxBuffer: 16384 }),
           artifact.digest,
         ),
-      fingerprint,
+      () =>
+        inputsFingerprint({
+          ...materials,
+          source: imageSourceFingerprint(),
+          probeImageId: probeImageIdentity({ build: true }),
+        }),
     );
     fs.appendFileSync(
       env.GITHUB_STEP_SUMMARY,
@@ -617,7 +682,8 @@ function main(action, env) {
   assert.equal(git("show", "-s", "--format=%P", "HEAD"), `${baseSha} ${headSha}`);
   if (action === "inputs") {
     try {
-      output("fingerprint", fingerprint());
+      const snapshot = materialSnapshot({ ...materials, source: imageSourceFingerprint() });
+      output("fingerprint", materialFingerprint(snapshot));
     } catch {
       console.warn("KIND material identifiers unavailable; execution will not be reusable.");
     }
@@ -636,8 +702,9 @@ function main(action, env) {
     // Theme compilation can add generated files. Compare the loaded image's source
     // label to the pre-build checkout instead of fingerprinting generated resources.
     const source = loaded.Config.Labels["org.teck.cloud.source-sha256"];
-    assert(digest(source));
-    assert.equal(fingerprint(source), inputsSha256);
+    const snapshot = materialSnapshot({ ...materials, source });
+    assert.equal(materialFingerprint(snapshot), inputsSha256);
+    inputsSha256 = fullFingerprint(snapshot, probeImageIdentity({ build: false }));
   } catch {
     // Still record the successful execution, but never let unresolved or moving
     // inputs produce a fingerprint in the verified, reusable domain.
