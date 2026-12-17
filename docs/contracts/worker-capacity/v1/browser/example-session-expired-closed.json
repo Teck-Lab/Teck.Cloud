@@ -1,5 +1,5 @@
 {
-  "kind": "browserSessionResult",
+  "kind": "releaseBrowserSessionResult",
   "body": {
     "version": 1,
     "outcome": "ok",

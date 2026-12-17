@@ -24,34 +24,113 @@ default tenant, tenant header, prompt or client-selected authority is valid.
 
 The exact task is `(tenantId, workspaceId, issueId, runId, agentId)`. The last
 four are trusted Multica identifiers; `runId` is the exact task/run, not a
-runtime, agent, retry family or issue. Use the K1 lease/handoff scope and
-signed-delivery/launch-broker model. K1's wire contract is not present at this
-revision. Reconcile signing, enrollment, canonical arguments and scope with K1
-before integration; do not introduce a second identity model.
+runtime, agent, retry family or issue. Use the shared [K1 signing and launch
+profile](https://github.com/Teck-Lab/Teck.Cloud/blob/38a0ca7908ef273d59d606ad8745da07459c4cda/docs/contracts/worker-capacity/v1/README.md)
+with the browser-specific audience and operations below. A Multica v0.16.1
+agent hook signs the agent ID, not the originating run or issue. It cannot
+replace a task proof.
 
-- **Task proof.** A verified v0.16.1 agent hook signs an agent ID, not a run or
-  issue. At trusted launch, corroborate daemon launch identity and live host
-  binding (including any required squad/role). Enroll only the approved run and
-  bind an ephemeral signing key to its isolated helper. Never enroll from tool
-  input, self-asserted IDs or an agent-wide secret. For each invocation require
-  a fresh short-lived bearer proof for `worker-capacity-browser`, signed over
-  the exact binding, installation, authorized operation, target, canonical
-  arguments, lifetime and single-use nonce. Verify issuer, signature, audience,
-  time, nonce and still-active enrollment before lookup; match the signed agent
-  at hook ingress. At admission and every grant, freshly corroborate the exact
-  live run, issue, workspace and agent with the authoritative host observer.
-  Neither the browser nor the prompt receives the signing key.
-- **Host signed.** The panel uses the trusted host bridge, never a direct
-  credentialed iframe call. At ingress size-bound the original signed delivery,
-  verify `X-Multica-Signature` (v1 HMAC over `X-Multica-Timestamp`, a literal
-  dot and the unmodified raw body) in constant time, allow at most five minutes
-  of skew and durably reject exact replays across replicas and restarts. Apply
-  the same delivery checks to agent hooks. Verify the signed installation,
-  workspace, actor, issue, operation, session target and arguments against the
-  projected HTTP request. This includes a **fresh signed invocation for GET**:
-  the URL, query or a signature over an empty body cannot supply this context.
-  If the original authenticated binding cannot be verified, fail closed. Never
-  reuse a delivery for a different path, selector or action.
+### Signed member POSTs
+
+The panel calls the host bridge with issue context, never the broker from an
+iframe. The **server** delivers the invocation by HTTPS POST to the exact
+consented private destination. No redirect, query or GET projection. A fixed
+manifest destination per hook can terminate at the broker's trusted ingress:
+verify the original bytes once, then route internally using the verified
+`input.sessionId` for the session path below. Do not require Multica to
+interpolate a path, sign a rewritten body or send a second invocation.
+
+1. Require `application/json`, at most 1 MiB of raw body before parsing, and
+   exactly one each of `User-Agent: Multica-Hooks/1`, `X-Multica-Timestamp`
+   (Unix seconds), `X-Multica-Signature: v1=<64 lowercase hex>` and
+   `X-Multica-Plugin-Installation` (UUID). Pin the host and provision its
+   installation key. The host derives it with HMAC-SHA256 keyed by the **32
+   decoded raw bytes** of `MULTICA_PLUGIN_SECRET_KEY` over UTF-8
+   `multica-plugin-hook-signature:v1:<installation UUID>`. The receiver uses
+   only the decoded installation `whsec_<hex>` value, never the deployment key.
+   Verify HMAC-SHA256 with that key over ASCII timestamp, a literal dot and the
+   **exact raw body bytes**, comparing in constant time. Allow at most +/- five
+   minutes of skew. Atomically reject exact replays with a durable fingerprint
+   across replicas and restarts through the full acceptance window, including
+   future skew. Invocation and delivery IDs are provenance, not business keys.
+2. Validate the closed `SignedBrowserInspectInvocation` or
+   `SignedBrowserRevokeInvocation` in [OpenAPI](openapi.yaml). Reject duplicate
+   keys at any depth, unknown fields, config and callback fields. Never use
+   config as authority or redeem, store or log callbacks. Require the header
+   installation to equal signed `installation_id`; resolve it with the pinned
+   host and signed `workspace_id` through `ITenantDirectory` as above.
+3. Require the route's `hook_key` (`browser_inspect` or `browser_revoke`), an
+   enabled `ui` or `manual` trigger, a signed `member` actor, signed
+   `issue_id == input.issueId` and exact `input.sessionId == {sessionId}`.
+   Check even an internally projected path. Authorize the signed member for
+   **inspect** or **revoke**, respectively, on that managed issue before any
+   protected lookup. Visibility alone is not permission. Map only verified
+   `{tenantId, workspaceId, issueId, sessionId, actor: member, invocation provenance}`
+   to the internal operation, plus signed `input.reasonCode` for revoke.
+   Issue, actor, hook-key or target mismatch gives generic 403
+   `RESOURCE_NOT_VISIBLE` before lookup without protected output. Invalid or
+   replayed authentication gives 401. The host discards non-2xx bodies; show
+   only a safe failure, never treat it as a business result.
+
+### Direct task proof
+
+Reuse K1's private launch broker, not a second issuer. At a trusted daemon
+launch, corroborate the approved assignment-triggered leader's exact live
+host, installation, workspace, issue, agent, run, runtime, squad, role and
+trigger binding. Reject comment-triggered or ambiguous resumed turns. Never
+enroll from prompts, self-asserted IDs, tool input or an agent-wide secret.
+Issue a browser [enrollment](task-proof.schema.json#/$defs/enrollment) with
+K1's identical fields and an explicit browser `allowedOperations` subset;
+lease-only enrollment grants no browser access. The caller is the enrolled
+leader `agentId` + `runId`, **not** the worker target `workerAgentId` +
+`runtimeId`. Only the task-isolated helper holds the ephemeral Ed25519 private
+key. Bind its 32 raw public key bytes as unpadded base64url in that private
+record, never as caller input.
+
+Over the direct authenticated TLS channel, send `Authorization: Bearer` with
+unpadded base64url of the UTF-8 [proof JSON](task-proof.schema.json). Pin
+`version: 1`, audience `worker-capacity-browser-v1` and the route's
+`x-task-operation`: `browser_create`, `browser_inspect`, `browser_grant` or
+`browser_release`. K1's `worker-capacity-hook-v1` is only for the five lease
+hooks. Neither audience nor operation is interchangeable.
+
+`argumentsDigest` is `sha256:` plus lowercase hex SHA-256 of UTF-8 RFC 8785
+JCS of the entire closed operation arguments object **excluding proof**. For
+create use the body as supplied (before effective defaults); on session routes
+add the path `sessionId` as a top-level field alongside every body field.
+For example, task inspect signs `{issueId, sessionId}`. Sign the UTF-8 K1
+transcript with Ed25519: literal first line, then exact wire values in this
+order, one LF between lines, **no trailing LF**:
+
+```text
+worker-capacity-proof-v1
+audience
+operation
+enrollmentId
+installationId
+workspaceId
+issueId
+agentId
+runId
+keyId
+nonce
+issuedAt
+expiresAt
+argumentsDigest
+```
+
+Require a fresh nonce of at least 128 cryptographically random bits in lowercase
+hex, 64 signature bytes in unpadded base64url, UTC `Z`,
+`issuedAt <= now < expiresAt` and a positive lifetime at most 120 seconds
+covered by enrollment.
+Verify the audience, operation, digest, signature and complete tuple against
+the pinned host, trusted active unrevoked enrollment, live binding, allowed
+operation and input issue. Atomically consume the single-use enrollment nonce
+durably across replicas and restarts **before lookup**. Proof failure is generic
+non-2xx, never `not_found`. No signing material, proof or reusable grant in
+prompts, model context, MCP configuration, tool output, URLs or logs.
+
+### Scoped access
 
 Every operation requires `issueId` (UUID), a selector that must match the
 trusted issue. Authorize the actor for this action on this issue **before**
@@ -66,24 +145,28 @@ action, or authenticated agent-only identity, yields generic 403 instead.
 
 ## Operations
 
-Relative to `/v1/worker-capacity/browser/sessions`. JSON POST bodies include
-`issueId`; GET takes it in the query. Reject unknown or duplicate inputs,
+Relative to `/v1/worker-capacity/browser/sessions`. Require POST with
+`application/json` (at most 1 MiB raw), `issueId` in the helper body or signed
+member `input`, and no query. Reject unknown or duplicate inputs,
 including extra query parameters and nested fields. No `tenantId`, `workspaceId`,
 `runId`, `agentId`, `providerId`, vendor URL, credential, cookie or profile ID
 is client input. The panel cannot create, grant, release or claim.
 
-| Method and suffix              | Authority                                 | Success                                  | Possible HTTP 200 problem codes                                                                                                           |
-| ------------------------------ | ----------------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| POST collection                | Task                                      | Reserve or read back same create intent  | `intent_conflict`, `session_already_active`, `cleanup_pending`, `budget_denied`, `policy_denied`, `network_denied`, `provider_ineligible` |
-| GET `/{sessionId}?issueId=...` | Task or signed issue viewer               | Redacted snapshot only                   | `not_found`                                                                                                                               |
-| POST `/{sessionId}/grant`      | Task                                      | Rotate and deliver one gateway grant     | `not_found`, `not_ready`, `stale_revision`, `budget_denied`, `policy_denied`, `network_denied`                                            |
-| POST `/{sessionId}/release`    | Task                                      | Graceful stop or current state           | `not_found`, `stale_revision`                                                                                                             |
-| POST `/{sessionId}/revoke`     | Signed issue actor with revoke permission | Immediate invalidation and current state | `not_found`                                                                                                                               |
+| Method and suffix                | Authority                                 | Success                                  | Possible HTTP 200 problem codes                                                                                                           |
+| -------------------------------- | ----------------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| POST collection                  | Task                                      | Reserve or read back same create intent  | `intent_conflict`, `session_already_active`, `cleanup_pending`, `budget_denied`, `policy_denied`, `network_denied`, `provider_ineligible` |
+| POST `/{sessionId}/inspect`      | Signed member with inspect permission     | Redacted snapshot only                   | `not_found`                                                                                                                               |
+| POST `/{sessionId}/task-inspect` | Task                                      | Redacted snapshot only                   | `not_found`                                                                                                                               |
+| POST `/{sessionId}/grant`        | Task                                      | Rotate and deliver one gateway grant     | `not_found`, `not_ready`, `stale_revision`, `budget_denied`, `policy_denied`, `network_denied`                                            |
+| POST `/{sessionId}/release`      | Task                                      | Graceful stop or current state           | `not_found`, `stale_revision`                                                                                                             |
+| POST `/{sessionId}/revoke`       | Signed issue actor with revoke permission | Immediate invalidation and current state | `not_found`                                                                                                                               |
 
 A successful result has `version: 1`, `outcome: ok` and `session`; only grant
 success adds `grant`. Success reports current state, not necessarily readiness
 or cleanup. A business refusal contains only `version`, `outcome: problem` and
-`code`. Use `x-business-problems` on each operation to narrow the shared union.
+`code`. Validate against the operation's result schema, not just the shared
+`BusinessProblem`. Every non-grant success forbids `grant`, even null; no
+extension may carry secret material or confer authority.
 
 ### Admission, retry and spend
 
@@ -114,6 +197,17 @@ create intent. Serialize admission against both the intent and task slot:
    and record the selected candidate and allocation operation before dispatch.
    Protect dispatch against concurrent stops and duplicate delivery. An attempt
    that may have escaped is not proof of no allocation, including after a crash.
+5. **Immediately before any provider contact for allocation**, including delayed, recovered
+   and fallback dispatch, synchronously fence the send against the current
+   session and revision. Require fresh live exact run and enrollment authority
+   (at most five seconds old), separately fresh active tenant, approved route,
+   policy and origin, matching held reservation and slot, `now < expiresAt`,
+   and no stop, revoke or blocking hold. Admission alone is insufficient. Any
+   failed or unavailable check means **no provider call** and no fallback. For
+   a delayed first dispatch proven never sent, record zero allocation attempts,
+   `unallocated` with `allocationFailed` or the first pre-dispatch stop cause,
+   `releasedUnallocated` and free the slot. Never infer no earlier contact from
+   a failed fence; retain uncertain holds for scoped reconciliation and cleanup.
 
 Only consider fallback sequentially, before allocation: the previous candidate
 must be definitively unavailable/ineligible before dispatch or prove no
@@ -123,6 +217,9 @@ network mode and origin, egress, region, downloads, capabilities and policy.
 Never race, relax controls, route around a denial, fall back after allocation,
 or try another candidate after an uncertain attempt. A timeout, lost create
 acknowledgement or ambiguous provider error means `unknown`, not failure.
+Proof of no browser allocation is not proof of no charge. Any future metered
+candidate must also establish settlement or no liability before freeing the
+reservation or reusing its budget.
 
 ### State and settlement
 
@@ -130,17 +227,20 @@ Use the authoritative broker clock and RFC 3339 UTC `Z` instants. Set
 `createdAt < expiresAt <= createdAt + requested duration`, further clamped by
 policy and provider limits. Never extend expiry on retry or reconnect. Persist
 monotonic, positive decimal-string revisions starting at `1`; compare as
-arbitrary-precision integers and use atomic compare-and-set. IDs are opaque.
+arbitrary-precision integers and use atomic compare-and-set. A browser
+`revision` is never a K1 lease `generation` (positive safe integer); never
+compare, convert or equate them. IDs are opaque.
 `updatedAt` tracks the snapshot; `stoppedAt` is null until terminal settlement.
 
-| State         | Allocation               | Cleanup                                  | Reservation           | Slot / grants                   |
-| ------------- | ------------------------ | ---------------------------------------- | --------------------- | ------------------------------- |
-| `reserved`    | `none`                   | `notRequired`                            | `reserved`            | Held; none                      |
-| `allocating`  | `none` or `unknown`      | `notRequired` or `pending`, respectively | `committed`           | Held; none                      |
-| `active`      | `allocated`              | `notRequired`                            | `committed`           | Held; grant only while eligible |
-| `stopping`    | `allocated` or `unknown` | `pending` or `unknown`                   | `settling`            | Held; all invalid               |
-| `closed`      | `allocated`              | `confirmed`                              | `settled`             | Released; terminal              |
-| `unallocated` | `none`                   | `notRequired`                            | `releasedUnallocated` | Released; terminal              |
+| State         | Allocation          | Cleanup                                  | Reservation           | Slot / grants                   |
+| ------------- | ------------------- | ---------------------------------------- | --------------------- | ------------------------------- |
+| `reserved`    | `none`              | `notRequired`                            | `reserved`            | Held; none                      |
+| `allocating`  | `none` or `unknown` | `notRequired` or `pending`, respectively | `committed`           | Held; none                      |
+| `active`      | `allocated`         | `notRequired`                            | `committed`           | Held; grant only while eligible |
+| `stopping`    | `unknown`           | `pending` or `unknown`                   | `settling`            | Held; all invalid               |
+| `stopping`    | `allocated`         | `pending`, `unknown` or `confirmed`      | `settling`            | Held; all invalid               |
+| `closed`      | `allocated`         | `confirmed`                              | `settled`             | Released; terminal              |
+| `unallocated` | `none`              | `notRequired`                            | `releasedUnallocated` | Released; terminal              |
 
 Advance `reserved` to `allocating`, then to `active` only on confirmed isolated
 allocation while still eligible. Resolve uncertainty idempotently using the
@@ -151,7 +251,10 @@ never reactivate it. An in-flight stop with uncertain allocation enters
 until authoritative cleanup **and** billing settlement at or below
 `maxSpendMinor` (`closed`), or definitive proof of no allocation (`unallocated`,
 including pre-dispatch revoke/expiry or definitive failure without fallback,
-recorded as `allocationFailed`).
+recorded as `allocationFailed` when no earlier cause applies). Confirmed cleanup
+with unsettled billing is still `stopping`: keep the slot and reservation,
+first stop cause and null `stoppedAt`. Unknown allocation cannot have confirmed
+cleanup. Only confirmed cleanup **and** settled billing permit `closed`.
 No timeout, elapsed deadline, disconnect, operator assertion or mere closing
 acknowledgement releases a hold. If reconciliation is unavailable or inconclusive,
 retain the hold. Revalidate tenant and scope for durable reconciliation; quarantine
@@ -197,6 +300,18 @@ rotation, grant expiry or invalidation, reject new connections **and stop
 forwarding on existing connections synchronously**, closing those streams.
 Grant expiry alone does not extend or release the session.
 
+At admission, issuance and **every upgrade**, and at least every five seconds
+while forwarding, revalidate the exact live run and active enrollment with the
+authoritative observer and launch broker. Bound evidence age to five seconds
+absolute from source-request start, or less if authority expires sooner. Never
+forward past that bound while waiting for refresh. Tenant freshness is a
+separate five-second check and cannot establish run authority. A grant's TTL
+alone never authorizes forwarding. On a changed or terminal run, revocation,
+expiry or inability to freshly establish authority, synchronously invalidate
+grants, refuse upgrades, stop forwarding, close existing streams and enter the
+stop fence below, retaining holds. Record `terminalRun` for a terminal run or
+`policyViolation` for lost authority unless another cause already won.
+
 Release checks `expectedRevision` for a new stop and persists `reasonCode`
 unchanged: `taskCompleted`, `taskReleased`, `taskFailed` or `taskCancelled`.
 A repeated in-scope release while stopping or terminal returns current state
@@ -205,8 +320,14 @@ Revoke takes `operatorRevoked`, `policyViolation` or `budgetExceeded`, **never**
 a revision. Always invalidate synchronously for an authorized in-scope revoke,
 even if already stopping or closed.
 
-All stops invalidate before and independently of cleanup. Trigger also at or
-after hard expiry (`expiry`), on an authoritative terminal/closed run
+**Stop fence.** Before and independently of browser process cleanup, every stop
+must synchronously invalidate grants, close CDP streams, withdraw the task's
+private egress route and close or block its existing private flows. Cutting
+CDP alone does not stop browser traffic. Never restore the route while stopping,
+terminal or cleanup is unknown. If withdrawal or flow blocking cannot be
+confirmed, fail closed, retain holds and do not report stop completion.
+
+Trigger the fence at hard expiry (`expiry`), on an authoritative terminal run
 (`terminalRun`), server policy or budget violation, or `providerTerminated`.
 Record the first cause, move to `stopping` and request cleanup, or finalize
 when already proven safe. A definitive pre-allocation failure with no fallback
@@ -286,30 +407,42 @@ meaning, authority or status changes require a new major version.
 
 ## Executable fixtures
 
-Validate each `kind` wrapper's `body` against the corresponding OpenAPI schema
-(upper-case the first letter), except as noted. These are synthetic data, not
-runtime evidence or authorization to spend.
+Use draft 2020-12 with format checks. Validate each `kind` wrapper's `body`
+against its OpenAPI schema (capitalize the first letter), including `$ref`
+siblings. These synthetic examples prove neither runtime behavior nor authority.
 
-- [Create](example-request-create-private-dev.json), [grant](example-request-grant.json),
-  [release](example-request-release.json) and [revoke](example-request-revoke.json).
-  The [forbidden create](example-forbidden-create-request.json) must **fail**
-  `CreateBrowserSessionRequest`; its prohibited fields are fictional.
-- [Active](example-session-active.json), [grant issued](example-session-grant.json),
-  [issue inspection](example-session-inspect-redacted.json), [ambiguous creation](example-session-allocating-unknown.json),
-  [revoked with uncertain cleanup](example-session-revoked-unknown-cleanup.json),
-  [expiry settled](example-session-expired-closed.json),
-  [no allocation](example-session-unallocated.json) and
-  [definitive allocation failure](example-session-unallocated-failure.json).
-- [Problem catalog](example-problems.json): validate each `examples` entry as
-  `Problem`. Validate the entire [decision collection](example-decisions.json)
-  with the [draft 2020-12 policy schema](browser-policy.schema.json). Check
-  scenario IDs, conditions and reasons against the rules above. Resolve each
-  success `responseFixture` to its wire body; validate each denial `response`
-  directly. Other fields are test facts, never client input or response data.
-  `allocationAttempts` counts dispatches for the intent including retries;
-  fallback records the decision before next dispatch, not an HTTP operation.
-  Check session identity, revision and clock ordering, grant bounds, redaction,
-  state combinations and retained holds in addition to structural validation.
-  Decision cases bind each fixture to its operation and actor, require
-  `helperDirect` on successful grant, and cover the bridge `403` and
-  helper-direct-unavailable `503` grant refusals without any token.
+- Six request bodies: [create](example-request-create-private-dev.json),
+  [direct inspect](example-request-task-inspect.json), [grant](example-request-grant.json),
+  [release](example-request-release.json), [signed inspect](example-request-inspect.json)
+  and [signed revoke](example-request-revoke.json). The latter two are envelope
+  bodies, not replayable deliveries. With valid fresh authentication, match
+  `issue_id` to `input.issueId` and `input.sessionId` to path `bsess_demo_01`;
+  change only the path to `bsess_demo_02` or mismatch the signed issue and
+  expect generic 403 before lookup. Reject the wrong hook, actor or trigger,
+  extra fields or queries. [Forbidden create](example-forbidden-create-request.json)
+  must fail `CreateBrowserSessionRequest`.
+- Ten operation-specific result bodies: create [active](example-session-active.json),
+  [allocation unknown](example-session-allocating-unknown.json),
+  [unallocated](example-session-unallocated.json) and [failed](example-session-unallocated-failure.json);
+  [inspect](example-session-inspect-redacted.json); [grant](example-session-grant.json);
+  [revoke with cleanup unknown](example-session-revoked-unknown-cleanup.json);
+  release [cancelled](example-session-release-stopping-task-cancelled.json),
+  [cleanup confirmed but unsettled](example-session-stopping-cleanup-confirmed-unsettled.json)
+  and [expiry settled](example-session-expired-closed.json). Revoke and release
+  are alternative histories. For release repeat with revision `4`, reason
+  `taskReleased` and fresh proof: the first cause stays `taskCancelled` and
+  total cleanup dispatches stay one. Reject confirmed cleanup on unknown
+  allocation or `closed` with unsettled billing. The grant body must pass
+  `GrantBrowserSessionResult` and **fail all four non-grant result schemas**.
+  Unrelated additive success fields remain valid.
+- Validate each [problem catalog](example-problems.json) entry as `Problem`.
+  Validate all 38 [decisions](example-decisions.json) together against the
+  [policy schema](browser-policy.schema.json). Check scenario IDs, conditions,
+  signed mapping facts and reasons. For each HTTP case, resolve `responseFixture`
+  or use `response` and validate against the **operation and status** in OpenAPI.
+  Reject cross-operation fixtures and codes, bridge grant delivery, missing
+  stop-fence facts or released holds before settlement. Check identity, revision,
+  clock order, grant bounds, redaction and recorded state against each snapshot.
+  `allocationAttempts` counts dispatches for the intent including retries.
+  `fallback`, `dispatch` and `stream` are broker decisions, not HTTP operations;
+  their facts are neither client input nor response data.

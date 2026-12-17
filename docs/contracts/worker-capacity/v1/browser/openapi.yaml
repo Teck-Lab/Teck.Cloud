@@ -5,7 +5,9 @@ info:
   description: >-
     Future broker contract, not an available service. Verify authority for the action
     and issue before scoped lookup. Never accept scope overrides or unknown query
-    parameters. All times use the broker clock. See README.md for lifecycle rules.
+    parameters. Private HTTPS only; accept POST application/json, at most 1 MiB
+    of raw body. Reject duplicate keys and all query parameters. All times use
+    the broker clock. See README.md for signing, verified routing and lifecycle.
 servers:
   - url: https://api.teck.cloud
 paths:
@@ -16,6 +18,8 @@ paths:
       description: >-
         Persist slot and budget before provider contact. Same canonical intent returns
         the current session even on uncertain allocation, never a second allocation.
+        Fence each dispatch immediately before contact, including delayed work.
+      x-task-operation: browser_create
       security:
         - taskProof: []
       x-business-problems:
@@ -36,7 +40,13 @@ paths:
               $ref: "#/components/schemas/CreateBrowserSessionRequest"
       responses:
         "200":
-          $ref: "#/components/responses/SessionResult"
+          description: Current redacted state or create refusal
+          headers:
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateBrowserSessionResult"
         "400":
           $ref: "#/components/responses/ValidationFailed"
         "401":
@@ -45,30 +55,59 @@ paths:
           $ref: "#/components/responses/NotVisible"
         "503":
           $ref: "#/components/responses/Unavailable"
-  /v1/worker-capacity/browser/sessions/{sessionId}:
-    get:
+  /v1/worker-capacity/browser/sessions/{sessionId}/inspect:
+    post:
       operationId: inspectBrowserSession
-      summary: Read only the scoped redacted session
+      summary: Inspect via an authorized signed member invocation
       description: >-
-        Match selectors to the authenticated invocation. Host access requires a fresh
-        signed delivery authorizing this issue, action and target; a signature over
-        an empty GET body cannot authenticate the path, query or actor.
+        Match signed browser_inspect, member, issue_id to input.issueId and
+        input.sessionId to the exact path target. Authorize inspect on that issue
+        before lookup; a mapping mismatch gives generic 403, not not_found.
       security:
-        - taskProof: []
         - hostSignature: []
-          hostTimestamp: []
       x-business-problems: [not_found]
       parameters:
         - $ref: "#/components/parameters/SessionId"
-        - name: issueId
-          in: query
-          required: true
-          description: Selector only. Must match trusted issue context and permission.
-          schema:
-            $ref: "#/components/schemas/Uuid"
+        - $ref: "#/components/parameters/Timestamp"
+        - $ref: "#/components/parameters/Signature"
+        - $ref: "#/components/parameters/Installation"
+        - $ref: "#/components/parameters/UserAgent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignedBrowserInspectInvocation"
       responses:
         "200":
-          $ref: "#/components/responses/SessionResult"
+          $ref: "#/components/responses/InspectResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NotVisible"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/worker-capacity/browser/sessions/{sessionId}/task-inspect:
+    post:
+      operationId: inspectTaskBrowserSession
+      summary: Read the exact task's redacted session directly
+      x-task-operation: browser_inspect
+      security:
+        - taskProof: []
+      x-business-problems: [not_found]
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InspectBrowserSessionRequest"
+      responses:
+        "200":
+          $ref: "#/components/responses/InspectResult"
         "400":
           $ref: "#/components/responses/ValidationFailed"
         "401":
@@ -91,6 +130,7 @@ paths:
         held slot and budget, permitted network and policy, and no stop. Deliver the
         secret once in memory. An inactive or expired session is not_ready even on a
         stale read.
+      x-task-operation: browser_grant
       security:
         - taskProof: []
       x-business-problems:
@@ -107,13 +147,11 @@ paths:
         "200":
           description: One-time secret delivery to the authorized task or a scoped refusal
           headers:
-            Cache-Control:
-              required: true
-              schema: { type: string, const: no-store }
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/BrowserGrantResult"
+                $ref: "#/components/schemas/GrantBrowserSessionResult"
         "400":
           $ref: "#/components/responses/ValidationFailed"
         "401":
@@ -130,6 +168,7 @@ paths:
         Check revision on a new stop. Repeated release in stopping or a terminal
         state returns current state without a second cleanup, even on stale revision.
         Record reasonCode unchanged on the first stop, including taskCancelled.
+      x-task-operation: browser_release
       security:
         - taskProof: []
       x-business-problems: [not_found, stale_revision]
@@ -143,7 +182,13 @@ paths:
               $ref: "#/components/schemas/ReleaseBrowserSessionRequest"
       responses:
         "200":
-          $ref: "#/components/responses/SessionResult"
+          description: Current redacted state or release refusal
+          headers:
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseBrowserSessionResult"
         "400":
           $ref: "#/components/responses/ValidationFailed"
         "401":
@@ -157,23 +202,35 @@ paths:
       operationId: revokeBrowserSession
       summary: Revoke in the authorized issue without a revision precondition
       description: >-
-        Always synchronously invalidate all grants for the in-scope session, even
-        when stopping or closed. Return current state, not a cleanup guarantee.
+        Match signed browser_revoke, member, issue_id to input.issueId and
+        input.sessionId to the exact path target. Authorize revoke before lookup;
+        a mapping mismatch gives generic 403. Synchronously invalidate all grants
+        and cut private egress even when stopping or closed. Return current state,
+        not a cleanup guarantee.
       security:
         - hostSignature: []
-          hostTimestamp: []
       x-business-problems: [not_found]
       parameters:
         - $ref: "#/components/parameters/SessionId"
+        - $ref: "#/components/parameters/Timestamp"
+        - $ref: "#/components/parameters/Signature"
+        - $ref: "#/components/parameters/Installation"
+        - $ref: "#/components/parameters/UserAgent"
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/RevokeBrowserSessionRequest"
+              $ref: "#/components/schemas/SignedBrowserRevokeInvocation"
       responses:
         "200":
-          $ref: "#/components/responses/SessionResult"
+          description: Current redacted state or revoke refusal
+          headers:
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevokeBrowserSessionResult"
         "400":
           $ref: "#/components/responses/ValidationFailed"
         "401":
@@ -188,53 +245,66 @@ components:
       type: http
       scheme: bearer
       description: >-
-        Short-lived single-invocation launch proof for worker-capacity-browser,
-        bound to nonce, exact enrolled task, operation and arguments. Not an agent
-        credential or gateway grant. Verify signed delivery at hook ingress for
-        non-secret operations; grant is helper-direct only and never through the
-        hook/MCP tool-result text channel.
+        Direct authenticated helper TLS only. Bearer value is unpadded base64url
+        of the UTF-8 task-proof.schema.json object for worker-capacity-browser-v1.
+        Bind x-task-operation and JCS arguments (path sessionId plus body, or
+        create body alone). Verify live enrollment and consume nonce before lookup.
+        Never a gateway grant, host hook, agent credential or tool result.
     hostSignature:
       type: apiKey
       in: header
       name: X-Multica-Signature
       description: >-
-        v1 HMAC over timestamp, dot and size-bounded raw body. Constant-time check,
-        durable exact replay rejection and trusted delivery context required.
-        Match the original host-signed invocation (actor, issue, action, session and
-        arguments) at trusted ingress before scoped lookup. Never trust URL context.
-    hostTimestamp:
-      type: apiKey
-      in: header
-      name: X-Multica-Timestamp
-      description: Signed timestamp with maximum five-minute skew; never authority alone.
+        Require all four host headers exactly once. Verify the pinned host's
+        installation HMAC over timestamp, dot and exact raw body in constant time.
+        Reject exact replays durably across replicas and restarts through the full
+        acceptance window. Never trust URL context as authority.
   parameters:
+    Timestamp:
+      name: X-Multica-Timestamp
+      in: header
+      required: true
+      description: Unix seconds; maximum five minutes of skew in either direction.
+      schema: { type: string, pattern: "^[0-9]+$" }
+    Signature:
+      name: X-Multica-Signature
+      in: header
+      required: true
+      schema: { type: string, pattern: "^v1=[0-9a-f]{64}$" }
+    Installation:
+      name: X-Multica-Plugin-Installation
+      in: header
+      required: true
+      description: Must equal signed installation_id for the configured host.
+      schema: { $ref: "#/components/schemas/Uuid" }
+    UserAgent:
+      name: User-Agent
+      in: header
+      required: true
+      schema: { type: string, const: Multica-Hooks/1 }
     SessionId:
       name: sessionId
       in: path
       required: true
       schema:
         $ref: "#/components/schemas/SessionId"
+  headers:
+    NoStore:
+      required: true
+      schema: { type: string, const: no-store }
   responses:
-    SessionResult:
-      description: Current redacted state or typed business refusal; never a grant
+    InspectResult:
+      description: Current redacted state or inspect refusal
       headers:
-        Cache-Control:
-          required: true
-          schema:
-            type: string
-            const: no-store
+        Cache-Control: { $ref: "#/components/headers/NoStore" }
       content:
         application/json:
           schema:
-            $ref: "#/components/schemas/BrowserSessionResult"
+            $ref: "#/components/schemas/InspectBrowserSessionResult"
     ValidationFailed:
       description: Malformed request or forbidden field
       headers:
-        Cache-Control:
-          required: true
-          schema:
-            type: string
-            const: no-store
+        Cache-Control: { $ref: "#/components/headers/NoStore" }
       content:
         application/problem+json:
           schema:
@@ -243,11 +313,7 @@ components:
     Unauthenticated:
       description: Missing, invalid, expired or replayed authentication
       headers:
-        Cache-Control:
-          required: true
-          schema:
-            type: string
-            const: no-store
+        Cache-Control: { $ref: "#/components/headers/NoStore" }
       content:
         application/problem+json:
           schema:
@@ -256,11 +322,7 @@ components:
     NotVisible:
       description: Generic failure for insufficient issue, task, tenant or action authority
       headers:
-        Cache-Control:
-          required: true
-          schema:
-            type: string
-            const: no-store
+        Cache-Control: { $ref: "#/components/headers/NoStore" }
       content:
         application/problem+json:
           schema:
@@ -269,11 +331,7 @@ components:
     Unavailable:
       description: Required store or authority unavailable; no admission or grant
       headers:
-        Cache-Control:
-          required: true
-          schema:
-            type: string
-            const: no-store
+        Cache-Control: { $ref: "#/components/headers/NoStore" }
       content:
         application/problem+json:
           schema:
@@ -289,7 +347,7 @@ components:
     Revision:
       type: string
       pattern: "^[1-9][0-9]*$"
-      description: Positive decimal compare-and-set revision. Compare as arbitrary precision.
+      description: Positive decimal-string CAS token. Never compare or convert to a lease generation.
     Instant:
       type: string
       format: date-time
@@ -366,28 +424,101 @@ components:
           type: string
           enum: [taskCompleted, taskReleased, taskFailed, taskCancelled]
           description: Persist unchanged as stopReasonCode on a new release.
-    RevokeBrowserSessionRequest:
+    InspectBrowserSessionRequest:
       type: object
       additionalProperties: false
-      required: [issueId, reasonCode]
+      required: [issueId]
       properties:
-        issueId:
-          $ref: "#/components/schemas/Uuid"
-        reasonCode:
-          type: string
-          enum: [operatorRevoked, policyViolation, budgetExceeded]
-    BrowserSessionResult:
-      oneOf:
-        - type: object
-          additionalProperties: true
-          required: [version, outcome, session]
+        issueId: { $ref: "#/components/schemas/Uuid" }
+    SignedMemberInvocation:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          version,
+          invocation_id,
+          attempt,
+          occurred_at,
+          hook_key,
+          trigger,
+          workspace_id,
+          installation_id,
+          actor,
+          issue_id,
+          input,
+        ]
+      properties:
+        version: { const: 1 }
+        invocation_id: { $ref: "#/components/schemas/Uuid" }
+        attempt: { const: 1 }
+        occurred_at: { $ref: "#/components/schemas/Instant" }
+        hook_key: { enum: [browser_inspect, browser_revoke] }
+        trigger: { enum: [ui, manual] }
+        workspace_id: { $ref: "#/components/schemas/Uuid" }
+        installation_id: { $ref: "#/components/schemas/Uuid" }
+        actor:
+          type: object
+          additionalProperties: false
+          required: [type, id]
           properties:
-            version: { const: 1 }
-            outcome: { const: ok }
-            session:
-              $ref: "#/components/schemas/BrowserSession"
+            type: { const: member }
+            id: { $ref: "#/components/schemas/Uuid" }
+        issue_id: { $ref: "#/components/schemas/Uuid" }
+        input: { type: object }
+    SignedBrowserInspectInvocation:
+      $ref: "#/components/schemas/SignedMemberInvocation"
+      properties:
+        hook_key: { const: browser_inspect }
+        input:
+          type: object
+          additionalProperties: false
+          required: [issueId, sessionId]
+          properties:
+            issueId: { $ref: "#/components/schemas/Uuid" }
+            sessionId: { $ref: "#/components/schemas/SessionId" }
+    SignedBrowserRevokeInvocation:
+      $ref: "#/components/schemas/SignedMemberInvocation"
+      properties:
+        hook_key: { const: browser_revoke }
+        input:
+          type: object
+          additionalProperties: false
+          required: [issueId, sessionId, reasonCode]
+          properties:
+            issueId: { $ref: "#/components/schemas/Uuid" }
+            sessionId: { $ref: "#/components/schemas/SessionId" }
+            reasonCode: { enum: [operatorRevoked, policyViolation, budgetExceeded] }
+    SessionOkResult:
+      type: object
+      additionalProperties: true
+      required: [version, outcome, session]
+      properties:
+        version: { const: 1 }
+        outcome: { const: ok }
+        session: { $ref: "#/components/schemas/BrowserSession" }
+        grant: false
+    CreateBrowserSessionResult:
+      oneOf:
+        - $ref: "#/components/schemas/SessionOkResult"
         - $ref: "#/components/schemas/BusinessProblem"
-    BrowserGrantResult:
+          properties:
+            code:
+              enum:
+                [
+                  intent_conflict,
+                  session_already_active,
+                  cleanup_pending,
+                  budget_denied,
+                  policy_denied,
+                  network_denied,
+                  provider_ineligible,
+                ]
+    InspectBrowserSessionResult:
+      oneOf:
+        - $ref: "#/components/schemas/SessionOkResult"
+        - $ref: "#/components/schemas/BusinessProblem"
+          properties: { code: { const: not_found } }
+    GrantBrowserSessionResult:
       oneOf:
         - type: object
           additionalProperties: true
@@ -401,6 +532,29 @@ components:
             grant:
               $ref: "#/components/schemas/BrowserGrant"
         - $ref: "#/components/schemas/BusinessProblem"
+          properties:
+            code:
+              {
+                enum:
+                  [
+                    not_found,
+                    not_ready,
+                    stale_revision,
+                    budget_denied,
+                    policy_denied,
+                    network_denied,
+                  ],
+              }
+    ReleaseBrowserSessionResult:
+      oneOf:
+        - $ref: "#/components/schemas/SessionOkResult"
+        - $ref: "#/components/schemas/BusinessProblem"
+          properties: { code: { enum: [not_found, stale_revision] } }
+    RevokeBrowserSessionResult:
+      oneOf:
+        - $ref: "#/components/schemas/SessionOkResult"
+        - $ref: "#/components/schemas/BusinessProblem"
+          properties: { code: { const: not_found } }
     BusinessProblem:
       type: object
       additionalProperties: false
@@ -430,8 +584,10 @@ components:
         Bearer secret for the returned session only. The broker generates at least
         128 bits of cryptographic randomness, stores only a hash and compares in
         constant time. Endpoint suffix equals sessionId. Lifetime is positive, at
-        most 300 seconds, and ends no later than session expiry. Rotation, expiry
-        and stop invalidate live connections as well as new handshakes. Example
+        most 300 seconds, and ends no later than session expiry. Revalidate exact
+        run and enrollment at each upgrade and at least every five seconds during
+        forwarding. Authority loss or uncertainty triggers the stop fence; rotation,
+        expiry and stop cut live connections as well as new handshakes. Example
         values are fictional placeholders, not credentials.
       required: [grantId, audience, protocol, endpoint, token, issuedAt, expiresAt]
       properties:
@@ -591,7 +747,7 @@ components:
           then:
             properties:
               allocationOutcome: { enum: [allocated, unknown] }
-              cleanupOutcome: { enum: [pending, unknown] }
+              cleanupOutcome: { enum: [pending, unknown, confirmed] }
               budgetReservation: { properties: { state: { const: settling } } }
               stoppedAt: { type: "null" }
               stopReasonCode: { type: string }

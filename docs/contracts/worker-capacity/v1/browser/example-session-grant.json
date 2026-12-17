@@ -1,5 +1,5 @@
 {
-  "kind": "browserGrantResult",
+  "kind": "grantBrowserSessionResult",
   "body": {
     "version": 1,
     "outcome": "ok",

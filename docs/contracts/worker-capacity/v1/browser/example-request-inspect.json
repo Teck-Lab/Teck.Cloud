@@ -1,0 +1,19 @@
+{
+  "kind": "signedBrowserInspectInvocation",
+  "body": {
+    "version": 1,
+    "invocation_id": "70000000-0000-4000-8000-000000000001",
+    "attempt": 1,
+    "occurred_at": "2026-12-17T12:01:30Z",
+    "hook_key": "browser_inspect",
+    "trigger": "ui",
+    "workspace_id": "40000000-0000-4000-8000-000000000001",
+    "installation_id": "80000000-0000-4000-8000-000000000001",
+    "actor": { "type": "member", "id": "90000000-0000-4000-8000-000000000001" },
+    "issue_id": "10000000-0000-4000-8000-000000000001",
+    "input": {
+      "issueId": "10000000-0000-4000-8000-000000000001",
+      "sessionId": "bsess_demo_01"
+    }
+  }
+}
