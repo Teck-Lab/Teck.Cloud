@@ -38,13 +38,18 @@ allowlist the task CDP surface, deny provider CDP extensions such as live-URL
 calls, deny upstream control/debug URL results, and confine each browser
 process to a task sandbox with no broker host secrets, configuration or other
 tenants' files readable. A fresh profile is not filesystem isolation. Require
-broker-controlled egress and downloads, one short-lived gateway grant at a
-time and broker-clamped expiry; deliver grant secrets only to the task-isolated
+broker-controlled egress and downloads, one short-lived gateway grant at a time
+and broker-clamped expiry; deliver grant secrets only to the task-isolated
 helper over its direct authenticated channel, never through Multica hook or
 MCP tool-result text. Cloud providers must never have a route to private
-development servers. No provider-side uniform hard cap, idempotent allocation
-or reliable uncertain-outcome recovery was established. Reserve maximum spend,
-duration and a unique task slot before contact. Reconcile uncertain creates and
+development servers. Every metered or paid provider remains ineligible for v1;
+only zero-vendor-spend local Chromium can be considered, so v1 has no metered
+attempt with unresolved billing. A future major version that admits a metered
+provider must first model confirmed non-allocation with unsettled billing as a
+retained stop state rather than freeing its reservation. No provider-side
+uniform hard cap, idempotent allocation or unreliable-outcome recovery was
+established. Reserve maximum spend, duration and a unique task slot before
+contact. Reconcile uncertain creates and
 closes by stable operation, provider ID/listing where supported or local
 supervision. Hold budget and slot on uncertainty; no fallback after an unknown
 outcome. Only sequential, proven unallocated, policy-equivalent candidates with

@@ -229,9 +229,13 @@ network mode and origin, egress, region, downloads, capabilities and policy.
 Never race, relax controls, route around a denial, fall back after allocation,
 or try another candidate after an uncertain attempt. A timeout, lost create
 acknowledgement or ambiguous provider error means `unknown`, not failure.
-Proof of no browser allocation is not proof of no charge. Any future metered
-candidate must also establish settlement or no liability before freeing the
-reservation or reusing its budget.
+Proof of no browser allocation is not proof of no charge. **v1 is restricted to
+zero-vendor-spend local Chromium**; every metered or paid provider remains
+ineligible for v1 regardless of allowance, so no metered attempt can occur
+under this contract. A future major version that admits a metered provider
+must first define an explicit stop state for confirmed non-allocation with
+unresolved billing and retain its hold; v1 never frees a reservation or reuses
+budget without settlement or proven no liability.
 
 ### State and settlement
 
@@ -330,12 +334,15 @@ block all browser egress for both `publicWeb` and `privateDevOrigin`, withdraw
 the private egress route where present, close or block existing flows and enter
 the stop fence below, retaining holds. At the same bounded interval (at least
 every five seconds, independent of CDP attachment) revalidate current route,
-policy and origin approval for every existing flow; withdrawal, change or
-inability to freshly verify approval triggers the same stop fence, blocking new
-connections and closing existing flows even when run and enrollment remain
-valid and without waiting for a new grant. Record `terminalRun` for a terminal
-run or `policyViolation` for lost authority or route approval unless another
-cause already won.
+policy and origin approval whenever any browser process or egress route exists,
+including idle periods with no active flow; separately, before admitting any
+new flow or connection on an existing route (including an idle private route)
+require fresh approval evidence no more than five seconds old. Expired,
+withdrawn, changed or unverifiable approval fails closed **before** admitting a
+new flow, blocks all egress, closes existing flows and triggers the same stop
+fence even when run and enrollment remain valid, without waiting for a new
+grant. Record `terminalRun` for a terminal run or `policyViolation` for lost
+authority or route approval unless another cause already won.
 
 Release checks `expectedRevision` for a new stop and persists `reasonCode`
 unchanged: `taskCompleted`, `taskReleased`, `taskFailed` or `taskCancelled`.
@@ -474,13 +481,13 @@ siblings. These synthetic examples prove neither runtime behavior nor authority.
   **fail all four non-grant result schemas**. Unrelated additive success
   fields remain valid.
 - Validate each [problem catalog](example-problems.json) entry as `Problem`.
-  Validate all 43 [decisions](example-decisions.json) together against the
+  Validate all 44 [decisions](example-decisions.json) together against the
   [policy schema](browser-policy.schema.json). Check scenario IDs, conditions,
   signed hook-key/actor/issue/target mapping facts and reasons, including the
   wrong-actor, actual-revoke-envelope-on-inspect-route 403 cases,
   disconnected-CDP private-egress authority-loss case, private-route approval
-  withdrawal case, publicWeb cleanup unknown case and explicit
-  all-egress-blocked stop facts. For each HTTP case, resolve `responseFixture`
+  withdrawal and idle-route stale-approval cases, publicWeb cleanup unknown case
+  and explicit all-egress-blocked/new-flow-blocked stop facts. For each HTTP case, resolve `responseFixture`
   or use `response` and validate against the **operation and status** in OpenAPI.
   Reject cross-operation fixtures and codes, bridge grant delivery, missing
   stop-fence facts (including separate `allEgressBlocked` evidence), route

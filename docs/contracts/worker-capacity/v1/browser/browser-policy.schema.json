@@ -116,6 +116,7 @@
         "cdpClientConnected",
         "privateEgressActive",
         "routeApprovalCurrent",
+        "newFlowBlocked",
         "state",
         "allocationOutcome",
         "cleanupOutcome",
@@ -130,7 +131,8 @@
           "enum": [
             "runOrEnrollmentAuthorityLostOrUnavailableDuringBoundedRevalidation",
             "runOrEnrollmentOrTenantAuthorityLostWhilePrivateEgressActiveWithoutCdpClient",
-            "privateRouteOriginApprovalWithdrawnOrUnverifiableDuringBoundedRevalidation"
+            "privateRouteOriginApprovalWithdrawnOrUnverifiableDuringBoundedRevalidation",
+            "idlePrivateRouteApprovalWithdrawnBeforeNewFlowAdmission"
           ]
         },
         "decision": { "const": "deny" },
@@ -141,6 +143,7 @@
         "cdpClientConnected": { "type": "boolean" },
         "privateEgressActive": { "const": true },
         "routeApprovalCurrent": { "type": "boolean" },
+        "newFlowBlocked": { "const": true },
         "state": { "const": "stopping" },
         "allocationOutcome": { "const": "allocated" },
         "cleanupOutcome": { "const": "pending" }
@@ -150,7 +153,8 @@
           "condition": {
             "enum": [
               "runOrEnrollmentOrTenantAuthorityLostWhilePrivateEgressActiveWithoutCdpClient",
-              "privateRouteOriginApprovalWithdrawnOrUnverifiableDuringBoundedRevalidation"
+              "privateRouteOriginApprovalWithdrawnOrUnverifiableDuringBoundedRevalidation",
+              "idlePrivateRouteApprovalWithdrawnBeforeNewFlowAdmission"
             ]
           }
         }
@@ -162,7 +166,10 @@
           "if": {
             "properties": {
               "condition": {
-                "const": "privateRouteOriginApprovalWithdrawnOrUnverifiableDuringBoundedRevalidation"
+                "enum": [
+                  "privateRouteOriginApprovalWithdrawnOrUnverifiableDuringBoundedRevalidation",
+                  "idlePrivateRouteApprovalWithdrawnBeforeNewFlowAdmission"
+                ]
               }
             }
           },
