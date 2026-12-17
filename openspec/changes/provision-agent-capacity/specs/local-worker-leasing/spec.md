@@ -13,16 +13,20 @@ The service SHALL expose request, inspect, and release through the Multica issue
 - **WHEN** an authorized actor requests capacity for an issue whose intended worker is unavailable
 - **THEN** the panel and tools show the same pending lease without returning a handoff grant or creating a Multica run.
 
-#### Scenario: Cross-tenant or unverified caller
-- **WHEN** a caller supplies another tenant's issue or lease identifier, missing issue authority, or an invalid, stale, or replayed signature
-- **THEN** the call is denied without exposing protected lease data or causing a lease, job, or provider change.
+#### Scenario: Unauthorized issue or turn
+- **WHEN** a caller supplies an issue or lease outside the authorized issue (including another issue in the same tenant), invokes claim or receipt from a different turn of the same agent, or presents invalid, stale or replayed proof
+- **THEN** the operation cannot expose protected lease data, create or change work, or provide a handoff grant.
+
+#### Scenario: A business refusal reaches both clients
+- **WHEN** an authorized request has a stale generation, conflicts with an existing intent, requests a missing scoped lease, attempts to reclaim a consumed claim, or attempts to claim before readiness
+- **THEN** the panel and agent tool receive the corresponding versioned business result, distinguishable from a generic auth/transport failure, without granting handoff.
 
 ### Requirement: One native handoff per lease
-A handoff SHALL require a fresh authoritative observation of the matching available OMP runtime and eligible agent, and a single-use handoff claim. Multica SHALL own the resulting assignment and run. The same intent MUST NOT trigger a second native delegation after retry or an ambiguous acknowledgement.
+A handoff SHALL require fresh authoritative evidence that the matching runtime and eligible agent can admit work, an exclusive logical lease and a single-use handoff claim bound to the exact authorized leader turn. Multica SHALL own the resulting assignment and all native attempts. The same intent MUST NOT trigger a second managed native submission after retry or an ambiguous acknowledgement.
 
 #### Scenario: Runtime becomes available
 - **WHEN** the worker has a fresh online observation, an eligible matching agent and free reserved capacity, and the authorized leader claims the handoff
-- **THEN** one native Multica handoff starts one matching run; another claim or replay cannot start a second run for the same intent.
+- **THEN** in the successful fixture one native Multica handoff starts one causally linked worker run; another claim or replay cannot submit again for the same intent. A native retry on failure does not consume another grant.
 
 #### Scenario: Contention or stale readiness
 - **WHEN** two requests contend for the last slot or a ready observation becomes untrustworthy before claim
@@ -30,19 +34,19 @@ A handoff SHALL require a fresh authoritative observation of the matching availa
 
 #### Scenario: Acknowledgement is lost
 - **WHEN** native handoff may have been accepted but there is no reliable acknowledgement
-- **THEN** the lease stays reserved while the outcome is reconciled; timeout, retry, and restart do not submit another native delegation. A uniquely correlated run can be adopted without delegation.
+- **THEN** the lease stays reserved while the outcome is reconciled; timeout, retry and restart do not submit another native delegation. Authoritative proof linking the exact leader run, comment and worker trigger can adopt the run without another submission.
 
 ### Requirement: Durable recovery and safe release
 The service SHALL recover requests, lease ownership, and pending work after restart. Cancellation before handoff SHALL prevent delegation. After the handoff attempt, release MUST preserve active or unverified work, and release of the borrowed local lease MUST NOT stop, restart, or reconfigure the runtime.
 
 #### Scenario: Redelivery after a restart
 - **WHEN** a request, work delivery, or terminal notification is repeated after the service restarts
-- **THEN** the same lease and intent are recovered, no duplicate provider action or handoff occurs, and a confirmed terminal run permits release exactly once.
+- **THEN** the same lease and intent are recovered, no duplicate provider action or handoff occurs, and verified closure of all native attempts permits release exactly once.
 
 #### Scenario: Cancellation competes with handoff
 - **WHEN** an authorized release or cancellation races with the claim
-- **THEN** cancellation before claim prevents handoff, or after claim leaves the lease protected until the outcome is known and the run is terminal.
+- **THEN** cancellation before claim prevents handoff, or after claim leaves the lease protected until the outcome is known and all native attempts are closed.
 
-#### Scenario: Worker still has active work
-- **WHEN** the exact delegated run is still queued, dispatched, running, or waiting for a local directory, or its status is unknown
-- **THEN** release cannot recycle that held slot; when that run is confirmed terminal, the service frees the lease without stopping the runtime or disrupting any other active run.
+#### Scenario: Parent attempt failed but a native retry is still open
+- **WHEN** the initial or any subsequent attempt is terminal but a related native retry is queued, deferred, dispatched, running, waiting for a local directory, or may still be created
+- **THEN** release cannot recycle that held slot, including after service restart. The service frees the slot only after authoritative closure of the complete lineage, without stopping the runtime or disrupting any other active run.
