@@ -1,0 +1,48 @@
+{
+  "kind": "browserGrantResult",
+  "body": {
+    "version": 1,
+    "outcome": "ok",
+    "session": {
+      "sessionId": "bsess_demo_01",
+      "revision": "4",
+      "state": "active",
+      "createdAt": "2026-12-17T12:00:00Z",
+      "updatedAt": "2026-12-17T12:01:00Z",
+      "expiresAt": "2026-12-17T12:15:00Z",
+      "stoppedAt": null,
+      "providerId": "local-chromium",
+      "allocationOutcome": "allocated",
+      "cleanupOutcome": "notRequired",
+      "budgetReservation": {
+        "reservationId": "bres_demo_01",
+        "currency": "USD",
+        "maxSpendMinor": 0,
+        "reservedDurationSeconds": 900,
+        "state": "committed"
+      },
+      "network": {
+        "mode": "privateDevOrigin",
+        "originRef": "devorigin_demo_01"
+      },
+      "downloads": "deny",
+      "stopReasonCode": null,
+      "diagnostics": [
+        {
+          "code": "SESSION_ACTIVE",
+          "severity": "info",
+          "occurredAt": "2026-12-17T12:00:05Z"
+        }
+      ]
+    },
+    "grant": {
+      "grantId": "bgrant_demo_01",
+      "audience": "worker-capacity-browser-gateway",
+      "protocol": "cdp",
+      "endpoint": "wss://api.teck.cloud/v1/worker-capacity/browser/gateway/bsess_demo_01",
+      "token": "bsg_fictional_demo_token_not_a_credential_0000",
+      "issuedAt": "2026-12-17T12:01:00Z",
+      "expiresAt": "2026-12-17T12:06:00Z"
+    }
+  }
+}

@@ -1,0 +1,443 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://api.teck.cloud/contracts/worker-capacity/v1/browser/browser-policy.schema.json",
+  "title": "Browser broker policy cases (not client input)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "body"],
+  "properties": {
+    "kind": { "const": "browserPolicyDecisions" },
+    "body": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/case" }
+    }
+  },
+  "$defs": {
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scenarioId",
+        "operation",
+        "actor",
+        "condition",
+        "decision",
+        "reason",
+        "protectedDataExposed"
+      ],
+      "properties": {
+        "scenarioId": { "type": "string", "pattern": "^(allow|deny)-[a-z0-9-]+$" },
+        "operation": { "enum": ["create", "inspect", "grant", "release", "revoke", "fallback"] },
+        "actor": { "enum": ["taskProof", "hostSigned", "agentOnly", "broker"] },
+        "condition": { "type": "string", "pattern": "^[a-z][A-Za-z0-9]+$" },
+        "decision": { "enum": ["allow", "deny"] },
+        "reason": { "type": "string", "pattern": "^[a-zA-Z_]+$" },
+        "protectedDataExposed": { "const": false },
+        "httpStatus": { "enum": [200, 400, 401, 403, 503] },
+        "responseFixture": {
+          "enum": [
+            "example-session-grant.json",
+            "example-session-active.json",
+            "example-session-inspect-redacted.json",
+            "example-session-allocating-unknown.json",
+            "example-session-revoked-unknown-cleanup.json"
+          ]
+        },
+        "response": { "$ref": "#/$defs/refusal" },
+        "allocationAttempts": { "type": "integer", "minimum": 0 },
+        "originalSessionId": { "type": "string", "pattern": "^bsess_[A-Za-z0-9_-]+$" },
+        "deliveryChannel": { "enum": ["helperDirect", "hookBridge", "panel", "unavailable"] },
+        "state": { "enum": ["allocating", "active", "stopping", "closed"] },
+        "allocationOutcome": { "enum": ["none", "unknown", "allocated"] },
+        "cleanupOutcome": { "enum": ["notRequired", "pending", "unknown", "confirmed"] },
+        "reservationState": { "enum": ["reserved", "committed", "settling", "settled"] },
+        "slotHeld": { "type": "boolean" },
+        "grantInvalidated": { "type": "boolean" },
+        "fallbackEligible": { "type": "boolean" },
+        "noAllocationProven": { "type": "boolean" },
+        "policyUnchanged": { "type": "boolean" },
+        "sequential": { "type": "boolean" },
+        "nextCandidateReserved": { "type": "boolean" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": ["responseFixture"],
+            "properties": { "responseFixture": { "const": "example-session-grant.json" } }
+          },
+          "then": {
+            "properties": { "operation": { "const": "grant" }, "actor": { "const": "taskProof" } }
+          }
+        },
+        {
+          "if": {
+            "required": ["responseFixture"],
+            "properties": {
+              "responseFixture": { "const": "example-session-inspect-redacted.json" }
+            }
+          },
+          "then": {
+            "properties": {
+              "operation": { "const": "inspect" },
+              "actor": { "enum": ["taskProof", "hostSigned"] }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["responseFixture"],
+            "properties": { "responseFixture": { "const": "example-session-active.json" } }
+          },
+          "then": {
+            "properties": { "operation": { "const": "create" }, "actor": { "const": "taskProof" } }
+          }
+        },
+        {
+          "if": {
+            "required": ["responseFixture"],
+            "properties": {
+              "responseFixture": { "const": "example-session-allocating-unknown.json" }
+            }
+          },
+          "then": {
+            "properties": { "operation": { "const": "create" }, "actor": { "const": "taskProof" } }
+          }
+        },
+        {
+          "if": {
+            "required": ["responseFixture"],
+            "properties": {
+              "responseFixture": { "const": "example-session-revoked-unknown-cleanup.json" }
+            }
+          },
+          "then": {
+            "properties": { "operation": { "const": "revoke" }, "actor": { "const": "hostSigned" } }
+          }
+        },
+        {
+          "if": {
+            "required": ["operation", "decision"],
+            "properties": { "operation": { "const": "grant" }, "decision": { "const": "allow" } }
+          },
+          "then": {
+            "required": ["deliveryChannel"],
+            "properties": { "deliveryChannel": { "const": "helperDirect" } }
+          }
+        },
+        {
+          "if": {
+            "required": ["operation", "decision"],
+            "properties": {
+              "operation": { "not": { "const": "fallback" } },
+              "decision": { "const": "deny" }
+            }
+          },
+          "then": {
+            "oneOf": [
+              {
+                "properties": {
+                  "httpStatus": { "const": 200 },
+                  "reason": { "const": "not_found" },
+                  "response": {
+                    "const": { "version": 1, "outcome": "problem", "code": "not_found" }
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "httpStatus": { "const": 200 },
+                  "reason": { "const": "intent_conflict" },
+                  "response": {
+                    "const": { "version": 1, "outcome": "problem", "code": "intent_conflict" }
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "httpStatus": { "const": 200 },
+                  "reason": { "const": "session_already_active" },
+                  "response": {
+                    "const": {
+                      "version": 1,
+                      "outcome": "problem",
+                      "code": "session_already_active"
+                    }
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "httpStatus": { "const": 200 },
+                  "reason": { "const": "not_ready" },
+                  "response": {
+                    "const": { "version": 1, "outcome": "problem", "code": "not_ready" }
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "httpStatus": { "const": 200 },
+                  "reason": { "const": "stale_revision" },
+                  "response": {
+                    "const": { "version": 1, "outcome": "problem", "code": "stale_revision" }
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "httpStatus": { "const": 200 },
+                  "reason": { "const": "budget_denied" },
+                  "response": {
+                    "const": { "version": 1, "outcome": "problem", "code": "budget_denied" }
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "httpStatus": { "const": 200 },
+                  "reason": { "const": "policy_denied" },
+                  "response": {
+                    "const": { "version": 1, "outcome": "problem", "code": "policy_denied" }
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "httpStatus": { "const": 200 },
+                  "reason": { "const": "network_denied" },
+                  "response": {
+                    "const": { "version": 1, "outcome": "problem", "code": "network_denied" }
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "httpStatus": { "const": 200 },
+                  "reason": { "const": "provider_ineligible" },
+                  "response": {
+                    "const": { "version": 1, "outcome": "problem", "code": "provider_ineligible" }
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "httpStatus": { "const": 200 },
+                  "reason": { "const": "cleanup_pending" },
+                  "response": {
+                    "const": { "version": 1, "outcome": "problem", "code": "cleanup_pending" }
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "httpStatus": { "const": 400 },
+                  "reason": { "const": "VALIDATION_FAILED" },
+                  "response": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["type", "title", "status", "code"],
+                    "properties": {
+                      "type": { "const": "https://api.teck.cloud/problems/validation" },
+                      "title": { "const": "Request validation failed" },
+                      "status": { "const": 400 },
+                      "code": { "const": "VALIDATION_FAILED" }
+                    }
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "httpStatus": { "const": 401 },
+                  "reason": { "const": "UNAUTHENTICATED" },
+                  "response": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["type", "title", "status", "code"],
+                    "properties": {
+                      "type": { "const": "https://api.teck.cloud/problems/unauthenticated" },
+                      "title": { "const": "Authentication required" },
+                      "status": { "const": 401 },
+                      "code": { "const": "UNAUTHENTICATED" }
+                    }
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "httpStatus": { "const": 403 },
+                  "reason": { "const": "RESOURCE_NOT_VISIBLE" },
+                  "response": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["type", "title", "status", "code"],
+                    "properties": {
+                      "type": { "const": "https://api.teck.cloud/problems/not-visible" },
+                      "title": { "const": "Resource not available" },
+                      "status": { "const": 403 },
+                      "code": { "const": "RESOURCE_NOT_VISIBLE" }
+                    }
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "httpStatus": { "const": 503 },
+                  "reason": { "const": "SERVICE_UNAVAILABLE" },
+                  "response": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["type", "title", "status", "code"],
+                    "properties": {
+                      "type": { "const": "https://api.teck.cloud/problems/unavailable" },
+                      "title": { "const": "Temporarily unavailable" },
+                      "status": { "const": 503 },
+                      "code": { "const": "SERVICE_UNAVAILABLE" }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": { "properties": { "operation": { "const": "fallback" } } },
+          "then": {
+            "required": [
+              "allocationOutcome",
+              "noAllocationProven",
+              "policyUnchanged",
+              "sequential",
+              "nextCandidateReserved",
+              "fallbackEligible",
+              "slotHeld",
+              "reservationState"
+            ],
+            "properties": {
+              "actor": { "const": "broker" },
+              "httpStatus": false,
+              "response": false,
+              "responseFixture": false,
+              "slotHeld": { "const": true },
+              "sequential": { "const": true }
+            },
+            "if": { "properties": { "decision": { "const": "allow" } } },
+            "then": {
+              "properties": {
+                "allocationOutcome": { "const": "none" },
+                "noAllocationProven": { "const": true },
+                "policyUnchanged": { "const": true },
+                "nextCandidateReserved": { "const": true },
+                "fallbackEligible": { "const": true },
+                "reservationState": { "const": "reserved" }
+              }
+            },
+            "else": {
+              "properties": {
+                "nextCandidateReserved": { "const": false },
+                "fallbackEligible": { "const": false }
+              }
+            }
+          },
+          "else": {
+            "required": ["httpStatus"],
+            "if": { "properties": { "decision": { "const": "allow" } } },
+            "then": {
+              "required": ["responseFixture"],
+              "properties": {
+                "httpStatus": { "const": 200 },
+                "reason": { "const": "ok" },
+                "response": false
+              }
+            },
+            "else": {
+              "required": ["response"],
+              "properties": { "responseFixture": false },
+              "if": { "properties": { "httpStatus": { "const": 200 } } },
+              "then": { "properties": { "response": { "required": ["outcome"] } } },
+              "else": { "properties": { "response": { "required": ["status"] } } }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": ["allocationOutcome"],
+                "properties": { "allocationOutcome": { "const": "unknown" } }
+              },
+              {
+                "required": ["cleanupOutcome"],
+                "properties": { "cleanupOutcome": { "const": "unknown" } }
+              }
+            ]
+          },
+          "then": {
+            "required": ["slotHeld", "reservationState", "fallbackEligible"],
+            "properties": {
+              "slotHeld": { "const": true },
+              "reservationState": { "enum": ["committed", "settling"] },
+              "fallbackEligible": { "const": false },
+              "noAllocationProven": { "const": false }
+            }
+          }
+        }
+      ]
+    },
+    "refusal": {
+      "type": "object",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "required": ["version", "outcome", "code"],
+          "properties": {
+            "version": { "const": 1 },
+            "outcome": { "const": "problem" },
+            "code": {
+              "enum": [
+                "not_found",
+                "intent_conflict",
+                "session_already_active",
+                "not_ready",
+                "stale_revision",
+                "budget_denied",
+                "policy_denied",
+                "network_denied",
+                "provider_ineligible",
+                "cleanup_pending"
+              ]
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["type", "title", "status", "code"],
+          "properties": {
+            "type": {
+              "type": "string",
+              "pattern": "^https://api\\.teck\\.cloud/problems/[a-z-]+$"
+            },
+            "title": {
+              "enum": [
+                "Request validation failed",
+                "Authentication required",
+                "Resource not available",
+                "Temporarily unavailable"
+              ]
+            },
+            "status": { "enum": [400, 401, 403, 503] },
+            "code": {
+              "enum": [
+                "VALIDATION_FAILED",
+                "UNAUTHENTICATED",
+                "RESOURCE_NOT_VISIBLE",
+                "SERVICE_UNAVAILABLE"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}
