@@ -51,6 +51,56 @@ public sealed class OrderOutcomeIdempotencyTests
         order.UpdatedOn.ShouldBe(updatedAt);
     }
 
+    /// <summary>An expired checkout refresh clears stale payment details, and an identical replay changes nothing.</summary>
+    [Fact]
+    public void RepeatedExpiredCheckoutRefreshIsNoOp()
+    {
+        var now = DateTimeOffset.Parse("2026-12-08T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+        var order = Order.Create(
+            Guid.NewGuid().ToString("D"),
+            Guid.NewGuid().ToString("D"),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            new BasketSelection("shared", []),
+            Tier.Shared,
+            Money.Create(1_000, "USD").Value,
+            "{}",
+            now);
+        var leaseToken = Guid.NewGuid();
+        const string sessionId = "cs_test_checkout";
+        const string checkoutUrl = "https://checkout.example.com/session";
+        const string mode = "test";
+        const string accountId = "acct_checkout";
+        var expiresAt = now.AddMinutes(30);
+        var refreshAt = expiresAt.AddMinutes(1);
+
+        order.TryBeginCheckoutLease(leaseToken, now.AddMinutes(1), now).ShouldBeTrue();
+        order.ApplyCheckoutSession(leaseToken, sessionId, checkoutUrl, expiresAt, mode, accountId, now)
+            .IsError.ShouldBeFalse();
+        string.Equals(order.CheckoutUrl, checkoutUrl, StringComparison.Ordinal).ShouldBeTrue();
+        order.CheckoutExpiresAt.ShouldBe(expiresAt);
+        order.UpdatedOn.ShouldBe(now);
+        var revision = order.Revision;
+
+        order.RefreshCheckoutSession(sessionId, checkoutUrl: null, expiresAt: null, mode, accountId, refreshAt)
+            .IsError.ShouldBeFalse();
+        order.CheckoutUrl.ShouldBeNull();
+        order.CheckoutExpiresAt.ShouldBeNull();
+        order.Revision.ShouldBeGreaterThan(revision);
+        order.UpdatedOn.ShouldBe(refreshAt);
+        var refreshedRevision = order.Revision;
+
+        order.RefreshCheckoutSession(sessionId, checkoutUrl: null, expiresAt: null, mode, accountId, refreshAt.AddMinutes(1))
+            .IsError.ShouldBeFalse();
+        string.Equals(order.CheckoutProviderSessionId, sessionId, StringComparison.Ordinal).ShouldBeTrue();
+        string.Equals(order.CheckoutProviderMode, mode, StringComparison.Ordinal).ShouldBeTrue();
+        string.Equals(order.ProviderAccountId, accountId, StringComparison.Ordinal).ShouldBeTrue();
+        order.CheckoutUrl.ShouldBeNull();
+        order.CheckoutExpiresAt.ShouldBeNull();
+        order.Revision.ShouldBe(refreshedRevision);
+        order.UpdatedOn.ShouldBe(refreshAt);
+    }
+
     /// <summary>Retries after the first attempt never extend the provider idempotency retention.</summary>
     [Fact]
     public void CheckoutAmbiguityUsesFirstAttemptNotLatestRetry()

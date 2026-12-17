@@ -163,6 +163,54 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
         }
     }
 
+    /// <summary>Customer and admin cursors advance and terminate with either an update or a creation timestamp.</summary>
+    /// <returns>The continuation assertion task.</returns>
+    [Fact]
+    public async Task CustomerAndAdminContinueAcrossTwoIndependentOrders()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var stack = await CommerceStack.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        using var customerHttp = new CommerceHttp(stack.CustomerGatewayAddress);
+        using var adminHttp = new CommerceHttp(stack.AdminGatewayAddress);
+        var customerToken = (await keycloak.CustomerTokenAsync(keycloak.CustomerC, cancellationToken).ConfigureAwait(true)).AccessToken;
+        var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffFull, cancellationToken).ConfigureAwait(true);
+        var leading = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customerHttp,
+            customerToken,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var other = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customerHttp,
+            customerToken,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        leading.OrderId.ShouldNotBe(other.OrderId);
+
+        const string customerRoute = "/v1/commerce/orders";
+        var adminRoute = "/v1/admin/commerce/tenants/" + keycloak.TenantTwoId.ToString("D") + "/orders";
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        var leadingUpdatedOn = new DateTimeOffset(2030, 1, 2, 0, 0, 0, TimeSpan.Zero);
+        (await SetUpdatedOnAsync(connectionString, leading.OrderId, leadingUpdatedOn, cancellationToken).ConfigureAwait(true)).ShouldBe(1);
+        (await SetUpdatedOnAsync(connectionString, other.OrderId, leadingUpdatedOn.AddDays(-1), cancellationToken).ConfigureAwait(true)).ShouldBe(1);
+        await AssertTwoPageContinuationAsync(stack, customerHttp, customerRoute, customerToken, leading.OrderId, other.OrderId, cancellationToken).ConfigureAwait(true);
+        await AssertTwoPageContinuationAsync(stack, adminHttp, adminRoute, staffToken, leading.OrderId, other.OrderId, cancellationToken).ConfigureAwait(true);
+
+        var leadingCreatedAt = await Db.TimestampAsync(
+            connectionString,
+            """SELECT "CreatedAt" FROM orders."Orders" WHERE "Id" = $1""",
+            cancellationToken,
+            leading.OrderId).ConfigureAwait(true);
+        _ = leadingCreatedAt.ShouldNotBeNull();
+        (await SetUpdatedOnAsync(connectionString, leading.OrderId, updatedOn: null, cancellationToken).ConfigureAwait(true)).ShouldBe(1);
+        (await SetUpdatedOnAsync(connectionString, other.OrderId, leadingCreatedAt.Value.AddHours(-1), cancellationToken).ConfigureAwait(true)).ShouldBe(1);
+        await AssertTwoPageContinuationAsync(stack, customerHttp, customerRoute, customerToken, leading.OrderId, other.OrderId, cancellationToken).ConfigureAwait(true);
+        await AssertTwoPageContinuationAsync(stack, adminHttp, adminRoute, staffToken, leading.OrderId, other.OrderId, cancellationToken).ConfigureAwait(true);
+    }
+
     private static Task<DateTimeOffset?> ReadUpdatedOnAsync(
         string connectionString,
         Guid orderId,
@@ -309,6 +357,27 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
 
         response.Body.ShouldNotContain("fixture-license", Case.Sensitive);
         _ = stack;
+    }
+
+    private static async Task AssertTwoPageContinuationAsync(
+        CommerceStack stack,
+        CommerceHttp client,
+        string route,
+        string token,
+        Guid leadingOrderId,
+        Guid otherOrderId,
+        CancellationToken cancellationToken)
+    {
+        var first = await PageAsync(stack, client, route + "?limit=1", token, cancellationToken).ConfigureAwait(true);
+        first.Items.Length.ShouldBe(1);
+        Guid.Parse(first.Items[0]["orderId"]!.GetValue<string>()).ShouldBe(leadingOrderId);
+        var cursor = first.NextCursor.ShouldNotBeNull();
+        cursor.ShouldNotBeNullOrWhiteSpace();
+
+        var second = await FollowAsync(stack, client, route, token, cursor, cancellationToken).ConfigureAwait(true);
+        second.Items.Length.ShouldBe(1);
+        Guid.Parse(second.Items[0]["orderId"]!.GetValue<string>()).ShouldBe(otherOrderId);
+        second.NextCursor.ShouldBeNull();
     }
 
     private static async Task<Page> PageAsync(CommerceStack stack, CommerceHttp client, string path, string token, CancellationToken cancellationToken)
