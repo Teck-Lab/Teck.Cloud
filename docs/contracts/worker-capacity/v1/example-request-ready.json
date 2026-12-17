@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "outcome": "ok",
+  "lease": {
+    "leaseId": "10000000-0000-4000-8000-000000000009",
+    "intentId": "10000000-0000-4000-8000-000000000008",
+    "issueId": "10000000-0000-4000-8000-000000000003",
+    "workerClass": "local-omp",
+    "generation": 2,
+    "state": "ready",
+    "createdAt": "2026-12-01T12:00:00Z",
+    "updatedAt": "2026-12-01T12:00:05Z",
+    "readyExpiresAt": "2026-12-01T12:00:33Z"
+  }
+}

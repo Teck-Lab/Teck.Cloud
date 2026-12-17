@@ -1,0 +1,174 @@
+{
+  "manifest_version": 1,
+  "key": "cloud.teck.worker-capacity",
+  "name": "Worker Capacity",
+  "description": "Reserve local OMP capacity before native issue delegation.",
+  "version": "1.0.0",
+  "author": {
+    "name": "Teck.Cloud"
+  },
+  "scopes": ["net:worker-capacity.fixture.internal"],
+  "contributes": {
+    "surfaces": [
+      {
+        "key": "worker_capacity",
+        "type": "issue_panel",
+        "name": "Worker capacity",
+        "entry": "ui/main.js"
+      }
+    ],
+    "hooks": [
+      {
+        "key": "lease_request",
+        "name": "Request capacity",
+        "description": "Request local OMP capacity for the authorized issue. Reuse the intent ID on retry. Ready is not a grant.",
+        "triggers": ["ui", "agent"],
+        "input_schema": {
+          "type": "object",
+          "required": ["issueId", "intentId", "workerClass"],
+          "properties": {
+            "issueId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "intentId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "workerClass": {
+              "const": "local-omp"
+            }
+          },
+          "additionalProperties": false
+        },
+        "transport": {
+          "type": "http",
+          "url": "https://worker-capacity.fixture.internal/hooks/v1/lease-request"
+        },
+        "timeout_ms": 15000
+      },
+      {
+        "key": "lease_inspect",
+        "name": "Inspect lease",
+        "description": "Read the current lease on the authorized issue, without changing it.",
+        "triggers": ["ui", "agent"],
+        "input_schema": {
+          "type": "object",
+          "required": ["issueId", "leaseId"],
+          "properties": {
+            "issueId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "leaseId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "additionalProperties": false
+        },
+        "transport": {
+          "type": "http",
+          "url": "https://worker-capacity.fixture.internal/hooks/v1/lease-inspect"
+        },
+        "timeout_ms": 15000
+      },
+      {
+        "key": "lease_release",
+        "name": "Release lease",
+        "description": "Cancel before claim or check whether the held lease has been released. Never stops a worker.",
+        "triggers": ["ui", "agent"],
+        "input_schema": {
+          "type": "object",
+          "required": ["issueId", "leaseId"],
+          "properties": {
+            "issueId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "leaseId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "additionalProperties": false
+        },
+        "transport": {
+          "type": "http",
+          "url": "https://worker-capacity.fixture.internal/hooks/v1/lease-release"
+        },
+        "timeout_ms": 15000
+      },
+      {
+        "key": "lease_claim",
+        "name": "Claim handoff",
+        "description": "Assignment-triggered fixture leader only. Claim one handoff at the current generation. Never submit twice, even after a lost response.",
+        "triggers": ["agent"],
+        "input_schema": {
+          "type": "object",
+          "required": ["issueId", "leaseId", "generation"],
+          "properties": {
+            "issueId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "leaseId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          },
+          "additionalProperties": false
+        },
+        "transport": {
+          "type": "http",
+          "url": "https://worker-capacity.fixture.internal/hooks/v1/lease-claim"
+        },
+        "timeout_ms": 15000
+      },
+      {
+        "key": "lease_record_receipt",
+        "name": "Record receipt",
+        "description": "Original claimant run only. Record the candidate comment ID with the claim input generation, not the result generation. This does not confirm execution.",
+        "triggers": ["agent"],
+        "input_schema": {
+          "type": "object",
+          "required": ["issueId", "leaseId", "generation", "submissionId", "commentId"],
+          "properties": {
+            "issueId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "leaseId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "submissionId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "commentId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "additionalProperties": false
+        },
+        "transport": {
+          "type": "http",
+          "url": "https://worker-capacity.fixture.internal/hooks/v1/lease-record-receipt"
+        },
+        "timeout_ms": 15000
+      }
+    ]
+  }
+}

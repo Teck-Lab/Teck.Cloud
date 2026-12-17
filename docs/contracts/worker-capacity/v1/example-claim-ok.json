@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "outcome": "ok",
+  "lease": {
+    "leaseId": "10000000-0000-4000-8000-000000000009",
+    "intentId": "10000000-0000-4000-8000-000000000008",
+    "issueId": "10000000-0000-4000-8000-000000000003",
+    "workerClass": "local-omp",
+    "generation": 3,
+    "state": "handoff_unconfirmed",
+    "createdAt": "2026-12-01T12:00:00Z",
+    "updatedAt": "2026-12-01T12:00:10Z"
+  },
+  "handoff": {
+    "submissionId": "10000000-0000-4000-8000-000000000010",
+    "intentId": "10000000-0000-4000-8000-000000000008",
+    "nativeIdempotencyKey": "fixture-k-v5tRqnwp4bke",
+    "correlationMarker": "fixture-m-3u7JhLRhR5L0",
+    "target": {
+      "agentId": "10000000-0000-4000-8000-000000000012",
+      "runtimeId": "10000000-0000-4000-8000-000000000006",
+      "workspaceId": "10000000-0000-4000-8000-000000000002",
+      "issueId": "10000000-0000-4000-8000-000000000003",
+      "workerClass": "local-omp"
+    }
+  }
+}
