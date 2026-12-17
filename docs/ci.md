@@ -15,8 +15,8 @@ all selected image builds. Static handler verification exercises generated paths
 | ----------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
 | Backend or shared build inputs                        | Affected build, architecture and application tests, incremental coverage | Affected build and application tests, full architecture and full coverage |
 | Shared web controls, styles or tokens only            | Affected components, image and identity browser                          | Same                                                                      |
-| Cluster, deployment, identity image or AppHost inputs | Sandbox KIND                                                             | Full KIND                                                                 |
-| Cluster mode selection and mode-specific assertions   | Sandbox KIND                                                             | Full and sandbox KIND                                                     |
+| Cluster, deployment, AppHost or deployed build inputs | No KIND                                                                  | Fresh `full` KIND                                                         |
+| Mode selection or sandbox-specific platform inputs    | No KIND                                                                  | Fresh `full` and `sandbox` KIND                                           |
 | Documentation only                                    | Workspace checks and affected targets                                    | Same                                                                      |
 
 Use the target branch, never the source branch, to select child behavior. Mixed
@@ -24,11 +24,12 @@ changes retain the applicable backend checks. The [coverage job](coverage.md)
 owns .NET unit and integration execution when selected. PRs into main run both
 suites in full. A push to main can reuse those reports for the identical merged
 Git tree after checking the baseline again. Manual CI runs use fresh tests.
-The fast job still runs
-affected component tests. UI-only changes skip Redis failover and cluster setup.
-KIND selection uses platform paths, including identity fixtures, CI and Nx configuration.
-Deployment changes select KIND even if Nx lacks a manifest edge. An indirect
-dependency from KIND to ordinary service code alone does not start a cluster.
+The fast job still runs affected component tests. UI-only changes skip Redis
+failover but can affect the deployed Keycloak image. Outside integration-target
+PRs, KIND selection includes platform paths, identity fixtures, shared build
+inputs, CI and Nx configuration. Deployment changes select KIND even if Nx
+lacks a manifest edge. An indirect dependency from KIND to ordinary service
+code alone does not start a cluster.
 CI supplies the Sentinel address and installs verified KIND, kubectl and Helm.
 Each selected KIND matrix entry runs fresh and must succeed. The **Affected checks**
 gate rejects missing scope outputs, unexpected skips, failures and cancellations.
@@ -47,10 +48,10 @@ service discovery as the release selector.
 
 ## Proposed Sprint 1 CI changes (pending workflow landing)
 
-[PR #81](https://github.com/Teck-Lab/Teck.Cloud/pull/81) proposes the changes in
-this section. The current main selection table and guidance above remain
-in force until that workflow lands. Verify the workflow and results at the
-candidate revision before claiming any mode ran or was reused.
+The KIND rows above and this section describe the workflow proposed in
+[PR #81](https://github.com/Teck-Lab/Teck.Cloud/pull/81). Until it lands, check the
+workflow at the candidate revision for the applicable policy. Verify each selected
+mode's results before claiming it ran.
 
 Keep two bounded coverage workers draining one project queue. The
 [proposed coverage worker failure handling](test-tooling.md#proposed-coverage-worker-failures)
@@ -74,9 +75,8 @@ Keep independent jobs parallel.
   platform inputs such as `KindCommonPlatform.cs` run `full` only. Ordinary
   application code with no deployed-input edge and prose-only changes select no
   KIND. A passing `full` run is not proof that `sandbox` ran.
-- **Push to `main`:** Use the same affected-mode selection. For each selected mode,
-  reuse only verified, equivalent successful execution for that mode on a
-  same-repository PR targeting `main`; otherwise provision it fresh.
+- **Push to `main`:** Use the same affected-mode selection and run every selected
+  mode **fresh**, even if PR checks passed for the same Git tree.
 - **`workflow_dispatch`:** Required `kind_mode` choice: `sandbox`, `full` (default),
   or `both`. It overrides diff selection only for KIND and runs the chosen modes
   fresh. It never replaces required PR or push checks.
@@ -92,40 +92,31 @@ For on-demand local sandbox proof, run `TECK_KIND_MODE=sandbox bun run test:kube
 Local runs do not replace required CI. Nightly regression remains TODO in the
 [CI roadmap](ci-roadmap.md#activation-before-relying-on-the-gates).
 
-### Proposed reuse versus fresh execution
+### Fresh execution and diagnostics
 
-On a push to `main`, verify evidence independently for each already-selected mode:
+Every selected matrix entry loads the shared Keycloak archive from the same run,
+sets `TECK_KIND_MODE` to its mode and runs the cluster test with CTRF reporting:
 
-- Correlate the landing SHA to one merged, same-repository PR targeting `main`.
-  Use GitHub-native metadata to verify the successful `ci.yml` PR run for its
-  final head, matching repository, workflow, event, PR and exact run attempt.
-  Require exactly one `Kubernetes E2E` matrix job for that mode and an actually
-  successful `Selected Kubernetes E2E` step.
-- Require one valid, unexpired success artifact for that run, attempt and mode,
-  backed by nonzero `Kind.E2ETests` results. Validate its fields against GitHub
-  and Git: verify the tested merge commit and its PR head/base, then require its
-  tree to equal the push tree. A matching PR head SHA or a claim in a receipt
-  alone is not proof of the tested tree.
-- Require the same runner image and equivalent inputs for that exact mode,
-  including the workflow, pinned tools, config, lockfiles and immutable image/chart
-  inputs. If an input cannot be resolved and compared, execute the mode fresh.
+```sh
+mkdir "$RUNNER_TEMP/kind-results"
+bun run test:kubernetes --args="--no-build --no-restore --results-directory $RUNNER_TEMP/kind-results --report-xunit-ctrf --report-xunit-ctrf-filename tests.json"
+node tools/merged-kind.mjs result
+```
 
-Forks, direct pushes, stale, wrong-attempt, duplicate, malformed or missing
-evidence, failed lookups, and failed, cancelled or skipped test steps all require
-fresh execution. Lookup uses job-scoped read-only access. Reuse transfers evidence,
-not images: runner-local images are not published or pulled across machines for reuse.
-Record the mode and whether it executed or reused proof, with the tested tree and
-prior PR/run attempt on reuse. Do not claim a live result when evidence is unavailable.
+The report must contain a passing
+`Kind.E2ETests.ClusterTests.ClusterRunsManifestAndCleansUp`. Its summary must
+match a nonzero test count and every test must pass. Missing, malformed, empty,
+skipped, failed or unrelated results fail the mode. **Affected checks** requires
+all selected modes to succeed. Even on failure, CI always uploads available
+`kind-results/` and other diagnostics as `verification-kubernetes-<mode>-<sha>`
+for seven days, using the tested SHA.
 
-Every selected mode stays in the matrix and must succeed. A fresh execution's real
-failure propagates; a reused mode succeeds only after verification, not by skipping
-its job. **Affected checks** still rejects missing scope outputs, unexpected skips,
-failures and cancellations. Evidence is named by job and mode. The **Security and
-quality gate** and existing security, branch and publication rules still apply.
-
-Hosted same-tree KIND reuse is unverified: the tooling tests did not run a cluster
-or verify hosted reuse. On current main, selected modes run fresh until the
-workflow lands and hosted evidence establishes reuse.
+PR #81 has no KIND reuse lookup, receipts, extra reuse permissions or Keycloak
+image-ID output. The separate [coverage policy](coverage.md) is unchanged.
+Positive same-tree KIND reuse is a separate proposed outcome (04R). It requires
+its own plan, review and approval, plus build-free verification of immutable,
+equivalent inputs for each mode, including browser and OS dependencies, workloads,
+configuration and runner. A matching Git tree alone is not enough.
 
 ## Publication boundary
 

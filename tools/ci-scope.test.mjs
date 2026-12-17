@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { selectLanes } from "./ci-scope.mjs";
+import kind from "../tests/e2e/kubernetes/Kind.E2ETests/project.json" with { type: "json" };
+import { selectLanes, uncertainDeletion } from "./ci-scope.mjs";
+
+const pr = { eventName: "pull_request" };
+const push = { eventName: "push" };
+const empty = { images: [], aspire: [], static: [] };
 
 const targets = {
   images: ["keycloak-theme"],
@@ -8,20 +13,20 @@ const targets = {
   static: ["SharedKernel.Infrastructure.IntegrationTests"],
 };
 
-test("theme changes still exercise browser login without provisioning clusters or running .NET coverage", () => {
+test("transitive theme inputs select the deployed image and browser without .NET coverage", () => {
   for (const file of [
     "src/packages/ui/button.tsx",
     "src/packages/styles/theme.css",
     "src/packages/design-tokens/palette.json",
   ]) {
-    const plan = selectLanes([file], targets, "main");
+    const plan = selectLanes([file], targets, "main", pr);
     assert.equal(plan.aspire, true);
     assert.equal(plan.web, true);
     assert.equal(plan.identity, true);
     assert.equal(plan.images, false);
     assert.equal(plan.coverage, false);
     assert.equal(plan.static, false);
-    assert.deepEqual(plan.modes, []);
+    assert.deepEqual(plan.modes, ["full"]);
   }
 });
 
@@ -31,47 +36,168 @@ test("mixed edits and unknown inputs keep backend checks, including a baseline-o
     "tools/coverage-baseline.json",
     "Directory.Build.props",
   ]) {
-    const plan = selectLanes(["src/packages/ui/button.tsx", file], targets, "main");
+    const plan = selectLanes(["src/packages/ui/button.tsx", file], targets, "main", pr);
     assert.equal(plan.coverage, true);
     assert.equal(plan.incremental, false);
     assert.equal(plan.static, true);
     assert.equal(plan.aspire, true);
+    assert.deepEqual(plan.modes, ["full"]);
+  }
+});
+
+test("only same-target integration PRs suppress KIND, not other affected lanes", () => {
+  for (const file of [
+    "deployment/base/identity/service.yaml",
+    "tests/fixtures/Identity.TestHost/packages.lock.json",
+    "tools/ci-scope.mjs",
+  ]) {
+    const child = selectLanes([file], targets, "integration/example", pr);
+    assert.deepEqual(child.modes, []);
+    assert.equal(child.kubernetes, false);
+    assert.equal(child.aspire, true);
+    assert.equal(child.incremental, !file.startsWith("deployment/"));
+  }
+  for (const base of ["main", "", "unexpected"]) {
+    assert.deepEqual(
+      selectLanes(["deployment/base/identity/service.yaml"], empty, base, pr).modes,
+      ["full"],
+    );
+  }
+});
+
+test("prose never selects KIND; machine contracts reach backend and only deployed consumers", () => {
+  for (const file of [
+    "docs/testing.md",
+    "docs/other.json",
+    "docs/contracts/commerce/v1/routes.md",
+    "deployment/README.md",
+  ]) {
+    const plan = selectLanes([file], empty, "main", pr);
+    assert.equal(
+      plan.identity ||
+        plan.images ||
+        plan.aspire ||
+        plan.coverage ||
+        plan.static ||
+        plan.kubernetes,
+      false,
+    );
+    assert.deepEqual(selectLanes([file], targets, "main", pr).modes, []);
+  }
+  for (const ext of ["proto", "json", "yaml"]) {
+    const files = [`docs/contracts/commerce/v2/api.${ext}`];
+    const plan = selectLanes(files, { ...targets, images: ["Orders"] }, "main", pr);
+    assert.equal(plan.coverage && plan.static && plan.aspire, true);
     assert.deepEqual(plan.modes, []);
+    assert.deepEqual(
+      selectLanes(files, { ...empty, images: ["Identity.TestHost"] }, "", push).modes,
+      ["full"],
+    );
   }
 });
 
-test("child PRs use incremental coverage and sandbox KIND only for relevant platform changes", () => {
-  const child = "integration/teccl-35";
-  const ordinary = selectLanes(["src/services/orders/Order.cs"], targets, child);
-  assert.equal(ordinary.incremental, true);
-  assert.deepEqual(ordinary.modes, []);
-  const files = ["deployment/base/identity/service.yaml"];
-  assert.deepEqual(selectLanes(files, targets, child).modes, ["sandbox"]);
-  for (const target of ["main", "", "unexpected"]) {
-    assert.deepEqual(selectLanes(files, targets, target).modes, ["full"]);
+test("explicit deployment, build, lock and linked inputs work without Nx edges", () => {
+  for (const file of [
+    "deployment/local/identity/kustomization.yaml",
+    "tests/fixtures/Identity.TestHost/packages.lock.json",
+    "tests/fixtures/Identity.ClusterProbe/Dockerfile",
+    "tests/e2e/web/Identity.E2ETests/IdentityProvisioner.cs",
+    "src/aspire/Teck.Cloud.AppHost/Identity/runtime.json",
+    "src/aspire/Teck.Cloud.AppHost/KindCommonPlatform.cs",
+    "tests/e2e/kubernetes/Kind.E2ETests/Manifests/smoke.yaml",
+    "Directory.Build.props",
+    "bun.lock",
+    ".dockerignore",
+    "nx.json",
+  ]) {
+    for (const event of [pr, push]) {
+      assert.deepEqual(selectLanes([file], empty, "main", event).modes, ["full"], file);
+    }
   }
 });
 
-test("docs do not request runners and a deployment overlay triggers KIND even without an Nx edge", () => {
-  const empty = { images: [], aspire: [], static: [] };
-  const plan = selectLanes(["docs/testing.md"], empty, "main");
-  assert.equal(
-    plan.identity || plan.images || plan.aspire || plan.coverage || plan.static || plan.kubernetes,
-    false,
+test("only exact deployed image intersections count, not unrelated apps or Aspire projects", () => {
+  const { projects } = kind.targets["test:kubernetes"].dependsOn.find(
+    (dependency) => dependency.target === "container:build",
   );
+  for (const image of [...projects, "Identity.TestHost2", "Orders"]) {
+    const plan = selectLanes(
+      ["src/shared/library/Input.cs"],
+      { ...empty, images: [image] },
+      "main",
+      pr,
+    );
+    assert.equal(plan.kubernetes, projects.includes(image));
+  }
   assert.deepEqual(
-    selectLanes(["deployment/local/identity/kustomization.yaml"], empty, "main").modes,
-    ["full"],
+    selectLanes(["src/aspire/Other.AppHost/Program.cs"], empty, "main", pr).modes,
+    [],
   );
 });
 
-test("changes to KIND mode handling exercise both configurations on main", () => {
+test("mode-sensitive edits exercise both on PR and push, including either side of a rename", () => {
   for (const file of [
     "src/aspire/Teck.Cloud.AppHost/KindHostingExtensions.cs",
+    "src/aspire/Teck.Cloud.AppHost/KindIdentityHostingExtensions.cs",
+    "src/aspire/Teck.Cloud.AppHost/StartupPreflight.cs",
     "tests/e2e/kubernetes/Kind.E2ETests/ClusterTests.cs",
+    "tests/e2e/kubernetes/Kind.E2ETests/SandboxTests.cs",
+    "deployment/local/identity/ambient.yaml",
+    "deployment/sandbox/resource.yaml",
+    "tools/ci-scope.mjs",
+    ".github/workflows/ci.yml",
   ]) {
-    assert.deepEqual(selectLanes([file], targets, "main").modes, ["full", "sandbox"]);
-    assert.deepEqual(selectLanes([file], targets, "integration/example").modes, ["sandbox"]);
+    assert.deepEqual(
+      selectLanes([file, "outside/new"], empty, "main", pr).modes,
+      ["full", "sandbox"],
+      file,
+    );
+    assert.deepEqual(
+      selectLanes(["outside/old", file], empty, "", push).modes,
+      ["full", "sandbox"],
+      file,
+    );
+  }
+});
+
+test("a lost build input falls back to full unless the project is demonstrably unrelated", () => {
+  const project = "src/services/orders/Orders/Orders.csproj";
+  const old = "src/services/orders/Orders/Old.cs";
+  const removed = "shared/runtime.json";
+  const before = [project, old, removed];
+  assert.equal(uncertainDeletion([old], before, [project]), false);
+  assert.equal(uncertainDeletion([project, old], before, []), true);
+  const uncertainPlatformImpact = uncertainDeletion([removed, "new.json"], before, [
+    project,
+    old,
+    "new.json",
+  ]);
+  assert.deepEqual(
+    selectLanes([removed], empty, "main", { ...pr, uncertainPlatformImpact }).modes,
+    ["full"],
+  );
+  assert.equal(uncertainDeletion([removed], before, before), false);
+});
+
+test("dispatch affects KIND only and cannot override required PR or push modes", () => {
+  const eventName = "workflow_dispatch";
+  for (const [manualKindMode, modes] of [
+    ["full", ["full"]],
+    ["sandbox", ["sandbox"]],
+    ["both", ["full", "sandbox"]],
+  ]) {
+    const plan = selectLanes([], empty, "", { eventName, manualKindMode });
+    assert.deepEqual(plan.modes, modes);
+    assert.equal(plan.kubernetes && plan.identity, true);
+    assert.equal(plan.coverage || plan.aspire || plan.images, false);
+  }
+  for (const manualKindMode of [undefined, "", "auto", "constructor"]) {
+    assert.throws(() => selectLanes([], empty, "", { eventName, manualKindMode }));
+  }
+  for (const event of [pr, push]) {
+    assert.throws(() =>
+      selectLanes([], empty, "integration/x", { ...event, manualKindMode: "sandbox" }),
+    );
   }
 });
 
@@ -80,6 +206,7 @@ test("service images and coverage run independently even with no affected theme"
     ["src/services/orders/Order.cs"],
     { ...targets, images: ["Orders"] },
     "main",
+    pr,
   );
   assert.equal(plan.identity, true);
   assert.equal(plan.images, true);

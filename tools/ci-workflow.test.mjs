@@ -42,6 +42,183 @@ test("required check preserves its name and includes every parallel lane", () =>
   assert.equal(workflow.jobs.kubernetes.env.TECK_KIND_MODE, `\${{ matrix.mode }}`);
 });
 
+test("dispatch and target are passed as data; fast checks precede restore", () => {
+  const { kind_mode } = workflow.on.workflow_dispatch.inputs;
+  assert.equal(kind_mode.type, "choice");
+  assert.equal(kind_mode.required, true);
+  assert.equal(kind_mode.default, "full");
+  assert.deepEqual(kind_mode.options, ["sandbox", "full", "both"]);
+  assert.match(workflow.concurrency.group, /github\.event_name/);
+  const plan = workflow.jobs.scope.steps.find((step) => step.id === "plan");
+  assert.equal(plan.env.GITHUB_EVENT_NAME, `\${{ github.event_name }}`);
+  assert.equal(plan.env.GITHUB_BASE_REF, `\${{ github.base_ref }}`);
+  assert.equal(plan.env.TECK_CI_KIND_MODE, `\${{ inputs.kind_mode }}`);
+  assert.equal(plan.run, "node tools/ci-scope.mjs");
+  const order = [
+    "bun install --frozen-lockfile",
+    "bun run check",
+    "bun run test:tooling",
+    "dotnet restore Teck.Cloud.slnx --locked-mode",
+  ];
+  assert.deepEqual(
+    workflow.jobs.fast.steps.map((step) => step.run).filter((run) => order.includes(run)),
+    order,
+  );
+});
+
+test("every selected mode runs fresh with verified tools and propagates failure", () => {
+  const job = workflow.jobs.kubernetes;
+  assert.equal(job.name, `Kubernetes E2E (\${{ matrix.mode }})`);
+  assert.equal(job.if, "needs.scope.outputs.kubernetes == 'true'");
+  assert.deepEqual(workflow.permissions, { contents: "read" });
+  assert.equal(job.permissions, undefined);
+  assert.equal(job["continue-on-error"], undefined);
+  const action = (name) => job.steps.find((step) => step.uses?.startsWith(`${name}@`));
+  const named = (name) => job.steps.find((step) => step.name === name);
+  const checkout = action("actions/checkout");
+  const node = action("actions/setup-node");
+  const bun = action("oven-sh/setup-bun");
+  const dotnet = action("actions/setup-dotnet");
+  const install = named("Install pinned workspace dependencies");
+  const restore = named("Restore .NET projects");
+  const download = action("actions/download-artifact");
+  const load = named("Load the shared Keycloak image");
+  const baseline = named("Materialize the first-run empty-tree baseline");
+  const tools = named("Install pinned KIND, kubectl and Helm");
+  const selected = named("Selected Kubernetes E2E");
+  const diagnostics = named("Upload verification evidence");
+  let previous = -1;
+  for (const step of [
+    checkout,
+    node,
+    bun,
+    dotnet,
+    install,
+    restore,
+    download,
+    load,
+    baseline,
+    tools,
+    selected,
+    diagnostics,
+  ]) {
+    const index = job.steps.indexOf(step);
+    assert(index > previous, `Missing or out-of-order step: ${step?.name ?? step?.uses}`);
+    previous = index;
+    assert.equal(step.if, step === diagnostics ? "always()" : undefined);
+    assert.equal(step["continue-on-error"], undefined);
+  }
+  assert.equal(checkout.with["fetch-depth"], 0);
+  assert.equal(checkout.with["persist-credentials"], false);
+  assert.equal(node.with["node-version-file"], ".node-version");
+  assert.equal(bun.with["bun-version-file"], "package.json");
+  assert.equal(dotnet.with["global-json-file"], "global.json");
+  assert.equal(install.run, "bun install --frozen-lockfile");
+  assert.equal(restore.run, "dotnet restore Teck.Cloud.slnx --locked-mode");
+  assert.equal(download.with.name, `\${{ needs.identity.outputs.archive }}`);
+  assert.equal(download.with.path, `\${{ runner.temp }}/identity`);
+  assert.equal(load.run, 'docker load -i "$RUNNER_TEMP/identity/keycloak.tar"');
+  assert.equal(baseline.run, "git hash-object -w -t tree --stdin < /dev/null");
+  assert.deepEqual(
+    job.steps.filter((step) => step.run?.includes("sha256sum --check")),
+    [tools],
+  );
+  assert.match(tools.run, /v0\.33\.0\/kind-linux-amd64\.sha256sum/);
+  assert.match(tools.run, /v1\.37\.2\/bin\/linux\/amd64\/kubectl\.sha256/);
+  assert.match(tools.run, /helm-v4\.1\.4-linux-amd64\.tar\.gz\.sha256sum/);
+  const checks = tools.run.split("\n").filter((line) => line.includes("sha256sum --check"));
+  for (const checksum of ["kind.sha256sum", "kubectl.sha256", "helm.sha256sum"]) {
+    assert(checks.some((line) => line.includes(checksum)));
+  }
+  assert.match(tools.run, /echo "\$RUNNER_TEMP" >> "\$GITHUB_PATH"/);
+  assert.deepEqual(selected.run.trim().split("\n"), [
+    'mkdir "$RUNNER_TEMP/kind-results"',
+    'bun run test:kubernetes --args="--no-build --no-restore --results-directory $RUNNER_TEMP/kind-results --report-xunit-ctrf --report-xunit-ctrf-filename tests.json"',
+    "node tools/merged-kind.mjs result",
+  ]);
+  assert.match(diagnostics.uses, /^actions\/upload-artifact@/);
+  assert.equal(
+    diagnostics.with.name,
+    `verification-kubernetes-\${{ matrix.mode }}-\${{ github.sha }}`,
+  );
+  assert.equal(diagnostics.with["retention-days"], 7);
+  assert.equal(diagnostics.with["if-no-files-found"], "ignore");
+  assert(diagnostics.with.path.split("\n").includes(`\${{ runner.temp }}/kind-results/`));
+});
+
+test("KIND has no reuse authority or receipts; coverage still rechecks its reports", () => {
+  const { kubernetes, identity, coverage } = workflow.jobs;
+  assert.doesNotMatch(
+    JSON.stringify(kubernetes),
+    /GH_TOKEN|KEYCLOAK_IMAGE_ID|kind_(?:inputs|reuse|evidence)|reused|(?:Record|Upload) KIND evidence/i,
+  );
+  for (const job of Object.values(workflow.jobs)) {
+    for (const step of job.steps) {
+      assert.doesNotMatch(step.run ?? "", /merged-kind\.mjs\s+(?:reuse|inputs|record)\b/);
+    }
+  }
+  assert.deepEqual(identity.outputs, { archive: `\${{ steps.identity.outputs.archive }}` });
+  for (const step of identity.steps) assert.doesNotMatch(step.run ?? "", /image_id/);
+  const recheck = coverage.steps.find((step) => step.id === "recheck");
+  assert.equal(recheck.if, "github.event_name == 'push'");
+  assert.match(
+    recheck.run,
+    /node tools\/merged-coverage\.mjs && node tools\/coverage\.mjs --reports-only --seed-cache/,
+  );
+  assert.match(recheck.run, /COVERAGE_REUSED=true/);
+  for (const name of ["Download the shared Keycloak image", "Load the shared Keycloak image"]) {
+    const step = coverage.steps.find((candidate) => candidate.name === name);
+    assert.equal(step.if, "env.COVERAGE_REUSED != 'true'");
+  }
+  const enforce = coverage.steps.find((step) => step.run?.includes("bun run coverage:incremental"));
+  assert.equal(enforce.if, "steps.recheck.outputs.reused != 'true'");
+});
+
+test("native Security gate still requires the separate non-cluster manifest proof", () => {
+  const { jobs } = parse(
+    fs.readFileSync(new URL("../.github/workflows/security.yml", import.meta.url), "utf8"),
+  );
+  const manifests = jobs["kubernetes-manifests"];
+  assert(!manifests.if && !manifests["continue-on-error"]);
+  const commands = manifests.steps.map((step) => step.run).join("\n");
+  for (const scanner of [
+    'kubectl" kustomize',
+    'kubeconform" -strict',
+    'kubescape" scan',
+    'kyverno" test',
+    'kyverno" apply',
+  ])
+    assert(commands.includes(scanner));
+  assert.equal(jobs.gate.name, "Security and quality gate");
+  assert.equal(jobs.gate.if, "always()");
+  assert.deepEqual(jobs.gate.needs, [
+    "quality",
+    "dependencies",
+    "codeql",
+    "configuration",
+    "kubernetes-manifests",
+    "dependency-review",
+  ]);
+  const [gate] = jobs.gate.steps;
+  assert.equal(gate.env.KUBERNETES, `\${{ needs.kubernetes-manifests.result }}`);
+  for (const EVENT of ["pull_request", "push"]) {
+    for (const KUBERNETES of ["success", "failure", "cancelled", "skipped"]) {
+      const env = {
+        ...process.env,
+        EVENT,
+        KUBERNETES,
+        QUALITY: "success",
+        DEPENDENCIES: "success",
+        CODEQL: "success",
+        CONFIGURATION: "success",
+        REVIEW: EVENT === "pull_request" ? "success" : "skipped",
+      };
+      const result = spawnSync("bash", ["-ec", gate.run], { env });
+      assert.equal(result.status, KUBERNETES === "success" ? 0 : 1);
+    }
+  }
+});
+
 test("gate permits only explicit skips, including when all optional jobs are unnecessary", () => {
   const results = success();
   verifyCiResults(results);
