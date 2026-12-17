@@ -66,78 +66,112 @@ test("dispatch and target are passed as data; fast checks precede restore", () =
   );
 });
 
-test("only main pushes check reuse; selected fresh modes must execute and propagate failure", () => {
+test("every selected mode runs fresh with verified tools and propagates failure", () => {
   const job = workflow.jobs.kubernetes;
   assert.equal(job.name, `Kubernetes E2E (\${{ matrix.mode }})`);
   assert.equal(job.if, "needs.scope.outputs.kubernetes == 'true'");
-  assert.deepEqual(job.permissions, { contents: "read", actions: "read", "pull-requests": "read" });
-  assert(!job["continue-on-error"]);
+  assert.deepEqual(workflow.permissions, { contents: "read" });
+  assert.equal(job.permissions, undefined);
+  assert.equal(job["continue-on-error"], undefined);
   const action = (name) => job.steps.find((step) => step.uses?.startsWith(`${name}@`));
   const named = (name) => job.steps.find((step) => step.name === name);
-  const identified = (id) => job.steps.find((step) => step.id === id);
   const checkout = action("actions/checkout");
   const node = action("actions/setup-node");
-  const helm = named("Install pinned Helm for KIND input verification");
-  const reuse = identified("kind_reuse");
-  const inputs = identified("kind_inputs");
+  const bun = action("oven-sh/setup-bun");
+  const dotnet = action("actions/setup-dotnet");
+  const install = named("Install pinned workspace dependencies");
+  const restore = named("Restore .NET projects");
+  const download = action("actions/download-artifact");
+  const load = named("Load the shared Keycloak image");
+  const baseline = named("Materialize the first-run empty-tree baseline");
+  const tools = named("Install pinned KIND, kubectl and Helm");
+  const selected = named("Selected Kubernetes E2E");
+  const diagnostics = named("Upload verification evidence");
+  let previous = -1;
+  for (const step of [
+    checkout,
+    node,
+    bun,
+    dotnet,
+    install,
+    restore,
+    download,
+    load,
+    baseline,
+    tools,
+    selected,
+    diagnostics,
+  ]) {
+    const index = job.steps.indexOf(step);
+    assert(index > previous, `Missing or out-of-order step: ${step?.name ?? step?.uses}`);
+    previous = index;
+    assert.equal(step.if, step === diagnostics ? "always()" : undefined);
+    assert.equal(step["continue-on-error"], undefined);
+  }
   assert.equal(checkout.with["fetch-depth"], 0);
   assert.equal(checkout.with["persist-credentials"], false);
   assert.equal(node.with["node-version-file"], ".node-version");
-  assert.equal(helm.if, undefined);
-  assert.match(helm.run, /helm-v4\.1\.4-linux-amd64\.tar\.gz\.sha256sum/);
-  assert.match(helm.run, /sha256sum --check/);
-  assert.match(helm.run, />> "\$GITHUB_PATH"/);
-  const index = (step) => job.steps.indexOf(step);
-  assert(index(node) < index(helm) && index(helm) < index(reuse) && index(helm) < index(inputs));
-  assert.equal(reuse.if, "github.event_name == 'push' && github.ref == 'refs/heads/main'");
-  assert.equal(reuse.run, "node tools/merged-kind.mjs reuse");
-  assert.equal(reuse.env.GH_TOKEN, `\${{ github.token }}`);
-  const pr =
-    "github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository";
-  assert.equal(inputs.if, pr);
-  assert.equal(inputs.run, "node tools/merged-kind.mjs inputs");
-  const selected = identified("kind_tests");
-  const download = named("Download the shared Keycloak image");
-  const load = named("Load the shared Keycloak image");
-  for (const step of [
-    action("oven-sh/setup-bun"),
-    action("actions/setup-dotnet"),
-    named("Install pinned workspace dependencies"),
-    named("Restore .NET projects"),
-    download,
-    load,
-    named("Materialize the first-run empty-tree baseline"),
-    named("Install pinned KIND and kubectl"),
-    selected,
-  ]) {
-    assert(index(step) > index(reuse));
-    assert.equal(step.if, "steps.kind_reuse.outputs.reused != 'true'");
-    assert(!step["continue-on-error"]);
-  }
+  assert.equal(bun.with["bun-version-file"], "package.json");
+  assert.equal(dotnet.with["global-json-file"], "global.json");
+  assert.equal(install.run, "bun install --frozen-lockfile");
+  assert.equal(restore.run, "dotnet restore Teck.Cloud.slnx --locked-mode");
   assert.equal(download.with.name, `\${{ needs.identity.outputs.archive }}`);
-  assert.match(load.run, /docker load/);
-  assert.equal(selected.name, "Selected Kubernetes E2E");
-  assert.match(selected.run, /bun run test:kubernetes .*--report-xunit-ctrf/);
-  assert.match(selected.run, /node tools\/merged-kind.mjs result/);
-  const record = identified("kind_evidence");
-  const upload = named(`Upload KIND evidence \${{ steps.kind_evidence.outputs.sha256 }}`);
-  const diagnostics = named("Upload verification evidence");
-  assert(index(selected) < index(record) && index(record) < index(upload));
-  assert.equal(record.if, `success() && steps.kind_tests.outcome == 'success' && ${pr}`);
-  assert.equal(record.name, `Record KIND evidence for \${{ github.ref }} at \${{ github.sha }}`);
-  assert.equal(record.run, "node tools/merged-kind.mjs record");
-  assert.equal(upload.if, "success() && steps.kind_evidence.outcome == 'success'");
-  assert.equal(upload.name, `Upload KIND evidence \${{ steps.kind_evidence.outputs.sha256 }}`);
-  assert.deepEqual(upload.with, {
-    name: `\${{ steps.kind_evidence.outputs.name }}`,
-    path: `\${{ runner.temp }}/kind-evidence.json`,
-    "if-no-files-found": "error",
-    "retention-days": 7,
-  });
-  assert.doesNotMatch(upload.with.path, /kind-results/);
-  assert.equal(diagnostics.if, "always()");
-  assert.match(diagnostics.with.name, /^verification-kubernetes-/);
+  assert.equal(download.with.path, `\${{ runner.temp }}/identity`);
+  assert.equal(load.run, 'docker load -i "$RUNNER_TEMP/identity/keycloak.tar"');
+  assert.equal(baseline.run, "git hash-object -w -t tree --stdin < /dev/null");
+  assert.deepEqual(
+    job.steps.filter((step) => step.run?.includes("sha256sum --check")),
+    [tools],
+  );
+  assert.match(tools.run, /v0\.33\.0\/kind-linux-amd64\.sha256sum/);
+  assert.match(tools.run, /v1\.37\.2\/bin\/linux\/amd64\/kubectl\.sha256/);
+  assert.match(tools.run, /helm-v4\.1\.4-linux-amd64\.tar\.gz\.sha256sum/);
+  const checks = tools.run.split("\n").filter((line) => line.includes("sha256sum --check"));
+  for (const checksum of ["kind.sha256sum", "kubectl.sha256", "helm.sha256sum"]) {
+    assert(checks.some((line) => line.includes(checksum)));
+  }
+  assert.match(tools.run, /echo "\$RUNNER_TEMP" >> "\$GITHUB_PATH"/);
+  assert.deepEqual(selected.run.trim().split("\n"), [
+    'mkdir "$RUNNER_TEMP/kind-results"',
+    'bun run test:kubernetes --args="--no-build --no-restore --results-directory $RUNNER_TEMP/kind-results --report-xunit-ctrf --report-xunit-ctrf-filename tests.json"',
+    "node tools/merged-kind.mjs result",
+  ]);
+  assert.match(diagnostics.uses, /^actions\/upload-artifact@/);
+  assert.equal(
+    diagnostics.with.name,
+    `verification-kubernetes-\${{ matrix.mode }}-\${{ github.sha }}`,
+  );
+  assert.equal(diagnostics.with["retention-days"], 7);
+  assert.equal(diagnostics.with["if-no-files-found"], "ignore");
   assert(diagnostics.with.path.split("\n").includes(`\${{ runner.temp }}/kind-results/`));
+});
+
+test("KIND has no reuse authority or receipts; coverage still rechecks its reports", () => {
+  const { kubernetes, identity, coverage } = workflow.jobs;
+  assert.doesNotMatch(
+    JSON.stringify(kubernetes),
+    /GH_TOKEN|KEYCLOAK_IMAGE_ID|kind_(?:inputs|reuse|evidence)|reused|(?:Record|Upload) KIND evidence/i,
+  );
+  for (const job of Object.values(workflow.jobs)) {
+    for (const step of job.steps) {
+      assert.doesNotMatch(step.run ?? "", /merged-kind\.mjs\s+(?:reuse|inputs|record)\b/);
+    }
+  }
+  assert.deepEqual(identity.outputs, { archive: `\${{ steps.identity.outputs.archive }}` });
+  for (const step of identity.steps) assert.doesNotMatch(step.run ?? "", /image_id/);
+  const recheck = coverage.steps.find((step) => step.id === "recheck");
+  assert.equal(recheck.if, "github.event_name == 'push'");
+  assert.match(
+    recheck.run,
+    /node tools\/merged-coverage\.mjs && node tools\/coverage\.mjs --reports-only --seed-cache/,
+  );
+  assert.match(recheck.run, /COVERAGE_REUSED=true/);
+  for (const name of ["Download the shared Keycloak image", "Load the shared Keycloak image"]) {
+    const step = coverage.steps.find((candidate) => candidate.name === name);
+    assert.equal(step.if, "env.COVERAGE_REUSED != 'true'");
+  }
+  const enforce = coverage.steps.find((step) => step.run?.includes("bun run coverage:incremental"));
+  assert.equal(enforce.if, "steps.recheck.outputs.reused != 'true'");
 });
 
 test("native Security gate still requires the separate non-cluster manifest proof", () => {
