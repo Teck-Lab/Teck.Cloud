@@ -177,7 +177,9 @@ A successful result has `version: 1`, `outcome: ok` and `session`; only grant
 success adds `grant`. Success reports current state, not necessarily readiness
 or cleanup. A business refusal contains only `version`, `outcome: problem` and
 `code`. Validate against the operation's result schema, not just the shared
-`BusinessProblem`. Every non-grant success forbids `grant`, even null; no
+`BusinessProblem`. Every non-grant success forbids `grant` at the response
+root and reserves the property name `grant` at every depth of session and
+extension data (even null), while preserving unrelated additive fields; no
 extension may carry secret material or confer authority.
 
 ### Admission, retry and spend
@@ -484,7 +486,10 @@ siblings. These synthetic examples prove neither runtime behavior nor authority.
   fields remain valid. The [forbidden remote-provider grant](example-forbidden-grant-remote-provider.json)
   must **fail** `GrantBrowserSessionResult` (remote provider and positive
   vendor spend are ineligible in v1); a local-Chromium snapshot with positive
-  `maxSpendMinor` must also fail.
+  `maxSpendMinor` must also fail. The [forbidden nested grant snapshot](example-forbidden-nested-grant-snapshot.json)
+  must **fail** every non-grant result schema and every nested `grant` key
+  (including inside additive extension objects and arrays) is rejected.
+  Unrelated nested additive fields remain valid.
 - Validate each [problem catalog](example-problems.json) entry as `Problem`.
   Validate all 44 [decisions](example-decisions.json) together against the
   [policy schema](browser-policy.schema.json). Check scenario IDs, conditions,

@@ -351,6 +351,17 @@ components:
     Uuid:
       type: string
       format: uuid
+    SafeValue:
+      description: >-
+        Recursive additive extension value. Reserves the property name `grant`
+        at every depth while preserving unrelated additive fields.
+      anyOf:
+        - type: [string, number, boolean, "null"]
+        - type: array
+          items: { $ref: "#/components/schemas/SafeValue" }
+        - type: object
+          properties: { grant: false }
+          additionalProperties: { $ref: "#/components/schemas/SafeValue" }
     SessionId:
       type: string
       pattern: "^bsess_[A-Za-z0-9_-]+$"
@@ -510,7 +521,7 @@ components:
         input: { $ref: "#/components/schemas/SignedBrowserRevokeInput" }
     SessionOkResult:
       type: object
-      additionalProperties: true
+      additionalProperties: { $ref: "#/components/schemas/SafeValue" }
       required: [version, outcome, session]
       properties:
         version: { const: 1 }
@@ -550,7 +561,7 @@ components:
     GrantBrowserSessionResult:
       oneOf:
         - type: object
-          additionalProperties: true
+          additionalProperties: { $ref: "#/components/schemas/SafeValue" }
           required: [version, outcome, session, grant]
           properties:
             version: { const: 1 }
@@ -608,7 +619,7 @@ components:
             ]
     BrowserGrant:
       type: object
-      additionalProperties: true
+      additionalProperties: { $ref: "#/components/schemas/SafeValue" }
       description: >-
         Bearer secret for the returned session only. The broker generates at least
         128 bits of cryptographic randomness, stores only a hash and compares in
@@ -624,6 +635,7 @@ components:
         placeholders, not credentials.
       required: [grantId, audience, protocol, endpoint, token, issuedAt, expiresAt]
       properties:
+        grant: false
         grantId:
           type: string
           pattern: "^bgrant_[A-Za-z0-9_-]+$"
@@ -646,7 +658,7 @@ components:
           $ref: "#/components/schemas/Instant"
     BrowserSession:
       type: object
-      additionalProperties: true
+      additionalProperties: { $ref: "#/components/schemas/SafeValue" }
       required:
         [
           sessionId,
@@ -666,6 +678,7 @@ components:
           diagnostics,
         ]
       properties:
+        grant: false
         sessionId:
           $ref: "#/components/schemas/SessionId"
         revision:
@@ -702,9 +715,10 @@ components:
           $ref: "#/components/schemas/BudgetReservation"
         network:
           type: object
-          additionalProperties: true
+          additionalProperties: { $ref: "#/components/schemas/SafeValue" }
           required: [mode, originRef]
           properties:
+            grant: false
             mode: { enum: [publicWeb, privateDevOrigin] }
             originRef:
               oneOf:
@@ -736,9 +750,10 @@ components:
           type: array
           items:
             type: object
-            additionalProperties: true
+            additionalProperties: { $ref: "#/components/schemas/SafeValue" }
             required: [code, severity, occurredAt]
             properties:
+              grant: false
               code: { type: string, pattern: "^[A-Z][A-Z0-9_]+$" }
               severity: { type: string, enum: [info, warning, error] }
               occurredAt:
@@ -847,9 +862,10 @@ components:
               stopReasonCode: { type: string }
     BudgetReservation:
       type: object
-      additionalProperties: true
+      additionalProperties: { $ref: "#/components/schemas/SafeValue" }
       required: [reservationId, currency, maxSpendMinor, reservedDurationSeconds, state]
       properties:
+        grant: false
         reservationId: { type: string, pattern: "^bres_[A-Za-z0-9_-]+$" }
         currency: { type: string, pattern: "^[A-Z]{3}$" }
         maxSpendMinor:
