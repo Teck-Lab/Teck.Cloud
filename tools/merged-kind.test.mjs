@@ -3,11 +3,15 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import {
+  extractWorkloadImages,
   inputsFingerprint,
+  manifestImageReferences,
   materialReferences,
   readArchive,
+  resolveMaterial,
   verifyKindResult,
   verifyMerge,
+  workloadReferences,
 } from "./merged-kind.mjs";
 
 const hash = (data) => createHash("sha256").update(data).digest("hex");
@@ -302,32 +306,267 @@ test("require actual passing cluster execution, never a successful empty or skip
     assert.throws(() => check(tests));
 });
 
+const inputs = {
+  mode: "full",
+  testedTree,
+  imageId: `sha256:${hash("image")}`,
+  source: hash("source"),
+};
+const proxyEnv = {
+  KGW_DEFAULT_IMAGE_REGISTRY: "registry.example/kgateway",
+  KGW_DEFAULT_IMAGE_TAG: "v2.5.2",
+};
+const baoEnv = { OPERATOR_VERSION: "0.6.1" };
+const postgresImage = "ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie";
+const controllerImage = (name) => `registry.example/controllers/${name}:test`;
+
+function renderDeployment(name, env = {}) {
+  const entries = Object.entries(env)
+    .map(([key, value]) => `        - name: ${key}\n          value: "${value}"\n`)
+    .join("");
+  return `
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}
+spec:
+  template:
+    spec:
+      containers:
+      - image: ${controllerImage(name)}
+        name: controller
+${entries ? `        env:\n${entries}` : ""}`;
+}
+
+function fakeRender({ name }) {
+  if (["kgateway-crds", "istio-base"].includes(name)) {
+    return "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n";
+  }
+  if (name === "kgateway") return renderDeployment(name, proxyEnv);
+  if (name === "openbao-operator") return renderDeployment("openbao-operator-controller", baoEnv);
+  return renderDeployment(name);
+}
+
 test("canonical inputs include mode-specific charts, mutable image digests, node, tools and Keycloak source", () => {
-  const inputs = {
-    mode: "full",
-    testedTree,
-    imageId: `sha256:${hash("image")}`,
-    source: hash("source"),
-  };
   const { node, oci, urls } = materialReferences("full");
   assert.match(node, /@sha256:[a-f0-9]{64}$/);
   assert(
     oci.some((ref) => ref.includes("cilium")) && oci.some((ref) => ref.includes("redis-sentinel")),
   );
   assert(!materialReferences("sandbox").oci.some((ref) => ref.includes("cilium")));
+  assert(oci.includes(postgresImage));
   assert(urls.some((url) => url.includes("kind-linux-amd64.sha256sum")));
-  const id = inputsFingerprint(inputs, hash);
+  const id = inputsFingerprint(inputs, hash, fakeRender);
   for (const change of [
     { mode: "sandbox" },
     { testedTree: sha },
     { source: hash("new source") },
     { imageId: `sha256:${hash("other")}` },
   ]) {
-    assert.notEqual(inputsFingerprint({ ...inputs, ...change }, hash), id);
+    assert.notEqual(inputsFingerprint({ ...inputs, ...change }, hash, fakeRender), id);
   }
   assert.notEqual(
-    inputsFingerprint(inputs, (ref) => hash(ref.includes("redis-sentinel") ? "moved" : ref)),
+    inputsFingerprint(
+      inputs,
+      (ref) => hash(ref.includes("redis-sentinel") ? "moved" : ref),
+      fakeRender,
+    ),
     id,
   );
-  assert.throws(() => inputsFingerprint(inputs, () => "unresolved"));
+});
+
+test("a rendered image moving behind an unchanged set of chart digests invalidates reuse", () => {
+  const id = inputsFingerprint(inputs, hash, fakeRender);
+  assert.equal(inputsFingerprint(inputs, hash, fakeRender), id);
+  assert.notEqual(
+    inputsFingerprint(
+      inputs,
+      (ref) => hash(ref === controllerImage("cert-manager") ? "moved" : ref),
+      fakeRender,
+    ),
+    id,
+  );
+});
+
+test("render specs mirror AppHost values and both modes resolve controller-selected operands", () => {
+  for (const mode of ["sandbox", "full"]) {
+    const specs = new Map();
+    const resolved = [];
+    inputsFingerprint(
+      { ...inputs, mode },
+      (ref) => {
+        resolved.push(ref);
+        return hash(ref);
+      },
+      (spec) => {
+        specs.set(spec.name, spec);
+        return fakeRender(spec);
+      },
+    );
+    assert.equal(specs.size, mode === "full" ? 13 : 8);
+    assert.deepEqual(specs.get("cert-manager"), {
+      name: "cert-manager",
+      chart: "quay.io/jetstack/charts/cert-manager",
+      version: "v1.21.3",
+      namespace: "cert-manager",
+      values: ["crds.enabled=true"],
+    });
+    assert.deepEqual(specs.get("cnpg").values, ["fullnameOverride=cnpg"]);
+    if (mode === "full") {
+      assert.deepEqual(specs.get("cilium").values, [
+        "operator.replicas=1",
+        "ipam.mode=kubernetes",
+        "kubeProxyReplacement=false",
+        "cni.exclusive=false",
+        "bpf.masquerade=false",
+      ]);
+      assert.deepEqual(specs.get("istiod").values, ["profile=ambient"]);
+      assert.deepEqual(specs.get("istio-cni").values, ["profile=ambient"]);
+      assert.deepEqual(specs.get("ztunnel").values, []);
+    }
+    for (const ref of [
+      "registry.example/kgateway/envoy-wrapper:v2.5.2",
+      "registry.example/kgateway/sds:v2.5.2",
+      "openbao/openbao:2.7.2",
+      "ghcr.io/kubebao/openbao-init:0.6.1",
+      postgresImage,
+    ])
+      assert(resolved.includes(ref), `${mode} did not resolve ${ref}`);
+    assert.deepEqual(resolved, [...new Set(resolved)].sort());
+  }
+});
+
+const openbaoCluster = (spec) =>
+  `apiVersion: openbao.org/v1alpha1\nkind: OpenBaoCluster\nspec:\n${spec}`;
+const renderWithEnv = (name, env) => (spec) =>
+  spec.name === name
+    ? renderDeployment(name === "openbao-operator" ? "openbao-operator-controller" : name, env)
+    : fakeRender(spec);
+
+test("explicit OpenBao images override defaults; self-init honors an explicit image or repository", () => {
+  const cluster = openbaoCluster(
+    "  image: registry.example/bao:custom\n  selfInit:\n    enabled: true\n",
+  );
+  for (const [env, expected] of [
+    [{ OPERATOR_INIT_IMAGE: "registry.example/init:custom" }, "registry.example/init:custom"],
+    [
+      { ...baoEnv, OPERATOR_INIT_IMAGE_REPOSITORY: "registry.example/init" },
+      "registry.example/init:0.6.1",
+    ],
+  ]) {
+    const refs = workloadReferences("sandbox", renderWithEnv("openbao-operator", env), cluster);
+    assert(refs.includes("registry.example/bao:custom"));
+    assert(refs.includes(expected));
+    assert(
+      !refs.some(
+        (ref) =>
+          ref.startsWith("openbao/openbao:") || ref.startsWith("ghcr.io/kubebao/openbao-init:"),
+      ),
+    );
+  }
+});
+
+test("cannot fingerprint unresolved workloads, renders or operator defaults", () => {
+  assert.throws(
+    () =>
+      inputsFingerprint(
+        inputs,
+        (ref) => (ref === controllerImage("cert-manager") ? "unresolved" : hash(ref)),
+        fakeRender,
+      ),
+    /Missing immutable identifier/,
+  );
+  assert.throws(
+    () =>
+      inputsFingerprint(inputs, hash, () => {
+        throw Error("render failed");
+      }),
+    /render failed/,
+  );
+  assert.throws(() => inputsFingerprint(inputs, hash, () => ""), /No workload images rendered/);
+  assert.throws(() => inputsFingerprint(inputs, hash, () => "bad YAML"), /invalid Kubernetes kind/);
+  for (const key of Object.keys(proxyEnv)) {
+    assert.throws(
+      () => workloadReferences("sandbox", renderWithEnv("kgateway", { ...proxyEnv, [key]: "" })),
+      /Missing kgateway/,
+    );
+  }
+  assert.throws(
+    () =>
+      workloadReferences(
+        "sandbox",
+        fakeRender,
+        openbaoCluster("  selfInit:\n    enabled: false\n"),
+      ),
+    /requires spec.image or spec.version/,
+  );
+  assert.throws(
+    () => workloadReferences("sandbox", renderWithEnv("openbao-operator", {})),
+    /Missing OpenBao OPERATOR_VERSION/,
+  );
+});
+
+test("checked-in CNPG clusters require a spec imageName and bind its unquoted OCI ref", () => {
+  const cnpg = 'apiVersion: "postgresql.cnpg.io/v1"\nkind: Cluster\nspec:\n';
+  assert.deepEqual(manifestImageReferences(`${cnpg}  imageName: '${postgresImage}' # operand\n`), [
+    postgresImage,
+  ]);
+  assert.throws(
+    () => manifestImageReferences(`${cnpg}  instances: 1\n`),
+    /CNPG Cluster requires spec.imageName/,
+  );
+});
+
+test("extracts distinct workload images, not CRD or ConfigMap examples, templates or local builds", () => {
+  const manifests = `
+apiVersion: apps/v1
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+        - image: "quay.io/example/controller:v1"
+        - image: '{{ .Values.sidecar.image }}'
+        - image: "not an image"
+        - image: localhost/teck/built:local
+---
+apiVersion: batch/v1
+kind: Job
+spec:
+  template:
+    spec:
+      containers:
+        - name: task
+          image: busybox:1.37.0 # test image
+        - image: quay.io/example/controller:v1
+---
+apiVersion: v1
+kind: ConfigMap
+data:
+  image: ignored:tag
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+spec:
+  image: ignored:tag
+`;
+  assert.deepEqual(extractWorkloadImages(manifests), [
+    "busybox:1.37.0",
+    "quay.io/example/controller:v1",
+  ]);
+  assert.throws(
+    () => extractWorkloadImages("kind: Pod\nspec:\n  image: invalid@sha256:no\n"),
+    /Invalid OCI image reference/,
+  );
+});
+
+test("digest-pinned workload references resolve without a registry request", () => {
+  const id = hash("OCI manifest");
+  for (const image of ["quay.io/cilium/cilium:v1.20.4", "quay.io/cilium/cilium"]) {
+    assert.equal(resolveMaterial(`${image}@sha256:${id}`), id);
+  }
+  assert.throws(
+    () => resolveMaterial("quay.io/cilium/cilium:v1.20.4@sha256:abc"),
+    /Invalid OCI image reference/,
+  );
 });

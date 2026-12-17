@@ -72,28 +72,57 @@ test("only main pushes check reuse; selected fresh modes must execute and propag
   assert.equal(job.if, "needs.scope.outputs.kubernetes == 'true'");
   assert.deepEqual(job.permissions, { contents: "read", actions: "read", "pull-requests": "read" });
   assert(!job["continue-on-error"]);
-  const [checkout, node, reuse, inputs] = job.steps;
+  const action = (name) => job.steps.find((step) => step.uses?.startsWith(`${name}@`));
+  const named = (name) => job.steps.find((step) => step.name === name);
+  const identified = (id) => job.steps.find((step) => step.id === id);
+  const checkout = action("actions/checkout");
+  const node = action("actions/setup-node");
+  const helm = named("Install pinned Helm for KIND input verification");
+  const reuse = identified("kind_reuse");
+  const inputs = identified("kind_inputs");
   assert.equal(checkout.with["fetch-depth"], 0);
   assert.equal(checkout.with["persist-credentials"], false);
   assert.equal(node.with["node-version-file"], ".node-version");
-  assert.equal(reuse.id, "kind_reuse");
+  assert.equal(helm.if, undefined);
+  assert.match(helm.run, /helm-v4\.1\.4-linux-amd64\.tar\.gz\.sha256sum/);
+  assert.match(helm.run, /sha256sum --check/);
+  assert.match(helm.run, />> "\$GITHUB_PATH"/);
+  const index = (step) => job.steps.indexOf(step);
+  assert(index(node) < index(helm) && index(helm) < index(reuse) && index(helm) < index(inputs));
   assert.equal(reuse.if, "github.event_name == 'push' && github.ref == 'refs/heads/main'");
   assert.equal(reuse.run, "node tools/merged-kind.mjs reuse");
   assert.equal(reuse.env.GH_TOKEN, `\${{ github.token }}`);
   const pr =
     "github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository";
   assert.equal(inputs.if, pr);
-  const selected = job.steps.findIndex((step) => step.name === "Selected Kubernetes E2E");
-  const fresh = job.steps.slice(4, selected + 1);
-  for (const step of fresh) {
+  assert.equal(inputs.run, "node tools/merged-kind.mjs inputs");
+  const selected = identified("kind_tests");
+  const download = named("Download the shared Keycloak image");
+  const load = named("Load the shared Keycloak image");
+  for (const step of [
+    action("oven-sh/setup-bun"),
+    action("actions/setup-dotnet"),
+    named("Install pinned workspace dependencies"),
+    named("Restore .NET projects"),
+    download,
+    load,
+    named("Materialize the first-run empty-tree baseline"),
+    named("Install pinned KIND and kubectl"),
+    selected,
+  ]) {
+    assert(index(step) > index(reuse));
     assert.equal(step.if, "steps.kind_reuse.outputs.reused != 'true'");
     assert(!step["continue-on-error"]);
   }
-  assert(fresh.some((step) => step.with?.name === `\${{ needs.identity.outputs.archive }}`));
-  assert(fresh.some((step) => step.run?.includes("docker load")));
-  assert.match(job.steps[selected].run, /bun run test:kubernetes .*--report-xunit-ctrf/);
-  assert.match(job.steps[selected].run, /node tools\/merged-kind.mjs result/);
-  const [record, upload, diagnostics] = job.steps.slice(selected + 1);
+  assert.equal(download.with.name, `\${{ needs.identity.outputs.archive }}`);
+  assert.match(load.run, /docker load/);
+  assert.equal(selected.name, "Selected Kubernetes E2E");
+  assert.match(selected.run, /bun run test:kubernetes .*--report-xunit-ctrf/);
+  assert.match(selected.run, /node tools\/merged-kind.mjs result/);
+  const record = identified("kind_evidence");
+  const upload = named(`Upload KIND evidence \${{ steps.kind_evidence.outputs.sha256 }}`);
+  const diagnostics = named("Upload verification evidence");
+  assert(index(selected) < index(record) && index(record) < index(upload));
   assert.equal(record.if, `success() && steps.kind_tests.outcome == 'success' && ${pr}`);
   assert.equal(record.name, `Record KIND evidence for \${{ github.ref }} at \${{ github.sha }}`);
   assert.equal(record.run, "node tools/merged-kind.mjs record");
@@ -105,8 +134,10 @@ test("only main pushes check reuse; selected fresh modes must execute and propag
     "if-no-files-found": "error",
     "retention-days": 7,
   });
+  assert.doesNotMatch(upload.with.path, /kind-results/);
   assert.equal(diagnostics.if, "always()");
   assert.match(diagnostics.with.name, /^verification-kubernetes-/);
+  assert(diagnostics.with.path.split("\n").includes(`\${{ runner.temp }}/kind-results/`));
 });
 
 test("native Security gate still requires the separate non-cluster manifest proof", () => {

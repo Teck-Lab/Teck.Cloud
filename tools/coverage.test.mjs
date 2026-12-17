@@ -216,3 +216,110 @@ test("job cancellation preserves logs and stops both workers without test failur
   assert.doesNotMatch(log, /dotnet test|: FAIL|finished [CD]/);
   assert.equal(fs.existsSync(summary), false);
 });
+
+function killFixtureDescendant(pidFile) {
+  if (!fs.existsSync(pidFile)) return;
+  try {
+    process.kill(Number(fs.readFileSync(pidFile, "utf8")), "SIGKILL");
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+  }
+}
+
+test("cancellation reaps a TERM-resistant descendant after the dotnet wrapper closes", {
+  skip: process.platform === "win32",
+}, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "teck."));
+  const ready = path.join(root, "descendant.pid");
+  const stopped = path.join(root, "wrapper.stopped");
+  try {
+    fs.writeFileSync(
+      path.join(root, "dotnet"),
+      `#!/bin/sh
+trap 'touch "$WRAPPER_STOPPED"; exit 0' TERM
+"$NODE" -e '
+  const fs = require("node:fs");
+  process.on("SIGTERM", () => {});
+  const ready = process.env.DESCENDANT_PID;
+  fs.writeFileSync(ready + ".tmp", String(process.pid));
+  fs.renameSync(ready + ".tmp", ready);
+  setInterval(() => {}, 60000);
+' &
+wait "$!"
+`,
+      { mode: 0o700 },
+    );
+    const script = `
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { dotnet } from ${JSON.stringify(new URL("./coverage-process.mjs", import.meta.url).href)};
+const controller = new AbortController();
+const cancelled = Error("cancelled");
+const ready = process.env.DESCENDANT_PID;
+let descendant;
+const child = dotnet([], controller.signal, { graceMs: 250 });
+const rejected = assert.rejects(child, (error) => error === cancelled);
+try {
+  const deadline = performance.now() + 2000;
+  while (!fs.existsSync(ready) && performance.now() < deadline) await delay(10);
+  descendant = Number(fs.readFileSync(ready, "utf8"));
+  controller.abort(cancelled);
+  await rejected;
+  assert(fs.existsSync(process.env.WRAPPER_STOPPED), "the wrapper did not exit on TERM");
+  assert.throws(() => process.kill(descendant, 0), { code: "ESRCH" });
+  descendant = undefined;
+} finally {
+  controller.abort(cancelled);
+  if (descendant) {
+    try { process.kill(descendant, "SIGKILL"); }
+    catch (error) { if (error.code !== "ESRCH") throw error; }
+  }
+}
+`;
+    const nodeArgs = [process.execPath, "--input-type=module", "-e", script];
+    // Minimal Linux containers may not reap orphans. Adopt the real dotnet
+    // descendant here so the test doesn't depend on PID 1 to reap dead processes.
+    const command =
+      process.platform === "linux"
+        ? [
+            "python3",
+            "-I",
+            "-c",
+            `
+import ctypes, os, subprocess, sys
+if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0):
+    raise OSError(ctypes.get_errno(), "PR_SET_CHILD_SUBREAPER")
+runner = subprocess.Popen(sys.argv[1:])
+while True:
+    try:
+        pid, status = os.wait()
+        if pid == runner.pid:
+            runner.returncode = os.waitstatus_to_exitcode(status)
+    except ChildProcessError:
+        break
+sys.exit(runner.returncode)
+`,
+            ...nodeArgs,
+          ]
+        : nodeArgs;
+    const result = spawnSync(command[0], command.slice(1), {
+      env: {
+        ...process.env,
+        PATH: `${root}${path.delimiter}${process.env.PATH}`,
+        NODE: process.execPath,
+        DESCENDANT_PID: ready,
+        WRAPPER_STOPPED: stopped,
+      },
+      encoding: "utf8",
+      timeout: 6000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+  } catch (error) {
+    killFixtureDescendant(ready);
+    throw error;
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

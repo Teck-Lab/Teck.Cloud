@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 
 function capture(stream, project, failures) {
@@ -49,7 +50,38 @@ function terminate(child, signal) {
   }
 }
 
-export async function dotnet(args, signal, { project, failures, timeout } = {}) {
+function processGroupAlive(pid) {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code === "ESRCH") return false;
+    if (error.code === "EPERM") return true;
+    throw error;
+  }
+}
+
+async function waitForProcessGroup(pid, deadline) {
+  while (processGroupAlive(pid)) {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) return false;
+    await delay(Math.min(25, remaining));
+  }
+  return true;
+}
+
+async function stopProcessTree(child, graceMs) {
+  terminate(child, "SIGTERM");
+  if (!child.pid || process.platform === "win32") return;
+  if (await waitForProcessGroup(child.pid, performance.now() + graceMs)) return;
+  // The detached group can outlive the dotnet wrapper (and its close event).
+  terminate(child, "SIGKILL");
+  if (!(await waitForProcessGroup(child.pid, performance.now() + 2000))) {
+    throw Error("dotnet process group still alive after SIGKILL");
+  }
+}
+
+export async function dotnet(args, signal, { project, failures, timeout, graceMs = 5000 } = {}) {
   signal.throwIfAborted();
   const child = spawn("dotnet", args, {
     detached: process.platform !== "win32",
@@ -59,24 +91,32 @@ export async function dotnet(args, signal, { project, failures, timeout } = {}) 
     capture(child.stdout, project, failures);
     capture(child.stderr, project, failures);
   }
-  let escalation;
+  let stopping;
+  let rejectCleanup;
+  const cleanupFailure = new Promise((_, reject) => {
+    rejectCleanup = reject;
+  });
   const stop = () => {
-    if (escalation) return;
-    terminate(child, "SIGTERM");
-    escalation = setTimeout(() => terminate(child, "SIGKILL"), 5000);
+    if (!stopping) {
+      stopping = stopProcessTree(child, graceMs);
+      stopping.catch(rejectCleanup);
+    }
   };
   signal.addEventListener("abort", stop);
   const timer = timeout && setTimeout(stop, timeout);
   try {
-    const [code, reason] = await once(child, "close");
+    // Descendants may also keep the wrapper's stdio open; a hard cleanup failure
+    // must not be hidden behind a close event that never arrives.
+    const [code, reason] = await Promise.race([once(child, "close"), cleanupFailure]);
+    clearTimeout(timer);
+    if (stopping) await stopping;
     signal.throwIfAborted();
-    if (escalation || reason || code !== 0) {
+    if (stopping || reason || code !== 0) {
       const status = reason ? `signal ${reason}` : `exit ${code}`;
-      throw Error(escalation ? `timeout (${status})` : status);
+      throw Error(stopping ? `timeout (${status})` : status);
     }
   } finally {
     signal.removeEventListener("abort", stop);
     clearTimeout(timer);
-    clearTimeout(escalation);
   }
 }

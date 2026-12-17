@@ -10,6 +10,7 @@ import { imageSourceFingerprint } from "../src/apps/keycloak-theme/image/build.m
 const workflow = ".github/workflows/ci.yml";
 const appHost = "src/aspire/Teck.Cloud.AppHost";
 const suite = "tests/e2e/kubernetes/Kind.E2ETests";
+const openbaoManifest = `${suite}/PlatformManifests/openbao.yaml`;
 const filename = "kind-evidence.json";
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 const gitId = (value) => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
@@ -43,6 +44,243 @@ export function verifyKindResult({ results }) {
   );
 }
 
+const helmValues = (source) =>
+  Array.from(
+    source.matchAll(/\.WithHelmValue\("([^"]+)", "([^"]+)"\)/g),
+    ([, key, value]) => `${key}=${value}`,
+  );
+const chartSpec = (name, chart, version, namespace, source) => ({
+  name,
+  chart,
+  version,
+  namespace,
+  values: helmValues(source),
+});
+
+function chartSpecs(mode, hosting = read(`${appHost}/KindHostingExtensions.cs`)) {
+  assert(["full", "sandbox"].includes(mode));
+  const common = read(`${appHost}/KindCommonPlatform.cs`);
+  const charts = Array.from(
+    common.matchAll(
+      /Chart\("([^"]+)", "oci:\/\/([^"]+)", "([^"]+)", "([^"]+)"\)((?:\s*\.WithHelmValue\("[^"]+", "[^"]+"\))*)/g,
+    ),
+    ([, ...spec]) => chartSpec(...spec),
+  );
+  assert.equal(charts.length, 8);
+  if (mode === "full") {
+    const [, ...cilium] = hosting.match(
+      /AddHelmChart\("(cilium)", "oci:\/\/([^"]+)"\)\s*\.WithChartVersion\("([^"]+)"\)\s*\.WithNamespace\("([^"]+)"\)((?:\s*\.WithHelmValue\("[^"]+", "[^"]+"\))*)/,
+    );
+    charts.push(chartSpec(...cilium));
+    const [, version, prefix, namespace] = hosting.match(
+      /const string version = "([^"]+)";\s*return cluster.AddHelmChart\(name, \$"oci:\/\/([^"]+)\{chart\}"\)\s*\.WithChartVersion\(version\)\s*\.WithNamespace\("([^"]+)"\)/,
+    );
+    for (const [, name, chart, source] of hosting.matchAll(
+      /AddIstioChart\(cluster, "([^"]+)", "([^"]+)"\)((?:\s*\.WithHelmValue\("[^"]+", "[^"]+"\))*)/g,
+    )) {
+      charts.push(chartSpec(name, `${prefix}${chart}`, version, namespace, source));
+    }
+    assert.equal(charts.length, 13);
+  }
+  return charts;
+}
+
+const workloadKinds = new Set([
+  "Deployment",
+  "StatefulSet",
+  "DaemonSet",
+  "Job",
+  "CronJob",
+  "Pod",
+  "ReplicaSet",
+  "ReplicationController",
+]);
+const imageFields = /^[ \t]*(?:-[ \t]+)?image:[ \t]*([^\r\n]*)$/gm;
+const manifestImageFields = /^[ \t]*(?:-[ \t]+)?image(?:Name)?:[ \t]*([^\r\n]*)$/gm;
+const imageReference =
+  /^(?:[a-z0-9][a-z0-9.-]*(?::[0-9]+)?\/)?[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:\/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*(?::[\w][\w.-]{0,127})?(?:@sha256:([a-f0-9]{64}))?$/;
+
+// Reuse runs before workspace dependencies are installed. Read the block YAML
+// fields emitted by Helm and used by the checked-in KIND manifests.
+function yamlScalar(raw) {
+  const value = raw.trim();
+  if (value.startsWith('"') || value.startsWith("'")) {
+    const quoted = value.match(/^(['"])(.*?)\1(?:[ \t]+#.*)?$/);
+    assert(quoted, "Invalid quoted YAML value");
+    return quoted[2];
+  }
+  return value.replace(/(?:^|[ \t]+)#.*$/, "").trimEnd();
+}
+
+function field(lines, key) {
+  if (!lines?.length) return;
+  const indent = lines[0].match(/^ */)[0];
+  const prefix = `${indent}${key}:`;
+  let found;
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].startsWith(prefix)) continue;
+    assert(!found, `Duplicate YAML field: ${key}`);
+    let end = i + 1;
+    while (lines[end]?.startsWith(`${indent} `)) end++;
+    found = { value: yamlScalar(lines[i].slice(prefix.length)), lines: lines.slice(i + 1, end) };
+    i = end - 1;
+  }
+  return found;
+}
+
+function manifestDocuments(manifests) {
+  assert(typeof manifests === "string", "Missing YAML manifests");
+  return manifests.split(/^---[ \t]*(?:#.*)?\r?$/m).flatMap((doc) => {
+    const lines = doc.split(/\r?\n/).filter((line) => !/^[ \t]*(?:#.*)?$/.test(line));
+    if (!lines.length) return [];
+    const kind = field(lines, "kind")?.value;
+    assert(kind && /^[A-Za-z][A-Za-z0-9]*$/.test(kind), "Missing or invalid Kubernetes kind");
+    return [{ doc, lines, kind }];
+  });
+}
+
+function imageParts(ref) {
+  const parts = imageReference.exec(ref);
+  assert(parts, `Invalid OCI image reference: ${ref}`);
+  return parts;
+}
+
+function addExternalImage(images, ref) {
+  imageParts(ref);
+  if (!ref.startsWith("localhost/teck/")) images.add(ref);
+}
+
+export function manifestImageReferences(manifests) {
+  const images = new Set();
+  for (const { doc, lines, kind } of manifestDocuments(manifests)) {
+    if (kind === "Cluster" && field(lines, "apiVersion")?.value === "postgresql.cnpg.io/v1") {
+      const spec = field(lines, "spec");
+      assert(field(spec?.lines, "imageName")?.value, "CNPG Cluster requires spec.imageName");
+    }
+    for (const [, value] of doc.matchAll(manifestImageFields)) {
+      addExternalImage(images, yamlScalar(value));
+    }
+  }
+  return [...images].sort();
+}
+
+export function extractWorkloadImages(manifests) {
+  return workloadImages(manifestDocuments(manifests));
+}
+
+function workloadImages(documents) {
+  const images = new Set();
+  for (const { doc, kind } of documents) {
+    if (!workloadKinds.has(kind)) continue;
+    for (const [, value] of doc.matchAll(imageFields)) {
+      const ref = yamlScalar(value);
+      if (/\{\{|\}\}|\s/.test(ref)) continue;
+      addExternalImage(images, ref);
+    }
+  }
+  return [...images].sort();
+}
+
+function operatorEnv(documents, name) {
+  const { lines } = only(
+    documents.filter(
+      ({ kind, lines }) =>
+        kind === "Deployment" && field(field(lines, "metadata")?.lines, "name")?.value === name,
+    ),
+  );
+  const env = new Map();
+  // Match block env entries (including Helm's indentless sequence form).
+  for (let i = 0; i < lines.length; i++) {
+    const entry = lines[i].match(/^( *)env:[ \t]*$/);
+    if (!entry) continue;
+    const indent = entry[1].length;
+    while (lines[i + 1]) {
+      const item = lines[i + 1].match(/^( *)-[ \t]+name:[ \t]*(.*)$/);
+      if (!item || item[1].length < indent) break;
+      i++;
+      const key = yamlScalar(item[2]);
+      const start = i + 1;
+      while (lines[i + 1]?.startsWith(`${item[1]}  `)) i++;
+      assert(!env.has(key), `Duplicate environment variable in ${name}: ${key}`);
+      env.set(key, field(lines.slice(start, i + 1), "value")?.value);
+    }
+  }
+  return env;
+}
+
+function defaultRender({ name, chart, version, namespace, values }, timeout) {
+  return command(
+    "helm",
+    [
+      "template",
+      name,
+      `oci://${chart}`,
+      "--version",
+      version,
+      "--namespace",
+      namespace,
+      ...values.flatMap((value) => ["--set", value]),
+    ],
+    { encoding: "utf8", timeout, maxBuffer: 16 * 1024 * 1024 },
+  );
+}
+
+export function workloadReferences(mode, render, openbao = read(openbaoManifest)) {
+  const images = new Set();
+  for (const spec of chartSpecs(mode)) {
+    const documents = manifestDocuments(render(spec));
+    const rendered = workloadImages(documents);
+    assert(
+      rendered.length || ["kgateway-crds", "istio-base"].includes(spec.name),
+      `No workload images rendered for ${spec.name}`,
+    );
+    for (const ref of rendered) images.add(ref);
+    if (spec.name === "kgateway") {
+      const env = operatorEnv(documents, "kgateway");
+      const registry = env.get("KGW_DEFAULT_IMAGE_REGISTRY");
+      const tag = env.get("KGW_DEFAULT_IMAGE_TAG");
+      assert(registry && tag, "Missing kgateway proxy image registry or tag");
+      for (const name of ["envoy-wrapper", "sds"])
+        addExternalImage(images, `${registry}/${name}:${tag}`);
+    }
+    if (spec.name === "openbao-operator") {
+      const cluster = only(
+        manifestDocuments(openbao).filter(
+          ({ kind, lines }) =>
+            kind === "OpenBaoCluster" &&
+            field(lines, "apiVersion")?.value === "openbao.org/v1alpha1",
+        ),
+      );
+      const baoSpec = field(cluster.lines, "spec")?.lines;
+      const image = field(baoSpec, "image");
+      const version = field(baoSpec, "version")?.value;
+      assert(
+        image?.value || (!image && version),
+        "OpenBaoCluster requires spec.image or spec.version",
+      );
+      addExternalImage(images, image?.value ?? `openbao/openbao:${version}`);
+      const selfInit = field(baoSpec, "selfInit");
+      const enabled = field(selfInit?.lines, "enabled");
+      assert(
+        !selfInit?.value && (!enabled || ["true", "false"].includes(enabled.value)),
+        "Invalid OpenBaoCluster selfInit configuration",
+      );
+      if (enabled?.value === "true") {
+        const env = operatorEnv(documents, "openbao-operator-controller");
+        let initImage = env.get("OPERATOR_INIT_IMAGE");
+        if (!initImage) {
+          const repo = env.get("OPERATOR_INIT_IMAGE_REPOSITORY") || "ghcr.io/kubebao/openbao-init";
+          const operatorVersion = env.get("OPERATOR_VERSION");
+          assert(operatorVersion, "Missing OpenBao OPERATOR_VERSION for the self-init image");
+          initImage = `${repo}:${operatorVersion}`;
+        }
+        addExternalImage(images, initImage);
+      }
+    }
+  }
+  return [...images].sort();
+}
+
 // The tree binds local sources, manifests, build contexts and lockfiles. Resolve the
 // external references that can move independently of it, without pulling candidate images.
 export function materialReferences(mode) {
@@ -51,32 +289,13 @@ export function materialReferences(mode) {
     /\.WithNodeImage\("(kindest\/node:[^"@]+@sha256:[a-f0-9]{64})"\)/,
   )?.[1];
   assert(node);
-  const common = read(`${appHost}/KindCommonPlatform.cs`);
-  const charts = Array.from(
-    common.matchAll(/Chart\("[^"]+", "oci:\/\/([^"]+)", "([^"]+)"/g),
-    ([, name, version]) => `${name}:${version}`,
-  );
-  assert.equal(charts.length, 8);
-  if (mode === "full") {
-    const [, cilium, version] = hosting.match(
-      /AddHelmChart\("cilium", "oci:\/\/([^"]+)"\)\s*\.WithChartVersion\("([^"]+)"\)/,
-    );
-    charts.push(`${cilium}:${version}`);
-    const [, istio, prefix] = hosting.match(
-      /const string version = "([^"]+)";\s*return cluster.AddHelmChart\(name, \$"oci:\/\/([^"]+)\{chart\}"/,
-    );
-    for (const [, chart] of hosting.matchAll(/AddIstioChart\(cluster, "[^"]+", "([^"]+)"/g))
-      charts.push(`${prefix}${chart}:${istio}`);
-    assert.equal(charts.length, 13);
-  }
-  const images = new Set(["docker/dockerfile:1"]);
+  const charts = chartSpecs(mode, hosting).map(({ chart, version }) => `${chart}:${version}`);
+  const images = new Set(["docker/dockerfile:1", ...charts]);
   for (const root of [suite, "deployment/base/identity", "deployment/local/identity"]) {
     for (const file of fs
       .readdirSync(root, { recursive: true })
       .filter((name) => !/^(?:bin|obj)[\\/]/.test(name) && /\.ya?ml$/.test(name))) {
-      for (const [, image] of read(path.join(root, file)).matchAll(/^\s*image:\s*(\S+)/gm)) {
-        if (!image.startsWith("localhost/teck/")) images.add(image);
-      }
+      for (const image of manifestImageReferences(read(path.join(root, file)))) images.add(image);
     }
   }
   const checksums = read(workflow).match(/https:\/\/\S+\.sha256(?:sum)?(?= )/g);
@@ -84,20 +303,24 @@ export function materialReferences(mode) {
     /https:\/\/\S+/g,
   );
   assert.equal(checksums.length, 3);
-  return { node, oci: [...charts, ...images].sort(), urls: [...checksums, gateway].sort() };
+  return { node, oci: [...images].sort(), urls: [...checksums, gateway].sort() };
 }
 
-function resolveMaterial(ref) {
+export function resolveMaterial(ref, timeout = 10000) {
   if (ref.startsWith("https://")) {
     const data = command("curl", ["-fsSL", "--proto", "=https", "--max-time", "9", ref], {
+      timeout,
       maxBuffer: 8 * 1024 * 1024,
     });
     assert(data.length);
     if (ref.endsWith(".yaml")) return sha256(data);
     return data.toString().trim().split(/\s/)[0];
   }
-  assert(/^[a-z0-9][a-z0-9./_-]*:[a-zA-Z0-9._-]+$/.test(ref));
-  const manifest = command("docker", ["buildx", "imagetools", "inspect", "--raw", ref]);
+  const [, pinned] = imageParts(ref);
+  if (pinned) return pinned;
+  const manifest = command("docker", ["buildx", "imagetools", "inspect", "--raw", ref], {
+    timeout,
+  });
   assert.equal(JSON.parse(manifest).schemaVersion, 2);
   return sha256(manifest);
 }
@@ -105,32 +328,43 @@ function resolveMaterial(ref) {
 export function inputsFingerprint(
   { mode, testedTree, imageId, source },
   resolve = resolveMaterial,
+  render = defaultRender,
 ) {
   assert(gitId(testedTree) && digest(source) && /^sha256:[a-f0-9]{64}$/.test(imageId));
+  const deadline = performance.now() + 240000;
+  const remaining = (limit) => {
+    const time = Math.floor(deadline - performance.now());
+    assert(time > 0, "KIND material verification timed out");
+    return Math.min(time, limit);
+  };
   const { node, oci, urls } = materialReferences(mode);
-  const deadline = Date.now() + 60000;
-  const resolved = [...oci, ...urls].map((ref) => {
-    assert(Date.now() < deadline);
-    const id = resolve(ref);
-    assert(digest(id));
+  const workloads = workloadReferences(mode, (spec) => render(spec, remaining(60000)));
+  const resolved = [...new Set([...oci, ...workloads, ...urls])].sort().map((ref) => {
+    const id = resolve(ref, remaining(10000));
+    assert(digest(id), `Missing immutable identifier for ${ref}`);
     return [ref, id];
   });
-  const pins = git(
-    "ls-tree",
-    "-r",
-    "HEAD",
-    "--",
-    workflow,
-    ".node-version",
-    "global.json",
-    "bun.lock",
-    "nx.json",
-    "package.json",
-    "Directory.Packages.props",
-    `${suite}/packages.lock.json`,
-    `${appHost}/packages.lock.json`,
-  );
+  const pins = command(
+    "git",
+    [
+      "ls-tree",
+      "-r",
+      "HEAD",
+      "--",
+      workflow,
+      ".node-version",
+      "global.json",
+      "bun.lock",
+      "nx.json",
+      "package.json",
+      "Directory.Packages.props",
+      `${suite}/packages.lock.json`,
+      `${appHost}/packages.lock.json`,
+    ],
+    { encoding: "utf8", timeout: remaining(10000) },
+  ).trim();
   assert(pins);
+  remaining(1);
   return sha256(JSON.stringify({ mode, testedTree, pins, node, source, imageId, resolved }));
 }
 

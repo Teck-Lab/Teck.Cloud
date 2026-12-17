@@ -353,6 +353,14 @@ jobs:
     steps:
       - *checkout
       - *node
+      - name: Install pinned Helm for KIND input verification
+        run: |
+          curl --fail --silent --show-error --location https://get.helm.sh/helm-v4.1.4-linux-amd64.tar.gz -o "$RUNNER_TEMP/helm.tar.gz"
+          curl --fail --silent --show-error --location https://get.helm.sh/helm-v4.1.4-linux-amd64.tar.gz.sha256sum -o "$RUNNER_TEMP/helm.sha256sum"
+          (cd "$RUNNER_TEMP" && sed 's/helm-v4.1.4-linux-amd64.tar.gz/helm.tar.gz/' helm.sha256sum | sha256sum --check)
+          tar -xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP" linux-amd64/helm
+          mv "$RUNNER_TEMP/linux-amd64/helm" "$RUNNER_TEMP/helm"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Verify merged KIND evidence
         id: kind_reuse
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -389,7 +397,7 @@ jobs:
       - name: Materialize the first-run empty-tree baseline
         if: *fresh-kind
         run: git hash-object -w -t tree --stdin < /dev/null
-      - name: Install pinned KIND, kubectl and Helm
+      - name: Install pinned KIND and kubectl
         if: *fresh-kind
         run: |
           curl --fail --silent --show-error --location https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64 -o "$RUNNER_TEMP/kind"
@@ -399,12 +407,6 @@ jobs:
           curl --fail --silent --show-error --location https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubectl.sha256 -o "$RUNNER_TEMP/kubectl.sha256"
           echo "$(cat "$RUNNER_TEMP/kubectl.sha256")  $RUNNER_TEMP/kubectl" | sha256sum --check
           chmod +x "$RUNNER_TEMP/kind" "$RUNNER_TEMP/kubectl"
-          curl --fail --silent --show-error --location https://get.helm.sh/helm-v4.1.4-linux-amd64.tar.gz -o "$RUNNER_TEMP/helm.tar.gz"
-          curl --fail --silent --show-error --location https://get.helm.sh/helm-v4.1.4-linux-amd64.tar.gz.sha256sum -o "$RUNNER_TEMP/helm.sha256sum"
-          (cd "$RUNNER_TEMP" && sed 's/helm-v4.1.4-linux-amd64.tar.gz/helm.tar.gz/' helm.sha256sum | sha256sum --check)
-          tar -xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP" linux-amd64/helm
-          mv "$RUNNER_TEMP/linux-amd64/helm" "$RUNNER_TEMP/helm"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Selected Kubernetes E2E
         id: kind_tests
         if: *fresh-kind
@@ -435,6 +437,7 @@ jobs:
             .artifacts/
             **/TestResults/
             **/playwright-report/
+            ${{ runner.temp }}/kind-results/
           if-no-files-found: ignore
           retention-days: 7
 

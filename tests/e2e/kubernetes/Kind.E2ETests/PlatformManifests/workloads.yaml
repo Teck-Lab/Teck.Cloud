@@ -112,6 +112,7 @@ metadata:
   name: postgres
   namespace: platform-proof
 spec:
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie
   instances: 1
   storage:
     size: 1Gi
