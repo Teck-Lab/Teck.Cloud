@@ -1,0 +1,571 @@
+openapi: 3.1.0
+info:
+  title: Worker Capacity Compute Adapter
+  version: 1.0.0
+  description: Internal service-to-adapter review draft; not an active provider integration.
+security:
+  - workloadIdentity: []
+paths:
+  /v1/worker-capacity/compute/quotes:
+    post:
+      operationId: quoteCompute
+      x-required-permission: worker-capacity.compute.quote
+      summary: Evaluate a scoped canonical intent without reserving or allocating.
+      description: Before a fresh quote, apply any due cleanup-deadline suspension in either scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QuoteRequest" }
+      responses:
+        "200":
+          description: Allowed or denied quote decision.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QuoteDecision" }
+        "400": { $ref: "#/components/responses/ValidationFailed" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/IntentConflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/worker-capacity/compute/allocations:
+    post:
+      operationId: allocateCompute
+      x-required-permission: worker-capacity.compute.allocate
+      summary: Revalidate a quote and durably reserve before any vendor allocation call.
+      description: >-
+        After scope authorization, check the accepted intent first: replay matching parameters
+        or return INTENT_CONFLICT before any quote lookup. For a first allocation, look up quotes
+        only in the authorized scope. Missing, foreign, or different-intent or different-lease
+        quotes return the same QUOTE_MISMATCH before any live-lease conflict. A matching quote
+        for a second live allocation returns INTENT_CONFLICT. Apply due cleanup-deadline
+        suspensions before revalidating admission. Persist the admitted account, mode, entitlement,
+        and operation ID server-side. A later dispatch with different current pins fails with
+        QUOTE_MISMATCH without mutation or a vendor allocate call.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AllocateRequest" }
+      responses:
+        "200":
+          description: Accepted allocation (including unknown vendor outcome), or a denied decision with no new reservation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AllocationDecision" }
+        "400": { $ref: "#/components/responses/ValidationFailed" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/AllocateConflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/worker-capacity/compute/allocations/{allocationId}:
+    parameters:
+      - $ref: "#/components/parameters/AllocationId"
+    get:
+      operationId: observeComputeAllocation
+      x-required-permission: worker-capacity.compute.observe
+      summary: Read the authoritative durable allocation snapshot.
+      description: Read-only; does not process deadlines, advance state, or send queued cleanup.
+      parameters:
+        - name: issueId
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/Uuid" }
+        - name: leaseId
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/LeaseId" }
+      responses:
+        "200": { $ref: "#/components/responses/CurrentAllocation" }
+        "400": { $ref: "#/components/responses/ValidationFailed" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/worker-capacity/compute/allocations/{allocationId}/reconcile:
+    parameters:
+      - $ref: "#/components/parameters/AllocationId"
+    post:
+      operationId: reconcileComputeAllocation
+      x-required-permission: worker-capacity.compute.reconcile
+      summary: Resolve ambiguous provider outcomes without reissuing allocation.
+      description: >-
+        Authoritative allocated or not-allocated evidence must match the admitted account,
+        mode, entitlement, and operation ID. A mismatch returns QUOTE_MISMATCH without changing
+        state or sending cleanup. Cleanup and billing evidence must also match the bound vendor ID
+        when known; mismatched evidence is ignored. Matched final billing is recorded independently
+        while allocated without confirming deletion or initiating cleanup from that observation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AllocationActionRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/CurrentAllocation" }
+        "400": { $ref: "#/components/responses/ValidationFailed" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/ReconcileConflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/worker-capacity/compute/allocations/{allocationId}/release:
+    parameters:
+      - $ref: "#/components/parameters/AllocationId"
+    post:
+      operationId: releaseComputeAllocation
+      x-required-permission: worker-capacity.compute.release
+      summary: Fence dispatch and request cleanup idempotently.
+      description: >-
+        Cancel a provably unsent reservation with zero settlement. Otherwise persist the
+        release request, including while allocation is ambiguous, and continue cleanup automatically
+        once the resource is bound. If current account, mode, or entitlement differs from the
+        admitted pins, leave cleanup queued without sending. Recovery can send it once the admitted
+        pins are restored. Hold budget until authoritative cleanup and settlement permit release.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AllocationActionRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/CurrentAllocation" }
+        "400": { $ref: "#/components/responses/ValidationFailed" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/StaleRevision" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+components:
+  securitySchemes:
+    workloadIdentity:
+      type: mutualTLS
+      description: Authenticated Teck.Cloud workload identity bound to a server-resolved lease context.
+  parameters:
+    AllocationId:
+      name: allocationId
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/OpaqueId" }
+  responses:
+    CurrentAllocation:
+      description: Current authoritative durable allocation, including held states.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Allocation" }
+    ValidationFailed:
+      description: Invalid request.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+            properties:
+              status: { const: 400 }
+              code: { x-known-enum-values: [VALIDATION_FAILED] }
+    Unauthenticated:
+      description: No valid workload identity.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+            properties:
+              status: { const: 401 }
+              code: { x-known-enum-values: [UNAUTHENTICATED] }
+    Forbidden:
+      description: Missing operation permission; does not disclose resources.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+            properties:
+              status: { const: 403 }
+              code: { x-known-enum-values: [FORBIDDEN] }
+    NotFound:
+      description: Identical problem for absent and foreign issues, leases, or allocations; no protected output.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+            properties:
+              status: { const: 404 }
+              code: { x-known-enum-values: [NOT_FOUND] }
+    IntentConflict:
+      description: Same scoped intent with different canonical parameters.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+            properties:
+              status: { const: 409 }
+              code: { x-known-enum-values: [INTENT_CONFLICT] }
+    AllocateConflict:
+      description: >-
+        INTENT_CONFLICT for different accepted parameters or a second live allocation for the
+        scoped lease; QUOTE_MISMATCH for a missing, foreign, or differently bound first-allocation quote,
+        changed provider pins, or changed quota facts that otherwise pass revalidation.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+            properties:
+              status: { const: 409 }
+              code: { x-known-enum-values: [INTENT_CONFLICT, QUOTE_MISMATCH] }
+    ReconcileConflict:
+      description: Expected revision is stale or allocation evidence does not match the admitted binding.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+            properties:
+              status: { const: 409 }
+              code: { x-known-enum-values: [STALE_REVISION, QUOTE_MISMATCH] }
+    StaleRevision:
+      description: Expected revision differs from the current allocation revision.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+            properties:
+              status: { const: 409 }
+              code: { x-known-enum-values: [STALE_REVISION] }
+    Unavailable:
+      description: Service or authoritative store unavailable; does not establish vendor outcome.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+            properties:
+              status: { const: 503 }
+              code: { x-known-enum-values: [SERVICE_UNAVAILABLE] }
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+    OpaqueId:
+      type: string
+      minLength: 1
+    LeaseId:
+      type: string
+      pattern: '^\S+$'
+      description: Opaque non-whitespace lease selector; do not assume a UUID or prefix.
+    Count:
+      type: string
+      pattern: "^(0|[1-9][0-9]*)$"
+      description: Unsigned canonical decimal integer. Compare numerically without floating point.
+    CostUnits:
+      $ref: "#/components/schemas/Count"
+      description: Integer micro-USD; 1 USD equals 1,000,000 cost units.
+    Revision:
+      $ref: "#/components/schemas/Count"
+      description: Durable allocation revision, monotonically increasing on changes.
+    DurationMinutes:
+      type: integer
+      minimum: 1
+    UtcTimestamp:
+      type: string
+      format: date-time
+      pattern: "Z$"
+      description: RFC 3339 UTC timestamp ending in Z.
+    Repository:
+      type: object
+      additionalProperties: false
+      required: [host, owner, name, repositoryId]
+      properties:
+        host: { type: string, minLength: 1 }
+        owner: { type: string, minLength: 1 }
+        name: { type: string, minLength: 1 }
+        repositoryId: { $ref: "#/components/schemas/OpaqueId" }
+    QuoteRequest:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          issueId,
+          leaseId,
+          intentId,
+          providerId,
+          repository,
+          branch,
+          region,
+          shape,
+          durationMinutes,
+          requiredCapabilities,
+        ]
+      properties:
+        issueId: { $ref: "#/components/schemas/Uuid" }
+        leaseId: { $ref: "#/components/schemas/LeaseId" }
+        intentId: { $ref: "#/components/schemas/Uuid" }
+        providerId: { $ref: "#/components/schemas/ProviderId" }
+        repository: { $ref: "#/components/schemas/Repository" }
+        branch: { type: string, minLength: 1, description: Canonical branch ref. }
+        region: { type: string, minLength: 1 }
+        shape: { type: string, minLength: 1 }
+        durationMinutes: { $ref: "#/components/schemas/DurationMinutes" }
+        requiredCapabilities:
+          type: array
+          uniqueItems: true
+          items: { type: string, minLength: 1 }
+    AllocateRequest:
+      type: object
+      additionalProperties: false
+      required: [quoteId, issueId, leaseId, intentId]
+      properties:
+        quoteId: { $ref: "#/components/schemas/OpaqueId" }
+        issueId: { $ref: "#/components/schemas/Uuid" }
+        leaseId: { $ref: "#/components/schemas/LeaseId" }
+        intentId: { $ref: "#/components/schemas/Uuid" }
+    AllocationActionRequest:
+      type: object
+      additionalProperties: false
+      required: [issueId, leaseId]
+      properties:
+        issueId: { $ref: "#/components/schemas/Uuid" }
+        leaseId: { $ref: "#/components/schemas/LeaseId" }
+        expectedRevision: { $ref: "#/components/schemas/Revision" }
+    ProviderId:
+      type: string
+      minLength: 1
+      x-known-enum-values:
+        [oracle-arm, docker-sandboxes, github-codespaces, cloudflare-sandboxes, upstash-box]
+    DecisionReason:
+      type: string
+      x-known-enum-values:
+        - provider_not_qualified
+        - provider_mode_invalid
+        - provider_not_allowlisted
+        - repository_not_allowlisted
+        - branch_not_allowed
+        - region_not_allowlisted
+        - shape_not_allowlisted
+        - capability_unsupported
+        - opt_in_required
+        - provider_max_duration_exceeded
+        - execution_deadline_unbounded
+        - volume_cleanup_unverified
+        - per_task_duration_exceeded
+        - per_task_budget_exceeded
+        - workspace_concurrency_exceeded
+        - tenant_concurrency_exceeded
+        - workspace_period_cap_exceeded
+        - tenant_period_cap_exceeded
+        - rate_missing
+        - rate_unverified
+        - included_quota_unknown
+        - included_quota_uncertain
+        - no_overage_control_required
+        - scope_suspended
+        - budgets_disabled
+        - paid_allowance_exceeded
+        - quote_expired
+    CostLine:
+      type: object
+      required: [kind, unit, quantity, rateMicrosPerUnit, costUnits]
+      properties:
+        kind:
+          type: string
+          description: Billing dimension; native included quota of another kind cannot cover this line.
+          x-known-enum-values: [compute, storage, egress]
+        unit: { type: string, minLength: 1 }
+        quantity: { $ref: "#/components/schemas/Count" }
+        rateMicrosPerUnit: { $ref: "#/components/schemas/CostUnits" }
+        costUnits: { $ref: "#/components/schemas/CostUnits" }
+    CostBreakdown:
+      type: object
+      required: [grossCostUnits, includedCostUnits, billableCostUnits, lines]
+      properties:
+        grossCostUnits: { $ref: "#/components/schemas/CostUnits" }
+        includedCostUnits: { $ref: "#/components/schemas/CostUnits" }
+        billableCostUnits: { $ref: "#/components/schemas/CostUnits" }
+        lines:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/CostLine" }
+    Quote:
+      type: object
+      required:
+        [quoteId, issueId, leaseId, intentId, providerId, durationMinutes, cost, quoteExpiresAt]
+      properties:
+        quoteId: { $ref: "#/components/schemas/OpaqueId" }
+        issueId: { $ref: "#/components/schemas/Uuid" }
+        leaseId: { $ref: "#/components/schemas/LeaseId" }
+        intentId: { $ref: "#/components/schemas/Uuid" }
+        providerId: { $ref: "#/components/schemas/ProviderId" }
+        durationMinutes: { $ref: "#/components/schemas/DurationMinutes" }
+        cost: { $ref: "#/components/schemas/CostBreakdown" }
+        quoteExpiresAt: { $ref: "#/components/schemas/UtcTimestamp" }
+    Decision:
+      type: object
+      required: [outcome, reasonCodes, evaluatedAt]
+      properties:
+        outcome: { type: string }
+        reasonCodes:
+          type: array
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/DecisionReason" }
+        evaluatedAt: { $ref: "#/components/schemas/UtcTimestamp" }
+    QuoteDecision:
+      $ref: "#/components/schemas/Decision"
+      required: [quote]
+      properties:
+        outcome: { x-known-enum-values: [allowed, denied] }
+        quote: { type: [object, "null"] }
+      allOf:
+        - if:
+            properties:
+              outcome: { const: allowed }
+          then:
+            properties:
+              quote: { $ref: "#/components/schemas/Quote" }
+              reasonCodes: { maxItems: 0 }
+        - if:
+            properties:
+              outcome: { const: denied }
+          then:
+            properties:
+              quote: { type: "null" }
+              reasonCodes: { minItems: 1 }
+    AllocationDecision:
+      $ref: "#/components/schemas/Decision"
+      required: [allocation]
+      properties:
+        outcome: { x-known-enum-values: [accepted, denied] }
+        allocation: { type: [object, "null"] }
+      allOf:
+        - if:
+            properties:
+              outcome: { const: accepted }
+          then:
+            properties:
+              allocation: { $ref: "#/components/schemas/Allocation" }
+              reasonCodes: { maxItems: 0 }
+        - if:
+            properties:
+              outcome: { const: denied }
+          then:
+            properties:
+              allocation: { type: "null" }
+              reasonCodes: { minItems: 1 }
+    Reservation:
+      type: object
+      required:
+        [
+          reservationId,
+          state,
+          durationMinutes,
+          heldAt,
+          expiresAt,
+          cleanupDeadlineAt,
+          releasedAt,
+          cost,
+        ]
+      properties:
+        reservationId: { $ref: "#/components/schemas/OpaqueId" }
+        state: { type: string, x-known-enum-values: [held, released] }
+        durationMinutes: { $ref: "#/components/schemas/DurationMinutes" }
+        heldAt: { $ref: "#/components/schemas/UtcTimestamp" }
+        expiresAt:
+          $ref: "#/components/schemas/UtcTimestamp"
+          description: Durable execution cutoff; expiry fences dispatch and triggers cleanup.
+        cleanupDeadlineAt:
+          $ref: "#/components/schemas/UtcTimestamp"
+          description: >-
+            Durable deletion and cost bound. If reached before authoritative cleanup, suspend both
+            scopes before fresh admission; do not release the reservation.
+        releasedAt:
+          oneOf:
+            - $ref: "#/components/schemas/UtcTimestamp"
+            - type: "null"
+        cost: { $ref: "#/components/schemas/CostBreakdown" }
+    Allocation:
+      type: object
+      required:
+        [
+          allocationId,
+          issueId,
+          leaseId,
+          intentId,
+          providerId,
+          operationId,
+          vendorIdempotencyKey,
+          vendorId,
+          state,
+          revision,
+          reservation,
+          cleanup,
+          settlement,
+          settledCostUnits,
+          settledBillableCostUnits,
+          reasonCode,
+          createdAt,
+          updatedAt,
+          lastObservedAt,
+          releaseRequestedAt,
+        ]
+      properties:
+        allocationId: { $ref: "#/components/schemas/OpaqueId" }
+        issueId: { $ref: "#/components/schemas/Uuid" }
+        leaseId: { $ref: "#/components/schemas/LeaseId" }
+        intentId: { $ref: "#/components/schemas/Uuid" }
+        providerId: { $ref: "#/components/schemas/ProviderId" }
+        operationId: { $ref: "#/components/schemas/OpaqueId" }
+        vendorIdempotencyKey:
+          $ref: "#/components/schemas/OpaqueId"
+          description: Stable opaque correlation key; never a secret or credential.
+        vendorId: { type: [string, "null"], minLength: 1 }
+        state:
+          type: string
+          x-known-enum-values:
+            [reserved, allocating, allocated, unknown, release_pending, released, quarantined]
+        revision: { $ref: "#/components/schemas/Revision" }
+        reservation: { $ref: "#/components/schemas/Reservation" }
+        cleanup:
+          { type: string, x-known-enum-values: [not_required, pending, confirmed, unconfirmed] }
+        settlement:
+          type: string
+          description: Confirmed only when both final gross and final billable costs are authoritative.
+          x-known-enum-values: [pending, confirmed]
+        settledCostUnits:
+          description: Authoritative final gross, including covered consumption; null if not yet known.
+          oneOf:
+            - $ref: "#/components/schemas/CostUnits"
+            - type: "null"
+        settledBillableCostUnits:
+          description: Authoritative final paid charge, independent of gross; null if not yet known.
+          oneOf:
+            - $ref: "#/components/schemas/CostUnits"
+            - type: "null"
+        reasonCode:
+          type: [string, "null"]
+          description: >-
+            A confirmed gross overrun takes precedence over positive final paid spend. Either
+            suspends both scopes and retains the hold. While allocated, the reason does not imply
+            cleanup; once release has been requested, a settlement violation prevents release.
+          x-known-enum-values: [settlement_exceeds_reservation, paid_spend_incurred]
+        createdAt: { $ref: "#/components/schemas/UtcTimestamp" }
+        updatedAt: { $ref: "#/components/schemas/UtcTimestamp" }
+        lastObservedAt:
+          oneOf:
+            - $ref: "#/components/schemas/UtcTimestamp"
+            - type: "null"
+        releaseRequestedAt:
+          oneOf:
+            - $ref: "#/components/schemas/UtcTimestamp"
+            - type: "null"
+      if:
+        properties:
+          settlement: { const: confirmed }
+      then:
+        properties:
+          settledCostUnits: { $ref: "#/components/schemas/CostUnits" }
+          settledBillableCostUnits: { $ref: "#/components/schemas/CostUnits" }
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        code: { type: string, minLength: 1 }
+        detail:
+          { type: string, description: Safe diagnostic; never secrets or raw provider output. }
+        instance: { type: string, format: uri-reference }
