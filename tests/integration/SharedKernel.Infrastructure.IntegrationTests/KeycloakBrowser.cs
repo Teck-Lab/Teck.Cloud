@@ -22,10 +22,11 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
     private readonly string _redirect;
     private readonly string _password = RandomNumberGenerator.GetHexString(48);
     private readonly string _username = "mfa-" + Guid.NewGuid().ToString("N");
+    private readonly CancellationToken _runnerCancellation = TestContext.Current.CancellationToken;
     private readonly List<string> _pageErrors = [];
     private readonly Lock _navigationLock = new();
     private readonly ConditionalWeakTable<IRequest, NavigationOwnership> _navigationOwners = [];
-    private object? _authorizationAttempt;
+    private NavigationBoundary _navigationBoundary;
     private IRequest? _latestNavigationRequest;
     private int? _navigationStatus;
     private string? _browserError;
@@ -54,8 +55,6 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
     internal string UserId { get; private set; } = string.Empty;
 
     internal CancellationToken CallerCancellation { get; set; }
-
-    private CancellationToken EffectiveCancellation => CallerCancellation.CanBeCanceled ? CallerCancellation : TestContext.Current.CancellationToken;
 
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
@@ -110,8 +109,10 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
 
     internal async Task<Dictionary<string, string>> AuthorizeAsync(string client = "teck-admin", string? maximumAge = null, string scope = "openid")
     {
-        var cancellationToken = EffectiveCancellation;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_runnerCancellation, CallerCancellation);
+        var cancellationToken = cancellation.Token;
         cancellationToken.ThrowIfCancellationRequested();
+        var boundary = StartNavigationBoundary(newAttempt: true);
         var verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var redirect = _redirect;
         var query = new Dictionary<string, string?>(StringComparer.Ordinal)
@@ -132,20 +133,14 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         }
 
         var url = QueryHelpers.AddQueryString(new Uri(_server, "realms/teck-local/protocol/openid-connect/auth").AbsoluteUri, query);
-        var attempt = new object();
-        lock (_navigationLock)
-        {
-            _authorizationAttempt = attempt;
-            ResetLatestNavigation(request: null);
-        }
-
+        cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            _ = await Page.GotoAsync(url).ConfigureAwait(false);
+            _ = await Page.GotoAsync(url).WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (IsBrowserFailure(exception))
         {
-            throw await BrowserFailureAsync("authorize", attempt, exception, cancellationToken).ConfigureAwait(false);
+            throw await BrowserFailureAsync("authorize", boundary, exception, cancellationToken).ConfigureAwait(false);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -160,38 +155,42 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
 
     internal async Task PasswordAsync(string? organizationAlias = null)
     {
-        var cancellationToken = EffectiveCancellation;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_runnerCancellation, CallerCancellation);
+        var cancellationToken = cancellation.Token;
         cancellationToken.ThrowIfCancellationRequested();
-        var attempt = CurrentAttempt();
+        var boundary = StartNavigationBoundary(newAttempt: false);
         try
         {
-            await Page.Locator("input[name=username], input[name=password]").First.WaitForAsync().ConfigureAwait(false);
-            if (await Page.Locator("input[name=password]").CountAsync().ConfigureAwait(false) == 0)
+            await Page.Locator("input[name=username], input[name=password]").First.WaitForAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (await Page.Locator("input[name=password]").CountAsync().WaitAsync(cancellationToken).ConfigureAwait(false) == 0)
             {
-                await Page.Locator("input[name=username]").FillAsync(_username).ConfigureAwait(false);
-                await Page.Locator("button[type=submit]").First.ClickAsync().ConfigureAwait(false);
+                await Page.Locator("input[name=username]").FillAsync(_username).WaitAsync(cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                await Page.Locator("button[type=submit]").First.ClickAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
             }
 
             if (organizationAlias is not null)
             {
-                var chooser = await Page.WaitForFunctionAsync("() => window.kcContext?.pageId === 'select-organization.ftl'").ConfigureAwait(false);
+                var chooser = await Page.WaitForFunctionAsync("() => window.kcContext?.pageId === 'select-organization.ftl'").WaitAsync(cancellationToken).ConfigureAwait(false);
                 await chooser.DisposeAsync().ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
                 string.Equals(new Uri(Page.Url).AbsolutePath, "/mfa-callback", StringComparison.Ordinal).ShouldBeFalse();
-                await Page.GetByText(organizationAlias, new PageGetByTextOptions { Exact = true }).ClickAsync().ConfigureAwait(false);
+                await Page.GetByText(organizationAlias, new PageGetByTextOptions { Exact = true }).ClickAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            await Page.Locator("input[name=password]").WaitForAsync().ConfigureAwait(false);
-            if (await Page.Locator("input[name=username]").CountAsync().ConfigureAwait(false) > 0)
+            await Page.Locator("input[name=password]").WaitForAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (await Page.Locator("input[name=username]").CountAsync().WaitAsync(cancellationToken).ConfigureAwait(false) > 0)
             {
-                await Page.Locator("input[name=username]").FillAsync(_username).ConfigureAwait(false);
+                await Page.Locator("input[name=username]").FillAsync(_username).WaitAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            await Page.Locator("input[name=password]").FillAsync(_password).ConfigureAwait(false);
-            await Page.Locator("button[type=submit]").First.ClickAsync().ConfigureAwait(false);
+            await Page.Locator("input[name=password]").FillAsync(_password).WaitAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            await Page.Locator("button[type=submit]").First.ClickAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (IsBrowserFailure(exception))
         {
-            throw await BrowserFailureAsync("password", attempt, exception, cancellationToken).ConfigureAwait(false);
+            throw await BrowserFailureAsync("password", boundary, exception, cancellationToken).ConfigureAwait(false);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -199,16 +198,17 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
 
     internal async Task<JsonDocument> ClaimsAsync(Dictionary<string, string> fields)
     {
-        var cancellationToken = EffectiveCancellation;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_runnerCancellation, CallerCancellation);
+        var cancellationToken = cancellation.Token;
         cancellationToken.ThrowIfCancellationRequested();
-        var attempt = CurrentAttempt();
+        var boundary = CurrentNavigationBoundary();
         try
         {
-            await Page.WaitForURLAsync("**/mfa-callback?**").ConfigureAwait(false);
+            await Page.WaitForURLAsync("**/mfa-callback?**").WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (IsBrowserFailure(exception))
         {
-            throw await BrowserFailureAsync("callback", attempt, exception, cancellationToken).ConfigureAwait(false);
+            throw await BrowserFailureAsync("callback", boundary, exception, cancellationToken).ConfigureAwait(false);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -219,23 +219,27 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         using var tokens = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
         var token = tokens.RootElement.GetProperty("access_token").GetString()!;
 
+        cancellationToken.ThrowIfCancellationRequested();
+
         // Browser assertions inspect the actual issuer response; downstream signature validation is covered by the assembled gateway/service suite.
         return JsonDocument.Parse(WebEncoders.Base64UrlDecode(token.Split('.')[1]));
     }
 
     internal async Task SubmitFactorAsync(string field, string value)
     {
-        var cancellationToken = EffectiveCancellation;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_runnerCancellation, CallerCancellation);
+        var cancellationToken = cancellation.Token;
         cancellationToken.ThrowIfCancellationRequested();
-        var attempt = CurrentAttempt();
+        var boundary = StartNavigationBoundary(newAttempt: false);
         try
         {
-            await Page.Locator("input[name=" + field + "]").FillAsync(value).ConfigureAwait(false);
-            await Page.Locator("#kc-login").ClickAsync().ConfigureAwait(false);
+            await Page.Locator("input[name=" + field + "]").FillAsync(value).WaitAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            await Page.Locator("#kc-login").ClickAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (IsBrowserFailure(exception))
         {
-            throw await BrowserFailureAsync("factor", attempt, exception, cancellationToken).ConfigureAwait(false);
+            throw await BrowserFailureAsync("factor", boundary, exception, cancellationToken).ConfigureAwait(false);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -266,30 +270,6 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         };
     }
 
-    private static string? ExtractBrowserError(string? detail)
-    {
-        const string marker = "net::";
-        if (detail is null)
-        {
-            return null;
-        }
-
-        var index = detail.IndexOf(marker, StringComparison.Ordinal);
-        if (index < 0)
-        {
-            return AllowlistedBrowserError(detail);
-        }
-
-        var start = index + marker.Length;
-        var end = start;
-        while (end < detail.Length && (char.IsAsciiLetterUpper(detail[end]) || char.IsAsciiDigit(detail[end]) || detail[end] == '_'))
-        {
-            end++;
-        }
-
-        return AllowlistedBrowserError(end > start ? detail[start..end] : null);
-    }
-
     private static IFrame? NavigationFrame(IRequest request)
     {
         try
@@ -303,11 +283,23 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         }
     }
 
-    private object? CurrentAttempt()
+    private NavigationBoundary StartNavigationBoundary(bool newAttempt)
     {
         lock (_navigationLock)
         {
-            return _authorizationAttempt;
+            _navigationBoundary = newAttempt
+                ? new NavigationBoundary(new object(), Submission: 0)
+                : _navigationBoundary with { Submission = _navigationBoundary.Submission + 1 };
+            ResetLatestNavigation(request: null);
+            return _navigationBoundary;
+        }
+    }
+
+    private NavigationBoundary CurrentNavigationBoundary()
+    {
+        lock (_navigationLock)
+        {
+            return _navigationBoundary;
         }
     }
 
@@ -320,7 +312,8 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
 
         lock (_navigationLock)
         {
-            if (_authorizationAttempt is not { } attempt)
+            var boundary = _navigationBoundary;
+            if (boundary.Attempt is null)
             {
                 return;
             }
@@ -332,15 +325,15 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
             }
 
             var predecessor = request.RedirectedFrom;
-            if (predecessor is not null && _navigationOwners.TryGetValue(predecessor, out var owner) && !ReferenceEquals(owner.Attempt, attempt))
+            if (predecessor is not null && _navigationOwners.TryGetValue(predecessor, out var owner) && owner.Boundary != boundary)
             {
-                // Keep only weak ownership tags for late redirects from superseded attempts.
+                // Keep the original ownership for late redirects from superseded attempts or submissions.
                 _navigationOwners.Add(request, owner);
                 return;
             }
 
             var attributable = frame is not null && (predecessor is null || (_navigationOwners.TryGetValue(predecessor, out var prior) && prior.Attributable));
-            _navigationOwners.Add(request, new NavigationOwnership(attempt, attributable));
+            _navigationOwners.Add(request, new NavigationOwnership(boundary, attributable));
             ResetLatestNavigation(attributable ? request : null);
         }
     }
@@ -364,7 +357,7 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         {
             if (ReferenceEquals(request, _latestNavigationRequest) &&
                 _navigationOwners.TryGetValue(request, out var owner) &&
-                ReferenceEquals(owner.Attempt, _authorizationAttempt))
+                owner.Boundary == _navigationBoundary)
             {
                 _navigationStatus = response.Status;
             }
@@ -382,29 +375,39 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         {
             if (ReferenceEquals(request, _latestNavigationRequest) &&
                 _navigationOwners.TryGetValue(request, out var owner) &&
-                ReferenceEquals(owner.Attempt, _authorizationAttempt))
+                owner.Boundary == _navigationBoundary)
             {
                 _browserError = AllowlistedBrowserError(request.Failure);
             }
         }
     }
 
-    private async Task<Exception> BrowserFailureAsync(string stage, object? attempt, Exception exception, CancellationToken cancellationToken)
+    private async Task<Exception> BrowserFailureAsync(string stage, NavigationBoundary boundary, Exception exception, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         string? browserError = null;
         int? navigationStatus = null;
         lock (_navigationLock)
         {
-            if (ReferenceEquals(attempt, _authorizationAttempt))
+            if (boundary == _navigationBoundary)
             {
                 browserError = _browserError;
                 navigationStatus = _navigationStatus;
             }
         }
 
-        browserError ??= ExtractBrowserError(exception.Message);
-        var readiness = await _callback.ProbeReadinessAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        IdentityCallback.Readiness readiness;
+        try
+        {
+            readiness = await _callback.ProbeReadinessAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception probeException)
+        {
+            _ = probeException;
+            cancellationToken.ThrowIfCancellationRequested();
+            readiness = IdentityCallback.Readiness.Unknown;
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
         var listener = readiness switch
         {
@@ -422,5 +425,7 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         };
     }
 
-    private sealed record NavigationOwnership(object Attempt, bool Attributable);
+    private readonly record struct NavigationBoundary(object? Attempt, int Submission);
+
+    private sealed record NavigationOwnership(NavigationBoundary Boundary, bool Attributable);
 }
