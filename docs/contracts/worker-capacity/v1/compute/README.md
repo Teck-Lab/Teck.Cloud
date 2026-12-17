@@ -121,8 +121,10 @@ After scope authorization, `allocate` uses this precedence:
 1. If this scoped intent already has an accepted allocation, matching accepted
    `quoteId` and parameters replay its current snapshot, even after expiry, release,
    or restart. Any difference returns `INTENT_CONFLICT` without looking up the quote.
-2. Otherwise resolve the quote only inside the authorized scope. A missing quote or
-   one bound to a different lease or intent returns the same generic `QUOTE_MISMATCH`.
+2. Otherwise resolve the quote only inside the authorized scope. Missing and foreign
+   quotes, and local quotes bound to a different lease or intent, return the same
+   generic `QUOTE_MISMATCH` before testing for a live-lease conflict. Never query
+   another scope to distinguish a foreign quote from a missing one.
 3. If another live (not `released`) allocation exists for the same scoped lease,
    return `INTENT_CONFLICT`. Otherwise revalidate current policy, usage, provider
    facts, quota, rates, and expiry. Changed provider identity pins return
@@ -145,10 +147,14 @@ Persist the canonical fingerprint, scoped idempotency record, initial `reserved`
 allocation, and gross hold in one durable commit before any vendor allocation call.
 Use guarded durable transitions across replicas, not in-process locks. Retain the
 stable `allocationId`, adapter `operationId`, and vendor idempotency key before
-first dispatch. The vendor key is an opaque correlation identifier, not a credential.
-A dispatch marker is durable before the one vendor allocation request. Only an
-unreleased, unexpired `reserved` allocation can win this transition. After a
-possible send, never reissue, even using the same key. Retain records through the
+first dispatch, together with the admitted account, mode, and entitlement. Persist
+`vendorId` as the immutable resource binding when authoritative allocation evidence
+identifies the resource. The vendor key is an opaque correlation identifier, not a
+credential. A dispatch marker is durable before the one vendor allocation request.
+Only an unreleased, unexpired `reserved` allocation can win this transition, and
+current account, mode, and entitlement must exactly match the admitted pins. Drift
+returns `QUOTE_MISMATCH` without mutation or a vendor call. After a possible send,
+never reissue, even using the same key. Retain records through the
 retry/observation horizon and never expire unresolved ownership or resurrect a
 terminal intent on replay.
 
@@ -177,13 +183,16 @@ maximum storage over that time in the verified billing unit. The fixture
 `storageBasis` checks `quantity * billingWindowMinutes >= maxUnits * pricedThroughMinutes`;
 a configuration with no storage exposure must explicitly prove zero storage exposure.
 Apply conservative bounds to other chargeable exposure too. Deny when exposure
-during cleanup cannot be bounded. If the cleanup deadline is reached without
-authoritative deletion, suspend affected scopes and continue reconciling; the deadline
-never proves deletion, ends vendor charges, releases a hold, or clears a suspension.
+during cleanup cannot be bounded. At or after a held allocation's `cleanupDeadlineAt`,
+if cleanup is not confirmed, suspend both scopes and continue reconciling. Process
+all such due suspensions before fresh quote or allocation admission, including on
+another intent and even if no expiry or recovery sweep has run. The deadline never
+proves deletion, ends vendor charges, releases a hold, or clears a suspension.
 
 ## Authoritative lifecycle
 
-`observe` returns the current durable allocation, not a vendor command. Revisions
+`observe` returns the current durable allocation without mutation. It neither
+processes deadlines nor sends queued cleanup, including after a crash. Revisions
 are monotonically increasing decimal strings, compared as integers. Replay, timeout
 without new facts, and observation of unchanged state do not advance revision.
 Reconcile and release optionally compare `expectedRevision` to the current durable
@@ -215,12 +224,23 @@ release. Release against `allocated` enters the same cleanup path; release again
 `release_pending`, `released`, or `quarantined` is idempotent. Runtime expiry uses
 the same fence and cleanup path even if the vendor resource is not yet known.
 
+Authoritative `allocated` and `not_allocated` evidence must match the admitted
+`billingBinding` (`accountId`, mode, `entitlementId`) and `operationId`. For a known
+resource, `allocated` evidence must also match the bound `vendorId`. A mismatch
+returns `QUOTE_MISMATCH` without adoption, closure, or a cleanup command or send.
+Cleanup and settlement observations must match the admitted billing binding and
+operation ID and, when known, the bound vendor ID. Ignore mismatched observations
+without changing the snapshot or revision, posting to the ledger, suspending scopes,
+or sending cleanup. These evidence fields are server-side, not client inputs.
+
 Authoritative `not_allocated` evidence must prove no allocation and no future effect
 or charge (not merely an empty list or a timeout). It and provably unsent cancellation
 close with `cleanup: not_required`, `settlement: confirmed`, and both `settledCostUnits`
 and `settledBillableCostUnits` set to `"0"`. Persist the cleanup command and its
-send marker against the exact bound resource. Recovery continues unsent cleanup or
-observes and reconciles ambiguous deletion; it must not blindly send cleanup twice.
+send marker against the exact bound resource. Send only when the current account,
+mode, and entitlement match the admitted pins. Drift leaves the command queued
+without a provider call; after restoration, recovery sends the queued command once.
+Recovery reconciles ambiguous deletion rather than blindly sending cleanup twice.
 Timeouts never recycle the hold.
 
 Cleanup is `not_required`, `pending`, `confirmed`, or `unconfirmed`; settlement
@@ -231,16 +251,19 @@ covered consumption, and `settledBillableCostUnits` is the independently confirm
 final paid charge; either may be unknown (`null`). Zero billed does not imply zero
 gross. Settlement is `confirmed` only when both figures are authoritative.
 
-Gross above the hold quarantines the allocation with `settlement_exceeds_reservation`;
-a positive final paid charge quarantines with `paid_spend_incurred` even within the
-hold (gross overrun takes precedence when both apply). Act as soon as either final
-figure proves the violation. Keep the hold and suspend both scopes; post confirmed
-billable spend once to both scopes, including when it arrives after quarantine.
-Continue reconciling outstanding cleanup and billing facts. Otherwise, only confirmed
-cleanup and confirmed settlement with gross within the hold and zero paid charge
-atomically release the hold, move the final gross into period settled, and free one
-concurrency slot in each scope. Duplicate proofs and release requests do not post
-again. Keep the reservation record on the terminal allocation.
+Gross above the hold yields `settlement_exceeds_reservation`; a positive final paid
+charge yields `paid_spend_incurred` even within the hold (gross overrun takes precedence
+when both apply). Act as soon as either immutable final figure proves a violation:
+keep the hold, suspend both scopes, and post newly confirmed billable spend once to
+both scopes, including when it arrives after quarantine. While still `allocated`,
+record final gross and paid charges independently and keep `allocated` with cleanup
+`pending`; ignore any deletion proof in that observation. Release or expiry starts
+cleanup separately. Once cleanup is requested, a settlement violation quarantines the
+allocation on settlement reconciliation; continue reconciling outstanding cleanup and
+billing facts. Otherwise, confirmed cleanup and settlement with gross within the
+hold and zero paid charge atomically release the hold, move the final gross into
+period settled, and free one concurrency slot in each scope. Duplicate proofs and
+release requests do not post again. Keep the reservation record on the terminal allocation.
 
 | Provider/mode                         | Final cleanup evidence (plus separate settlement to release)                                                              | Not proof                                                                  |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |

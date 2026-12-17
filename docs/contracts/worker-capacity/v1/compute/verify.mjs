@@ -411,23 +411,40 @@ const pendingCleanup = {
   settledBillableCostUnits: null,
 };
 
+function matchesOperation({ pins, snapshot }, { billingBinding, operationId }) {
+  return isDeepStrictEqual(pins, billingBinding) && snapshot.operationId === operationId;
+}
+
+function matchesResource({ snapshot }, { vendorId }) {
+  return snapshot.vendorId === null || snapshot.vendorId === vendorId;
+}
+
+function matchesObservation(record, observation) {
+  return matchesOperation(record, observation) && matchesResource(record, observation);
+}
+
 function applyEvidence(current, providerId, ownedVolumeCount, observation, label) {
   if (observation.freshness !== "authoritative") return current;
-  const proof = observation.cleanup;
-  let cleanup;
-  if (proof === deletionProofs.get(providerId)) {
-    cleanup =
-      providerId === "docker-sandboxes" && ownedVolumeCount > 0 && !observation.ownedVolumesDisposed
-        ? "unconfirmed"
-        : "confirmed";
-  } else if (proof === "pending") cleanup = "pending";
-  else if (
-    proof === "stopped" ||
-    proof === "failed" ||
-    (providerId === "oracle-arm" && proof === "instance_deleted")
-  )
-    cleanup = "unconfirmed";
-  else return current; // Evidence for a different provider cannot establish closure.
+  let { cleanup } = current;
+  // While allocated, accept final billing independently; release must start cleanup.
+  if (current.state !== "allocated") {
+    const proof = observation.cleanup;
+    if (proof === deletionProofs.get(providerId)) {
+      cleanup =
+        providerId === "docker-sandboxes" &&
+        ownedVolumeCount > 0 &&
+        !observation.ownedVolumesDisposed
+          ? "unconfirmed"
+          : "confirmed";
+    } else if (proof === "pending") cleanup = "pending";
+    else if (
+      proof === "stopped" ||
+      proof === "failed" ||
+      (providerId === "oracle-arm" && proof === "instance_deleted")
+    )
+      cleanup = "unconfirmed";
+    else return current; // Evidence for a different provider cannot establish closure.
+  }
   const finalCost = (key) => {
     if (current[key] !== null && observation[key] !== null)
       compare(observation[key], current[key], `${label} immutable final ${key}`);
@@ -462,6 +479,8 @@ function verifyMatrix(rows) {
   for (const { id, input, expected } of indexed(rows, "cleanup matrix").values()) {
     const { providerId, mode, reservedCostUnits, ownedVolumeCount, observation } = input;
     const label = `cleanup row ${id}`;
+    const { billingBinding, operationId, vendorId } = observation;
+    compare(billingBinding.mode, mode, `${label} billing mode`);
     if (!deletionProofs.has(providerId) || mode === "candidate") {
       compare(
         {
@@ -481,13 +500,13 @@ function verifyMatrix(rows) {
       );
       continue;
     }
-    const evidence = applyEvidence(
-      pendingCleanup,
-      providerId,
-      ownedVolumeCount,
-      observation,
-      label,
-    );
+    const snapshot = { ...pendingCleanup, state: "release_pending", operationId, vendorId };
+    const matched = matchesObservation({ snapshot, pins: billingBinding }, observation);
+    const applied = matched
+      ? applyEvidence(snapshot, providerId, ownedVolumeCount, observation, label)
+      : snapshot;
+    const { cleanup, settlement, settledCostUnits, settledBillableCostUnits } = applied;
+    const evidence = { cleanup, settlement, settledCostUnits, settledBillableCostUnits };
     const reasonCode = settlementViolation(evidence, BigInt(reservedCostUnits));
     const state = settlementOutcome(evidence, reasonCode);
     compare(
@@ -496,6 +515,7 @@ function verifyMatrix(rows) {
         reservation: state === "released" ? "released" : "held",
         ...evidence,
         entitlementFreed:
+          matched &&
           providerId === "docker-sandboxes" &&
           mode === "included" &&
           observation.freshness === "authoritative" &&
@@ -521,12 +541,14 @@ function providerPins({ accountId, mode, entitlementId }) {
   return { accountId, mode, entitlementId };
 }
 
-function lifecycle(input) {
+function lifecycle(input, foreignQuotes = []) {
   // Each target is a separate intent on the same authorized scoped lease.
   let store = {
     quotes: new Map(),
     latestQuote: new Map(),
     allocations: new Map(),
+    // Present in the fixture as other-scope records; allocation never looks here.
+    foreignQuotes: new Map(foreignQuotes.map((quote) => [quote.id, quote])),
     usage: structuredClone(input.usage),
     provider: structuredClone(input.provider),
   };
@@ -609,9 +631,15 @@ function lifecycle(input) {
   }
 
   function sendCleanup(record, label) {
-    const command = record.cleanupCommand;
-    if (!command || command.dispatched) return;
-    compare(command.vendorId, record.snapshot.vendorId, `${label} bound cleanup target`);
+    const { cleanupCommand: command, snapshot, pins } = record;
+    if (
+      !command ||
+      command.dispatched ||
+      snapshot.cleanup === "confirmed" ||
+      !isDeepStrictEqual(pins, providerPins(store.provider))
+    )
+      return;
+    compare(command.vendorId, snapshot.vendorId, `${label} bound cleanup target`);
     command.dispatched = true;
     counters.vendorCleanupCalls++;
   }
@@ -646,6 +674,42 @@ function lifecycle(input) {
       reasonCodes,
       allocation,
     });
+    if (action === "observe") return snapshot ? result("current", snapshot) : result("NOT_FOUND");
+    if (snapshot) {
+      if (
+        (action === "reconcile" || action === "release") &&
+        step.expectedRevision !== undefined &&
+        BigInt(step.expectedRevision) !== BigInt(snapshot.revision)
+      )
+        return result("STALE_REVISION");
+      if (
+        action === "dispatch" &&
+        snapshot.state === "reserved" &&
+        !isDeepStrictEqual(record.pins, providerPins(provider))
+      )
+        return result("QUOTE_MISMATCH");
+      if (
+        action === "reconcile" &&
+        step.reconcileAs !== "unknown" &&
+        (!matchesOperation(record, step) ||
+          (step.reconcileAs === "allocated" && !matchesResource(record, step)))
+      )
+        return result("QUOTE_MISMATCH");
+      if (action === "cleanupObservation" && !matchesObservation(record, step.observation))
+        return result("current", snapshot);
+    }
+    // All holds in this model share both accounting scopes. Sweep before admission,
+    // independently of the intent named by the action.
+    for (const { snapshot: held } of allocations.values()) {
+      if (
+        held.reservation === "held" &&
+        held.cleanup !== "confirmed" &&
+        reached(at, held.cleanupDeadlineAt)
+      ) {
+        suspend();
+        break;
+      }
+    }
     const decisionAt = (expiry, pricing) =>
       evaluate(
         {
@@ -752,25 +816,11 @@ function lifecycle(input) {
     }
     if (!snapshot) return result("NOT_FOUND");
     if (
-      (action === "reconcile" || action === "release") &&
-      step.expectedRevision !== undefined &&
-      BigInt(step.expectedRevision) !== BigInt(snapshot.revision)
-    )
-      return result("STALE_REVISION");
-    if (
-      ["dispatch", "expire", "restart", "timeout", "reconcile", "cleanupObservation"].includes(
-        action,
-      ) &&
+      (["dispatch", "expire", "restart", "timeout", "reconcile"].includes(action) ||
+        (action === "cleanupObservation" && snapshot.state !== "allocated")) &&
       reached(at, snapshot.expiresAt)
-    ) {
+    )
       requestRelease(record, label);
-      if (
-        snapshot.reservation === "held" &&
-        snapshot.cleanup !== "confirmed" &&
-        reached(at, snapshot.cleanupDeadlineAt)
-      )
-        suspend();
-    }
     const ambiguous = snapshot.state === "allocating" || snapshot.state === "unknown";
     switch (action) {
       case "dispatch":
@@ -803,8 +853,7 @@ function lifecycle(input) {
           close(record, label, { unused: true });
         break;
       case "cleanupObservation": {
-        requireThat(step.observation, `${label}: cleanupObservation requires observation`);
-        if (!["release_pending", "quarantined"].includes(snapshot.state)) break;
+        if (!["allocated", "release_pending", "quarantined"].includes(snapshot.state)) break;
         const evidence = applyEvidence(
           snapshot,
           input.request.providerId,
@@ -814,7 +863,8 @@ function lifecycle(input) {
         );
         if (evidence === snapshot) break;
         const reasonCode = settlementViolation(evidence, record.gross);
-        const state = settlementOutcome(evidence, reasonCode);
+        const state =
+          snapshot.state === "allocated" ? "allocated" : settlementOutcome(evidence, reasonCode);
         if (reasonCode) {
           const newBillable =
             snapshot.settledBillableCostUnits === null && evidence.settledBillableCostUnits !== null
@@ -827,7 +877,6 @@ function lifecycle(input) {
         break;
       }
       case "expire":
-      case "observe":
         break;
       default:
         throw new Error(`${label}: unexpected action ${action}`);
@@ -888,7 +937,7 @@ const routes = [
     "reconcile",
     "AllocationActionRequest",
     "Allocation",
-    ["STALE_REVISION"],
+    ["STALE_REVISION", "QUOTE_MISMATCH"],
   ],
   [
     "post",
@@ -1102,19 +1151,22 @@ function verifyWireExamples(api, input, decision) {
     { ...cost.lines[0], kind: "future_dimension" },
     "future cost dimension probe",
   );
-  validate(
-    api,
-    schemas.Allocation,
-    {
-      ...allocation,
-      state: "quarantined",
-      reasonCode: paidSpend,
-      settlement: "confirmed",
-      settledCostUnits: "40000",
-      settledBillableCostUnits: "1",
-    },
-    "paid settlement wire probe",
-  );
+  for (const state of ["allocated", "quarantined"])
+    validate(
+      api,
+      schemas.Allocation,
+      {
+        ...allocation,
+        state,
+        vendorId: "vendor_wire",
+        cleanup: state === "allocated" ? "pending" : "confirmed",
+        reasonCode: paidSpend,
+        settlement: "confirmed",
+        settledCostUnits: "40000",
+        settledBillableCostUnits: "1",
+      },
+      `${state} paid settlement wire probe`,
+    );
 
   const without = (object, key) =>
     Object.fromEntries(Object.entries(object).filter(([name]) => name !== key));
@@ -1140,6 +1192,15 @@ function verifyWireExamples(api, input, decision) {
     ["QuoteRequest", { ...request, tenantId: "untrusted" }],
     ["AllocateRequest", { ...selector, quoteId: quote.quoteId, workspaceId: "untrusted" }],
     ["AllocationActionRequest", { issueId, leaseId, workspaceId: "untrusted" }],
+    [
+      "AllocationActionRequest",
+      {
+        issueId,
+        leaseId,
+        billingBinding: providerPins(provider),
+        operationId: allocation.operationId,
+      },
+    ],
   ]) {
     requireThat(
       schemaIssue(api, schemas[name], value, name),
@@ -1397,16 +1458,46 @@ function main() {
   }
   const scenarios = ofKind("lifecycleReservation").flatMap((fixture) => fixture.scenarios);
   let steps = 0;
+  let foreignQuoteProbes = 0;
   for (const scenario of indexed(scenarios, "lifecycle scenarios").values()) {
     const label = `lifecycle ${scenario.id}`;
     const input = resolve(scenario.input, label);
     validate(api, schemas.QuoteRequest, input.request, `${label} wire request`);
-    const run = lifecycle(input);
+    // Foreign scope data is populated in the fixture, but never available to allocation lookup.
+    const foreignQuotes = indexed(scenario.input.foreignQuotes ?? [], `${label} foreign quotes`);
+    const foreignOutcomes = new Map();
+    const run = lifecycle(input, scenario.input.foreignQuotes ?? []);
     for (const [index, { input, expected }] of scenario.steps.entries()) {
+      const foreign = foreignQuotes.get(input.quoteId);
+      if (foreign) {
+        requireThat(input.action !== "quote", `${label}: foreign quote also seeded locally`);
+        const outcomes = foreignOutcomes.get(foreign.id) ?? new Set();
+        outcomes.add(expected.result);
+        foreignOutcomes.set(foreign.id, outcomes);
+        requireThat(
+          input.action !== "allocate" ||
+            input.target === foreign.target ||
+            expected.result === "INTENT_CONFLICT",
+          `${label}: foreign quote lookup crossed into allocation first-allocation comparison`,
+        );
+      }
       run(input, expected, `${label} #${index + 1} ${input.action} ${input.target}`);
       steps++;
     }
+    for (const [id, outcomes] of foreignOutcomes) {
+      requireThat(
+        outcomes.has("QUOTE_MISMATCH"),
+        `${label}: foreign quote ${id} mismatch not proved`,
+      );
+      requireThat(
+        outcomes.has("INTENT_CONFLICT"),
+        `${label}: foreign quote ${id} accepted-replay conflict not proved`,
+      );
+      foreignQuoteProbes++;
+    }
+    compare(foreignOutcomes.size, foreignQuotes.size, `${label} exercised foreign quotes`);
   }
+  requireThat(foreignQuoteProbes > 0, "missing lifecycle probe with an existing foreign quote");
   const rows = ofKind("cleanupSettlementMatrix").flatMap((fixture) => fixture.rows);
   verifyMatrix(rows);
   const problems = verifyProblems(api, ofKind("problemCatalog"), responsesByCode);

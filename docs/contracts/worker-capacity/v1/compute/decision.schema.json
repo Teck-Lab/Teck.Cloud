@@ -236,13 +236,24 @@
         "periodCapCostUnits": { "$ref": "#/$defs/count" }
       }
     },
+    "providerMode": {
+      "enum": ["always_free", "included", "metered", "personal", "candidate"]
+    },
+    "billingBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accountId", "mode", "entitlementId"],
+      "properties": {
+        "accountId": { "$ref": "#/$defs/text" },
+        "mode": { "$ref": "#/$defs/providerMode" },
+        "entitlementId": { "$ref": "#/$defs/text" }
+      }
+    },
     "providerProperties": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "mode": {
-          "enum": ["always_free", "included", "metered", "personal", "candidate"]
-        },
+        "mode": { "$ref": "#/$defs/providerMode" },
         "regionEligible": { "$ref": "#/$defs/boolean" },
         "shapeEligible": { "$ref": "#/$defs/boolean" },
         "capabilities": { "$ref": "#/$defs/texts" },
@@ -404,12 +415,34 @@
             "required": ["id", "input", "steps"],
             "properties": {
               "id": { "$ref": "#/$defs/text" },
-              "input": { "$ref": "#/$defs/derivedInput" },
+              "input": { "$ref": "#/$defs/lifecycleInput" },
               "steps": {
                 "type": "array",
                 "minItems": 1,
                 "items": { "$ref": "#/$defs/step" }
               }
+            }
+          }
+        }
+      }
+    },
+    "lifecycleInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base", "overrides"],
+      "properties": {
+        "base": { "$ref": "#/$defs/text" },
+        "overrides": { "$ref": "#/$defs/decisionInputProperties" },
+        "foreignQuotes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "target", "scope"],
+            "properties": {
+              "id": { "$ref": "#/$defs/text" },
+              "target": { "$ref": "#/$defs/text" },
+              "scope": { "$ref": "#/$defs/text" }
             }
           }
         }
@@ -455,18 +488,9 @@
               "enum": ["compute", "storage", "egress"]
             },
             "quotaUnits": { "$ref": "#/$defs/count" },
-            "providerPins": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["accountId", "mode", "entitlementId"],
-              "properties": {
-                "accountId": { "$ref": "#/$defs/text" },
-                "mode": {
-                  "enum": ["always_free", "included", "metered", "personal", "candidate"]
-                },
-                "entitlementId": { "$ref": "#/$defs/text" }
-              }
-            }
+            "providerPins": { "$ref": "#/$defs/billingBinding" },
+            "billingBinding": { "$ref": "#/$defs/billingBinding" },
+            "operationId": { "$ref": "#/$defs/text" }
           },
           "allOf": [
             {
@@ -526,7 +550,19 @@
                 }
               },
               "then": {
-                "required": ["reconcileAs"]
+                "required": ["reconcileAs"],
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": { "reconcileAs": { "enum": ["allocated", "not_allocated"] } }
+                    },
+                    "then": { "required": ["billingBinding", "operationId"] }
+                  },
+                  {
+                    "if": { "properties": { "reconcileAs": { "const": "allocated" } } },
+                    "then": { "required": ["vendorId"] }
+                  }
+                ]
               }
             },
             {
@@ -633,6 +669,9 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
+        "billingBinding",
+        "operationId",
+        "vendorId",
         "freshness",
         "cleanup",
         "settledCostUnits",
@@ -640,6 +679,9 @@
         "ownedVolumesDisposed"
       ],
       "properties": {
+        "billingBinding": { "$ref": "#/$defs/billingBinding" },
+        "operationId": { "$ref": "#/$defs/text" },
+        "vendorId": { "$ref": "#/$defs/text" },
         "freshness": {
           "enum": ["authoritative", "stale", "unavailable"]
         },
@@ -686,9 +728,7 @@
                 ],
                 "properties": {
                   "providerId": { "$ref": "#/$defs/text" },
-                  "mode": {
-                    "enum": ["always_free", "included", "metered", "personal", "candidate"]
-                  },
+                  "mode": { "$ref": "#/$defs/providerMode" },
                   "reservedCostUnits": { "$ref": "#/$defs/count" },
                   "observation": { "$ref": "#/$defs/evidence" },
                   "ownedVolumeCount": { "$ref": "#/$defs/nonnegative" }

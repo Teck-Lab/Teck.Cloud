@@ -40,10 +40,10 @@
     },
     {
       "type": "https://api.teck.cloud/problems/quote-mismatch",
-      "title": "Quote does not match request",
+      "title": "Operation does not match admission",
       "status": 409,
       "code": "QUOTE_MISMATCH",
-      "detail": "This quote cannot be used for the requested allocation."
+      "detail": "The requested operation does not match its quote or admitted binding."
     },
     {
       "type": "https://api.teck.cloud/problems/unavailable",

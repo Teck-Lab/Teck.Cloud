@@ -12,7 +12,14 @@
           "cleanup": "stopped",
           "settledCostUnits": "20",
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": "0"
+          "settledBillableCostUnits": "0",
+          "billingBinding": {
+            "accountId": "oracle-arm-matrix-account",
+            "mode": "always_free",
+            "entitlementId": "always_free-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_1",
+          "vendorId": "matrix_resource_1"
         },
         "ownedVolumeCount": 0
       },
@@ -40,7 +47,14 @@
           "cleanup": "instance_deleted",
           "settledCostUnits": null,
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": null
+          "settledBillableCostUnits": null,
+          "billingBinding": {
+            "accountId": "oracle-arm-matrix-account",
+            "mode": "always_free",
+            "entitlementId": "always_free-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_2",
+          "vendorId": "matrix_resource_2"
         },
         "ownedVolumeCount": 0
       },
@@ -68,7 +82,14 @@
           "cleanup": "instance_and_volumes_deleted",
           "settledCostUnits": "100",
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": "0"
+          "settledBillableCostUnits": "0",
+          "billingBinding": {
+            "accountId": "oracle-arm-matrix-account",
+            "mode": "always_free",
+            "entitlementId": "always_free-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_3",
+          "vendorId": "matrix_resource_3"
         },
         "ownedVolumeCount": 0
       },
@@ -96,7 +117,14 @@
           "cleanup": "stopped",
           "settledCostUnits": null,
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": null
+          "settledBillableCostUnits": null,
+          "billingBinding": {
+            "accountId": "docker-sandboxes-matrix-account",
+            "mode": "included",
+            "entitlementId": "included-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_4",
+          "vendorId": "matrix_resource_4"
         },
         "ownedVolumeCount": 0
       },
@@ -124,7 +152,14 @@
           "cleanup": "sandbox_removed",
           "settledCostUnits": null,
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": null
+          "settledBillableCostUnits": null,
+          "billingBinding": {
+            "accountId": "docker-sandboxes-matrix-account",
+            "mode": "included",
+            "entitlementId": "included-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_5",
+          "vendorId": "matrix_resource_5"
         },
         "ownedVolumeCount": 0
       },
@@ -152,7 +187,14 @@
           "cleanup": "sandbox_removed",
           "settledCostUnits": "25",
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": "0"
+          "settledBillableCostUnits": "0",
+          "billingBinding": {
+            "accountId": "docker-sandboxes-matrix-account",
+            "mode": "included",
+            "entitlementId": "included-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_6",
+          "vendorId": "matrix_resource_6"
         },
         "ownedVolumeCount": 0
       },
@@ -180,7 +222,14 @@
           "cleanup": "pending",
           "settledCostUnits": null,
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": null
+          "settledBillableCostUnits": null,
+          "billingBinding": {
+            "accountId": "docker-sandboxes-matrix-account",
+            "mode": "metered",
+            "entitlementId": "metered-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_7",
+          "vendorId": "matrix_resource_7"
         },
         "ownedVolumeCount": 0
       },
@@ -208,7 +257,14 @@
           "cleanup": "stopped",
           "settledCostUnits": null,
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": null
+          "settledBillableCostUnits": null,
+          "billingBinding": {
+            "accountId": "docker-sandboxes-matrix-account",
+            "mode": "metered",
+            "entitlementId": "metered-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_8",
+          "vendorId": "matrix_resource_8"
         },
         "ownedVolumeCount": 0
       },
@@ -236,7 +292,14 @@
           "cleanup": "sandbox_removed",
           "settledCostUnits": "80",
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": "0"
+          "settledBillableCostUnits": "0",
+          "billingBinding": {
+            "accountId": "docker-sandboxes-matrix-account",
+            "mode": "metered",
+            "entitlementId": "metered-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_9",
+          "vendorId": "matrix_resource_9"
         },
         "ownedVolumeCount": 0
       },
@@ -264,7 +327,14 @@
           "cleanup": "sandbox_removed",
           "settledCostUnits": "101",
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": "0"
+          "settledBillableCostUnits": "0",
+          "billingBinding": {
+            "accountId": "docker-sandboxes-matrix-account",
+            "mode": "metered",
+            "entitlementId": "metered-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_10",
+          "vendorId": "matrix_resource_10"
         },
         "ownedVolumeCount": 0
       },
@@ -292,7 +362,14 @@
           "cleanup": "stopped",
           "settledCostUnits": null,
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": null
+          "settledBillableCostUnits": null,
+          "billingBinding": {
+            "accountId": "github-codespaces-matrix-account",
+            "mode": "personal",
+            "entitlementId": "personal-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_11",
+          "vendorId": "matrix_resource_11"
         },
         "ownedVolumeCount": 0
       },
@@ -320,7 +397,14 @@
           "cleanup": "failed",
           "settledCostUnits": null,
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": null
+          "settledBillableCostUnits": null,
+          "billingBinding": {
+            "accountId": "github-codespaces-matrix-account",
+            "mode": "personal",
+            "entitlementId": "personal-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_12",
+          "vendorId": "matrix_resource_12"
         },
         "ownedVolumeCount": 0
       },
@@ -348,7 +432,14 @@
           "cleanup": "codespace_deleted",
           "settledCostUnits": null,
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": null
+          "settledBillableCostUnits": null,
+          "billingBinding": {
+            "accountId": "github-codespaces-matrix-account",
+            "mode": "personal",
+            "entitlementId": "personal-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_13",
+          "vendorId": "matrix_resource_13"
         },
         "ownedVolumeCount": 0
       },
@@ -376,7 +467,14 @@
           "cleanup": "codespace_deleted",
           "settledCostUnits": "50",
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": "0"
+          "settledBillableCostUnits": "0",
+          "billingBinding": {
+            "accountId": "github-codespaces-matrix-account",
+            "mode": "personal",
+            "entitlementId": "personal-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_14",
+          "vendorId": "matrix_resource_14"
         },
         "ownedVolumeCount": 0
       },
@@ -404,7 +502,14 @@
           "cleanup": "codespace_deleted",
           "settledCostUnits": "50",
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": "0"
+          "settledBillableCostUnits": "0",
+          "billingBinding": {
+            "accountId": "github-codespaces-matrix-account",
+            "mode": "personal",
+            "entitlementId": "personal-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_15",
+          "vendorId": "matrix_resource_15"
         },
         "ownedVolumeCount": 0
       },
@@ -432,7 +537,14 @@
           "cleanup": "sandbox_removed",
           "settledCostUnits": "0",
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": "0"
+          "settledBillableCostUnits": "0",
+          "billingBinding": {
+            "accountId": "docker-sandboxes-matrix-account",
+            "mode": "included",
+            "entitlementId": "included-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_16",
+          "vendorId": "matrix_resource_16"
         },
         "ownedVolumeCount": 0
       },
@@ -460,7 +572,14 @@
           "cleanup": "pending",
           "settledCostUnits": null,
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": null
+          "settledBillableCostUnits": null,
+          "billingBinding": {
+            "accountId": "cloudflare-sandboxes-matrix-account",
+            "mode": "candidate",
+            "entitlementId": "candidate-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_17",
+          "vendorId": "matrix_resource_17"
         },
         "ownedVolumeCount": 0
       },
@@ -488,7 +607,14 @@
           "cleanup": "pending",
           "settledCostUnits": null,
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": null
+          "settledBillableCostUnits": null,
+          "billingBinding": {
+            "accountId": "upstash-box-matrix-account",
+            "mode": "candidate",
+            "entitlementId": "candidate-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_18",
+          "vendorId": "matrix_resource_18"
         },
         "ownedVolumeCount": 0
       },
@@ -516,7 +642,14 @@
           "cleanup": "sandbox_removed",
           "settledCostUnits": "25",
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": "0"
+          "settledBillableCostUnits": "0",
+          "billingBinding": {
+            "accountId": "docker-sandboxes-matrix-account",
+            "mode": "included",
+            "entitlementId": "included-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_19",
+          "vendorId": "matrix_resource_19"
         },
         "ownedVolumeCount": 1
       },
@@ -544,7 +677,14 @@
           "cleanup": "sandbox_removed",
           "settledCostUnits": "25",
           "ownedVolumesDisposed": true,
-          "settledBillableCostUnits": "0"
+          "settledBillableCostUnits": "0",
+          "billingBinding": {
+            "accountId": "docker-sandboxes-matrix-account",
+            "mode": "included",
+            "entitlementId": "included-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_20",
+          "vendorId": "matrix_resource_20"
         },
         "ownedVolumeCount": 1
       },
@@ -572,7 +712,14 @@
           "cleanup": "sandbox_removed",
           "settledCostUnits": "80",
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": "1"
+          "settledBillableCostUnits": "1",
+          "billingBinding": {
+            "accountId": "docker-sandboxes-matrix-account",
+            "mode": "metered",
+            "entitlementId": "metered-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_21",
+          "vendorId": "matrix_resource_21"
         },
         "ownedVolumeCount": 0
       },
@@ -600,7 +747,14 @@
           "cleanup": "sandbox_removed",
           "settledCostUnits": "101",
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": "2"
+          "settledBillableCostUnits": "2",
+          "billingBinding": {
+            "accountId": "docker-sandboxes-matrix-account",
+            "mode": "metered",
+            "entitlementId": "metered-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_22",
+          "vendorId": "matrix_resource_22"
         },
         "ownedVolumeCount": 0
       },
@@ -628,7 +782,14 @@
           "cleanup": "codespace_deleted",
           "settledCostUnits": "50",
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": null
+          "settledBillableCostUnits": null,
+          "billingBinding": {
+            "accountId": "github-codespaces-matrix-account",
+            "mode": "personal",
+            "entitlementId": "personal-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_23",
+          "vendorId": "matrix_resource_23"
         },
         "ownedVolumeCount": 0
       },
@@ -656,7 +817,14 @@
           "cleanup": "codespace_deleted",
           "settledCostUnits": null,
           "ownedVolumesDisposed": false,
-          "settledBillableCostUnits": "1"
+          "settledBillableCostUnits": "1",
+          "billingBinding": {
+            "accountId": "github-codespaces-matrix-account",
+            "mode": "personal",
+            "entitlementId": "personal-matrix-entitlement"
+          },
+          "operationId": "matrix_operation_24",
+          "vendorId": "matrix_resource_24"
         },
         "ownedVolumeCount": 0
       },

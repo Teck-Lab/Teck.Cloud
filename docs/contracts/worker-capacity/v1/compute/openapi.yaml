@@ -11,6 +11,7 @@ paths:
       operationId: quoteCompute
       x-required-permission: worker-capacity.compute.quote
       summary: Evaluate a scoped canonical intent without reserving or allocating.
+      description: Before a fresh quote, apply any due cleanup-deadline suspension in either scope.
       requestBody:
         required: true
         content:
@@ -35,9 +36,13 @@ paths:
       summary: Revalidate a quote and durably reserve before any vendor allocation call.
       description: >-
         After scope authorization, check the accepted intent first: replay matching parameters
-        or return INTENT_CONFLICT without looking up a different quote. For a first allocation,
-        an absent scoped quote or one bound to a different intent or lease is QUOTE_MISMATCH.
-        A matching quote cannot create a second live allocation for the same lease.
+        or return INTENT_CONFLICT before any quote lookup. For a first allocation, look up quotes
+        only in the authorized scope. Missing, foreign, or different-intent or different-lease
+        quotes return the same QUOTE_MISMATCH before any live-lease conflict. A matching quote
+        for a second live allocation returns INTENT_CONFLICT. Apply due cleanup-deadline
+        suspensions before revalidating admission. Persist the admitted account, mode, entitlement,
+        and operation ID server-side. A later dispatch with different current pins fails with
+        QUOTE_MISMATCH without mutation or a vendor allocate call.
       requestBody:
         required: true
         content:
@@ -62,6 +67,7 @@ paths:
       operationId: observeComputeAllocation
       x-required-permission: worker-capacity.compute.observe
       summary: Read the authoritative durable allocation snapshot.
+      description: Read-only; does not process deadlines, advance state, or send queued cleanup.
       parameters:
         - name: issueId
           in: query
@@ -85,6 +91,12 @@ paths:
       operationId: reconcileComputeAllocation
       x-required-permission: worker-capacity.compute.reconcile
       summary: Resolve ambiguous provider outcomes without reissuing allocation.
+      description: >-
+        Authoritative allocated or not-allocated evidence must match the admitted account,
+        mode, entitlement, and operation ID. A mismatch returns QUOTE_MISMATCH without changing
+        state or sending cleanup. Cleanup and billing evidence must also match the bound vendor ID
+        when known; mismatched evidence is ignored. Matched final billing is recorded independently
+        while allocated without confirming deletion or initiating cleanup from that observation.
       requestBody:
         required: true
         content:
@@ -96,7 +108,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/StaleRevision" }
+        "409": { $ref: "#/components/responses/ReconcileConflict" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /v1/worker-capacity/compute/allocations/{allocationId}/release:
     parameters:
@@ -108,7 +120,9 @@ paths:
       description: >-
         Cancel a provably unsent reservation with zero settlement. Otherwise persist the
         release request, including while allocation is ambiguous, and continue cleanup automatically
-        once the resource is bound. Hold budget until authoritative cleanup and settlement.
+        once the resource is bound. If current account, mode, or entitlement differs from the
+        admitted pins, leave cleanup queued without sending. Recovery can send it once the admitted
+        pins are restored. Hold budget until authoritative cleanup and settlement permit release.
       requestBody:
         required: true
         content:
@@ -187,7 +201,7 @@ components:
     AllocateConflict:
       description: >-
         INTENT_CONFLICT for different accepted parameters or a second live allocation for the
-        scoped lease; QUOTE_MISMATCH for an absent or differently bound first-allocation quote,
+        scoped lease; QUOTE_MISMATCH for a missing, foreign, or differently bound first-allocation quote,
         changed provider pins, or changed quota facts that otherwise pass revalidation.
       content:
         application/problem+json:
@@ -196,6 +210,15 @@ components:
             properties:
               status: { const: 409 }
               code: { x-known-enum-values: [INTENT_CONFLICT, QUOTE_MISMATCH] }
+    ReconcileConflict:
+      description: Expected revision is stale or allocation evidence does not match the admitted binding.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+            properties:
+              status: { const: 409 }
+              code: { x-known-enum-values: [STALE_REVISION, QUOTE_MISMATCH] }
     StaleRevision:
       description: Expected revision differs from the current allocation revision.
       content:
@@ -445,7 +468,9 @@ components:
           description: Durable execution cutoff; expiry fences dispatch and triggers cleanup.
         cleanupDeadlineAt:
           $ref: "#/components/schemas/UtcTimestamp"
-          description: Durable deletion and cost bound. Its passage does not release the reservation.
+          description: >-
+            Durable deletion and cost bound. If reached before authoritative cleanup, suspend both
+            scopes before fresh admission; do not release the reservation.
         releasedAt:
           oneOf:
             - $ref: "#/components/schemas/UtcTimestamp"
@@ -511,6 +536,10 @@ components:
             - type: "null"
         reasonCode:
           type: [string, "null"]
+          description: >-
+            A confirmed gross overrun takes precedence over positive final paid spend. Either
+            suspends both scopes and retains the hold. While allocated, the reason does not imply
+            cleanup; once release has been requested, a settlement violation prevents release.
           x-known-enum-values: [settlement_exceeds_reservation, paid_spend_incurred]
         createdAt: { $ref: "#/components/schemas/UtcTimestamp" }
         updatedAt: { $ref: "#/components/schemas/UtcTimestamp" }
