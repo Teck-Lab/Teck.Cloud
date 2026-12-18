@@ -162,7 +162,27 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
 
     internal async Task<JsonDocument> ClaimsAsync(Dictionary<string, string> fields)
     {
-        await Page.WaitForURLAsync("**/mfa-callback?**").ConfigureAwait(false);
+        IJSHandle handle;
+        try
+        {
+            handle = await Page.WaitForFunctionAsync(
+                "redirect => location.origin + location.pathname === redirect && location.search.length > 1",
+                _redirect,
+                new PageWaitForFunctionOptions { Timeout = 20000 }).ConfigureAwait(false);
+        }
+#pragma warning disable EX003, MA0054 // The fixed callback diagnostic must not retain raw timeout text, URLs or call logs.
+        catch (TimeoutException)
+        {
+            throw new InvalidOperationException("MFA callback was not reached.");
+        }
+        catch (PlaywrightException)
+        {
+            throw new InvalidOperationException("MFA callback was not reached.");
+        }
+#pragma warning restore EX003, MA0054
+
+        await handle.DisposeAsync().ConfigureAwait(false);
+
         fields["code"] = QueryHelpers.ParseQuery(new Uri(Page.Url).Query)["code"].ToString();
         using var content = new FormUrlEncodedContent(fields);
         using var response = await _http.PostAsync(new Uri(_server, "realms/teck-local/protocol/openid-connect/token"), content, TestContext.Current.CancellationToken).ConfigureAwait(false);
