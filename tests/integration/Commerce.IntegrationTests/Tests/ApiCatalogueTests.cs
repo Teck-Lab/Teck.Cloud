@@ -155,18 +155,14 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     public async Task ServesOnlyTheAllowlistedCatalogueSurface()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var certificate = CreateCertificate();
+        using var certificate = CreateCertificate();
         await using var stub = await CatalogueStub.StartAsync(cancellationToken);
         stub.Serve("orders-v1", OrdersDocument);
         stub.Serve("licensing-v1", LicensingDocument);
         using var logs = new HostLogCapture();
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
         var application = BuildCatalogueHost(
             "Testing",
             stub.Address,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             enabled: true,
             CataloguePassword,
@@ -176,26 +172,28 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                     .SetMinimumLevel(LogLevel.Information)
                     .AddProvider(logs)));
             });
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken);
+            using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             await AssertRejectedCredentialsAsync(client, cancellationToken);
             await AssertAcceptedDocumentsAsync(client, cancellationToken);
             await AssertScalarSurfaceAsync(client, cancellationToken);
             await AssertUnknownSurfaceAsync(client, cancellationToken);
-            await AssertNotOnPublicListenerAsync(adminPort, cancellationToken);
+            await AssertNotOnPublicListenerAsync(BoundLoopback.Read(application, Uri.UriSchemeHttp), cancellationToken);
             var observations = stub.Observations;
             observations.Count.ShouldBe(2);
             observations.ShouldAllBe(observation => observation.Authorization == null);
             observations.ShouldAllBe(observation => !observation.Path.Contains(CataloguePassword, StringComparison.Ordinal));
             AssertCredentialsNotLogged(logs);
+            logs.AllMessages().ShouldContain(message => message.StartsWith(
+                "Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue.ApiCatalogueListener|Information|"
+                + "The Commerce API catalogue listener is bound to ",
+                StringComparison.Ordinal));
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None);
-            await application.DisposeAsync();
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None);
         }
     }
 
@@ -205,13 +203,11 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     public async Task ServesEveryConfiguredDocumentVersionExactly()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var certificate = CreateCertificate();
+        using var certificate = CreateCertificate();
         await using var ordersV1Stub = await CatalogueStub.StartAsync(cancellationToken);
         ordersV1Stub.Serve("orders-v1", OrdersDocument, OrdersETag);
         await using var ordersV2Stub = await CatalogueStub.StartAsync(cancellationToken);
         ordersV2Stub.Serve("orders-v2", OrdersV2Document);
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
         var documents = new CatalogueDocument[]
         {
             new("orders-v1", "orders", 1, "orders-v1", ordersV1Stub.Address, ["getCommerceCatalog"]),
@@ -220,16 +216,14 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         var application = BuildCatalogueHost(
             "Testing",
             ordersV1Stub.Address,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             enabled: true,
             CataloguePassword,
             documents);
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken);
+            using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             var ordersV1Body = await GetDocumentTextAsync(client, "/openapi/orders-v1.json", cancellationToken);
             ordersV1Body.ShouldContain("\"title\":\"Orders\"");
             ordersV1Body.ShouldContain("\"version\":\"1.0.0\"");
@@ -258,9 +252,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None);
-            await application.DisposeAsync();
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None);
         }
     }
 
@@ -271,25 +263,21 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        var certificate = CreateCertificate();
+        using var certificate = CreateCertificate();
         await using var stub = await CatalogueStub.StartAsync(cancellationToken);
         stub.Serve("orders-v1", OrdersDocument, OrdersETag);
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
         var application = BuildCatalogueHost(
             "Testing",
             stub.Address,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             enabled: true,
             CataloguePassword,
             DefaultDocuments(stub.Address),
             timeProvider: clock);
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken);
+            using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             var firstBytes = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
             stub.BodyWrites.ShouldBe(1);
             stub.Observations.Count.ShouldBe(1);
@@ -310,9 +298,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None);
-            await application.DisposeAsync();
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None);
         }
     }
 
@@ -323,25 +309,21 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        var certificate = CreateCertificate();
+        using var certificate = CreateCertificate();
         await using var stub = await CatalogueStub.StartAsync(cancellationToken);
         stub.Serve("orders-v1", OrdersDocument, OrdersETag);
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
         var application = BuildCatalogueHost(
             "Testing",
             stub.Address,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             enabled: true,
             CataloguePassword,
             DefaultDocuments(stub.Address),
             timeProvider: clock);
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken);
+            using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             var firstBytes = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
 
             clock.Advance(FreshWindow + TimeSpan.FromSeconds(1));
@@ -371,9 +353,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None);
-            await application.DisposeAsync();
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None);
         }
     }
 
@@ -384,7 +364,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        var certificate = CreateCertificate();
+        using var certificate = CreateCertificate();
         await using var stub = await CatalogueStub.StartAsync(cancellationToken);
         stub.Serve("orders-v1", OrdersDocument, OrdersETag);
         stub.Serve("licensing-v1", LicensingDocument);
@@ -395,13 +375,9 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             new CatalogueDocument("licensing-v1", "licensing", 1, "licensing-v1", stub.Address, ["getLicense"]),
         ]);
         IConfigurationRoot configuration = null!;
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
         var application = BuildCatalogueHost(
             "Testing",
             stub.Address,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             enabled: true,
             CataloguePassword,
@@ -412,10 +388,10 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                 _ = ((IConfigurationBuilder)builder.Configuration).Add(new CatalogueConfigurationSource(mutableConfiguration));
                 configuration = builder.Configuration;
             });
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken);
+            using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             var firstBytes = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
             stub.BodyWrites.ShouldBe(1);
 
@@ -425,9 +401,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None);
-            await application.DisposeAsync();
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None);
         }
     }
 
@@ -444,24 +418,20 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        var certificate = CreateCertificate();
+        using var certificate = CreateCertificate();
         await using var stub = await CatalogueStub.StartAsync(cancellationToken);
         stub.Serve("orders-v1", document);
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
         var application = BuildCatalogueHost(
             "Testing",
             stub.Address,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             enabled: true,
             CataloguePassword,
             timeProvider: clock);
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken);
+            using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             using var cold = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             cold.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
             var coldBody = await cold.Content.ReadAsStringAsync(cancellationToken);
@@ -484,9 +454,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None);
-            await application.DisposeAsync();
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None);
         }
     }
 
@@ -498,7 +466,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         try
         {
             var exception = Should.Throw<InvalidOperationException>(() =>
-                BuildCatalogueHost("Production", new Uri("http://127.0.0.1:1"), FreePort.Next(), FreePort.Next(), certificate.Path, enabled: true, CataloguePassword));
+                BuildCatalogueHost("Production", new Uri("http://127.0.0.1:1"), certificate.Path, enabled: true, CataloguePassword));
             exception.Message.ShouldContain("Development");
         }
         finally
@@ -515,7 +483,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         try
         {
             var exception = Should.Throw<InvalidOperationException>(() =>
-                BuildCatalogueHost("Testing", new Uri("http://127.0.0.1:1"), FreePort.Next(), FreePort.Next(), certificate.Path, enabled: true, password: null));
+                BuildCatalogueHost("Testing", new Uri("http://127.0.0.1:1"), certificate.Path, enabled: true, password: null));
             exception.Message.ShouldContain("Password");
         }
         finally
@@ -533,7 +501,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         {
             var exception = Should.Throw<InvalidOperationException>(() =>
             {
-                var options = BaseArguments("Testing", new Uri("http://127.0.0.1:1"), FreePort.Next());
+                var options = BaseArguments("Testing", new Uri("http://127.0.0.1:1"));
                 options.Add("--Commerce:ApiCatalog:Enabled=true");
                 options.Add("--Commerce:ApiCatalog:Password=" + CataloguePassword);
                 options.Add("--Commerce:ApiCatalog:ListenUrl=https://0.0.0.0:443");
@@ -589,8 +557,6 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                 BuildCatalogueHost(
                     "Testing",
                     new Uri("http://127.0.0.1:1"),
-                    FreePort.Next(),
-                    FreePort.Next(),
                     certificate.Path,
                     enabled: true,
                     CataloguePassword,
@@ -617,8 +583,6 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                 BuildCatalogueHost(
                     "Testing",
                     origin,
-                    FreePort.Next(),
-                    FreePort.Next(),
                     certificate.Path,
                     enabled: true,
                     CataloguePassword,
@@ -640,12 +604,10 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         {
             var exception = Should.Throw<InvalidOperationException>(() =>
             {
-                var options = BaseArguments("Testing", new Uri("http://127.0.0.1:1"), FreePort.Next());
+                var options = BaseArguments("Testing", new Uri("http://127.0.0.1:1"));
                 options.Add("--Commerce:ApiCatalog:Enabled=true");
                 options.Add("--Commerce:ApiCatalog:Password=" + CataloguePassword);
-                options.Add(
-                    "--Commerce:ApiCatalog:ListenUrl=https://127.0.0.1:"
-                    + FreePort.Next().ToString(CultureInfo.InvariantCulture));
+                options.Add("--Commerce:ApiCatalog:ListenUrl=https://127.0.0.1:0");
                 options.Add("--Commerce:ApiCatalog:Certificate:Path=" + certificate.Path);
                 options.Add("--Commerce:ApiCatalog:Certificate:Password=" + CertificatePassword);
                 AddDocument(
@@ -681,8 +643,6 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                 BuildCatalogueHost(
                     "Testing",
                     new Uri("http://127.0.0.1:1"),
-                    FreePort.Next(),
-                    FreePort.Next(),
                     certificate.Path,
                     enabled: true,
                     CataloguePassword,
@@ -702,24 +662,20 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        var certificate = CreateCertificate();
+        using var certificate = CreateCertificate();
         await using var stub = await CatalogueStub.StartAsync(cancellationToken);
         stub.Serve("orders-v1", ExtraOperationDocument);
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
         var application = BuildCatalogueHost(
             "Testing",
             stub.Address,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             enabled: true,
             CataloguePassword,
             timeProvider: clock);
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken);
+            using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             using var cold = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             cold.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
             var coldBody = await cold.Content.ReadAsStringAsync(cancellationToken);
@@ -745,9 +701,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None);
-            await application.DisposeAsync();
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None);
         }
     }
 
@@ -763,23 +717,19 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     public async Task RejectsOrdersOperationOutsideItsFrozenMethodOrPath(string document)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var certificate = CreateCertificate();
+        using var certificate = CreateCertificate();
         await using var stub = await CatalogueStub.StartAsync(cancellationToken);
         stub.Serve("orders-v1", document);
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
         var application = BuildCatalogueHost(
             "Testing",
             stub.Address,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             enabled: true,
             CataloguePassword);
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken);
+            using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             for (var attempt = 0; attempt < 2; attempt++)
             {
                 using var rejected = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
@@ -793,9 +743,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None);
-            await application.DisposeAsync();
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None);
         }
     }
 
@@ -805,23 +753,19 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     public async Task ServesOperationFromAnEffectivePathItemReference()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var certificate = CreateCertificate();
+        using var certificate = CreateCertificate();
         await using var stub = await CatalogueStub.StartAsync(cancellationToken);
         stub.Serve("orders-v1", PathItemReferenceOrdersDocument);
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
         var application = BuildCatalogueHost(
             "Testing",
             stub.Address,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             enabled: true,
             CataloguePassword);
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken);
+            using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             var body = await GetDocumentTextAsync(client, "/openapi/orders-v1.json", cancellationToken);
             body.ShouldContain("\"operationId\":\"getCommerceCatalog\"");
             body.ShouldContain("#/components/pathItems/Catalog");
@@ -829,9 +773,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None);
-            await application.DisposeAsync();
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None);
         }
     }
 
@@ -846,7 +788,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        var certificate = CreateCertificate();
+        using var certificate = CreateCertificate();
         using var tls = new UpstreamTlsMaterial();
         await using var stub = await CatalogueStub.StartTlsAsync(
             tls.Server,
@@ -860,13 +802,9 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             new CatalogueDocument("orders-v1", "orders", 1, "orders-v1", stub.Address, ["getCommerceCatalog"]),
         ]);
         IConfigurationRoot configuration = null!;
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
         var application = BuildCatalogueHost(
             "Testing",
             stub.Address,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             enabled: true,
             CataloguePassword,
@@ -878,10 +816,10 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                 configuration = builder.Configuration;
             },
             caCertificatePath: tls.AuthorityPath);
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken);
+            using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             var oldBytes = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
             Encoding.UTF8.GetString(oldBytes).ShouldContain(OldTrustOrderMarker);
             stub.BodyWrites.ShouldBe(1);
@@ -964,9 +902,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None);
-            await application.DisposeAsync();
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None);
         }
     }
 #pragma warning restore MA0051
@@ -981,13 +917,11 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     public async Task CatalogueStaffRenderConfinesReferences()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var certificate = CreateCertificate();
+        using var certificate = CreateCertificate();
         await using var stub = await CatalogueStub.StartAsync(cancellationToken);
         await using var egress = await EgressObserver.StartAsync(cancellationToken);
         stub.Serve("orders-v1", ReferenceConfinedOrdersDocument);
         stub.Serve("licensing-v1", ExternalReferenceLicensingDocument(egress.Address));
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
         var documents = new CatalogueDocument[]
         {
             new("orders-v1", "orders", 1, "orders-v1", stub.Address, ["getCommerceCatalog"]),
@@ -996,16 +930,14 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         var application = BuildCatalogueHost(
             "Testing",
             stub.Address,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             enabled: true,
             CataloguePassword,
             documents);
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken);
+            using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
 
             using var scalar = await SendAuthorizedAsync(client, HttpMethod.Get, "/scalar", cancellationToken);
             scalar.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -1063,9 +995,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None);
-            await application.DisposeAsync();
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None);
         }
     }
 #pragma warning restore MA0051
@@ -1076,23 +1006,19 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     public async Task SlowUpstreamUsesOneFixedRefreshBudget()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var certificate = CreateCertificate();
+        using var certificate = CreateCertificate();
         await using var stub = await CatalogueStub.StartAsync(cancellationToken);
         stub.Serve("orders-v1", OrdersDocument, delay: TimeSpan.FromSeconds(3));
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
         var application = BuildCatalogueHost(
             "Testing",
             stub.Address,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             enabled: true,
             CataloguePassword);
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken);
+            using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
             using var response = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken).ConfigureAwait(true);
             var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started);
@@ -1101,9 +1027,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None).ConfigureAwait(true);
-            await application.DisposeAsync().ConfigureAwait(true);
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None).ConfigureAwait(true);
         }
     }
 
@@ -1118,9 +1042,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             stack.OrdersHttpAddress,
             "/openapi/orders-v1.json",
             cancellationToken).ConfigureAwait(true);
-        var certificate = CreateCertificate();
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
+        using var certificate = CreateCertificate();
         var documents = new CatalogueDocument[]
         {
             new("orders-v1", "orders", 1, "orders-v1", stack.OrdersHttpAddress, orderOperations),
@@ -1129,16 +1051,14 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         var application = BuildCatalogueHost(
             "Testing",
             stack.OrdersHttpAddress,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             enabled: true,
             CataloguePassword,
             documents);
-        await application.StartAsync(cancellationToken).ConfigureAwait(true);
         try
         {
-            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken).ConfigureAwait(true);
+            using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             var orders = await GetDocumentTextAsync(client, "/openapi/orders-v1.json", cancellationToken).ConfigureAwait(true);
             orders.ShouldContain("\"x-teck-document-id\":\"orders-v1\"");
             orders.ShouldContain("\"operationId\"");
@@ -1154,9 +1074,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None).ConfigureAwait(true);
-            await application.DisposeAsync().ConfigureAwait(true);
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None).ConfigureAwait(true);
         }
     }
 
@@ -1168,7 +1086,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        var certificate = CreateCertificate();
+        using var certificate = CreateCertificate();
         await using var stub = await CatalogueStub.StartAsync(cancellationToken);
         stub.Serve("orders-v1", OrdersDocument, OrdersETag);
         var mutableConfiguration = new CatalogueConfigurationProvider();
@@ -1177,13 +1095,9 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             new CatalogueDocument("orders-v1", "orders", 1, "orders-v1", stub.Address, ["getCommerceCatalog"]),
         ]);
         IConfigurationRoot configuration = null!;
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
         var application = BuildCatalogueHost(
             "Testing",
             stub.Address,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             enabled: true,
             CataloguePassword,
@@ -1194,10 +1108,10 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                 _ = ((IConfigurationBuilder)builder.Configuration).Add(new CatalogueConfigurationSource(mutableConfiguration));
                 configuration = builder.Configuration;
             });
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken);
+            using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             var firstBytes = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
             stub.BodyWrites.ShouldBe(1);
 
@@ -1236,9 +1150,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None);
-            await application.DisposeAsync();
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None);
         }
     }
 #pragma warning restore MA0051
@@ -1261,8 +1173,6 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                 BuildCatalogueHost(
                     "Testing",
                     new Uri("http://127.0.0.1:1"),
-                    FreePort.Next(),
-                    FreePort.Next(),
                     certificate.Path,
                     enabled: true,
                     CataloguePassword,
@@ -1293,8 +1203,6 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                 BuildCatalogueHost(
                     "Testing",
                     new Uri("http://127.0.0.1:1"),
-                    FreePort.Next(),
-                    FreePort.Next(),
                     certificate.Path,
                     enabled: true,
                     CataloguePassword,
@@ -1316,12 +1224,10 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         {
             var exception = Should.Throw<InvalidOperationException>(() =>
             {
-                var options = BaseArguments("Testing", new Uri("http://127.0.0.1:1"), FreePort.Next());
+                var options = BaseArguments("Testing", new Uri("http://127.0.0.1:1"));
                 options.Add("--Commerce:ApiCatalog:Enabled=true");
                 options.Add("--Commerce:ApiCatalog:Password=" + CataloguePassword);
-                options.Add(
-                    "--Commerce:ApiCatalog:ListenUrl=https://127.0.0.1:"
-                    + FreePort.Next().ToString(CultureInfo.InvariantCulture));
+                options.Add("--Commerce:ApiCatalog:ListenUrl=https://127.0.0.1:0");
                 options.Add("--Commerce:ApiCatalog:Certificate:Path=" + certificate.Path);
                 options.Add("--Commerce:ApiCatalog:Certificate:Password=" + CertificatePassword);
                 options.Add(
@@ -1364,29 +1270,25 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                 requireClientCertificate: false,
                 cancellationToken);
             trustedStub.Serve("orders-v1", OrdersDocument);
-            var trustedPort = FreePort.Next();
             var trustedApplication = BuildCatalogueHost(
                 "Testing",
                 trustedStub.Address,
-                FreePort.Next(),
-                trustedPort,
                 certificate.Path,
                 enabled: true,
                 CataloguePassword,
                 OrdersDocuments(trustedStub.Address),
                 caCertificatePath: tls.AuthorityPath);
-            await trustedApplication.StartAsync(cancellationToken);
             try
             {
-                using var client = CreateClient(trustedPort, certificate.Thumbprint);
+                await trustedApplication.StartAsync(cancellationToken);
+                using var client = CreateClient(CatalogueBoundAddress.Read(trustedApplication), certificate.Thumbprint);
                 var body = await GetDocumentTextAsync(client, "/openapi/orders-v1.json", cancellationToken);
                 body.ShouldContain("\"x-teck-document-id\":\"orders-v1\"");
                 trustedStub.Observations.Count.ShouldBe(1);
             }
             finally
             {
-                await trustedApplication.StopAsync(CancellationToken.None);
-                await trustedApplication.DisposeAsync();
+                await CommerceFixtureCleanup.StopAndDisposeAsync(trustedApplication, CancellationToken.None);
             }
 
             await using var untrustedStub = await CatalogueStub.StartTlsAsync(
@@ -1394,21 +1296,18 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                 requireClientCertificate: false,
                 cancellationToken);
             untrustedStub.Serve("orders-v1", OrdersDocument);
-            var untrustedPort = FreePort.Next();
             var untrustedApplication = BuildCatalogueHost(
                 "Testing",
                 untrustedStub.Address,
-                FreePort.Next(),
-                untrustedPort,
                 certificate.Path,
                 enabled: true,
                 CataloguePassword,
                 OrdersDocuments(untrustedStub.Address),
                 caCertificatePath: tls.WrongAuthorityPath);
-            await untrustedApplication.StartAsync(cancellationToken);
             try
             {
-                using var client = CreateClient(untrustedPort, certificate.Thumbprint);
+                await untrustedApplication.StartAsync(cancellationToken);
+                using var client = CreateClient(CatalogueBoundAddress.Read(untrustedApplication), certificate.Thumbprint);
                 using var response = await SendAuthorizedAsync(
                     client,
                     HttpMethod.Get,
@@ -1421,8 +1320,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             }
             finally
             {
-                await untrustedApplication.StopAsync(CancellationToken.None);
-                await untrustedApplication.DisposeAsync();
+                await CommerceFixtureCleanup.StopAndDisposeAsync(untrustedApplication, CancellationToken.None);
             }
         }
         finally
@@ -1445,21 +1343,18 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             cancellationToken,
             presentWrongPurposeCertificate: true);
         stub.Serve("orders-v1", OrdersDocument);
-        var cataloguePort = FreePort.Next();
         await using var application = BuildCatalogueHost(
             "Testing",
             stub.Address,
-            FreePort.Next(),
-            cataloguePort,
             certificate.Path,
             enabled: true,
             CataloguePassword,
             OrdersDocuments(stub.Address),
             caCertificatePath: tls.AuthorityPath);
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var client = CreateClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken);
+            using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             using var response = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -1535,12 +1430,9 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                 requireClientCertificate: true,
                 cancellationToken);
             stub.Serve("orders-v1", OrdersDocument);
-            var withClientPort = FreePort.Next();
             var withClientCertificate = BuildCatalogueHost(
                 "Testing",
                 stub.Address,
-                FreePort.Next(),
-                withClientPort,
                 certificate.Path,
                 enabled: true,
                 CataloguePassword,
@@ -1548,34 +1440,30 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
                 caCertificatePath: tls.AuthorityPath,
                 clientCertificatePath: tls.ClientPath,
                 clientCertificatePassword: UpstreamTlsMaterial.ClientCertificatePassword);
-            await withClientCertificate.StartAsync(cancellationToken);
             try
             {
-                using var client = CreateClient(withClientPort, certificate.Thumbprint);
+                await withClientCertificate.StartAsync(cancellationToken);
+                using var client = CreateClient(CatalogueBoundAddress.Read(withClientCertificate), certificate.Thumbprint);
                 var body = await GetDocumentTextAsync(client, "/openapi/orders-v1.json", cancellationToken);
                 body.ShouldContain("\"x-teck-document-id\":\"orders-v1\"");
             }
             finally
             {
-                await withClientCertificate.StopAsync(CancellationToken.None);
-                await withClientCertificate.DisposeAsync();
+                await CommerceFixtureCleanup.StopAndDisposeAsync(withClientCertificate, CancellationToken.None);
             }
 
-            var withoutClientPort = FreePort.Next();
             var withoutClientCertificate = BuildCatalogueHost(
                 "Testing",
                 stub.Address,
-                FreePort.Next(),
-                withoutClientPort,
                 certificate.Path,
                 enabled: true,
                 CataloguePassword,
                 OrdersDocuments(stub.Address),
                 caCertificatePath: tls.AuthorityPath);
-            await withoutClientCertificate.StartAsync(cancellationToken);
             try
             {
-                using var client = CreateClient(withoutClientPort, certificate.Thumbprint);
+                await withoutClientCertificate.StartAsync(cancellationToken);
+                using var client = CreateClient(CatalogueBoundAddress.Read(withoutClientCertificate), certificate.Thumbprint);
                 using var response = await SendAuthorizedAsync(
                     client,
                     HttpMethod.Get,
@@ -1587,8 +1475,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             }
             finally
             {
-                await withoutClientCertificate.StopAsync(CancellationToken.None);
-                await withoutClientCertificate.DisposeAsync();
+                await CommerceFixtureCleanup.StopAndDisposeAsync(withoutClientCertificate, CancellationToken.None);
             }
         }
         finally
@@ -1680,11 +1567,11 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         wrongHostResponse.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
-    private static async Task AssertNotOnPublicListenerAsync(int adminPort, CancellationToken cancellationToken)
+    private static async Task AssertNotOnPublicListenerAsync(Uri address, CancellationToken cancellationToken)
     {
         using var client = new HttpClient
         {
-            BaseAddress = new Uri(string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{adminPort}")),
+            BaseAddress = address,
         };
         using var document = await client.GetAsync("/openapi/orders-v1.json", cancellationToken);
         document.StatusCode.ShouldBe(HttpStatusCode.NotFound);
@@ -1776,7 +1663,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         request.Headers.Authorization = new AuthenticationHeaderValue("Basic", credential);
     }
 
-    private static HttpClient CreateClient(int cataloguePort, string thumbprint)
+    private static HttpClient CreateClient(Uri address, string thumbprint)
     {
 #pragma warning disable CA2000, MA0039 // The returned HttpClient owns the handler and accepts only its disposable loopback thumbprint.
         var handler = new HttpClientHandler
@@ -1788,8 +1675,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
 #pragma warning restore CA2000, MA0039
         return new HttpClient(handler)
         {
-            BaseAddress = new Uri(
-                string.Create(CultureInfo.InvariantCulture, $"https://127.0.0.1:{cataloguePort}")),
+            BaseAddress = address,
             Timeout = TimeSpan.FromSeconds(10),
         };
     }
@@ -1797,8 +1683,6 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     private static WebApplication BuildCatalogueHost(
         string environment,
         Uri stubAddress,
-        int adminPort,
-        int cataloguePort,
         string certificatePath,
         bool enabled,
         string? password,
@@ -1809,7 +1693,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         string? clientCertificatePath = null,
         string? clientCertificatePassword = null)
     {
-        var arguments = BaseArguments(environment, stubAddress, adminPort);
+        var arguments = BaseArguments(environment, stubAddress);
         arguments.Add("--Commerce:ApiCatalog:Enabled=" + (enabled ? "true" : "false"));
         if (password is not null)
         {
@@ -1818,7 +1702,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
 
         if (enabled)
         {
-            arguments.Add("--Commerce:ApiCatalog:ListenUrl=https://127.0.0.1:" + cataloguePort.ToString(CultureInfo.InvariantCulture));
+            arguments.Add("--Commerce:ApiCatalog:ListenUrl=https://127.0.0.1:0");
             arguments.Add("--Commerce:ApiCatalog:Certificate:Path=" + certificatePath);
             arguments.Add("--Commerce:ApiCatalog:Certificate:Password=" + CertificatePassword);
             if (caCertificatePath is not null)
@@ -1847,6 +1731,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
 
         return AdminGatewayHostApi.Build([.. arguments], builder =>
         {
+            CatalogueBoundAddress.Attach(builder.Services);
             if (timeProvider is not null)
             {
                 _ = builder.Services.RemoveAll<TimeProvider>();
@@ -1880,10 +1765,10 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             observerAddress.AbsoluteUri,
             StringComparison.Ordinal);
 
-    private static List<string> BaseArguments(string environment, Uri stubAddress, int adminPort) =>
+    private static List<string> BaseArguments(string environment, Uri stubAddress) =>
     [
         "--environment=" + environment,
-        "--urls=http://127.0.0.1:" + adminPort.ToString(CultureInfo.InvariantCulture),
+        "--urls=http://127.0.0.1:0",
         "--Commerce:Transport=IsolatedDevelopment",
         "--Commerce:Orders:HttpAddress=" + stubAddress,
         "--Commerce:ApiCatalog:Trust:Fingerprint=" + TrustFingerprint,

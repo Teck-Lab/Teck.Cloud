@@ -73,23 +73,21 @@ public sealed class ApiCatalogueIsolationTests
     public async Task DocumentRouteIsServedOnlyByThePrivateCatalogueListener()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var certificate = CreateListenerCertificate();
+        using var certificate = CreateListenerCertificate();
         await using var stub = await DocumentStub.StartAsync(cancellationToken);
         stub.Serve("orders-v1", OrdersDocument);
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
         var application = BuildHost(
             "Testing",
             stub.Address,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             [OrdersDocumentBinding(stub.Address)]);
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var privateClient = CreateCatalogueClient(cataloguePort, certificate.Thumbprint);
-            using var publicClient = CreatePublicClient(adminPort);
+            await application.StartAsync(cancellationToken);
+            var catalogueAddress = CatalogueBoundAddress.Read(application);
+            var publicAddress = BoundLoopback.Read(application, Uri.UriSchemeHttp);
+            using var privateClient = CreateCatalogueClient(catalogueAddress, certificate.Thumbprint);
+            using var publicClient = CreatePublicClient(publicAddress);
 
             using var served = await SendAuthorizedAsync(privateClient, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             served.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -98,14 +96,14 @@ public sealed class ApiCatalogueIsolationTests
             using var wrongHost = await SendWithHostAsync(
                 privateClient,
                 "/openapi/orders-v1.json",
-                "127.0.0.1:" + adminPort.ToString(CultureInfo.InvariantCulture),
+                "example.invalid:" + catalogueAddress.Port.ToString(CultureInfo.InvariantCulture),
                 cancellationToken);
             wrongHost.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 
             using var wrongPortHost = await SendWithHostAsync(
                 privateClient,
                 "/openapi/orders-v1.json",
-                "127.0.0.1:" + (cataloguePort + 1).ToString(CultureInfo.InvariantCulture),
+                publicAddress.Authority,
                 cancellationToken);
             wrongPortHost.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 
@@ -140,15 +138,13 @@ public sealed class ApiCatalogueIsolationTests
             using var publicSpoofedHost = await SendWithHostAsync(
                 publicClient,
                 "/openapi/orders-v1.json",
-                "127.0.0.1:" + cataloguePort.ToString(CultureInfo.InvariantCulture),
+                catalogueAddress.Authority,
                 cancellationToken);
             publicSpoofedHost.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None);
-            await application.DisposeAsync();
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None);
         }
     }
 #pragma warning restore MA0051
@@ -161,25 +157,21 @@ public sealed class ApiCatalogueIsolationTests
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        var certificate = CreateListenerCertificate();
+        using var certificate = CreateListenerCertificate();
         await using var stub = await DocumentStub.StartAsync(cancellationToken);
         stub.Serve("orders-v1", OrdersDocument);
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
         IConfigurationRoot configuration = null!;
         var application = BuildHost(
             "Testing",
             stub.Address,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             [OrdersDocumentBinding(stub.Address)],
             clock,
             builder => configuration = builder.Configuration);
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var client = CreateCatalogueClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken);
+            using var client = CreateCatalogueClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             var firstBytes = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
             stub.BodyWrites.ShouldBe(1);
 
@@ -209,9 +201,7 @@ public sealed class ApiCatalogueIsolationTests
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None);
-            await application.DisposeAsync();
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None);
         }
     }
 #pragma warning restore MA0051
@@ -227,25 +217,21 @@ public sealed class ApiCatalogueIsolationTests
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         using var clock = new PausableTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        var certificate = CreateListenerCertificate();
+        using var certificate = CreateListenerCertificate();
         await using var stub = await DocumentStub.StartAsync(cancellationToken);
         stub.Serve("orders-v1", OrdersDocument);
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
         IConfigurationRoot configuration = null!;
         var application = BuildHost(
             "Testing",
             stub.Address,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             [OrdersDocumentBinding(stub.Address)],
             clock,
             builder => configuration = builder.Configuration);
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var client = CreateCatalogueClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken);
+            using var client = CreateCatalogueClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             var firstBytes = await GetDocumentBytesAsync(client, "/openapi/orders-v1.json", cancellationToken);
             stub.BodyWrites.ShouldBe(1);
 
@@ -280,9 +266,7 @@ public sealed class ApiCatalogueIsolationTests
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None);
-            await application.DisposeAsync();
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None);
         }
     }
 #pragma warning restore MA0051
@@ -393,23 +377,19 @@ public sealed class ApiCatalogueIsolationTests
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        var certificate = CreateListenerCertificate();
+        using var certificate = CreateListenerCertificate();
         await using var stub = await DocumentStub.StartAsync(cancellationToken);
         stub.Serve("orders-v1", MisVersionedOrdersDocument);
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
         var application = BuildHost(
             "Testing",
             stub.Address,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             [OrdersDocumentBinding(stub.Address)],
             clock);
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var client = CreateCatalogueClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken);
+            using var client = CreateCatalogueClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             using var cold = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             cold.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
             (await cold.Content.ReadAsStringAsync(cancellationToken)).ShouldNotContain(MisVersionedMarker);
@@ -428,9 +408,7 @@ public sealed class ApiCatalogueIsolationTests
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None);
-            await application.DisposeAsync();
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None);
         }
     }
 
@@ -448,30 +426,24 @@ public sealed class ApiCatalogueIsolationTests
                 return context.Response.WriteAsync("{}", context.RequestAborted);
             },
             cancellationToken);
-        var certificate = CreateListenerCertificate();
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
+        using var certificate = CreateListenerCertificate();
         var application = BuildHost(
             "Testing",
             stub.Address,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             [OrdersDocumentBinding(stub.Address)],
             caCertificatePath: stub.CaCertificatePath);
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var client = CreateCatalogueClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken);
+            using var client = CreateCatalogueClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             using var response = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
             stub.Protocols.ShouldBe(["HTTP/1.1"]);
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None);
-            await application.DisposeAsync();
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None);
         }
     }
 
@@ -501,21 +473,17 @@ public sealed class ApiCatalogueIsolationTests
                 await context.Response.WriteAsync("{}", context.RequestAborted);
             },
             cancellationToken);
-        var certificate = CreateListenerCertificate();
-        var adminPort = FreePort.Next();
-        var cataloguePort = FreePort.Next();
+        using var certificate = CreateListenerCertificate();
         var application = BuildHost(
             "Testing",
             stub.Address,
-            adminPort,
-            cataloguePort,
             certificate.Path,
             [OrdersDocumentBinding(stub.Address)],
             caCertificatePath: stub.CaCertificatePath);
-        await application.StartAsync(cancellationToken);
         try
         {
-            using var client = CreateCatalogueClient(cataloguePort, certificate.Thumbprint);
+            await application.StartAsync(cancellationToken);
+            using var client = CreateCatalogueClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
             using var response = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started);
@@ -525,9 +493,7 @@ public sealed class ApiCatalogueIsolationTests
         }
         finally
         {
-            await application.StopAsync(CancellationToken.None);
-            await application.DisposeAsync();
-            certificate.Dispose();
+            await CommerceFixtureCleanup.StopAndDisposeAsync(application, CancellationToken.None);
         }
     }
 #pragma warning restore MA0051
@@ -600,8 +566,6 @@ public sealed class ApiCatalogueIsolationTests
     private static WebApplication BuildHost(
         string environment,
         Uri ordersAddress,
-        int adminPort,
-        int cataloguePort,
         string certificatePath,
         IReadOnlyList<CatalogueDocument> documents,
         TimeProvider? timeProvider = null,
@@ -613,13 +577,12 @@ public sealed class ApiCatalogueIsolationTests
         var arguments = new List<string>
         {
             "--environment=" + environment,
-            "--urls=http://127.0.0.1:" + adminPort.ToString(CultureInfo.InvariantCulture),
+            "--urls=http://127.0.0.1:0",
             "--Commerce:Transport=IsolatedDevelopment",
             "--Commerce:Orders:HttpAddress=" + (topologyAddress ?? ordersAddress).AbsoluteUri,
             "--Commerce:ApiCatalog:Enabled=true",
             "--Commerce:ApiCatalog:Password=" + CataloguePassword,
-            "--Commerce:ApiCatalog:ListenUrl=https://127.0.0.1:"
-            + cataloguePort.ToString(CultureInfo.InvariantCulture),
+            "--Commerce:ApiCatalog:ListenUrl=https://127.0.0.1:0",
             "--Commerce:ApiCatalog:Certificate:Path=" + certificatePath,
             "--Commerce:ApiCatalog:Certificate:Password=" + CertificatePassword,
             "--Commerce:ApiCatalog:Trust:Fingerprint=" + TrustFingerprint,
@@ -654,6 +617,7 @@ public sealed class ApiCatalogueIsolationTests
             [.. arguments],
             builder =>
             {
+                CatalogueBoundAddress.Attach(builder.Services);
                 if (timeProvider is not null)
                 {
                     _ = builder.Services.RemoveAll<TimeProvider>();
@@ -756,7 +720,7 @@ public sealed class ApiCatalogueIsolationTests
         request.Headers.Authorization = new AuthenticationHeaderValue("Basic", credential);
     }
 
-    private static HttpClient CreateCatalogueClient(int port, string thumbprint)
+    private static HttpClient CreateCatalogueClient(Uri address, string thumbprint)
     {
 #pragma warning disable CA2000, MA0039 // The returned HttpClient owns the handler and accepts only its disposable loopback thumbprint.
         var handler = new HttpClientHandler
@@ -768,16 +732,15 @@ public sealed class ApiCatalogueIsolationTests
 #pragma warning restore CA2000, MA0039
         return new HttpClient(handler)
         {
-            BaseAddress = new Uri(
-                string.Create(CultureInfo.InvariantCulture, $"https://127.0.0.1:{port}")),
+            BaseAddress = address,
             Timeout = TimeSpan.FromSeconds(10),
         };
     }
 
-    private static HttpClient CreatePublicClient(int port) =>
+    private static HttpClient CreatePublicClient(Uri address) =>
         new()
         {
-            BaseAddress = new Uri(string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{port}")),
+            BaseAddress = address,
             Timeout = TimeSpan.FromSeconds(10),
         };
 

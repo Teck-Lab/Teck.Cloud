@@ -675,6 +675,7 @@ internal sealed class CommerceHandlerGeneration
     {
         var ordersAssembly = HostAssemblyName(typeof(Teck.Cloud.Commerce.Orders.Host.OrdersHost), "Orders");
         var licensingAssembly = HostAssemblyName(typeof(Teck.Cloud.Commerce.Licensing.Host.LicensingHost), "Licensing");
+        // The generator composes and inspects these hosts but never starts their application listeners.
         var hosts = new HostGeneration[]
         {
             new(
