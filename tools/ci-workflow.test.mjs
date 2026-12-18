@@ -192,8 +192,11 @@ test("native Security gate still requires the separate non-cluster manifest proo
   assert.equal(jobs.gate.name, "Security and quality gate");
   assert.equal(jobs.gate.if, "always()");
   assert.deepEqual(jobs.gate.needs, [
+    "scope",
     "quality",
     "dependencies",
+    "secrets-scan",
+    "images",
     "codeql",
     "configuration",
     "kubernetes-manifests",
@@ -201,20 +204,29 @@ test("native Security gate still requires the separate non-cluster manifest proo
   ]);
   const [gate] = jobs.gate.steps;
   assert.equal(gate.env.KUBERNETES, `\${{ needs.kubernetes-manifests.result }}`);
-  for (const EVENT of ["pull_request", "push"]) {
-    for (const KUBERNETES of ["success", "failure", "cancelled", "skipped"]) {
+  for (const EVENT of ["pull_request", "push", "schedule", "workflow_dispatch"]) {
+    for (const [job, status] of [
+      ["KUBERNETES", "success"],
+      ...["SCOPE", "SECRET_SCAN", "IMAGES", "DEPENDENCIES", "CONFIGURATION", "KUBERNETES"].flatMap(
+        (id) => ["failure", "cancelled", "skipped"].map((value) => [id, value]),
+      ),
+    ]) {
       const env = {
         ...process.env,
         EVENT,
-        KUBERNETES,
+        KUBERNETES: "success",
+        SCOPE: "success",
+        SECRET_SCAN: "success",
+        IMAGES: "success",
         QUALITY: "success",
         DEPENDENCIES: "success",
         CODEQL: "success",
         CONFIGURATION: "success",
         REVIEW: EVENT === "pull_request" ? "success" : "skipped",
+        [job]: status,
       };
       const result = spawnSync("bash", ["-ec", gate.run], { env });
-      assert.equal(result.status, KUBERNETES === "success" ? 0 : 1);
+      assert.equal(result.status, status === "success" ? 0 : 1, `${EVENT} ${job} ${status}`);
     }
   }
 });
