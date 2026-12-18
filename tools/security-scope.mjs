@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const sha = /^[a-f0-9]{40}$/;
@@ -31,11 +31,14 @@ export function scope({ event, target, base, head }, changed) {
     );
   const config =
     manifests ||
-    changed.some((name) =>
-      /(?:^|\/)(?:Dockerfile|Containerfile|Chart\.ya?ml)|\.(?:dockerfile|tf|tfvars|hcl|json|ya?ml|bicep|template|tpl|cue|rego|toml)$/i.test(
-        name,
-      ),
-    );
+    changed.some((name) => {
+      const file = posix.basename(name).toLowerCase();
+      return (
+        file.startsWith("dockerfile") ||
+        file.startsWith("containerfile") ||
+        /\.(?:dockerfile|tf|tfvars|hcl|json|ya?ml|bicep|template|tpl|cue|rego|toml)$/.test(file)
+      );
+    });
   return {
     full,
     history: allRefs ? "--all" : full ? "HEAD" : `${base}..${head}`,

@@ -85,12 +85,32 @@ test("manifest inputs and deletions select all checks for the deployment", () =>
     const result = scope(child, [file]);
     assert(result.manifests && result.config);
   }
-  assert(scope(child, ["src/app/Dockerfile"]).config);
-  assert(scope(child, ["infra/main.tf"]).config);
-  assert(!scope(child, ["src/app/App.cs"]).config);
   assert.deepEqual(selectImages(["Identity.TestHost"]), ["Identity.TestHost"]);
   assert.throws(() => selectImages(["unknown"]));
   assert.throws(() => selectImages([], true));
+});
+
+test("configuration checks match container filenames and final extensions only", () => {
+  for (const file of [
+    "Dockerfile",
+    "src/app/Dockerfile.prod",
+    "src/app/Containerfile",
+    "build/service.Dockerfile",
+    "charts/Chart.yaml",
+    "infra/main.tf",
+    "infra/settings.JSON",
+  ]) {
+    assert.equal(scope(child, [file]).config, true, file);
+  }
+  for (const file of [
+    "src/app/App.cs",
+    "docs/Dockerfile/README.md",
+    "infra/main.tf.backup",
+    "examples/Chart.yaml.txt",
+    "docs/OtherContainerfile",
+  ]) {
+    assert.equal(scope(child, [file]).config, false, file);
+  }
 });
 
 test("delta includes transitive and scoped packages, excludes inherited versions and project references", () => {
