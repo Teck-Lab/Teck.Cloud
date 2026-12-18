@@ -11,6 +11,8 @@ public sealed class CommerceRedisFixture : IAsyncLifetime
     /// <summary>Gets the StackExchange.Redis standalone connection string.</summary>
     public string ConnectionString { get; private set; } = string.Empty;
 
+    internal string ContainerId => _container.Id;
+
     /// <inheritdoc/>
     public async ValueTask InitializeAsync()
     {

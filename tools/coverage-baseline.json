@@ -12,8 +12,8 @@
     "branch": 100
   },
   "Orders.Application": {
-    "line": 90.325,
-    "branch": 73.14
+    "line": 90.408,
+    "branch": 74.38
   },
   "Orders.Domain": {
     "line": 80.536,
@@ -21,7 +21,7 @@
   },
   "Orders.Host": {
     "line": 86.968,
-    "branch": 64.495
+    "branch": 64.657
   },
   "Orders.Infrastructure": {
     "line": 81.994,

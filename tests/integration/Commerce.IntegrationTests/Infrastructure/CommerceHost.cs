@@ -1,7 +1,5 @@
 using System.Reflection;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SharedKernel.Core.MultiTenancy;
@@ -12,13 +10,28 @@ namespace Commerce.IntegrationTests.Infrastructure;
 internal sealed class CommerceHost : IAsyncDisposable
 {
     private readonly Func<string[], WebApplication> _build;
+    private Uri? _expectedHttpAddress;
+    private OwnedLoopbackListener? _auxiliaryGrpc;
+    private OwnedLoopbackListener? _auxiliaryHttp;
     private string[] _args;
     private WebApplication? _application;
 
-    private CommerceHost(Func<string[], WebApplication> build, string[] args)
+    private CommerceHost(
+        Func<string[], WebApplication> build,
+        string[] args,
+        Uri? httpAddress,
+        Uri? grpcAddress)
     {
         _build = build;
         _args = args;
+        _expectedHttpAddress = httpAddress;
+        GrpcAddress = grpcAddress;
+    }
+
+    private CommerceHost(Func<string[], OwnedLoopbackListener, OwnedLoopbackListener, WebApplication> build)
+    {
+        _args = [];
+        _build = args => build(args, _auxiliaryGrpc!, _auxiliaryHttp!);
     }
 
     internal Uri? HttpAddress { get; private set; }
@@ -32,9 +45,26 @@ internal sealed class CommerceHost : IAsyncDisposable
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
-        if (_application is not null)
+        Exception? stopFailure = null;
+        try
         {
             await StopAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception failure)
+        {
+            stopFailure = failure;
+            throw;
+        }
+        finally
+        {
+            if (stopFailure is null)
+            {
+                await CommerceFixtureCleanup.DisposeAsync(_auxiliaryHttp, _auxiliaryGrpc).ConfigureAwait(false);
+            }
+            else
+            {
+                await CommerceFixtureCleanup.AfterFailureAsync(stopFailure, _auxiliaryHttp, _auxiliaryGrpc).ConfigureAwait(false);
+            }
         }
     }
 
@@ -45,13 +75,32 @@ internal sealed class CommerceHost : IAsyncDisposable
         Uri? grpcAddress,
         CancellationToken cancellationToken)
     {
-        var host = new CommerceHost(build, args)
-        {
-            HttpAddress = httpAddress,
-            GrpcAddress = grpcAddress,
-        };
+        var host = new CommerceHost(build, args, httpAddress, grpcAddress);
         await host.StartAsync(cancellationToken).ConfigureAwait(false);
         return host;
+    }
+
+    internal static async Task<CommerceHost> StartAuxiliaryOrdersAsync(
+        Func<string[], OwnedLoopbackListener, OwnedLoopbackListener, WebApplication> build,
+        Func<Uri, Uri, string[]> arguments,
+        CancellationToken cancellationToken)
+    {
+        var host = new CommerceHost(build);
+        try
+        {
+            host._auxiliaryGrpc = await OwnedLoopbackListener.AllocateAsync(cancellationToken).ConfigureAwait(false);
+            host._auxiliaryHttp = await OwnedLoopbackListener.AllocateAsync(cancellationToken).ConfigureAwait(false);
+            host.GrpcAddress = host._auxiliaryGrpc.Address;
+            host._expectedHttpAddress = host._auxiliaryHttp.Address;
+            host._args = arguments(host.GrpcAddress, host._expectedHttpAddress);
+            await host.StartAsync(cancellationToken).ConfigureAwait(false);
+            return host;
+        }
+        catch (Exception failure)
+        {
+            await CommerceFixtureCleanup.AfterFailureAsync(failure, host).ConfigureAwait(false);
+            throw;
+        }
     }
 
     internal async Task StartAsync(CancellationToken cancellationToken)
@@ -66,27 +115,35 @@ internal sealed class CommerceHost : IAsyncDisposable
         {
             await MigrateAsync(application, cancellationToken).ConfigureAwait(false);
             await application.StartAsync(cancellationToken).ConfigureAwait(false);
-            EnsureListened(application, HttpAddress, GrpcAddress);
+            if (_expectedHttpAddress is null && GrpcAddress is null)
+            {
+                HttpAddress = BoundLoopback.Read(application, Uri.UriSchemeHttp);
+            }
+            else
+            {
+                EnsureListened(application, _expectedHttpAddress, GrpcAddress);
+                HttpAddress = _expectedHttpAddress;
+            }
+
             _application = application;
         }
-        catch
+        catch (Exception failure)
         {
-            await application.DisposeAsync().ConfigureAwait(false);
+            await CommerceFixtureCleanup.AfterFailureAsync(failure, application).ConfigureAwait(false);
             throw;
         }
     }
 
-    internal async Task StopAsync(CancellationToken cancellationToken)
+    internal Task StopAsync(CancellationToken cancellationToken)
     {
         if (_application is null)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         var application = _application;
         _application = null;
-        await application.StopAsync(cancellationToken).ConfigureAwait(false);
-        await application.DisposeAsync().ConfigureAwait(false);
+        return CommerceFixtureCleanup.StopAndDisposeAsync(application, cancellationToken);
     }
 
     /// <summary>Restarts the process composition against the same durable dependencies.</summary>
@@ -154,12 +211,12 @@ internal sealed class CommerceHost : IAsyncDisposable
 
     private static void EnsureListened(WebApplication application, Uri? httpAddress, Uri? grpcAddress)
     {
-        var addresses = application.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()?.Addresses
-            ?? Array.Empty<string>();
-        var bound = addresses.Select(static value => new Uri(value)).ToArray();
+        var addresses = BoundLoopback.ObservedAddresses(application);
+        var bound = addresses.Select(static value => Uri.TryCreate(value, UriKind.Absolute, out var address) ? address : null).OfType<Uri>().ToArray();
         foreach (var expected in new[] { httpAddress, grpcAddress })
         {
-            if (expected is not null && !bound.Any(actual => actual.Port == expected.Port))
+            if (expected is not null && !bound.Any(actual => BoundLoopback.IsLoopback(actual, expected.Scheme)
+                && string.Equals(actual.Host, expected.Host, StringComparison.Ordinal) && actual.Port == expected.Port))
             {
                 throw new InvalidOperationException(
                     "The host did not bind the fixture address " + expected + "; actual: " + string.Join(", ", addresses));

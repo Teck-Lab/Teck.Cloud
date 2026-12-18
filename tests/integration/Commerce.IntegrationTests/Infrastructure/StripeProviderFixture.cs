@@ -192,37 +192,20 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     {
         var builder = WebApplication.CreateBuilder();
         _ = builder.Logging.ClearProviders();
-        _ = builder.WebHost.UseUrls(FreePort.Http(FreePort.Next()).ToString());
-        _app = builder.Build();
-        _ = _app.MapGet("/v1/prices/{id}", (string id) => PriceJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
-        _ = _app.MapPost("/v1/checkout/sessions", CreateSessionAsync);
-        _ = _app.MapGet("/v1/checkout/sessions/{id}", (string id) => SessionJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
-        _ = _app.MapGet("/v1/checkout/sessions/{id}/line_items", (string id) => SessionLineItemsPayload(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
-        _ = _app.MapGet("/v1/checkout/sessions", (HttpRequest request) => Results.Content(SessionListJson(request.Query), "application/json"));
-        _ = _app.MapGet("/v1/subscriptions/{id}", (string id) => SubscriptionJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
-        _ = _app.MapGet("/v1/subscriptions/search", (HttpRequest request) => Results.Content(
-            SubscriptionSearchJson(
-                request.Query["query"].ToString(),
-                request.Query["page"].ToString(),
-                request.Query["limit"].ToString()),
-            "application/json"));
-        _ = _app.MapGet("/v1/invoices/{id}", (string id) => InvoiceJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
-        _ = _app.MapGet("/v1/invoices", (HttpRequest request) => Results.Content(InvoiceListJson(request.Query["subscription"].ToString()), "application/json"));
-        _ = _app.MapGet(
-            "/v1/invoice_payments",
-            (HttpRequest request) => Results.Content(
-                InvoicePaymentsListJson(
-                    request.Query["invoice"].ToString(),
-                    request.Query["starting_after"].ToString()),
-                "application/json"));
-        _ = _app.MapGet("/v1/charges/{id}", (string id) => ChargeJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
-        _ = _app.MapGet("/v1/payment_intents/{id}", (string id) => PaymentIntentJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
-        _ = _app.MapGet("/v1/disputes", (HttpRequest request) => Results.Content(DisputeListJson(request.Query["charge"].ToString()), "application/json"));
-        _ = _app.MapGet("/v1/account", AccountAsync);
-        _ = _app.MapGet("/v1/customers/{id}", (string id) => Results.Content(CustomerJson(id), "application/json"));
-        _ = _app.MapGet("/v1/refunds", (HttpRequest request) => Results.Content(RefundListJson(request.Query["charge"].ToString()), "application/json"));
-        await _app.StartAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
-        BaseUrl = new Uri(_app.Urls.Single());
+        _ = builder.WebHost.UseUrls("http://127.0.0.1:0");
+        var application = builder.Build();
+        try
+        {
+            MapEndpoints(application);
+            await application.StartAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+            BaseUrl = BoundLoopback.Read(application, Uri.UriSchemeHttp);
+            _app = application;
+        }
+        catch (Exception failure)
+        {
+            await CommerceFixtureCleanup.AfterFailureAsync(failure, application).ConfigureAwait(false);
+            throw;
+        }
     }
 
     /// <inheritdoc/>
@@ -234,9 +217,9 @@ public sealed class StripeProviderFixture : IAsyncLifetime
             return;
         }
 
+        _app = null;
         using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        await app.StopAsync(shutdown.Token).ConfigureAwait(false);
-        await app.DisposeAsync().ConfigureAwait(false);
+        await CommerceFixtureCleanup.StopAndDisposeAsync(app, shutdown.Token).ConfigureAwait(false);
     }
 
     /// <summary>Gets the committed checkout state for an order.</summary>
@@ -887,6 +870,37 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         var signed = timestamp.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture) + "." + rawBody;
         var digest = HMACSHA256.HashData(Encoding.UTF8.GetBytes(WebhookSecret), Encoding.UTF8.GetBytes(signed));
         return "t=" + timestamp.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture) + ",v1=" + Convert.ToHexStringLower(digest);
+    }
+
+    private void MapEndpoints(WebApplication application)
+    {
+        _ = application.MapGet("/v1/prices/{id}", (string id) => PriceJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
+        _ = application.MapPost("/v1/checkout/sessions", CreateSessionAsync);
+        _ = application.MapGet("/v1/checkout/sessions/{id}", (string id) => SessionJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
+        _ = application.MapGet("/v1/checkout/sessions/{id}/line_items", (string id) => SessionLineItemsPayload(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
+        _ = application.MapGet("/v1/checkout/sessions", (HttpRequest request) => Results.Content(SessionListJson(request.Query), "application/json"));
+        _ = application.MapGet("/v1/subscriptions/{id}", (string id) => SubscriptionJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
+        _ = application.MapGet("/v1/subscriptions/search", (HttpRequest request) => Results.Content(
+            SubscriptionSearchJson(
+                request.Query["query"].ToString(),
+                request.Query["page"].ToString(),
+                request.Query["limit"].ToString()),
+            "application/json"));
+        _ = application.MapGet("/v1/invoices/{id}", (string id) => InvoiceJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
+        _ = application.MapGet("/v1/invoices", (HttpRequest request) => Results.Content(InvoiceListJson(request.Query["subscription"].ToString()), "application/json"));
+        _ = application.MapGet(
+            "/v1/invoice_payments",
+            (HttpRequest request) => Results.Content(
+                InvoicePaymentsListJson(
+                    request.Query["invoice"].ToString(),
+                    request.Query["starting_after"].ToString()),
+                "application/json"));
+        _ = application.MapGet("/v1/charges/{id}", (string id) => ChargeJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
+        _ = application.MapGet("/v1/payment_intents/{id}", (string id) => PaymentIntentJson(id) is { } json ? Results.Content(json, "application/json") : StripeError("resource_missing", status: 404));
+        _ = application.MapGet("/v1/disputes", (HttpRequest request) => Results.Content(DisputeListJson(request.Query["charge"].ToString()), "application/json"));
+        _ = application.MapGet("/v1/account", AccountAsync);
+        _ = application.MapGet("/v1/customers/{id}", (string id) => Results.Content(CustomerJson(id), "application/json"));
+        _ = application.MapGet("/v1/refunds", (HttpRequest request) => Results.Content(RefundListJson(request.Query["charge"].ToString()), "application/json"));
     }
 
     private JsonObject InvoicePaymentsNode(ProviderState state) => new()

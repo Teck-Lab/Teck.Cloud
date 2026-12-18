@@ -185,7 +185,7 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
         await stack.StopOrdersAsync(cancellationToken).ConfigureAwait(true);
         try
         {
-            await using var orders = await ScriptedOrdersServer.StartAsync(stack.OrdersAddress, cancellationToken).ConfigureAwait(true);
+            await using var orders = await ScriptedOrdersServer.StartAsync(stack.OrdersBind, cancellationToken).ConfigureAwait(true);
 
             // Clean replies prove the scripted upstream is reachable and that the real Licensing
             // handlers still project both legitimate positive and negative outcomes.
@@ -809,30 +809,28 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
         internal int Checks => _state.Checks;
 
         /// <inheritdoc/>
-        public async ValueTask DisposeAsync()
-        {
-            await _application.StopAsync(CancellationToken.None).ConfigureAwait(false);
-            await _application.DisposeAsync().ConfigureAwait(false);
-        }
+        public async ValueTask DisposeAsync() =>
+            await CommerceFixtureCleanup.StopAndDisposeAsync(_application, CancellationToken.None).ConfigureAwait(false);
 
-        internal static async Task<ScriptedOrdersServer> StartAsync(Uri address, CancellationToken cancellationToken)
+        internal static async Task<ScriptedOrdersServer> StartAsync(OwnedLoopbackListener bind, CancellationToken cancellationToken)
         {
             var state = new ScriptedOrdersState();
             var builder = WebApplication.CreateSlimBuilder();
             _ = builder.WebHost.ConfigureKestrel(options =>
-                options.Listen(IPAddress.Loopback, address.Port, listen => listen.Protocols = HttpProtocols.Http2));
+                options.Listen(bind.EndPoint, listen => listen.Protocols = HttpProtocols.Http2));
             _ = builder.Services.AddGrpc();
             _ = builder.Services.AddSingleton(state);
+            OwnedLoopbackListener.Attach(builder.Services, bind);
             var application = builder.Build();
-            _ = application.MapGrpcService<ScriptedOrdersService>();
             try
             {
+                _ = application.MapGrpcService<ScriptedOrdersService>();
                 await application.StartAsync(cancellationToken).ConfigureAwait(false);
                 return new ScriptedOrdersServer(application, state);
             }
-            catch
+            catch (Exception failure)
             {
-                await application.DisposeAsync().ConfigureAwait(false);
+                await CommerceFixtureCleanup.AfterFailureAsync(failure, application).ConfigureAwait(false);
                 throw;
             }
         }

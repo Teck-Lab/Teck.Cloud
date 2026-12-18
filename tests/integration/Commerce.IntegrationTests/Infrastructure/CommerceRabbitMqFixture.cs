@@ -10,14 +10,15 @@ namespace Commerce.IntegrationTests.Infrastructure;
 /// <summary>Disposable real RabbitMQ broker for durable commerce messaging.</summary>
 public sealed class CommerceRabbitMqFixture : IAsyncLifetime
 {
-    private const int AmqpPort = 5672;
+    private const int AmqpPort = RabbitMqBuilder.RabbitMqPort;
 
     private readonly string _password = RandomNumberGenerator.GetHexString(32);
-    private readonly int _hostPort = FreePort.Next();
     private RabbitMqContainer _container = null!;
 
     /// <summary>Gets the broker URI handed to every commerce host.</summary>
     public Uri Uri { get; private set; } = null!;
+
+    internal string ContainerId => _container.Id;
 
     /// <inheritdoc/>
     public async ValueTask InitializeAsync()
@@ -27,14 +28,20 @@ public sealed class CommerceRabbitMqFixture : IAsyncLifetime
         _container = new RabbitMqBuilder("rabbitmq:4-alpine")
             .WithUsername("commerce")
             .WithPassword(_password)
-            .WithPortBinding(_hostPort, AmqpPort)
             .Build();
-        await _container.StartAsync(deadline.Token).ConfigureAwait(false);
-        Uri = new Uri(string.Create(CultureInfo.InvariantCulture, $"amqp://commerce:{_password}@{_container.Hostname}:{_hostPort}"));
-        VerifyMappedPort();
+        try
+        {
+            await _container.StartAsync(deadline.Token).ConfigureAwait(false);
+            Uri = ReadBrokerUri();
 
-        // The first host may listen before its peer has declared the commerce topology.
-        await DeclareCommerceTopologyAsync(deadline.Token).ConfigureAwait(false);
+            // The first host may listen before its peer has declared the commerce topology.
+            await DeclareCommerceTopologyAsync(deadline.Token).ConfigureAwait(false);
+        }
+        catch (Exception failure)
+        {
+            await CommerceFixtureCleanup.AfterFailureAsync(failure, this).ConfigureAwait(false);
+            throw;
+        }
     }
 
     /// <inheritdoc/>
@@ -42,25 +49,45 @@ public sealed class CommerceRabbitMqFixture : IAsyncLifetime
     {
         if (_container is not null)
         {
-            await _container.DisposeAsync().ConfigureAwait(false);
+            var container = _container;
+            _container = null!;
+            await container.DisposeAsync().ConfigureAwait(false);
         }
     }
 
     /// <summary>Stops the broker to withhold durable delivery.</summary>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The stop task.</returns>
-    internal Task StopAsync(CancellationToken cancellationToken) => _container.StopAsync(cancellationToken);
+    internal Task StopAsync(CancellationToken cancellationToken) => RunBrokerCommandAsync("stop_app", cancellationToken);
 
     /// <summary>Restarts the same broker instance for recovery.</summary>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The restart task.</returns>
     internal async Task StartAsync(CancellationToken cancellationToken)
     {
-        await _container.StartAsync(cancellationToken).ConfigureAwait(false);
+        await RunBrokerCommandAsync("start_app", cancellationToken).ConfigureAwait(false);
         VerifyMappedPort();
         var factory = new ConnectionFactory { Uri = Uri };
         var connection = await factory.CreateConnectionAsync(cancellationToken).ConfigureAwait(false);
         await connection.DisposeAsync().ConfigureAwait(false);
+    }
+
+    private Uri ReadBrokerUri()
+    {
+        var mappedPort = _container.GetMappedPublicPort(AmqpPort);
+        return mappedPort == 0
+            ? throw new InvalidOperationException("The broker did not receive a mapped AMQP port.")
+            : new Uri($"amqp://commerce:{_password}@{_container.Hostname}:{mappedPort.ToString(CultureInfo.InvariantCulture)}");
+    }
+
+    private async Task RunBrokerCommandAsync(string command, CancellationToken cancellationToken)
+    {
+        var result = await _container.ExecAsync(["rabbitmqctl", command], cancellationToken).ConfigureAwait(false);
+        if (result.ExitCode != 0)
+        {
+            throw new InvalidOperationException(
+                string.Create(CultureInfo.InvariantCulture, $"rabbitmqctl {command} exited with code {result.ExitCode}."));
+        }
     }
 
     private void VerifyMappedPort()
