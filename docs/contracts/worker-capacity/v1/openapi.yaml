@@ -1,0 +1,286 @@
+openapi: 3.1.0
+info:
+  title: Worker Capacity signed HTTP hooks
+  version: 1.0.0
+  description:
+    Private Multica server ingress only. Require application/json, bound the raw body to 1
+    MiB, verify the host and authorize the managed issue and action before lookup. Panel
+    visibility is not permission. Verify agent turn authority and, for receipts, original
+    claim ownership before any business result. The host discards non-2xx bodies.
+servers:
+  - url: https://worker-capacity.fixture.internal
+paths:
+  /hooks/v1/lease-request:
+    post:
+      operationId: lease_request
+      summary: Request capacity
+      x-required-trigger:
+        - ui
+        - agent
+      x-required-actor:
+        - member
+        - agent
+      x-required-authority: authorized-managed-issue-member-action-or-enrolled-run
+      parameters:
+        - $ref: "#/components/parameters/Timestamp"
+        - $ref: "#/components/parameters/Signature"
+        - $ref: "#/components/parameters/Installation"
+        - $ref: "#/components/parameters/UserAgent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: hook-envelope.schema.json#/$defs/lease_request
+      responses:
+        "200":
+          description: Authorized business result. Only a validated lease_claim ok carries a grant.
+          content:
+            application/json:
+              schema:
+                $ref: lease-result.schema.json#/$defs/lease_request
+        "400":
+          $ref: "#/components/responses/Failure400"
+        "401":
+          $ref: "#/components/responses/Failure401"
+        "403":
+          $ref: "#/components/responses/Failure403"
+        "413":
+          $ref: "#/components/responses/Failure413"
+        "415":
+          $ref: "#/components/responses/Failure415"
+        "503":
+          $ref: "#/components/responses/Failure503"
+  /hooks/v1/lease-inspect:
+    post:
+      operationId: lease_inspect
+      summary: Inspect lease
+      x-required-trigger:
+        - ui
+        - agent
+      x-required-actor:
+        - member
+        - agent
+      x-required-authority: authorized-managed-issue-member-action-or-enrolled-run
+      parameters:
+        - $ref: "#/components/parameters/Timestamp"
+        - $ref: "#/components/parameters/Signature"
+        - $ref: "#/components/parameters/Installation"
+        - $ref: "#/components/parameters/UserAgent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: hook-envelope.schema.json#/$defs/lease_inspect
+      responses:
+        "200":
+          description: Authorized business result. Only a validated lease_claim ok carries a grant.
+          content:
+            application/json:
+              schema:
+                $ref: lease-result.schema.json#/$defs/lease_inspect
+        "400":
+          $ref: "#/components/responses/Failure400"
+        "401":
+          $ref: "#/components/responses/Failure401"
+        "403":
+          $ref: "#/components/responses/Failure403"
+        "413":
+          $ref: "#/components/responses/Failure413"
+        "415":
+          $ref: "#/components/responses/Failure415"
+        "503":
+          $ref: "#/components/responses/Failure503"
+  /hooks/v1/lease-release:
+    post:
+      operationId: lease_release
+      summary: Release lease
+      x-required-trigger:
+        - ui
+        - agent
+      x-required-actor:
+        - member
+        - agent
+      x-required-authority: authorized-managed-issue-member-action-or-enrolled-run
+      parameters:
+        - $ref: "#/components/parameters/Timestamp"
+        - $ref: "#/components/parameters/Signature"
+        - $ref: "#/components/parameters/Installation"
+        - $ref: "#/components/parameters/UserAgent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: hook-envelope.schema.json#/$defs/lease_release
+      responses:
+        "200":
+          description: Authorized business result. Only a validated lease_claim ok carries a grant.
+          content:
+            application/json:
+              schema:
+                $ref: lease-result.schema.json#/$defs/lease_release
+        "400":
+          $ref: "#/components/responses/Failure400"
+        "401":
+          $ref: "#/components/responses/Failure401"
+        "403":
+          $ref: "#/components/responses/Failure403"
+        "413":
+          $ref: "#/components/responses/Failure413"
+        "415":
+          $ref: "#/components/responses/Failure415"
+        "503":
+          $ref: "#/components/responses/Failure503"
+  /hooks/v1/lease-claim:
+    post:
+      operationId: lease_claim
+      summary: Claim handoff
+      x-required-trigger:
+        - agent
+      x-required-actor:
+        - agent
+      x-required-authority: enrolled-assignment-leader
+      parameters:
+        - $ref: "#/components/parameters/Timestamp"
+        - $ref: "#/components/parameters/Signature"
+        - $ref: "#/components/parameters/Installation"
+        - $ref: "#/components/parameters/UserAgent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: hook-envelope.schema.json#/$defs/lease_claim
+      responses:
+        "200":
+          description: Authorized business result. Only a validated lease_claim ok carries a grant.
+          content:
+            application/json:
+              schema:
+                $ref: lease-result.schema.json#/$defs/lease_claim
+        "400":
+          $ref: "#/components/responses/Failure400"
+        "401":
+          $ref: "#/components/responses/Failure401"
+        "403":
+          $ref: "#/components/responses/Failure403"
+        "413":
+          $ref: "#/components/responses/Failure413"
+        "415":
+          $ref: "#/components/responses/Failure415"
+        "503":
+          $ref: "#/components/responses/Failure503"
+  /hooks/v1/lease-record-receipt:
+    post:
+      operationId: lease_record_receipt
+      summary: Record receipt
+      description: Missing lease, missing claim and another run's claim give the same generic 403.
+      x-required-trigger:
+        - agent
+      x-required-actor:
+        - agent
+      x-required-authority: original-enrolled-assignment-leader-claim-owner
+      parameters:
+        - $ref: "#/components/parameters/Timestamp"
+        - $ref: "#/components/parameters/Signature"
+        - $ref: "#/components/parameters/Installation"
+        - $ref: "#/components/parameters/UserAgent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: hook-envelope.schema.json#/$defs/lease_record_receipt
+      responses:
+        "200":
+          description: Authorized business result. Only a validated lease_claim ok carries a grant.
+          content:
+            application/json:
+              schema:
+                $ref: lease-result.schema.json#/$defs/lease_record_receipt
+        "400":
+          $ref: "#/components/responses/Failure400"
+        "401":
+          $ref: "#/components/responses/Failure401"
+        "403":
+          $ref: "#/components/responses/Failure403"
+        "413":
+          $ref: "#/components/responses/Failure413"
+        "415":
+          $ref: "#/components/responses/Failure415"
+        "503":
+          $ref: "#/components/responses/Failure503"
+components:
+  parameters:
+    Timestamp:
+      name: X-Multica-Timestamp
+      in: header
+      required: true
+      description: Unix seconds. Reject skew over five minutes.
+      schema:
+        type: string
+        pattern: ^[0-9]+$
+    Signature:
+      name: X-Multica-Signature
+      in: header
+      required: true
+      description:
+        HMAC-SHA256 of timestamp, dot and exact raw request bytes with the installation key.
+        Compare in constant time and reject replays durably.
+      schema:
+        type: string
+        pattern: ^v1=[0-9a-f]{64}$
+    Installation:
+      name: X-Multica-Plugin-Installation
+      in: header
+      required: true
+      description: Must match the signed installation_id and configured host.
+      schema:
+        type: string
+        format: uuid
+    UserAgent:
+      name: User-Agent
+      in: header
+      required: true
+      description: Pinned host identifier; not authentication.
+      schema:
+        const: Multica-Hooks/1
+  responses:
+    Failure400:
+      description: Malformed or mismatched request
+      content:
+        application/json:
+          schema:
+            $ref: lease-result.schema.json#/$defs/failure
+    Failure401:
+      description: Invalid, expired or replayed authentication
+      content:
+        application/json:
+          schema:
+            $ref: lease-result.schema.json#/$defs/failure
+    Failure403:
+      description: Forbidden scope, issue, turn or action
+      content:
+        application/json:
+          schema:
+            $ref: lease-result.schema.json#/$defs/failure
+    Failure413:
+      description: Body exceeds 1 MiB
+      content:
+        application/json:
+          schema:
+            $ref: lease-result.schema.json#/$defs/failure
+    Failure415:
+      description: Expected application/json
+      content:
+        application/json:
+          schema:
+            $ref: lease-result.schema.json#/$defs/failure
+    Failure503:
+      description: Authority unavailable
+      content:
+        application/json:
+          schema:
+            $ref: lease-result.schema.json#/$defs/failure

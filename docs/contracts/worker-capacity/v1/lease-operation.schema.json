@@ -1,0 +1,272 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://api.teck.cloud/contracts/worker-capacity/v1/lease-operation.schema.json",
+  "title": "Closed operation arguments and agent-delivered inputs",
+  "description": "Select by hook key and trigger, not shape: inspect and release share arguments. Only the trusted helper appends proof.",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/lease_request"
+    },
+    {
+      "$ref": "#/$defs/lease_request_agent"
+    },
+    {
+      "$ref": "#/$defs/lease_inspect"
+    },
+    {
+      "$ref": "#/$defs/lease_inspect_agent"
+    },
+    {
+      "$ref": "#/$defs/lease_release"
+    },
+    {
+      "$ref": "#/$defs/lease_release_agent"
+    },
+    {
+      "$ref": "#/$defs/lease_claim"
+    },
+    {
+      "$ref": "#/$defs/lease_claim_agent"
+    },
+    {
+      "$ref": "#/$defs/lease_record_receipt"
+    },
+    {
+      "$ref": "#/$defs/lease_record_receipt_agent"
+    }
+  ],
+  "$defs": {
+    "lease_request": {
+      "type": "object",
+      "required": ["issueId", "intentId", "workerClass"],
+      "properties": {
+        "issueId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "intentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "workerClass": {
+          "const": "local-omp"
+        }
+      },
+      "additionalProperties": false
+    },
+    "lease_request_agent": {
+      "type": "object",
+      "required": ["issueId", "intentId", "workerClass", "proof"],
+      "properties": {
+        "issueId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "intentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "workerClass": {
+          "const": "local-omp"
+        },
+        "proof": {
+          "$ref": "launch-proof.schema.json",
+          "properties": {
+            "operation": {
+              "const": "lease_request"
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "lease_inspect": {
+      "type": "object",
+      "required": ["issueId", "leaseId"],
+      "properties": {
+        "issueId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "leaseId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "additionalProperties": false
+    },
+    "lease_inspect_agent": {
+      "type": "object",
+      "required": ["issueId", "leaseId", "proof"],
+      "properties": {
+        "issueId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "leaseId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "proof": {
+          "$ref": "launch-proof.schema.json",
+          "properties": {
+            "operation": {
+              "const": "lease_inspect"
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "lease_release": {
+      "type": "object",
+      "required": ["issueId", "leaseId"],
+      "properties": {
+        "issueId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "leaseId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "additionalProperties": false
+    },
+    "lease_release_agent": {
+      "type": "object",
+      "required": ["issueId", "leaseId", "proof"],
+      "properties": {
+        "issueId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "leaseId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "proof": {
+          "$ref": "launch-proof.schema.json",
+          "properties": {
+            "operation": {
+              "const": "lease_release"
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "lease_claim": {
+      "type": "object",
+      "required": ["issueId", "leaseId", "generation"],
+      "properties": {
+        "issueId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "leaseId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    },
+    "lease_claim_agent": {
+      "type": "object",
+      "required": ["issueId", "leaseId", "generation", "proof"],
+      "properties": {
+        "issueId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "leaseId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "proof": {
+          "$ref": "launch-proof.schema.json",
+          "properties": {
+            "operation": {
+              "const": "lease_claim"
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "lease_record_receipt": {
+      "type": "object",
+      "required": ["issueId", "leaseId", "generation", "submissionId", "commentId"],
+      "properties": {
+        "issueId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "leaseId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "submissionId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "commentId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "additionalProperties": false
+    },
+    "lease_record_receipt_agent": {
+      "type": "object",
+      "required": ["issueId", "leaseId", "generation", "submissionId", "commentId", "proof"],
+      "properties": {
+        "issueId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "leaseId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "submissionId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "commentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "proof": {
+          "$ref": "launch-proof.schema.json",
+          "properties": {
+            "operation": {
+              "const": "lease_record_receipt"
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
