@@ -102,6 +102,7 @@ internal static class Program
         });
         await control.StartAsync(setup.Token).ConfigureAwait(false);
         run.Control = control.Urls.Single();
+        Console.WriteLine("Commerce control " + run.Control);
         await StackAsync(run, file, negative, http, stop.Task, setup.Token, token).ConfigureAwait(false);
     }
 
@@ -219,9 +220,6 @@ internal static class Program
             admin = run.Origin("admin"),
             keycloak = run.Keycloak,
             payment = run.Payment,
-            control = run.Control,
-            token = run.Secret("control"),
-            password = run.Secret("user"),
             tenants = run.Tenants,
             placements = run.Placements,
         };

@@ -4,6 +4,15 @@ import { defineConfig } from "@playwright/test";
 const discovery = process.env.COMMERCE_E2E_DISCOVERY_FILE;
 if (!discovery) throw new Error("Missing private Commerce discovery channel");
 const home = dirname(discovery);
+const browserEnv: NodeJS.ProcessEnv = {
+  ...process.env,
+  HOME: home,
+  XDG_DATA_HOME: join(home, ".local/share"),
+};
+delete browserEnv.COMMERCE_E2E_CONTROL_TOKEN;
+delete browserEnv.COMMERCE_E2E_USER_PASSWORD;
+delete browserEnv.COMMERCE_E2E_CONTROL_URL;
+delete browserEnv.COMMERCE_E2E_DISCOVERY_FILE;
 export default defineConfig({
   testDir: import.meta.dirname,
   testMatch: "commerce.spec.ts",
@@ -20,7 +29,7 @@ export default defineConfig({
     screenshot: "off",
     trace: "off",
     launchOptions: {
-      env: { ...process.env, HOME: home, XDG_DATA_HOME: join(home, ".local/share") },
+      env: browserEnv,
     },
   },
 });

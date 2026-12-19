@@ -15,7 +15,7 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
     internal const string Account = "acct_commerce_fixture";
     private const string Transport = "IsolatedDevelopment";
     private const string Token = "/protocol/openid-connect/token";
-    private readonly Dictionary<string, string> _secrets = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _secrets = InitialSecrets();
     private readonly Dictionary<string, Dictionary<string, string>> _settings = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _ports = new(StringComparer.Ordinal);
 
@@ -134,6 +134,23 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         ConfigureLicensing(licensing);
         ConfigureEdge("storefront", "customer-gateway", CustomerRealm);
         ConfigureEdge("admin", "admin-gateway", AdminRealm);
+    }
+
+    private static Dictionary<string, string> InitialSecrets()
+    {
+        var secrets = new Dictionary<string, string>(StringComparer.Ordinal);
+        SeedEnvironmentSecret(secrets, "control", "COMMERCE_E2E_CONTROL_TOKEN");
+        SeedEnvironmentSecret(secrets, "user", "COMMERCE_E2E_USER_PASSWORD");
+        return secrets;
+    }
+
+    private static void SeedEnvironmentSecret(Dictionary<string, string> secrets, string name, string variable)
+    {
+        var value = Environment.GetEnvironmentVariable(variable);
+        if (!string.IsNullOrEmpty(value))
+        {
+            secrets[name] = value;
+        }
     }
 
     private string DatabaseSecret(string target) => Secret(string.Equals(target, "standby", StringComparison.Ordinal) ? "dedicated" : target);

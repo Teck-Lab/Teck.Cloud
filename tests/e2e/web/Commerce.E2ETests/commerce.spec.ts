@@ -5,15 +5,51 @@ import { type Browser, expect, type Page, test } from "@playwright/test";
 
 type Tier = "shared" | "dedicated";
 const discovery = process.env.COMMERCE_E2E_DISCOVERY_FILE;
-if (!discovery) throw new Error("Missing private Commerce discovery channel");
+const controlChannel = process.env.COMMERCE_E2E_CONTROL_URL;
+const controlToken = process.env.COMMERCE_E2E_CONTROL_TOKEN;
+const userPassword = process.env.COMMERCE_E2E_USER_PASSWORD;
+if (!discovery || !controlChannel || !controlToken || !userPassword) {
+  throw new Error("Missing private Commerce fixture channel");
+}
+const credential = /^[0-9a-f]{64}$/;
+if (!credential.test(controlToken) || !credential.test(userPassword)) {
+  throw new Error("Invalid private Commerce fixture credentials");
+}
+function parseControlOrigin(value: string) {
+  if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/?$/.test(value)) {
+    throw new Error("Unsafe fixture control origin");
+  }
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error("Unsafe fixture control origin");
+  }
+  const port = Number(url.port);
+  if (
+    url.protocol !== "http:" ||
+    url.hostname !== "127.0.0.1" ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535 ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error("Unsafe fixture control origin");
+  }
+  return url.origin;
+}
+const control = parseControlOrigin(controlChannel);
+const validatedToken: string = controlToken;
+const validatedPassword: string = userPassword;
 const run: {
   storefront: string;
   admin: string;
   keycloak: string;
   payment: string;
-  control: string;
-  token: string;
-  password: string;
   tenants: Record<Tier, string>;
   placements: Record<Tier, string>;
 } = JSON.parse(readFileSync(discovery, "utf8"));
@@ -48,7 +84,7 @@ async function credentials(page: Page, username: string, realm: string) {
   const submit = page.locator("input[type=submit],button[type=submit]").first();
   const password = page.locator("input[name=password]");
   if ((await password.count()) === 0) await submit.click();
-  await password.fill(run.password);
+  await password.fill(validatedPassword);
   await submit.click();
 }
 
@@ -61,7 +97,7 @@ async function enroll(browser: Browser, username: string) {
       client_id: "admin-enrollment",
       response_type: "code",
       scope: "openid",
-      redirect_uri: `${run.control}/enrolled`,
+      redirect_uri: `${control}/enrolled`,
       code_challenge_method: "S256",
       code_challenge: createHash("sha256")
         .update(randomBytes(32).toString("base64url"))
@@ -74,7 +110,7 @@ async function enroll(browser: Browser, username: string) {
     await page.locator("input[name=totp]").fill(totp(secret));
     await page.locator("input[name=userLabel]").fill("Commerce acceptance");
     await page.locator("#saveTOTPBtn").click();
-    await page.waitForURL((url) => url.origin === run.control && url.pathname === "/enrolled");
+    await page.waitForURL((url) => url.origin === control && url.pathname === "/enrolled");
     return { secret, counter };
   } finally {
     await context.close();
@@ -316,9 +352,9 @@ for (const tier of ["shared", "dedicated"] as const) {
       });
       await test.step("reader evidence denied", () => readOnly(viewer, true, placement));
       const subscription = await test.step("operator binding and evidence", async () => {
-        const bound = await fetch(`${run.control}/bind-placement?tier=${tier}&orderId=${order}`, {
+        const bound = await fetch(`${control}/bind-placement?tier=${tier}&orderId=${order}`, {
           method: "POST",
-          headers: { authorization: `Bearer ${run.token}` },
+          headers: { authorization: `Bearer ${validatedToken}` },
           redirect: "error",
           signal: AbortSignal.timeout(50_000),
         });
