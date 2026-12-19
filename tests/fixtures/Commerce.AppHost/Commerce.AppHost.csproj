@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Sdk Name="Aspire.AppHost.Sdk" Version="13.6.5" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsAspireHost>true</IsAspireHost>
+    <AspireUseCliBundle>true</AspireUseCliBundle>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Aspire.Hosting.AppHost" />
+    <ProjectReference Include="../../../src/services/commerce/orders/Orders.Host/Orders.Host.csproj" />
+    <ProjectReference Include="../../../src/services/commerce/licensing/Licensing.Host/Licensing.Host.csproj" />
+    <ProjectReference Include="../../../src/services/gateway/customer-gateway/CustomerGateway.Host/CustomerGateway.Host.csproj" />
+    <ProjectReference Include="../../../src/services/gateway/admin-gateway/AdminGateway.Host/AdminGateway.Host.csproj" />
+    <Content Include="../../../src/aspire/Teck.Cloud.AppHost/Identity/runtime.json" Link="Identity/runtime.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../src/aspire/Teck.Cloud.AppHost/Identity/Realms/teck-local-realm.json" Link="Identity/realm.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="*.sh" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

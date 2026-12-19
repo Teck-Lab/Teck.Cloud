@@ -55,6 +55,8 @@
     <Project Path="tests/e2e/web/Redis.Sentinel.E2ETests/Redis.Sentinel.E2ETests.csproj" />
   </Folder>
   <Folder Name="/tests/fixtures/">
+    <Project Path="tests/fixtures/Commerce.AppHost/Commerce.AppHost.csproj" />
+    <Project Path="tests/fixtures/Commerce.Lifecycle/Commerce.Lifecycle.csproj" />
     <Project Path="tests/fixtures/Identity.AppHost/Identity.AppHost.csproj" />
     <Project Path="tests/fixtures/Identity.ClusterProbe/Identity.ClusterProbe.csproj" />
     <Project Path="tests/fixtures/Identity.TestHost/Identity.TestHost.csproj" />

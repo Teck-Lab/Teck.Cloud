@@ -1,0 +1,7 @@
+{
+  "implicitDependencies": ["keycloak-theme", "storefront", "admin"],
+  "targets": {
+    "build": { "dependsOn": ["restore", "^build"] },
+    "restore": { "options": { "args": ["--locked-mode"] } }
+  }
+}
