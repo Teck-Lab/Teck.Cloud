@@ -8,7 +8,7 @@ Deliver one verified dependency and CI sync if needed, a one post-sync configura
 
 ## Capabilities
 
-No application or spec-level capability change.
+No application or spec-level capability change. The final publication amendment covers one ancestry-preserving refresh of draft #39 after the #93 fixture landing, using the existing integration branch and GitHub App identity. The assigned App connection has no such write today; its runtime owner must provide the scoped operation described in the design. This does not authorize publication or change any release gate.
 
 ## Impact
 
