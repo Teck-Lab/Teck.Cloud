@@ -2,11 +2,13 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
   closeSync,
+  existsSync,
   constants as fsConstants,
   fstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -33,6 +35,7 @@ const processGroups = process.platform !== "win32";
 const ca = join(run, "ca.crt");
 const controlToken = randomBytes(32).toString("hex");
 const userPassword = randomBytes(32).toString("hex");
+const browserMarker = randomBytes(24).toString("hex");
 const env = {
   ...process.env,
   COMMERCE_E2E_CONTROL_TOKEN: controlToken,
@@ -42,6 +45,7 @@ const env = {
     : randomUUID(),
   COMMERCE_E2E_USER_PASSWORD: userPassword,
 };
+delete env.COMMERCE_E2E_BROWSER_MARKER;
 delete env.COMMERCE_E2E_CONTROL_URL;
 delete env.COMMERCE_E2E_DISCOVERY_JSON;
 delete env.COMMERCE_E2E_RESULT_STAGE;
@@ -127,19 +131,29 @@ function signalGroup(pid, signal) {
   }
 }
 
-async function stopBrowser(browser) {
+const stopPhases = [
+  ["SIGTERM", 5000],
+  ["SIGKILL", 2000],
+];
+
+async function stopLauncher(browser) {
   if (!browser) return true;
   const { child } = browser;
-  if (!child.pid) return false;
+  if (!child?.pid || child.pid <= 1 || child.pid === process.pid) return false;
   if (!processGroups) {
     child.kill("SIGTERM");
     return (await stopChild(browser, 5000)) === 0;
   }
   // The launcher can exit while its Playwright workers still own the private run directory.
-  for (const [signal, grace] of [
-    ["SIGTERM", 5000],
-    ["SIGKILL", 2000],
-  ]) {
+  for (const [signal, grace] of stopPhases) {
+    // Once reaped, a new process at the launcher's PID cannot own our detached group.
+    if (
+      process.platform === "linux" &&
+      (child.exitCode !== null || child.signalCode !== null) &&
+      existsSync(`/proc/${child.pid}`)
+    ) {
+      return false;
+    }
     if (!signalGroup(child.pid, signal)) return true;
     const until = performance.now() + grace;
     do {
@@ -148,6 +162,74 @@ async function stopBrowser(browser) {
     } while (performance.now() < until);
   }
   return false;
+}
+
+function processGroup(pid) {
+  const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+  // Field 2 (comm) can itself contain spaces and parentheses. Field 5 is pgrp.
+  const end = stat.lastIndexOf(")");
+  const pgid = Number(stat.slice(end + 2).split(" ", 3)[2]);
+  if (end < 0 || !Number.isSafeInteger(pgid) || pgid <= 0) {
+    throw new Error("Cannot verify browser process group");
+  }
+  return pgid;
+}
+
+function hasMarker(pid, entry) {
+  const env = readFileSync(`/proc/${pid}/environ`);
+  let offset = env.indexOf(entry);
+  while (offset > 0 && env[offset - 1] !== 0) {
+    offset = env.indexOf(entry, offset + entry.length);
+  }
+  return offset !== -1;
+}
+
+function scanBrowsers(entry, runnerGroup, signal) {
+  let found = false;
+  const processes = readdirSync("/proc");
+  if (!processes.includes(String(process.pid))) throw new Error("Cannot verify process list");
+  for (const name of processes) {
+    if (!/^\d+$/.test(name)) continue;
+    const pid = Number(name);
+    if (pid <= 1 || pid === process.pid) continue;
+    try {
+      if (!hasMarker(pid, entry)) continue;
+      if (!signal) return true;
+      found = true;
+      const pgid = processGroup(pid);
+      // Recheck ownership after reading stat; never carry PIDs across polling intervals.
+      if (!hasMarker(pid, entry)) continue;
+      if (pgid === pid && pgid !== runnerGroup) signalGroup(pgid, signal);
+      process.kill(pid, signal);
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ESRCH" && error.code !== "EACCES") {
+        throw error;
+      }
+    }
+  }
+  return found;
+}
+
+async function stopMarkedBrowsers(marker) {
+  const runnerGroup = processGroup("self");
+  const entry = Buffer.from(`COMMERCE_E2E_BROWSER_MARKER=${marker}\0`);
+  for (const [signal, grace] of stopPhases) {
+    const until = performance.now() + grace;
+    if (!scanBrowsers(entry, runnerGroup, signal)) return true;
+    do {
+      await delay(50);
+      if (!scanBrowsers(entry, runnerGroup)) return true;
+    } while (performance.now() < until);
+  }
+  return false;
+}
+
+async function stopBrowser(browser, marker) {
+  const launcherStopped = await stopLauncher(browser).catch(() => false);
+  if (process.platform !== "linux") return launcherStopped;
+  // Chromium's separate process group can outlive the Playwright launcher.
+  const browsersStopped = await stopMarkedBrowsers(marker).catch(() => false);
+  return launcherStopped && browsersStopped;
 }
 
 function publish(result) {
@@ -177,6 +259,8 @@ function trustChromium() {
     }
   }
 }
+
+let browserStopped;
 
 async function execute() {
   rmSync(commerceResult, { force: true });
@@ -246,6 +330,7 @@ async function execute() {
           ],
           {
             ...env,
+            COMMERCE_E2E_BROWSER_MARKER: browserMarker,
             COMMERCE_E2E_CONTROL_URL: controlUrl,
             COMMERCE_E2E_DISCOVERY_JSON: JSON.stringify(snapshot),
             COMMERCE_E2E_RESULT_STAGE: stage,
@@ -257,8 +342,8 @@ async function execute() {
       }
     }
   } finally {
-    const stopped = await stopBrowser(browser).catch(() => false);
-    if (!stopped) {
+    browserStopped = await stopBrowser(browser, browserMarker);
+    if (!browserStopped && browser?.child) {
       browser.child.stdout.destroy();
       browser.child.unref();
     }
@@ -278,14 +363,20 @@ async function execute() {
       helper.child.kill("SIGTERM");
     }
     const code = await stopChild(helper, 45000);
-    cleaned = stopped && shutdown && code === 0 && !cancelled.signal.aborted;
+    cleaned = browserStopped && shutdown && code === 0 && !cancelled.signal.aborted;
   }
   if (!cleaned || (!negative && !browserPassed)) return false;
   return negative || verifyCommerceResult(stage, env);
 }
 
 try {
-  const result = await execute().finally(() => rmSync(run, { recursive: true, force: true }));
+  const result = await execute().finally(async () => {
+    // Preflight can fail before execute enters its lifecycle. Never retry failed verification.
+    browserStopped ??= await stopBrowser(undefined, browserMarker);
+    if (browserStopped) rmSync(run, { recursive: true, force: true });
+  });
+  // Let cancellation queued during synchronous verification and removal reach the handler.
+  await delay(0);
   if (!result || cancelled.signal.aborted) throw new Error("Commerce acceptance failed");
   if (!negative) publish(result);
   console.log(

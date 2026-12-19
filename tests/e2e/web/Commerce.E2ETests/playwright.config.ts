@@ -6,6 +6,7 @@ if (!discovery) throw new Error("Missing private Commerce discovery channel");
 const home = dirname(discovery);
 const browserEnv: NodeJS.ProcessEnv = {
   ...process.env,
+  COMMERCE_E2E_BROWSER_MARKER: process.env.COMMERCE_E2E_BROWSER_MARKER,
   HOME: home,
   XDG_DATA_HOME: join(home, ".local/share"),
 };
