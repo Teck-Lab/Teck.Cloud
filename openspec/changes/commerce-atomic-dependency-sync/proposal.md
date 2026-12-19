@@ -8,8 +8,8 @@ Deliver one verified dependency and CI sync if needed, a one post-sync configura
 
 ## Capabilities
 
-No application or spec-level capability change. The final publication amendment covers one ancestry-preserving refresh of draft #39 after the #93 fixture landing, using the existing integration branch and GitHub App identity. The assigned App connection has no such write today; its runtime owner must provide the scoped operation described in the design. This does not authorize publication or change any release gate.
+No application or spec-level capability change. The final publication amendment replaces the in-place #39 recovery with a normal branch from live `main` and one replacement draft PR through the existing GitHub App tools. Retain the old branch and PR as history, carry exactly the reviewed composed tree, and keep every release gate. No new tool, permission, fixture or child is in scope.
 
 ## Impact
 
-Route Storefront and Admin PR #29 to `integration/teccl-10-commerce` alongside backend PR #42. Verify both landings there before Stage 3. PR #39 is the sole Commerce integration PR into `main`. Preserve the existing security, coverage, web maintenance and purchase requirements.
+Route Storefront and Admin PR #29 to `integration/teccl-10-commerce` alongside backend PR #42. Verify both landings there before Stage 3. Draft #39 is the historical integration PR; after the reviewed cutover, its replacement is the sole open Commerce integration PR into `main`. Preserve the existing security, coverage, web maintenance and purchase requirements.
