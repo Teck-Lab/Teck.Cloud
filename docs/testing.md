@@ -25,8 +25,7 @@ suites are installed. They use real PostgreSQL, Redis and RabbitMQ Testcontainer
 and a test-only FastEndpoints WebApplicationFactory host under tests/fixtures.
 The verify:static target checks generated Wolverine handlers without the runtime
 compiler. Shared-layer ArchUnitNET checks and reusable service rules with compiled negative
-fixtures are installed. Business application E2E and per-service rule invocation
-remain to be added with the first service consumer.
+fixtures are installed.
 Mobile testing is undecided; its Nx project can add a runner and targets later.
 
 Integration tests use real Testcontainers dependencies, never Aspire startup. Verify
@@ -34,6 +33,16 @@ committed effects through fresh connections. Tests without external dependencies
 need no container. Application E2E owns one Aspire lifecycle and exercises actual
 frontend/gateway/services. Next.js browser journeys use TypeScript Playwright via
 Nx/Bun; .NET may own foundation journeys, including the Keycloak/BFF protocol browser fixture. Isolate data and bound readiness/cleanup.
+
+`bun run nx run Commerce.E2ETests:test:e2e --skipNxCache` exercises shared and
+dedicated checkout, staff approval, readiness and license download against the
+real gateways and services. The payment provider and placement operator are
+fixture-owned. Linux prerequisites are Docker, a reachable
+`TECK_REDIS_ADVERTISED_HOST`, `certutil`, locked workspace and .NET restores,
+and `bun run playwright install chromium`. The runner creates temporary trust
+and credentials and retains only per-tier results in `TestResults/`. After the
+fixture build, use `bun run tests/e2e/web/Commerce.E2ETests/run.mjs --verify-failed-setup`
+to require Licensing to reject the untrusted Keycloak authority and check teardown.
 
 Kubernetes tests run candidate images using actual deployment/ manifests and test
 through the deployed gateway, including operator behavior where relevant. An

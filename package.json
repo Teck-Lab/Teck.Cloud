@@ -54,6 +54,8 @@
     "@nx/dotnet": "24.1.0-beta.2",
     "@nx/js": "24.1.0-beta.2",
     "@nx/next": "24.1.0-beta.2",
+    "@playwright/test": "1.64.1",
+    "@types/node": "26.0.1",
     "nx": "24.1.0-beta.2",
     "typescript": "6.0.2",
     "yaml": "2.9.0",
