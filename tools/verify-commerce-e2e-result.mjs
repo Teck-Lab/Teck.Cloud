@@ -53,9 +53,12 @@ export function verifyCommerceResult(file = commerceResult, env = process.env) {
     throw new Error("Missing, stale or incomplete Commerce acceptance");
   }
   const tiers = new Set(["shared", "dedicated"]);
+  const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
   for (const item of result.cases) {
     if (
-      !exactKeys(item, ["name", "tier", "status", "durationMs"]) ||
+      !exactKeys(item, ["name", "tier", "status", "durationMs", "correlation"]) ||
+      typeof item.correlation !== "string" ||
+      !uuid.test(item.correlation) ||
       !tiers.delete(item.name) ||
       item.name !== item.tier ||
       item.status !== "passed" ||
@@ -65,6 +68,10 @@ export function verifyCommerceResult(file = commerceResult, env = process.env) {
       throw new Error("Invalid Commerce tier result");
     }
   }
+  if (result.cases[0].correlation === result.cases[1].correlation) {
+    throw new Error("Duplicate Commerce correlation");
+  }
+  return result;
 }
 
 if (import.meta.main) {

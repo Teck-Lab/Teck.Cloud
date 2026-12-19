@@ -81,7 +81,7 @@ internal static class Realms
 
     internal static async Task ProvisionAsync(RunSettings run, CancellationToken token)
     {
-        using var handler = new SocketsHttpHandler { AllowAutoRedirect = false };
+        using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false };
         using var http = new HttpClient(handler) { BaseAddress = new Uri(run.Keycloak) };
         using var grant = new FormUrlEncodedContent(new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -113,7 +113,7 @@ internal static class Realms
 
     internal static async Task RequirePasswordDenialAsync(RunSettings run, CancellationToken token)
     {
-        using var handler = new SocketsHttpHandler { AllowAutoRedirect = false };
+        using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false };
         using var http = new HttpClient(handler) { BaseAddress = new Uri(run.Keycloak) };
         using var bootstrap = new FormUrlEncodedContent(new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -137,7 +137,7 @@ internal static class Realms
         });
         probe.DefaultRequestHeaders.Authorization = await GrantAsync(probe, RunSettings.AdminRealm, grant, token).ConfigureAwait(false);
         await RedirectAsync(http, RunSettings.AdminRealm, "admin", callback, direct: false, token).ConfigureAwait(false);
-        var path = run.Origin("admin-gateway") + "/v1/admin/commerce/tenants/" + run.Tenants["shared"].ToString("D") + "/orders";
+        var path = run.Origin("admin-gateway", "https") + "/v1/admin/commerce/tenants/" + run.Tenants["shared"].ToString("D") + "/orders";
         using var response = await probe.GetAsync(new Uri(path), token).ConfigureAwait(false);
         if (response.StatusCode != HttpStatusCode.Forbidden)
         {

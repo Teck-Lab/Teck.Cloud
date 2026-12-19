@@ -13,6 +13,8 @@ delete browserEnv.COMMERCE_E2E_CONTROL_TOKEN;
 delete browserEnv.COMMERCE_E2E_USER_PASSWORD;
 delete browserEnv.COMMERCE_E2E_CONTROL_URL;
 delete browserEnv.COMMERCE_E2E_DISCOVERY_FILE;
+delete browserEnv.COMMERCE_E2E_DISCOVERY_JSON;
+delete browserEnv.COMMERCE_E2E_RESULT_STAGE;
 export default defineConfig({
   testDir: import.meta.dirname,
   testMatch: "commerce.spec.ts",

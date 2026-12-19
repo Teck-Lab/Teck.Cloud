@@ -102,14 +102,18 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
             _ports[name] = app.GetEndpoint(name, "tcp").Port;
         }
 
-        foreach (var name in new[] { "storefront", "admin", "customer-gateway", "admin-gateway", "orders" })
+        foreach (var name in new[] { "storefront", "admin", "orders" })
         {
             _ports[name + "http"] = app.GetEndpoint(name, "http").Port;
         }
 
+        foreach (var name in new[] { "customer-gateway", "admin-gateway", "keycloak" })
+        {
+            _ports[name + "https"] = app.GetEndpoint(name, "https").Port;
+        }
+
         _ports["ordersgrpc"] = app.GetEndpoint("orders", "grpc").Port;
         _ports["licensinggrpc"] = app.GetEndpoint("licensing", "grpc").Port;
-        _ports["keycloakhttps"] = app.GetEndpoint("keycloak", "https").Port;
     }
 
     internal void Configure()
@@ -262,7 +266,9 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         var client = "commerce-" + gateway;
         var edge = _settings[gateway];
         Identity(edge, "Commerce__Identity__", realm);
-        edge["ASPNETCORE_URLS"] = Origin(gateway);
+        edge["ASPNETCORE_URLS"] = Origin(gateway, "https");
+        edge["ASPNETCORE_Kestrel__Certificates__Default__Path"] = Path.Combine(directory, "gateway", "server.crt");
+        edge["ASPNETCORE_Kestrel__Certificates__Default__KeyPath"] = Path.Combine(directory, "gateway", "server.key");
         edge["Commerce__Orders__HttpAddress"] = Origin("orders");
         edge["Commerce__Identity__TokenEndpoint"] = Keycloak + "/realms/" + realm + Token;
         edge["Commerce__Identity__ClientId"] = client;
@@ -278,7 +284,7 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
             app["KEYCLOAK_ISSUER"] = Keycloak + "/realms/" + realm;
             app["KEYCLOAK_CLIENT_ID"] = name;
             app["KEYCLOAK_CLIENT_SECRET"] = Secret(name);
-            app["COMMERCE_GATEWAY_URL"] = Origin(gateway);
+            app["COMMERCE_GATEWAY_URL"] = Origin(gateway, "https");
             app["NODE_EXTRA_CA_CERTS"] = Ca;
             app["NODE_ENV"] = "production";
             app["NEXT_TELEMETRY_DISABLED"] = "1";

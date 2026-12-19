@@ -72,7 +72,7 @@ internal static class Program
         setup.CancelAfter(TimeSpan.FromMinutes(5));
         using var certificate = RunCertificates.Create(directory);
         Realms.Write(directory, run);
-        using var handler = new SocketsHttpHandler { AllowAutoRedirect = false };
+        using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false };
         using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
         var provider = new Provider(run, http);
         var payment = Listener(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(certificate)));
@@ -166,7 +166,7 @@ internal static class Program
     private static async Task StartEdgeAsync(DistributedApplication app, RunSettings run, HttpClient http, string name, string gateway, CancellationToken token)
     {
         await StartAsync(app, gateway, token).ConfigureAwait(false);
-        await Readiness.WebAsync(http, run.Origin(gateway), "/health/ready", token).ConfigureAwait(false);
+        await Readiness.WebAsync(http, run.Origin(gateway, "https"), "/health/ready", token).ConfigureAwait(false);
         await StartAsync(app, name + "-migrate", token, migration: true).ConfigureAwait(false);
         await StartAsync(app, name + "-repeat", token, migration: true).ConfigureAwait(false);
         await StartAsync(app, name, token).ConfigureAwait(false);

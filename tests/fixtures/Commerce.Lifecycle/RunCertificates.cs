@@ -15,7 +15,7 @@ internal static class RunCertificates
         var now = DateTimeOffset.UtcNow;
         using var authority = root.CreateSelfSigned(now.AddMinutes(-5), now.AddHours(2));
         File.WriteAllText(Path.Combine(directory, "ca.crt"), authority.ExportCertificatePem());
-        foreach (var name in new[] { "keycloak", "postgres" })
+        foreach (var name in new[] { "keycloak", "postgres", "gateway" })
         {
             var folder = Directory.CreateDirectory(Path.Combine(directory, name)).FullName;
             using var leaf = Issue(authority, now);

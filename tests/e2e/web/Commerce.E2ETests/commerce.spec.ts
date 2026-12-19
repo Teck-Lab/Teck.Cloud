@@ -2,59 +2,26 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { type Browser, expect, type Page, test } from "@playwright/test";
+import { parseControlOrigin, parseDiscovery, uuid } from "./reporter.js";
 
 type Tier = "shared" | "dedicated";
-const discovery = process.env.COMMERCE_E2E_DISCOVERY_FILE;
+const discovery = process.env.COMMERCE_E2E_DISCOVERY_JSON;
+if (!discovery) throw new Error("Missing private Commerce discovery snapshot");
+const run = parseDiscovery(discovery);
 const controlChannel = process.env.COMMERCE_E2E_CONTROL_URL;
 const controlToken = process.env.COMMERCE_E2E_CONTROL_TOKEN;
 const userPassword = process.env.COMMERCE_E2E_USER_PASSWORD;
-if (!discovery || !controlChannel || !controlToken || !userPassword) {
+if (!controlChannel || !controlToken || !userPassword) {
   throw new Error("Missing private Commerce fixture channel");
 }
 const credential = /^[0-9a-f]{64}$/;
 if (!credential.test(controlToken) || !credential.test(userPassword)) {
   throw new Error("Invalid private Commerce fixture credentials");
 }
-function parseControlOrigin(value: string) {
-  if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/?$/.test(value)) {
-    throw new Error("Unsafe fixture control origin");
-  }
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new Error("Unsafe fixture control origin");
-  }
-  const port = Number(url.port);
-  if (
-    url.protocol !== "http:" ||
-    url.hostname !== "127.0.0.1" ||
-    !Number.isInteger(port) ||
-    port < 1 ||
-    port > 65535 ||
-    url.username ||
-    url.password ||
-    url.pathname !== "/" ||
-    url.search ||
-    url.hash
-  ) {
-    throw new Error("Unsafe fixture control origin");
-  }
-  return url.origin;
-}
 const control = parseControlOrigin(controlChannel);
 const validatedToken: string = controlToken;
 const validatedPassword: string = userPassword;
-const run: {
-  storefront: string;
-  admin: string;
-  keycloak: string;
-  payment: string;
-  tenants: Record<Tier, string>;
-  placements: Record<Tier, string>;
-} = JSON.parse(readFileSync(discovery, "utf8"));
 
-const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const download = (page: Page) => page.getByRole("link", { name: "Download license" });
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const status = (page: Page, text: string) => page.getByText(text, { exact: true });
@@ -66,10 +33,10 @@ async function noOperatorActions(page: Page) {
   );
 }
 
-function totp(secret: string) {
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
-  const digest = createHmac("sha256", secret).update(counter).digest();
+function totp(secret: string, counter: number) {
+  const bytes = Buffer.alloc(8);
+  bytes.writeBigUInt64BE(BigInt(counter));
+  const digest = createHmac("sha256", secret).update(bytes).digest();
   const code = (digest.readUInt32BE(digest[digest.length - 1] & 15) & 0x7fffffff) % 1_000_000;
   return String(code).padStart(6, "0");
 }
@@ -107,7 +74,7 @@ async function enroll(browser: Browser, username: string) {
     await credentials(page, username, "admin");
     const secret = await page.locator("input[name=totpSecret]").inputValue();
     const counter = Math.floor(Date.now() / 30_000);
-    await page.locator("input[name=totp]").fill(totp(secret));
+    await page.locator("input[name=totp]").fill(totp(secret, counter));
     await page.locator("input[name=userLabel]").fill("Commerce acceptance");
     await page.locator("#saveTOTPBtn").click();
     await page.waitForURL((url) => url.origin === control && url.pathname === "/enrolled");
@@ -134,7 +101,8 @@ async function login(
     await field.waitFor();
     // Keycloak rejects a second use of the enrollment counter.
     await delay(Math.max(0, (otp.counter + 1) * 30_000 + 1000 - Date.now()));
-    await field.fill(totp(otp.secret));
+    const counter = Math.max(otp.counter + 1, Math.floor(Date.now() / 30_000));
+    await field.fill(totp(otp.secret, counter));
     await page.locator("#kc-login").click();
   }
   await page.waitForURL((url) => url.origin === app && url.pathname === target);
@@ -147,10 +115,18 @@ async function login(
   ).toBe(true);
 }
 
-async function pending(page: Page, state: string) {
+async function pending(page: Page, state: string, order?: string) {
   await expect(status(page, state)).toBeVisible();
   await expect(download(page)).toHaveCount(0);
   await noOperatorActions(page);
+  if (order) {
+    const response = await page.context().request.get(`${run.storefront}/orders/${order}/license`, {
+      maxRedirects: 0,
+    });
+    expect(response.status()).toBe(404);
+    expect(await response.text()).toBe("License not available.");
+    expect(response.headers()["content-disposition"]).toBeUndefined();
+  }
 }
 
 async function openCheckout(page: Page) {
@@ -182,14 +158,14 @@ async function openCheckout(page: Page) {
   const id = new URL(page.url()).pathname.slice("/orders/".length);
   expect(id).toMatch(uuid);
   if (orderId) expect(id).toBe(orderId);
-  await pending(page, "Payment pending");
+  await pending(page, "Payment pending", id);
   await page.reload();
   await button(page, "Resume checkout").click();
   await page.waitForURL(payment.href);
   await button(page, "Pay").click();
   await page.waitForURL(`${run.storefront}/orders/${id}`);
   await waitForStatus(page, "Approval pending");
-  await pending(page, "Approval pending");
+  await pending(page, "Approval pending", id);
   return id;
 }
 
@@ -277,8 +253,6 @@ async function verifyLicense(page: Page, tier: Tier, order: string, subscription
 
 for (const tier of ["shared", "dedicated"] as const) {
   test(tier, async ({ browser, page }) => {
-    expect(run.tenants.shared).not.toBe(run.tenants.dedicated);
-    expect(run.placements.shared).not.toBe(run.placements.dedicated);
     const staff = await browser.newContext();
     const reader = await browser.newContext();
     try {
@@ -294,6 +268,7 @@ for (const tier of ["shared", "dedicated"] as const) {
         await button(page, "Proceed to checkout").click();
       });
       const order = await test.step("checkout replay and signed payment", () => openCheckout(page));
+      test.info().annotations.push({ type: "commerce-correlation", description: order });
       const path = `${run.admin}/orders/${run.tenants[tier]}/${order}`;
       await test.step("storefront session denied by admin", async () => {
         const sibling = await page.context().newPage();
@@ -346,7 +321,7 @@ for (const tier of ["shared", "dedicated"] as const) {
         await expect(entry).toContainText(/Actor .+/);
         await expect(entry.locator("time")).toHaveAttribute("datetime", /\d{4}-/);
         await page.reload();
-        await pending(page, "Readiness pending");
+        await pending(page, "Readiness pending", order);
         await viewer.reload();
         await pending(viewer, "Readiness pending");
       });

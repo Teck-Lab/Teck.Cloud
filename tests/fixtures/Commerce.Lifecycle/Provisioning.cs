@@ -1,6 +1,8 @@
+using System.Net.Sockets;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using RabbitMQ.Client;
+using RabbitMQ.Client.Exceptions;
 using SharedKernel.Core.MultiTenancy;
 using Teck.Cloud.Commerce.Orders.Host;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
@@ -48,15 +50,8 @@ internal static class Provisioning
 
         foreach (var target in new[] { "shared", "dedicated", "standby" })
         {
-            var placement = new NpgsqlConnection(run.Database("placement", target, reader: true));
-            await using var placementLifetime = placement.ConfigureAwait(false);
-            await placement.OpenAsync(token).ConfigureAwait(false);
-            var verify = new NpgsqlCommand("SELECT pg_is_in_recovery() FROM pg_stat_ssl WHERE pid = pg_backend_pid() AND ssl", placement);
-            await using var queryLifetime = verify.ConfigureAwait(false);
-            if (await verify.ExecuteScalarAsync(token).ConfigureAwait(false) is not bool replica || replica != string.Equals(target, "standby", StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException("Invalid placement database role or TLS session.");
-            }
+            var standby = string.Equals(target, "standby", StringComparison.Ordinal);
+            await WaitForPlacementAsync(run.Database("placement", target, reader: true), standby, token).ConfigureAwait(false);
         }
 
         await DeclareAsync(run, token).ConfigureAwait(false);
@@ -143,11 +138,55 @@ internal static class Provisioning
         return await command.ExecuteScalarAsync(token).ConfigureAwait(false) is true;
     }
 
+    private static async Task WaitForPlacementAsync(string connectionString, bool standby, CancellationToken token)
+    {
+        while (true)
+        {
+            object? scalar;
+            try
+            {
+                var placement = new NpgsqlConnection(connectionString);
+                await using var placementLifetime = placement.ConfigureAwait(false);
+                await placement.OpenAsync(token).ConfigureAwait(false);
+                var verify = new NpgsqlCommand("SELECT pg_is_in_recovery() FROM pg_stat_ssl WHERE pid = pg_backend_pid() AND ssl", placement);
+                await using var queryLifetime = verify.ConfigureAwait(false);
+                scalar = await verify.ExecuteScalarAsync(token).ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is NpgsqlException { IsTransient: true } or TimeoutException or SocketException)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(500), token).ConfigureAwait(false);
+                continue;
+            }
+
+            if (scalar is not bool replica || replica != standby)
+            {
+                throw new InvalidOperationException("Invalid placement database role or TLS session.");
+            }
+
+            return;
+        }
+    }
+
+    private static async Task<IConnection> ConnectBrokerAsync(ConnectionFactory factory, CancellationToken token)
+    {
+        while (true)
+        {
+            try
+            {
+                return await factory.CreateConnectionAsync(token).ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is BrokerUnreachableException or ConnectFailureException or TimeoutException or SocketException)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(500), token).ConfigureAwait(false);
+            }
+        }
+    }
+
     private static async Task DeclareAsync(RunSettings run, CancellationToken token)
     {
         const string dead = "wolverine-dead-letter-queue";
-        var factory = new ConnectionFactory { Uri = new Uri(run.Broker) };
-        var connection = await factory.CreateConnectionAsync(token).ConfigureAwait(false);
+        var factory = new ConnectionFactory { Uri = new Uri(run.Broker), RequestedConnectionTimeout = TimeSpan.FromSeconds(2) };
+        var connection = await ConnectBrokerAsync(factory, token).ConfigureAwait(false);
         await using var lifetime = connection.ConfigureAwait(false);
         var channel = await connection.CreateChannelAsync(cancellationToken: token).ConfigureAwait(false);
         await using var channelLifetime = channel.ConfigureAwait(false);

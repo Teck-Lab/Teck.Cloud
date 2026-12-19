@@ -1,6 +1,13 @@
 {
   "targets": {
-    "build": { "dependsOn": ["restore", "^build"] },
+    "build": {
+      "dependsOn": ["restore", "^build"],
+      "inputs": [
+        "...",
+        "{workspaceRoot}/src/aspire/Teck.Cloud.AppHost/Identity/runtime.json",
+        "{workspaceRoot}/src/aspire/Teck.Cloud.AppHost/Identity/Realms/teck-local-realm.json"
+      ]
+    },
     "restore": { "options": { "args": ["--locked-mode"] } }
   }
 }

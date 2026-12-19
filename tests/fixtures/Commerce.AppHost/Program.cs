@@ -24,9 +24,9 @@ public static class Program
         _ = builder.AddProject<Projects.Licensing_Host>("licensing", launchProfileName: null)
             .WithHttpEndpoint(name: "grpc", isProxied: false).WithExplicitStart();
         _ = builder.AddProject<Projects.CustomerGateway_Host>("customer-gateway", launchProfileName: null)
-            .WithHttpEndpoint(name: "http", isProxied: false).WithExplicitStart();
+            .WithHttpsEndpoint(name: "https", isProxied: false).WithExplicitStart();
         _ = builder.AddProject<Projects.AdminGateway_Host>("admin-gateway", launchProfileName: null)
-            .WithHttpEndpoint(name: "http", isProxied: false).WithExplicitStart();
+            .WithHttpsEndpoint(name: "https", isProxied: false).WithExplicitStart();
         foreach (var name in new[] { "storefront", "admin" })
         {
             var cwd = Path.Combine(root, "src", "apps", name);
