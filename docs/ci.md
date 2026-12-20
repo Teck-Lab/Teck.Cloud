@@ -163,14 +163,18 @@ a concrete requirement.
 ## Security
 
 Security CI selects checks by PR **target**. The scheduled scan runs once a week
-on Monday at 05:23 UTC. Pushes and scheduled runs have independent concurrency groups.
+on Monday at 05:23 UTC. Only a newer run for the same PR cancels a prior run.
 
-| Trigger                            | Gitleaks history                    | Dependency checks                                   | Images and manifests                                        |
-| ---------------------------------- | ----------------------------------- | --------------------------------------------------- | ----------------------------------------------------------- |
-| PR into a branch other than `main` | Commits unique to the PR            | Dependency Review and new Bun and NuGet resolutions | Nx-affected images and deployment checks when inputs change |
-| PR into `main`                     | Full merge candidate history        | Dependency Review and full audits                   | All                                                         |
-| Push to `main`                     | Full history of the pushed revision | Full audits                                         | All                                                         |
-| Weekly or manual                   | All fetched refs                    | Full audits                                         | All                                                         |
+| Trigger                            | Gitleaks history         | Dependency checks                                   | Images and manifests                                        |
+| ---------------------------------- | ------------------------ | --------------------------------------------------- | ----------------------------------------------------------- |
+| PR into a branch other than `main` | Commits unique to the PR | Dependency Review and new Bun and NuGet resolutions | Nx-affected images and deployment checks when inputs change |
+| PR into `main`                     | Commits unique to the PR | Dependency Review and full audits                   | All                                                         |
+| Push to `main`                     | All commits in the push  | Full audits                                         | All                                                         |
+| Weekly or manual                   | All fetched refs         | Full audits                                         | All                                                         |
+
+Gitleaks checks `base..head` for every PR and `before..after` for pushes to
+`main`, including commits that later removed a secret. Creating `main` scans its
+reachable history. Missing revisions fail the scan.
 
 For intermediate PRs, `tools/security-scope.mjs` checks the merge parents against
 the event, compares each changed lockfile to the target revision and checks newly
@@ -184,11 +188,13 @@ Full audits check the entire Bun lockfile and all NuGet projects, including
 transitive dependencies. Findings at any severity, missing NuGet audit coverage
 and feed errors fail the audit. The `security-audits` artifact contains nuget.log,
 bun.json and stderr logs. The independent Gitleaks job blocks on secret findings
-and stores redacted results in `security-secrets`.
+and stores redacted results in `security-secrets`. Failed dependency checks print
+both output streams in the job log.
 
 Trivy scans locally built candidate images and blocks on fixable high or critical
 vulnerabilities. The `security-images` artifact contains per-image reports.
 Every new Nx `container:build` target needs an entry in `tools/security-scope.mjs`.
+
 CodeQL scans C#, JavaScript/TypeScript and Actions with the extended
 security suite and uploads findings. C# is built under tracing, including generated
 code. There is no personal token or publication credential in these jobs.
@@ -209,6 +215,37 @@ override keeps transitive minimatch instances on 11.0.8 for GHSA-g3hv-75wg-m249.
 The Nx glob regression tests cover project selection, cached file matching,
 generator tree globs and release branch matching; retain them through upgrades.
 Return to aligned stable Nx packages when their minimatch integration is available.
+
+## Local commit checks
+
+Use the repository's Bun lockfile and install Gitleaks on PATH (CI uses 8.30.1).
+Run `bun run hooks:install` after `bun install --frozen-lockfile` in a trusted clone.
+Rerun the install command when upgrading from commit-only hooks. Linked worktrees
+normally share hooks. Keep the existing Git hook path and Multica's
+`prepare-commit-msg` hook. Before .NET builds in a fresh checkout or after
+dependency changes, run `dotnet restore Teck.Cloud.slnx --locked-mode`.
+
+- Pre-commit runs Gitleaks on the staged diff and Biome on staged paths.
+  In parallel it checks C# whitespace with `dotnet format whitespace`, parses all
+  documents in staged YAML files, checks GitHub workflows with actionlint
+  (1.7.12) and checks Terraform files with `terraform fmt -check` (1.17.3).
+  Install the latter two tools on PATH when editing those files. These checks
+  leave files untouched. File-based checks can see unstaged edits in partially
+  staged files, so review the staged diff.
+- Commit-msg checks the subject using the PR's Conventional Commit rules.
+  Commitlint's standard local exceptions allow generated merge and fixup subjects.
+  Commit bodies and attribution trailers are preserved.
+- Pre-push runs affected Nx type checks, builds (including .NET analyzers)
+  and unit tests with up to two
+  concurrent tasks. It skips architecture, integration, E2E and Kubernetes
+  test projects. Push the checked-out HEAD. Git supplies the destination tip
+  for existing branches. A new branch compares against `origin/main` by default.
+  For a new child branch, set `NX_BASE` to the fetched integration ref for
+  that push. Tags and deletions skip these checks.
+
+Run `bun run lefthook run pre-commit` to repeat the staged checks. Run the
+applicable coverage preflight before publication. GitHub API file
+writes skip local hooks. CI still scans history and validates the PR title.
 
 ## Additional gates and provenance
 

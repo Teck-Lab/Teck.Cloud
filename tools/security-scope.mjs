@@ -21,7 +21,6 @@ export function scope({ event, target, base, head }, changed) {
     assert(target && sha.test(base) && sha.test(head), "Incomplete pull request metadata");
   }
   const full = event !== "pull_request" || target === "main";
-  const allRefs = event === "schedule" || event === "workflow_dispatch";
   const manifests =
     full ||
     changed.some((name) =>
@@ -41,7 +40,6 @@ export function scope({ event, target, base, head }, changed) {
     });
   return {
     full,
-    history: allRefs ? "--all" : full ? "HEAD" : `${base}..${head}`,
     manifests,
     config,
   };

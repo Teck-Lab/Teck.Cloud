@@ -18,17 +18,12 @@ test("PR scope follows the target and fails closed on missing revisions", () => 
   for (const target of ["integration/work", "feature", "main-copy"]) {
     const result = scope({ ...child, target }, ["README.md"]);
     assert.equal(result.full, false);
-    assert.equal(result.history, `${base}..${head}`);
     assert.equal(result.manifests, false);
     assert.equal(result.config, false);
   }
   for (const event of ["push", "workflow_dispatch", "schedule", "pull_request"]) {
     const result = scope({ event, target: "main", base, head }, []);
     assert(result.full && result.manifests && result.config);
-    assert.equal(
-      result.history,
-      event === "schedule" || event === "workflow_dispatch" ? "--all" : "HEAD",
-    );
   }
   assert.throws(() => scope({ ...child, base: "" }, []));
   assert.throws(() => scope({ ...child, head: "--all" }, []));
@@ -69,7 +64,7 @@ test("the PR planner checks both merge parents and ignores inherited resolutions
   run(process.execPath, helper, "plan");
   const outputs = readFileSync(env.GITHUB_OUTPUT, "utf8").split("\n");
   assert(outputs.includes("full=false"));
-  assert(outputs.includes(`history=${env.BASE_SHA}..${env.HEAD_SHA}`));
+  assert(!outputs.some((line) => line.startsWith("history=")));
   assert.match(run("bun", helper, "audit"), /New npm versions: \[\]/);
   env.HEAD_SHA = env.BASE_SHA;
   assert.throws(() => run(process.execPath, helper, "plan"), /Unexpected checkout head/);
@@ -156,11 +151,21 @@ test("weekly runs stay independent from pushes and each scanner is required", ()
   const security = readWorkflow("security");
   assert.deepEqual(security.on.schedule, [{ cron: "23 5 * * 1" }]);
   assert.match(security.concurrency.group, /github.event_name/);
+  assert.match(
+    security.concurrency.group,
+    /github\.event\.pull_request\.number \|\| github\.run_id/,
+  );
   assert.deepEqual(security.on.push.branches, ["main"]);
   assert.equal(security.jobs.codeql.if, undefined);
   assert.equal(security.jobs["dependency-review"].if, "github.event_name == 'pull_request'");
   assert.equal(security.jobs.dependencies.needs, "scope");
-  assert.equal(security.jobs["secrets-scan"].needs, "scope");
+  const secrets = security.jobs["secrets-scan"];
+  assert.equal(secrets.needs, undefined);
+  assert.equal(secrets.steps[0].with["fetch-depth"], 0);
+  const scan = secrets.steps.find((step) => step.run?.includes("tools/gitleaks-range.mjs"));
+  assert.match(scan.run, /range=\$\(node tools\/gitleaks-range\.mjs\)/);
+  assert.match(scan.run, /git rev-list -1 "\$range"/);
+  assert.match(scan.run, /--log-opts="\$range" --redact/);
   for (const id of [
     "scope",
     "dependencies",
