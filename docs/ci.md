@@ -190,6 +190,24 @@ generator tree globs and release branch matching; retain them through upgrades.
 Return to aligned stable Nx packages when their minimatch integration is available.
 The affected image lane builds candidates without a Keycloak-specific Trivy scan.
 
+## Local commit checks
+
+Use the repository's Bun lockfile and install Gitleaks on PATH (CI uses 8.30.1).
+Run `bun run hooks:install` after `bun install --frozen-lockfile` in a trusted clone.
+This explicitly installs the pinned Lefthook hooks. Linked worktrees normally share
+hooks. Keep the existing Git hook path and Multica's `prepare-commit-msg` hook.
+
+- Pre-commit runs Gitleaks on the staged diff and Biome on staged paths in
+  parallel. Neither job rewrites or stages files. For partially staged files,
+  Biome may see working-tree edits. Review the staged diff before committing.
+- Commit-msg checks the subject using the PR's Conventional Commit rules.
+  Commitlint's standard local exceptions allow generated merge and fixup subjects.
+  Commit bodies and attribution trailers are preserved.
+
+Run `bun run lefthook run pre-commit` to repeat the staged checks. Run affected
+tests and the applicable coverage preflight before publication. GitHub API file
+writes skip local hooks. CI still scans history and validates the PR title.
+
 ## Additional gates and provenance
 
 The Security and quality workflow validates Conventional Commit PR squash titles

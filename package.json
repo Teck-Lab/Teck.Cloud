@@ -13,6 +13,7 @@
     "src/packages/*"
   ],
   "scripts": {
+    "hooks:install": "gitleaks version && lefthook install",
     "nx": "nx",
     "graph": "nx graph",
     "projects": "nx show projects",
@@ -52,10 +53,11 @@
     "@commitlint/load": "21.2.4",
     "@nx/dotnet": "24.1.0-beta.2",
     "@nx/js": "24.1.0-beta.2",
+    "@nx/vite": "24.1.0-beta.2",
+    "lefthook": "2.3.3",
     "nx": "24.1.0-beta.2",
     "typescript": "6.0.2",
-    "yaml": "2.9.0",
-    "@nx/vite": "24.1.0-beta.2"
+    "yaml": "2.9.0"
   },
   "trustedDependencies": [
     "nx"

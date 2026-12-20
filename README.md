@@ -35,7 +35,10 @@ Bun 1.4.1, Node 24.18.0, .NET SDK 10.0.401 and Nx 24.0.6 are pinned in repositor
 configuration. TypeScript 6.0.2 retains the compiler API needed by the current Nx
 plugin; TypeScript 7 is not compatible with that plugin yet. .NET allows newer patches within the selected SDK feature band.
 
-Install with bun install --frozen-lockfile. Run bun run check for workspace
+Install with `bun install --frozen-lockfile`. For local Git commits, install
+[Gitleaks](https://github.com/gitleaks/gitleaks/releases) on PATH and run
+`bun run hooks:install` once per clone. See [local checks](docs/ci.md#local-commit-checks).
+Run bun run check for workspace
 format/lint checks and bun run projects to inspect Nx projects. After adding
 projects, dotnet restore Teck.Cloud.slnx prepares .NET dependencies before Nx
 builds. bun run build and bun run test run existing targets, not placeholder tests.
