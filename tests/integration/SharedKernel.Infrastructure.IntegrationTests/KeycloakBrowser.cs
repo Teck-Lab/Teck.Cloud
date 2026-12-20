@@ -211,7 +211,13 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         var boundary = CurrentNavigationBoundary();
         try
         {
-            await RunBrowserActionAsync(() => Page.WaitForURLAsync("**/mfa-callback?**"), cancellationToken).ConfigureAwait(false);
+            var handle = await RunBrowserActionAsync(
+                () => Page.WaitForFunctionAsync(
+                    "redirect => location.origin + location.pathname === redirect && location.search.length > 1",
+                    _redirect,
+                    new PageWaitForFunctionOptions { Timeout = 20000 }),
+                cancellationToken).ConfigureAwait(false);
+            await handle.DisposeAsync().ConfigureAwait(false);
         }
         catch (Exception exception) when (IsBrowserFailure(exception))
         {

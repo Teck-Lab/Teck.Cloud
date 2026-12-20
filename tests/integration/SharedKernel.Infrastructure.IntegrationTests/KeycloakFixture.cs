@@ -5,7 +5,9 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Configurations;
+using DotNet.Testcontainers.Images;
 using DotNet.Testcontainers.Networks;
+using Identity.Protocol;
 using SharedKernel.Infrastructure.Auth;
 using Testcontainers.Keycloak;
 using Testcontainers.PostgreSql;
@@ -18,6 +20,7 @@ public sealed partial class KeycloakFixture : IAsyncLifetime
 {
     private readonly string _adminPassword = RandomNumberGenerator.GetHexString(48);
     private readonly string _userPassword = RandomNumberGenerator.GetHexString(48);
+    private readonly KeycloakFixtureImage _image;
     private readonly KeycloakContainer _container;
     private readonly PostgreSqlContainer _database;
     private readonly HttpClient _http = new(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
@@ -31,7 +34,7 @@ public sealed partial class KeycloakFixture : IAsyncLifetime
     internal KeycloakFixture(string? imageOverride, IReadOnlyDictionary<string, string>? environment)
     {
         using var runtime = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Identity", "runtime.json")));
-        var image = imageOverride ?? runtime.RootElement.GetProperty("image").GetString();
+        _image = KeycloakFixtureImage.Resolve(runtime.RootElement, imageOverride);
         var databasePassword = RandomNumberGenerator.GetHexString(48);
         _database = new PostgreSqlBuilder("postgres:18-alpine")
             .WithNetwork(Network)
@@ -40,7 +43,7 @@ public sealed partial class KeycloakFixture : IAsyncLifetime
             .WithUsername("identity")
             .WithPassword(databasePassword)
             .Build();
-        var keycloak = new KeycloakBuilder(image)
+        var keycloak = new KeycloakBuilder(_image.Reference)
             .WithPassword(_adminPassword)
             .WithNetwork(Network)
             .WithEnvironment("KC_DB", "postgres")
@@ -61,6 +64,12 @@ public sealed partial class KeycloakFixture : IAsyncLifetime
         if (environment is not null)
         {
             keycloak = keycloak.WithEnvironment(environment);
+        }
+
+        if (_image.IsLocal)
+        {
+            keycloak = keycloak.WithDockerEndpoint(TestcontainersSettings.OS.DockerEndpointAuthConfig)
+                .WithImagePullPolicy(PullPolicy.Never);
         }
 
         _container = keycloak.Build();
@@ -89,6 +98,7 @@ public sealed partial class KeycloakFixture : IAsyncLifetime
         await Network.CreateAsync(deadline.Token).ConfigureAwait(false);
         await _database.StartAsync(deadline.Token).ConfigureAwait(false);
         await _container.StartAsync(deadline.Token).ConfigureAwait(false);
+        await _image.VerifyContainerAsync(_container.Id, deadline.Token).ConfigureAwait(false);
         var fields = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["grant_type"] = "password",
