@@ -56,7 +56,10 @@ Before designing tests, read the relevant tests guidance below.
   Multica managed Git when the branch rules permit it.
   Run the same preflight before pushing. Use GitHub App MCP for PRs, parent and
   standalone publication, and approved child squash merges at the reviewed SHA.
-  Confirm the landing SHA and required checks. Leave commit signing to GitHub
-  branch rules. Do not request a separate signature check.
+  Before merging, check acceptance, the live target, the reviewed head and
+  required CI. Link each PR to its owning issue. For Product delivery, let
+  Multica complete the issue when all linked PRs merge. Leave signing to
+  GitHub branch rules. Skip routine landing, actor and signature checks.
+  If a write result is uncertain, resolve it before retrying.
 - Runtime agent roles and orchestration skills belong in the host/plugin.
   Maintain these scoped rules using [the instruction map](docs/agent-instructions.md).
