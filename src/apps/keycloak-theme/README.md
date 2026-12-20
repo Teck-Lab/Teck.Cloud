@@ -19,6 +19,8 @@ For a host-only JAR build, `bun nx run keycloak-theme:build:theme` additionally 
 
 The theme build regenerates the semantic palette from `src/packages/design-tokens/tokens.json`. The app imports `@teck/styles/css` after the starter stylesheet and uses the shared Tailwind preset. The starter's button, input and card modules forward to `@teck/ui`. Preserve these three adaptations when refreshing the snapshot. Realm behavior and Keycloak-specific layout stay here.
 
+For a private UI review with sample data, follow [Multica previews](../../../docs/multica-previews.md).
+
 ## Ownership and upstream updates
 
 `upstream.json` pins provenance; `LICENSE` retains upstream MIT attribution. Source under `src/vendor/keycloak-theme` and static assets under `vendor/keycloak-shadcn` are imported third-party code, excluded only from Biome's rewriting/linting. They remain in strict TypeScript checking and application builds. Authored entry point, branding, build configuration and tests remain linted. Keep security pages when updating the snapshot.

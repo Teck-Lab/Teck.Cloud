@@ -48,7 +48,7 @@
       "executor": "nx:run-commands",
       "dependsOn": ["build"],
       "options": {
-        "command": "node --test theme.test.mjs shared-theme.test.mjs",
+        "command": "node --test theme.test.mjs shared-theme.test.mjs preview/preview.test.mjs",
         "cwd": "src/apps/keycloak-theme"
       }
     }

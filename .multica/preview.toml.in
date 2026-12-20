@@ -1,0 +1,6 @@
+[environments.login]
+label = "Teck.Cloud login theme (sample data)"
+start = "node src/packages/design-tokens/generate.mjs && node src/apps/keycloak-theme/preview/server.mjs @ID@"
+url = "https://@HOST@/@ID@/$MULTICA_PORT/"
+ready = "http://127.0.0.1:$MULTICA_PORT/ready/@ID@"
+ttl = "4h"
