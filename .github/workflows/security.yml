@@ -16,7 +16,34 @@ concurrency:
   group: security-quality-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+env:
+  TECK_DELTA_AUDIT: ${{ github.event_name == 'pull_request' && github.base_ref != '' && github.base_ref != 'main' }}
+
 jobs:
+  scope:
+    name: Select security checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.plan.outputs.full }}
+      config: ${{ steps.plan.outputs.config }}
+      manifests: ${{ steps.plan.outputs.manifests }}
+    steps:
+      - &history-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node tools/security-scope.mjs plan
+
   quality:
     name: Workflow quality checks
     runs-on: ubuntu-latest
@@ -53,28 +80,47 @@ jobs:
           min-confidence: medium
 
   dependencies:
-    name: Dependencies and secrets
+    name: Dependency audit
+    needs: scope
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - *history-checkout
+      - *node
+      - &bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      - &dotnet
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-      - run: bun install --frozen-lockfile
-      - name: Restore locked dependencies and audit all severities
-        run: bun run security:audit
-      - name: Scan Git history for secrets
-        if: ${{ !cancelled() }}
+      - name: Audit new resolutions or the full dependency graph
+        env:
+          FULL_SCAN: ${{ needs.scope.outputs.full }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ needs.scope.outputs.full == 'false' && github.token || '' }}
+        run: |
+          case "$FULL_SCAN" in
+            true) bun install --frozen-lockfile && bun run security:audit ;;
+            false) bun tools/security-scope.mjs audit ;;
+            *) exit 1 ;;
+          esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && needs.scope.outputs.full == 'true'
+        with:
+          name: security-audits
+          path: .artifacts/security/
+          retention-days: 7
+
+  secrets-scan:
+    name: Git secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *history-checkout
+      - *node
+      - name: Scan selected Git history for secrets
         run: |
           range=$(node tools/gitleaks-range.mjs)
           # Fail closed if a range endpoint is missing from this checkout.
@@ -88,8 +134,59 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: security-audits
-          path: .artifacts/security/
+          name: security-secrets
+          path: .artifacts/security/secrets.json
+          retention-days: 7
+
+  images:
+    name: Container vulnerability checks
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NX_DAEMON: "false"
+      FULL_SCAN: ${{ needs.scope.outputs.full }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - *history-checkout
+      - *node
+      - *bun
+      - *dotnet
+      - run: bun install --frozen-lockfile
+      - name: Select and scan local candidate images
+        run: |
+          mkdir -p .artifacts/security/images
+          node tools/security-scope.mjs images > "$RUNNER_TEMP/images.txt"
+          if [[ ! -s "$RUNNER_TEMP/images.txt" ]]; then
+            echo 'No affected image builds.'
+            exit 0
+          fi
+          curl --fail --silent --show-error --location https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz -o "$RUNNER_TEMP/trivy.tar.gz"
+          echo "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf  $RUNNER_TEMP/trivy.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP" trivy
+          failed=0
+          while read -r name script image; do
+            echo "Scanning $name"
+            if ! node "$script" </dev/null; then
+              failed=1
+              continue
+            fi
+            report=".artifacts/security/images/$name.json"
+            if ! "$RUNNER_TEMP/trivy" image --image-src docker --scanners vuln --severity HIGH,CRITICAL \
+                --ignore-unfixed --exit-code 1 --format json --output "$report" "$image" </dev/null; then
+              failed=1
+              if [[ -s "$report" ]]; then
+                jq -c '.Results[]?.Vulnerabilities[]? | {PkgName,InstalledVersion,FixedVersion,VulnerabilityID,Severity}' "$report"
+              fi
+            fi
+          done < "$RUNNER_TEMP/images.txt"
+          exit "$failed"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: security-images
+          path: .artifacts/security/images/
+          if-no-files-found: ignore
           retention-days: 7
 
   codeql:
@@ -135,13 +232,19 @@ jobs:
 
   configuration:
     name: Configuration vulnerabilities
+    needs: scope
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Confirm configuration scope
+        env:
+          SELECTED: ${{ needs.scope.outputs.config }}
+        run: test "$SELECTED" = true || test "$SELECTED" = false
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        if: needs.scope.outputs.config == 'true'
         with:
           version: v0.76.2
           scan-type: config
@@ -156,7 +259,7 @@ jobs:
           output: trivy-config.sarif
           cache: false
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && needs.scope.outputs.config == 'true'
         with:
           name: configuration-security
           path: trivy-config.sarif
@@ -164,13 +267,19 @@ jobs:
 
   kubernetes-manifests:
     name: Kubernetes manifest checks
+    needs: scope
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Confirm manifest scope
+        env:
+          SELECTED: ${{ needs.scope.outputs.manifests }}
+        run: test "$SELECTED" = true || test "$SELECTED" = false
       - name: Install pinned Kubernetes scanners
+        if: needs.scope.outputs.manifests == 'true'
         run: |
           curl --fail --silent --show-error --location https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubectl -o "$RUNNER_TEMP/kubectl"
           curl --fail --silent --show-error --location https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubectl.sha256 -o "$RUNNER_TEMP/kubectl.sha256"
@@ -185,24 +294,28 @@ jobs:
           tar -xzf "$RUNNER_TEMP/kyverno.tar.gz" -C "$RUNNER_TEMP" kyverno
           chmod +x "$RUNNER_TEMP/kubectl" "$RUNNER_TEMP/kubeconform" "$RUNNER_TEMP/kubescape" "$RUNNER_TEMP/kyverno"
       - name: Render local identity overlay and ambient mode
+        if: needs.scope.outputs.manifests == 'true'
         run: |
           mkdir -p .artifacts/security
           "$RUNNER_TEMP/kubectl" kustomize deployment/local/identity > .artifacts/security/identity-rendered.yaml
           printf '\n---\n' >> .artifacts/security/identity-rendered.yaml
           cat deployment/local/identity/ambient.yaml >> .artifacts/security/identity-rendered.yaml
       - name: Validate built-in Kubernetes resource schemas
+        if: needs.scope.outputs.manifests == 'true'
         run: |
           # Operator and Gateway API CRDs are applied and checked in the KIND E2E lane.
           "$RUNNER_TEMP/kubeconform" -strict -summary -skip Cluster,Certificate,GatewayParameters,Gateway,HTTPRoute,KeycloakInstance,KeycloakRealm,PeerAuthentication,AuthorizationPolicy .artifacts/security/identity-rendered.yaml
       - name: Scan Kubernetes posture
+        if: needs.scope.outputs.manifests == 'true'
         run: |
           "$RUNNER_TEMP/kubescape" scan framework nsa .artifacts/security/identity-rendered.yaml --controls-version v2 --keep-local --fail-on-degraded-config --severity-threshold high --format json --output .artifacts/security/kubescape-nsa.json --scan-timeout 5m
       - name: Test and enforce Kyverno workload policy
+        if: needs.scope.outputs.manifests == 'true'
         run: |
           "$RUNNER_TEMP/kyverno" test deployment/policies/kyverno
           "$RUNNER_TEMP/kyverno" apply deployment/policies/kyverno/identity-workload.yaml --resource .artifacts/security/identity-rendered.yaml
       - name: Upload manifest scan evidence
-        if: always()
+        if: always() && needs.scope.outputs.manifests == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kubernetes-manifest-security
@@ -262,12 +375,26 @@ jobs:
   gate:
     name: Security and quality gate
     if: always()
-    needs: [quality, dependencies, codeql, configuration, kubernetes-manifests, dependency-review]
+    needs:
+      [
+        scope,
+        quality,
+        dependencies,
+        secrets-scan,
+        images,
+        codeql,
+        configuration,
+        kubernetes-manifests,
+        dependency-review,
+      ]
     runs-on: ubuntu-latest
     steps:
       - name: Require all security and quality jobs
         env:
           QUALITY: ${{ needs.quality.result }}
+          SCOPE: ${{ needs.scope.result }}
+          SECRET_SCAN: ${{ needs.secrets-scan.result }}
+          IMAGES: ${{ needs.images.result }}
           DEPENDENCIES: ${{ needs.dependencies.result }}
           CODEQL: ${{ needs.codeql.result }}
           CONFIGURATION: ${{ needs.configuration.result }}
@@ -276,6 +403,9 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           test "$QUALITY" = success
+          test "$SCOPE" = success
+          test "$SECRET_SCAN" = success
+          test "$IMAGES" = success
           test "$DEPENDENCIES" = success
           test "$CODEQL" = success
           test "$CONFIGURATION" = success

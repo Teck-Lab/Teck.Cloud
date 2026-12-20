@@ -22,6 +22,7 @@ concurrency:
 env:
   CI: true
   NX_DAEMON: false
+  TECK_DELTA_AUDIT: ${{ github.event_name == 'pull_request' && github.base_ref != '' && github.base_ref != 'main' }}
 
 jobs:
   scope:
