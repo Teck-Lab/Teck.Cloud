@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cachedReport, coverageFiles, saveReport, validateReport } from "./coverage-cache.mjs";
 import { mergeReports, percentages, verifyBaseline } from "./coverage-lib.mjs";
-import { dotnet, rerun } from "./coverage-process.mjs";
+import { dotnet, prepareCoverage, rerun } from "./coverage-process.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 process.chdir(root);
@@ -135,7 +135,7 @@ async function collect(index, project, failures) {
     {
       project,
       failures,
-      timeout: 600_000,
+      timeout: path.basename(project) === "Commerce.IntegrationTests.csproj" ? 1_200_000 : 600_000,
     },
   );
   signal.throwIfAborted();
@@ -175,7 +175,7 @@ async function runProjects(pending) {
 try {
   if (!reportsOnly) {
     fs.mkdirSync(output, { recursive: true });
-    await dotnet(["build", "Teck.Cloud.slnx", "-c", "Release"], signal);
+    await prepareCoverage(signal, { restored: process.argv.includes("--no-restore") });
   }
   const pending = projectFiles.entries();
   await Promise.all([runProjects(pending), runProjects(pending)]);

@@ -9,6 +9,10 @@ const cacheRoot = () =>
   process.env.TECK_COVERAGE_CACHE_DIR ??
   path.join(os.homedir(), ".cache", "teck-cloud-coverage-reports");
 const normalized = (value) => value.replaceAll("\\", "/");
+const keycloakProjects = new Set([
+  "tests/integration/Commerce.IntegrationTests/Commerce.IntegrationTests.csproj",
+  "tests/integration/SharedKernel.Infrastructure.IntegrationTests/SharedKernel.Infrastructure.IntegrationTests.csproj",
+]);
 
 function inside(root, file) {
   const relative = path.relative(root, file);
@@ -132,6 +136,11 @@ export function reportFingerprint(
       arch: process.arch,
       node: process.version,
       dotnetVersion,
+      keycloakFixture: keycloakProjects.has(project)
+        ? process.env.GITHUB_ACTIONS === "true"
+          ? "hosted"
+          : "checkout"
+        : undefined,
       environment: Object.fromEntries(
         [
           "CI",
