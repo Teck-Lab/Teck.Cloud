@@ -4,12 +4,12 @@ Reconcile Commerce integration with the landed main dependency, history-scan and
 
 ## What Changes
 
-Refresh the landed Commerce implementation and Lefthook controls on a fresh integration branch from verified `main`. Deliver one managed sync PR through the existing child, TECCL-63, then collect fresh native CI and both-tier acceptance on the refreshed parent draft. Retain the landed history ledger and scan scope; no new exemption, scanner change, history rewrite, receipt infrastructure or workflow.
+Refresh the landed Commerce implementation and Lefthook controls on one new release head based on verified `main`. Open one draft into `main` for TECCL-10 and collect its native CI and both-tier acceptance. TECCL-63 records preparation and publication evidence, not a separate PR. Retain the landed history ledger and scan scope; no new exemption, scanner change, history rewrite, receipt infrastructure or workflow.
 
 ## Capabilities
 
-No application or spec-level capability change. The reviewed sync child replaces the direct App file uploads. The managed child push, exact-head review and GitHub App squash are separate from the parent draft and its A1-A5 acceptance. No new product issue, tool, permission or fixture is in scope.
+No application or spec-level capability change. The main-based draft replaces the rejected fresh-integration route. Use GitHub App publication only; never push the release head with managed Git or change branch protections. No new product issue, tool, permission or fixture is in scope.
 
 ## Impact
 
-Teck.Cloud only. Begin with the landed backend #42, web #29 and fixture #93. Keep draft #39 and both older integration refs untouched. Teck Lab Coordination owns the refreshed integration and parent candidate, Columbo (Local) is the sole sync writer, and Lovelace owns existing assembled acceptance. Preserve the security, coverage and purchase requirements; final merge and deployment are on hold.
+Teck.Cloud only. Begin with the landed backend #42, web #29 and fixture #93. Keep draft #39 and both older integration refs untouched. Teck Lab Coordination owns the parent draft and publication, Columbo (Local) is the sole candidate preparer and designated App publisher on v27, and Lovelace owns existing assembled acceptance. Preserve the security, coverage and purchase requirements; final merge and deployment are on hold.
