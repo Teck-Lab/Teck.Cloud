@@ -307,12 +307,22 @@ jobs:
       - *load-keycloak
       - name: Materialize the first-run empty-tree baseline
         run: git hash-object -w -t tree --stdin < /dev/null
-      - name: Install browser when identity E2E is affected
+      - name: Install affected application browsers
+        id: browsers
         run: |
           projects="$(bun run nx show projects --affected --with-target=test:e2e --json)"
+          jq -e 'type == "array" and all(.[]; type == "string")' <<< "$projects" > /dev/null
           if printf '%s' "$projects" | jq -e 'index("Identity.E2ETests") != null' > /dev/null; then
             dotnet build tests/e2e/web/Identity.E2ETests/Identity.E2ETests.csproj -c Release --no-restore
             pwsh tests/e2e/web/Identity.E2ETests/bin/Release/net10.0/playwright.ps1 install chromium
+          fi
+          if printf '%s' "$projects" | jq -e 'index("Commerce.E2ETests") != null' > /dev/null; then
+            echo 'commerce=true' >> "$GITHUB_OUTPUT"
+            if ! command -v certutil > /dev/null; then
+              sudo apt-get update
+              sudo apt-get install -y libnss3-tools
+            fi
+            bun run playwright install chromium
           fi
       - name: Affected application E2E
         env:
@@ -325,6 +335,9 @@ jobs:
           else
             bun run affected:e2e
           fi
+      - name: Require both Commerce journeys
+        if: steps.browsers.outputs.commerce == 'true'
+        run: node tools/verify-commerce-e2e-result.mjs
       - name: Upload verification evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
