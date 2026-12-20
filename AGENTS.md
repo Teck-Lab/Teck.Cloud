@@ -51,15 +51,27 @@ Before designing tests, read the relevant tests guidance below.
   to plan contracts and feasible verification before implementation. Confirm a
   proposed CI or runtime check can access its target artifact; CI-built images
   are not registry images unless a publication step supplies a digest.
-- Use Conventional Commits and never publish with personal credentials as an agent.
-  Only an assigned child branch targeting the recorded integration branch may use
-  Multica managed Git when the branch rules permit it.
-  Run the same preflight before pushing. Use GitHub App MCP for PRs, parent and
-  standalone publication, and approved child squash merges at the reviewed SHA.
-  Before merging, check acceptance, the live target, the reviewed head and
-  required CI. Link each PR to its owning issue. For Product delivery, let
-  Multica complete the issue when all linked PRs merge. Leave signing to
-  GitHub branch rules. Skip routine landing, actor and signature checks.
-  If a write result is uncertain, resolve it before retrying.
 - Runtime agent roles and orchestration skills belong in the host/plugin.
   Maintain these scoped rules using [the instruction map](docs/agent-instructions.md).
+
+## Git and GitHub publication
+
+- **Multica agents** use `teck-agent[bot]` on both local and remote runtimes.
+  Never use personal credentials or fall back to a developer's GitHub login.
+  Use Multica managed Git only for an assigned child branch targeting the
+  recorded integration branch when branch rules permit. Use GitHub App MCP for
+  PRs, parent and standalone publication, and approved child squash merges at
+  the reviewed SHA. For Product delivery, let Multica complete the issue when
+  all linked PRs merge.
+- **Local assistants outside Multica** may sign commits with the developer's
+  local Git identity and publish using Git and `gh` only when the developer
+  explicitly authorizes publication for the task. An existing login alone
+  grants no permission.
+- **Human developers** use their own Git and GitHub accounts as usual.
+
+Everyone follows Conventional Commits, [local checks and preflight](docs/ci.md#local-commit-checks),
+branch protections and required CI. Link each PR to its owning issue. Before
+merging, confirm acceptance, the live target, the reviewed head and passing
+required checks. Leave signature enforcement to GitHub branch rules. Skip
+routine landing, actor and signature checks. Resolve uncertain write results
+before retrying.
