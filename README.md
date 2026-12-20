@@ -37,10 +37,12 @@ plugin; TypeScript 7 is not compatible with that plugin yet. .NET allows newer p
 
 Install with `bun install --frozen-lockfile`. For local Git commits, install
 [Gitleaks](https://github.com/gitleaks/gitleaks/releases) on PATH and run
-`bun run hooks:install` once per clone. See [local checks](docs/ci.md#local-commit-checks).
+`bun run hooks:install` once per clone. Rerun it to pick up the pre-push hook.
+Workflow edits require actionlint and Terraform edits require the Terraform CLI.
+See [local checks](docs/ci.md#local-commit-checks).
 Run bun run check for workspace
 format/lint checks and bun run projects to inspect Nx projects. After adding
-projects, dotnet restore Teck.Cloud.slnx prepares .NET dependencies before Nx
+projects or starting a fresh checkout, `dotnet restore Teck.Cloud.slnx --locked-mode` prepares .NET dependencies before Nx
 builds. bun run build and bun run test run existing targets, not placeholder tests.
 
 Bun workspaces cover `src/apps/*` and `src/packages/*`. Packages declare `workspace:*`
