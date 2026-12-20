@@ -1,0 +1,12 @@
+pre-commit:
+  parallel: true
+  jobs:
+    - name: Gitleaks
+      run: gitleaks git --pre-commit --staged --redact --no-banner
+    - name: Biome
+      run: bun run biome check --staged --no-errors-on-unmatched
+
+commit-msg:
+  jobs:
+    - name: Commitlint
+      run: node tools/check-pr-title.mjs --commit-msg {1}

@@ -1,6 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validateTitle } from "./check-pr-title.mjs";
+import { validateCommitMessage, validateTitle } from "./check-pr-title.mjs";
+
+test("local commit checks lint the subject and preserve managed trailers", async () => {
+  const trailer = "\r\n\r\nCo-authored-by: Example <example@example.invalid>\r\n";
+  assert.equal((await validateCommitMessage(`fix(orders): handle retries${trailer}`)).valid, true);
+  assert.equal((await validateCommitMessage(`Update stuff${trailer}`)).valid, false);
+  assert.equal((await validateCommitMessage("")).valid, false);
+});
+
+test("merge and autosquash subjects are local exceptions only", async () => {
+  for (const subject of ["Merge branch 'main' into agent/example", "fixup! feat: add checkout"]) {
+    assert.equal((await validateCommitMessage(subject)).valid, true);
+    assert.equal((await validateTitle(subject)).valid, false);
+  }
+});
 
 test("accepts scoped, breaking and dependency update titles", async () => {
   for (const title of [
