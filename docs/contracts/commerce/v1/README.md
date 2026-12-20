@@ -17,6 +17,18 @@ flow neither implements nor depends on them. Implementation PRs consume these
 checked-in schemas and fixtures instead of keeping a second browser model or a
 hand-maintained protocol copy.
 
+## Edge and service addendum
+
+The two-realm edge, authenticated proxy, private service cutover, transport and
+API catalogue rules are normative in
+[edge-and-service-http.md](edge-and-service-http.md); the route, document, token
+and transport topology is machine-checked in
+[edge-topology.json](edge-topology.json). The public v1 wire in this directory is
+unchanged by that addendum. [../internal/v2/orders.proto](../internal/v2/orders.proto)
+and [../internal/v2/licensing.proto](../internal/v2/licensing.proto) are the
+private cutover for the three retained RPCs; the v1 protos remain historical
+compatible source.
+
 ## Authority and the three gates
 
 - **Payment: Stripe Billing is the authority.** The payment fact comes from a
@@ -40,9 +52,11 @@ nonstale readiness proof. A higher monotonic desired generation supersedes prior
 facts. `CustomerOrder` carries this generation internally as optional protobuf
 `desired_revision = 11`, positive only when its status is `active`; it is neither
 the order revision nor the signed-license revision and is never serialized on
-customer or Admin HTTP. For all three customer entry points, the gateway uses
-validated delegated tenant context and the same Orders snapshot's order,
-subscription and desired generation to retrieve the current license. Orders publishes desired state through its outbox; Licensing answers with
+customer or Admin HTTP. For all three customer entry points, the Orders HTTP
+host uses validated delegated tenant context and the same Orders snapshot
+binding of order, subscription and desired generation to retrieve the current
+license; the public edge performs no license lookup. Orders publishes desired
+state through its outbox; Licensing answers with
 a versioned event that Orders applies through a durable inbox. License expiry is
 clamped to `min(paidPeriodEnd, probeObservedAt + 15 minutes)`. The customer UI
 distinguishes pending payment, pending approval, pending readiness, active,
@@ -70,9 +84,11 @@ customer `pendingReadiness` with no license.
 caller's own tenant and subject. An order outside that scope returns the same
 `404 not_found` shape as an absent order.
 
-For an active Orders snapshot the customer gateway obtains the license for that
-exact desired generation. If the grant is absent, revoked or mismatched
-(including Licensing `NOT_FOUND`), only the initial license lookup
+For an active Orders snapshot the Orders HTTP host owns the customer license
+projection and obtains the license for that exact desired generation through
+its private Licensing workload identity; the public edge holds no Licensing
+credential and performs no license lookup. If the grant is absent, revoked or
+mismatched (including Licensing `NOT_FOUND`), only the initial license lookup
 (`phase: initial`) permits exactly one `GetCustomerOrder` reread of that order
 using the original authenticated tenant and subject; Licensing `NOT_FOUND` is
 never emitted as an HTTP 404 by itself. If that reread finds the order gone or
@@ -83,8 +99,8 @@ once with the `confirmation` license lookup. That internal workload confirmation
 is governed by `licensingConfirmation`: every non-OK `GetCurrentLicense` result,
 including a well-formed `PERMISSION_DENIED` with the `forbidden` trailer,
 fails closed before the ordinary code table or the initial-only exception. A
-clean OK is not an error, but the gateway must still confirm the exact tenant,
-order, subscription and
+clean OK is not an error, but the Orders HTTP host must still confirm the exact
+tenant, order, subscription and
 desired generation grant; a malformed OK stays fail-closed. The same
 whole-response outcome applies to a confirmation-phase miss, a still-unconfirmed
 active generation, an absent/zero active generation, or Orders or Licensing
@@ -114,21 +130,23 @@ is never returned.
 | Surface                             | Required permission                                  | Enforced                                                                                          |
 | ----------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | Customer catalog, basket and orders | `commerce.customer` on the customer gateway audience | Gateway validates the token and delegates; Orders independently enforces tenant and subject scope |
-| Admin order list and detail         | `CommerceOrdersRead`                                 | Gateway and Orders                                                                                |
-| Admin approve/reject decision       | `CommerceOrdersDecide`                               | Gateway and Orders                                                                                |
-| Admin placement evidence            | `CommercePlacementRecord`                            | Gateway and Orders                                                                                |
+| Admin order list and detail         | `CommerceOrdersRead`                                 | Gateway admits by named role; Orders independently enforces the route role and tenant scope       |
+| Admin approve/reject decision       | `CommerceOrdersDecide`                               | Gateway admits by named role; Orders independently enforces the route role and tenant scope       |
+| Admin placement evidence            | `CommercePlacementRecord`                            | Gateway admits by named role; Orders independently enforces the route role and tenant scope       |
 
 All six customer operations declare `403 forbidden`; operations with a path or
 body also declare `400 invalid_request`, including a malformed `orderId` UUID.
 An authenticated customer principal without `commerce.customer` receives
 `403 forbidden`.
 
-Each Admin policy binds to a same-named staff role on the admin audience. Staff
-select exactly one tenant per request; there is no unrestricted global query,
-and tenant scope is validated before delegation. Reading an order does not
-grant decision or evidence permission. No provisioning, deletion, manual
-mark-paid, force-ready or readiness-override operation exists in either
-contract.
+Each Admin policy binds the same-named staff role on the Admin audience. The
+Admin gateway authenticates the staff principal and checks the named route
+role for admission before delegation; it does not resolve or authorize the
+tenant. Orders independently checks the same route role before resolving and
+authorizing the URL tenant. Each request selects exactly one tenant; there is
+no unrestricted global query. Reading an order does not grant decision or
+evidence permission. No provisioning, deletion, manual mark-paid, force-ready
+or readiness-override operation exists in either contract.
 
 ## Wire conventions
 
@@ -211,9 +229,17 @@ terminal. `probe_unavailable` remains `verifying` and is retried. `active`
 requires a current paid period, approved decision, fresh ready proof, and a
 matching active grant for the current desired generation.
 
-## Internal gRPC contract
+## Internal gRPC contract (historical v1 compatible source)
 
-HTTP messages map to Orders RPCs rather than a second state model: `GetCatalog`,
+This section documents the frozen v1 message shapes; it is not a live dispatch.
+No live v1 gRPC host exists. The runtime private contract is v2 with exactly
+three RPCs — `Orders/CheckCurrentEntitlement`, `Licensing/GetCurrentLicense` and
+`Licensing/VerifyLicense` — defined in
+[../internal/v2/orders.proto](../internal/v2/orders.proto) and
+[../internal/v2/licensing.proto](../internal/v2/licensing.proto).
+
+In the historical v1 mapping, HTTP messages map to Orders RPCs rather than a
+second state model: `GetCatalog`,
 `GetBasket`, `PutBasket`, `CreateOrder`, `ListCustomerOrders`,
 `GetCustomerOrder`, `ListAdminOrders`, `GetAdminOrder`, `DecideOrder`,
 `RecordPlacementEvidence`, and the internal `CheckCurrentEntitlement`. Licensing
@@ -231,8 +257,10 @@ exposes `GetCurrentLicense` and `VerifyLicense`.
   a matching revision never substitutes for the target or grants access.
 - `CheckCurrentEntitlement` takes `{tenantId, orderId, subscriptionId,
   desiredRevision}` and answers `{eligible}` from Orders' own durable facts. It
-  is callable only by the scoped Licensing workload and creates no synchronous
-  call cycle, because Orders never calls Licensing.
+  is callable only by the scoped Licensing workload, and the v2
+  `CheckCurrentEntitlement` path keeps no synchronous down-call to Licensing.
+  The separate customer license projection is the exception: it is Orders →
+  Licensing, as fixed by the addendum (sections 5.7 and 7).
 - `GetCurrentLicense` takes the same binding and returns the customer license
   envelope, or `NOT_FOUND` when no active grant matches the desired generation.
 - `VerifyLicense` is an authorized workload API, not an edge endpoint. It takes
@@ -307,31 +335,56 @@ Each stable HTTP code is frozen to exactly one gRPC status/code pair:
 
 This table is the normative wire map; `customer.openapi.yaml` mirrors it as the
 document-level `x-commerce-error-wire` extension and
-`tools/commerce-wire.test.mjs` executes it. Every Orders or Licensing failure
-that reaches the edge carries exactly one lowercase ASCII value in the
-`teck-commerce-error-code` trailer. The gateway matches that value exactly
-against this table and rejects any other form. It never forwards a dependency's
-message text, details or status string. A dependency response is malformed when
-the trailer is missing on a non-OK response, repeated, non-ASCII or otherwise
-invalid, when the value is unknown, or when the value's frozen gRPC status/code
-pair does not equal the observed status; a success response that carries the
-error trailer is also malformed. Malformed, unknown, missing and mismatched
-responses fail closed as `503 dependency_unavailable`, never as a guessed 4xx.
+`tools/commerce-wire.test.mjs` executes it. The public edge validates an Orders
+HTTP dependency response at the HTTP level against the matched public
+operation, using the response status and the Problem `code`. A non-OK Orders
+response is valid only when its media type is `application/problem+json`, its
+HTTP status is declared by the matched operation in the frozen OpenAPI, its
+`code` is in that operation's allowed code set for that status (the
+per-operation error allowlist in
+[edge-and-service-http.md](edge-and-service-http.md#62-layer-behavior)), and
+that `code` maps to exactly that status. A status/code pair that is globally
+valid but not allowed for the matched operation is malformed and fails closed
+exactly like any other malformed dependency response. The three `409` codes
+stay distinct: `idempotency_conflict`, `stale_revision` and
+`invalid_transition` are never collapsed or crossed, and every valid scoped
+`404`, `409` and `422` that the matched operation admits passes through
+unchanged; the edge never converts one of them to `503`. An Orders HTTP
+dependency response is malformed when the media type is not
+`application/problem+json`, when the status is not declared by the
+matched operation, when the `code` is missing, unknown or not in the matched
+operation's allowed code set for that status, when the `code` does not map to
+the observed status, when the Problem body is otherwise malformed, or when a
+success response carries a Problem. Malformed responses fail closed as
+`503 dependency_unavailable`, never as a guessed 4xx, and the edge never
+forwards a dependency's message text, details or status string.
+
+The `teck-commerce-error-code` trailer is a private gRPC contract, not part of
+the edge → Orders HTTP hop. Its exact lowercase ASCII value and its frozen
+gRPC status/code pair are validated only by the calling workload on private
+RPCs: Orders validating Licensing (`GetCurrentLicense`, `VerifyLicense`) and
+Licensing validating Orders (`CheckCurrentEntitlement`). The edge does not read
+trailers on the HTTP hop. Licensing trailer interpretation, the
+`licensingConfirmation` phase rules and the initial-only reread are enforced by
+the Orders HTTP host, not the public edge; the edge holds no Licensing
+credential and makes no Licensing call.
 
 One call class takes precedence over the generic map. The `confirmation`
-`GetCurrentLicense` lookup is the internal workload confirmation performed after
-a still-active Orders reread. The extension declares its sibling
+`GetCurrentLicense` lookup is the internal workload confirmation performed by
+the Orders HTTP host after a still-active Orders reread. The extension declares
+its sibling
 `licensingConfirmation` mapping as `operation: GetCurrentLicense`, `phase:
 confirmation`, `when: unsuccessful`, `action: fail-closed`, evaluated ahead of
 the ordinary `codes` table and the initial-only `licensingNotFound` exception.
 Every non-OK result of that call, including a well-formed `PERMISSION_DENIED`
 with the `forbidden` trailer, fails closed to whole-response `503
-dependency_unavailable`. The gateway does not reread Orders again, retry, or
-emit a cursor or partial result. A clean OK is not an error, but the gateway
-must still confirm the exact tenant, order, subscription and desired generation
-grant; a malformed OK, such as one carrying an error trailer, remains
+dependency_unavailable`. The Orders HTTP host does not reread Orders again or
+retry, and no cursor or partial result is emitted. A clean OK is not an error,
+but the Orders HTTP host must still confirm the exact tenant, order,
+subscription and desired generation grant; a malformed OK, such as one carrying
+an error trailer, remains
 fail-closed. This is an internal workload failure, distinct from caller
-authorization: ordinary gateway or Orders denials keep `403 forbidden`, and an
+authorization: ordinary edge or Orders denials keep `403 forbidden`, and an
 Orders `NOT_FOUND` keeps the scoped `404 not_found`.
 
 Licensing `NOT_FOUND` on `GetCurrentLicense` is the one deliberate exception to
