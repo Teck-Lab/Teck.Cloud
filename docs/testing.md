@@ -25,8 +25,7 @@ suites are installed. They use real PostgreSQL, Redis and RabbitMQ Testcontainer
 and a test-only FastEndpoints WebApplicationFactory host under tests/fixtures.
 The verify:static target checks generated Wolverine handlers without the runtime
 compiler. Shared-layer ArchUnitNET checks and reusable service rules with compiled negative
-fixtures are installed. Business application E2E and per-service rule invocation
-remain to be added with the first service consumer. A multi-app integration fixture
+fixtures are installed. A multi-app integration fixture
 is not evidence of app isolation or a journey through the assembled Aspire stack.
 Mobile testing is undecided; its Nx project can add a runner and targets later.
 
@@ -40,6 +39,16 @@ Application E2E owns one Aspire lifecycle for journeys that need the actual
 frontend (when present), gateways and services. Keep API-only journeys at the
 API boundary; Next.js browser journeys use TypeScript Playwright via Nx/Bun.
 .NET may own foundation journeys, including the Keycloak/BFF protocol browser fixture.
+
+`bun run nx run Commerce.E2ETests:test:e2e --skipNxCache` exercises shared and
+dedicated checkout, staff approval, readiness and license download against the
+real gateways and services. The payment provider and placement operator are
+fixture-owned. Linux prerequisites are Docker, a reachable
+`TECK_REDIS_ADVERTISED_HOST`, `certutil`, locked workspace and .NET restores,
+and `bun run playwright install chromium`. The runner creates temporary trust
+and credentials and retains only per-tier results in `TestResults/`. After the
+fixture build, use `bun run tests/e2e/web/Commerce.E2ETests/run.mjs --verify-failed-setup`
+to require Licensing to reject the untrusted Keycloak authority and check teardown.
 
 Reserve KIND for deployed workloads and cluster behavior. Tests run candidate
 images using actual `deployment/` manifests through the deployed gateway,
@@ -97,7 +106,11 @@ On logout failure, check the navigation status/path list and masked screenshot i
 the application job's TestResults. Never upload raw authentication traces.
 
 The native identity suite uses the same built Keycloak theme and realm in all
-three lanes. Testcontainers owns provider/store/event/MFA integration; Aspire owns
+three lanes. Local Commerce and SharedKernel Testcontainers tests prepare their
+own Keycloak image for the checkout and theme sources, then verify the image
+used by the running container. GitHub Actions keeps its prepared image, and
+SharedKernel's explicit KETE image override is unchanged.
+Testcontainers owns provider/store/event/MFA integration; Aspire owns
 the real browser BFF, token exchange, gRPC and scoped-persistence journey; KIND
 deploys the canonical identity overlay plus the same test application image.
 See [identity composition](keycloak-authservices.md), [MFA](identity-mfa.md),

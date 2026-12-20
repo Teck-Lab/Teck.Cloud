@@ -16,6 +16,21 @@ compared with the Nx base revision, preventing a PR from lowering the baseline
 to conceal a regression. An intentionally removed assembly requires an explicit
 policy migration, rather than disappearing silently from measurement.
 
+Before measurement the runner restores the solution in locked mode, then builds
+Release with `--no-restore`. Use `bun run coverage:incremental --no-restore`
+only after a successful locked restore of the same inputs in the same checkout.
+The current hosted workflow does not pass this flag, so the runner performs its own locked restore.
+Report-only validation skips both steps.
+
+Restore and build stream timestamped output into private local logs under
+`.artifacts/build-diagnostics`. Keep them out of published artifacts. After two
+quiet minutes the runner samples the process group on Linux. After another three
+minutes without output or meaningful CPU or I/O progress it stops the group.
+Other platforms use output silence. One isolated retry with
+`--disable-build-servers` is allowed across both stages following a stall.
+Each attempt has a 30-minute upper bound. Cancellation, cleanup failures,
+normal command failures and test failures do not trigger this retry.
+
 When coverage improves, run `bun run coverage:update` and include the increased
 baseline. The update command itself refuses decreases. Values are truncated to
 three decimal percentage points to avoid insignificant formatting differences.
