@@ -55,3 +55,7 @@ b4185e6c722ccccd9ac8febba11fff860eefb286:openspec/changes/keycloak-ci/design.md:
 # TECCL-12: PR #42 squash of the reviewed idempotency and cursor signing test fixtures.
 c71632d7b2adec7d3649622090201b5a70683c5b:tests/integration/Commerce.IntegrationTests/Gateway/CommerceFixtures.cs:generic-api-key:18
 c71632d7b2adec7d3649622090201b5a70683c5b:tests/integration/Commerce.IntegrationTests/Infrastructure/CommerceTestConfiguration.cs:generic-api-key:17
+
+# TECCL-56 uses the same synthetic nativeIdempotencyKey in both worker lease examples.
+d9d7d5df9e424813540dc46af5b6cc525f1859ff:docs/contracts/worker-capacity/v1/example-claim-ok.json:generic-api-key:17
+ee007c5fe5e3edb0db1a6227118d965fdf8ded90:docs/contracts/worker-capacity/v1/example-claim-ok.json:generic-api-key:17
