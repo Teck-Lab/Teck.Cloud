@@ -8,7 +8,7 @@ using Standard.Licensing.Security.Cryptography;
 
 namespace Commerce.Lifecycle;
 
-internal sealed class RunSettings(string directory, string advertised, bool omitTrust)
+internal sealed class RunSettings(string directory, string advertised, bool omitTrust, string? previewHost)
 {
     internal const string CustomerRealm = "commerce-customer";
     internal const string AdminRealm = "commerce-admin";
@@ -27,11 +27,38 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
 
     internal string Payment { get; set; } = string.Empty;
 
+    internal bool Preview => previewHost is not null;
+
+    internal string Checkout => Preview ? BrowserOrigin("payment") : Payment;
+
     internal string Control { get; set; } = string.Empty;
 
     internal Dictionary<string, Guid> Tenants { get; } = new(StringComparer.Ordinal);
 
     internal Dictionary<string, Guid> Placements { get; } = new(StringComparer.Ordinal) { ["shared"] = Guid.NewGuid(), ["dedicated"] = Guid.NewGuid() };
+
+    internal string BrowserOrigin(string name)
+    {
+        if (previewHost is null)
+        {
+            return Origin(name);
+        }
+
+        if (!previewHost.StartsWith("preview-", StringComparison.Ordinal) || Uri.CheckHostName(previewHost) != UriHostNameType.Dns)
+        {
+            throw new InvalidOperationException("Invalid preview hostname.");
+        }
+
+        var prefix = name switch
+        {
+            "storefront" => "shop",
+            "admin" => "staff",
+            "commerce" => "commerce",
+            "payment" => "payment",
+            _ => throw new InvalidOperationException("Unexpected commerce preview application."),
+        };
+        return "https://" + prefix + "-" + previewHost;
+    }
 
     internal IReadOnlyDictionary<string, string> Settings(string resource) => _settings[resource];
 
@@ -193,7 +220,7 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         env["CommerceOrders__Probe__RetrySeconds"] = "5";
         env["CommerceOrders__ProviderWork__ScanIntervalSeconds"] = "1";
         env["CommerceOrders__Stripe__ApiBaseUrl"] = Payment;
-        env["CommerceOrders__Stripe__CheckoutOrigin"] = Payment;
+        env["CommerceOrders__Stripe__CheckoutOrigin"] = Checkout;
         env["CommerceOrders__Stripe__SecretKey"] = "sk_test_" + Secret("stripe");
         env["CommerceOrders__Stripe__WebhookSecret"] = "whsec_" + Secret("webhook");
         env["CommerceOrders__Stripe__AccountId"] = Account;
@@ -278,7 +305,7 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         foreach (var executable in new[] { name, name + "-migrate", name + "-repeat" })
         {
             var app = _settings[executable];
-            app["BETTER_AUTH_URL"] = Origin(name);
+            app["BETTER_AUTH_URL"] = BrowserOrigin(name);
             app["BETTER_AUTH_SECRET"] = Secret(auth + "-session");
             app["AUTH_DATABASE_URL"] = string.Create(CultureInfo.InvariantCulture, $"postgresql://{auth}:{Secret(auth)}@127.0.0.1:{_ports["database"]}/{auth}");
             app["KEYCLOAK_ISSUER"] = Keycloak + "/realms/" + realm;
@@ -290,7 +317,7 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
             app["NEXT_TELEMETRY_DISABLED"] = "1";
             if (string.Equals(name, "storefront", StringComparison.Ordinal))
             {
-                app["CHECKOUT_ORIGIN"] = Payment;
+                app["CHECKOUT_ORIGIN"] = Checkout;
             }
         }
     }

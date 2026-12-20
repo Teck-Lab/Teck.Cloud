@@ -14,7 +14,8 @@ internal static class Program
 
     internal static async Task<int> Main(string[] args)
     {
-        using var lifetime = new CancellationTokenSource(TimeSpan.FromMinutes(15));
+        var preview = args is ["--preview", _];
+        using var lifetime = new CancellationTokenSource(preview ? TimeSpan.FromHours(4) : TimeSpan.FromMinutes(15));
         using var signal = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
         {
             context.Cancel = true;
@@ -36,9 +37,14 @@ internal static class Program
             var advertised = await AdvertisedAsync(lifetime.Token).ConfigureAwait(false);
             var negative = args is ["--verify-failed-setup"];
             var directory = Path.GetDirectoryName(file)!;
-            var run = new RunSettings(directory, advertised, negative);
+            var run = new RunSettings(directory, advertised, negative, preview ? args[1] : null);
             await RunAsync(run, file, directory, negative, lifetime.Token).ConfigureAwait(false);
             Console.WriteLine("Commerce owned stack disposed");
+            return 0;
+        }
+        catch (OperationCanceledException) when (preview && lifetime.IsCancellationRequested)
+        {
+            Console.WriteLine("Commerce preview stopped");
             return 0;
         }
         catch (Exception failure)
@@ -70,7 +76,7 @@ internal static class Program
     {
         using var setup = CancellationTokenSource.CreateLinkedTokenSource(token);
         setup.CancelAfter(TimeSpan.FromMinutes(5));
-        using var certificate = RunCertificates.Create(directory);
+        using var certificate = RunCertificates.Create(directory, run.Preview);
         Realms.Write(directory, run);
         using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false };
         using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
@@ -232,7 +238,24 @@ internal static class Program
         var stream = new FileStream(file + ".new", options);
         await using (stream.ConfigureAwait(false))
         {
-            await JsonSerializer.SerializeAsync(stream, data, cancellationToken: token).ConfigureAwait(false);
+            if (run.Preview)
+            {
+                var preview = new
+                {
+                    data.storefront,
+                    data.admin,
+                    data.keycloak,
+                    data.payment,
+                    data.tenants,
+                    customerGateway = run.Origin("customer-gateway", "https"),
+                    adminGateway = run.Origin("admin-gateway", "https"),
+                };
+                await JsonSerializer.SerializeAsync(stream, preview, cancellationToken: token).ConfigureAwait(false);
+            }
+            else
+            {
+                await JsonSerializer.SerializeAsync(stream, data, cancellationToken: token).ConfigureAwait(false);
+            }
         }
 
         File.Move(file + ".new", file);

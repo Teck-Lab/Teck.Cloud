@@ -39,6 +39,7 @@
     "verify:wolverine-static": "node tools/verify-wolverine-static.mjs",
     "verify:dedicated-postgresql-contract": "node tools/verify-dedicated-postgresql-contract.mjs",
     "dev": "dotnet run --project src/aspire/Teck.Cloud.AppHost",
+    "preview:commerce": "node tools/commerce-preview/start.mjs",
     "dev:kind": "dotnet run --project src/aspire/Teck.Cloud.AppHost --launch-profile kind",
     "coverage": "node tools/coverage.mjs",
     "coverage:incremental": "node tools/coverage.mjs --incremental",

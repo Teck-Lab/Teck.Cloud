@@ -33,11 +33,11 @@ internal sealed class Provider(RunSettings run, HttpClient http)
         _ = api.MapGet("/account", () => new { @object = "account", id = RunSettings.Account, livemode = false });
         _ = api.MapGet("/customers/{id}", (string id) => new { @object = "customer", id, livemode = false });
         _ = api.MapPost("/checkout/sessions", CreateAsync);
-        _ = api.MapGet("/checkout/sessions/{id}", (string id) => Find(id).Session(run.Payment));
+        _ = api.MapGet("/checkout/sessions/{id}", (string id) => Find(id).Session(run.Checkout));
         _ = api.MapGet("/checkout/sessions/{id}/line_items", (string id) => Find(id).LineItems());
         _ = api.MapGet("/checkout/sessions", (HttpRequest req) => Payment.List(_sessions.Values
             .Where(s => !req.Query.ContainsKey("subscription") || req.Query["subscription"].Equals(s.Subscription))
-            .Select(s => s.Session(run.Payment))));
+            .Select(s => s.Session(run.Checkout))));
         _ = api.MapGet("/subscriptions/{id}", (string id) => Find(id).SubscriptionPayload());
         _ = api.MapGet("/subscriptions/search", (string query) => new
         {
@@ -74,7 +74,7 @@ internal sealed class Provider(RunSettings run, HttpClient http)
         return Results.Ok(new { subscriptionId = payment.SubscriptionId });
     }
 
-    private string ReturnUrl(Payment payment) => run.Origin("storefront") + "/orders/" + payment.OrderId.ToString("D");
+    private string ReturnUrl(Payment payment) => run.BrowserOrigin("storefront") + "/orders/" + payment.OrderId.ToString("D");
 
     private Payment Find(string id) => _sessions.Values.Single(s =>
         string.Equals(s.SessionId, id, StringComparison.Ordinal) || string.Equals(s.Subscription, id, StringComparison.Ordinal)
@@ -100,7 +100,7 @@ internal sealed class Provider(RunSettings run, HttpClient http)
         // The two buyers have exactly one intent each. Replays must resolve to the original immutable binding.
         var state = _sessions.GetOrAdd(tenant, static (id, data) => new Payment(id, data.order, data.subscription, data.key, data.prices, DateTimeOffset.UtcNow), (order, subscription, key, prices));
         return state.OrderId == order && state.SubscriptionId == subscription && string.Equals(state.Key, key, StringComparison.Ordinal)
-            ? Results.Json(state.Session(run.Payment))
+            ? Results.Json(state.Session(run.Checkout))
             : Results.Conflict();
     }
 
@@ -125,7 +125,7 @@ internal sealed class Provider(RunSettings run, HttpClient http)
             type = "checkout.session.completed",
             account = RunSettings.Account,
             request = (object?)null,
-            data = new { @object = paid.Session(run.Payment) },
+            data = new { @object = paid.Session(run.Checkout) },
         });
         var timestamp = now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
         var digest = HMACSHA256.HashData(Encoding.UTF8.GetBytes("whsec_" + run.Secret("webhook")), Encoding.UTF8.GetBytes(timestamp + "." + payload));

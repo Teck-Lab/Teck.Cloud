@@ -20,3 +20,5 @@ dist/
 .env.*
 !.env.example
 .DS_Store
+.multica/environments.toml
+src/apps/.preview-*/
