@@ -4,12 +4,12 @@ Reconcile Commerce integration with the landed main dependency, history-scan and
 
 ## What Changes
 
-Deliver one verified dependency and CI sync if needed, a one post-sync configuration and history-ledger order reconciliation on the two scoped paths, and fresh native CI on the assembled draft. The ledger retains the exact landed entry and comment sets; no new exemption, scanner change, or history rewrite. Treat historic candidates as evidence, not delivery artifacts. Add no CI receipt or new workflow.
+Refresh the landed Commerce implementation and Lefthook controls on a fresh integration branch from verified `main`. Deliver one managed sync PR through the existing child, TECCL-63, then collect fresh native CI and both-tier acceptance on the refreshed parent draft. Retain the landed history ledger and scan scope; no new exemption, scanner change, history rewrite, receipt infrastructure or workflow.
 
 ## Capabilities
 
-No application or spec-level capability change. The final publication amendment replaces the in-place #39 recovery with a normal branch from live `main` and one replacement draft PR through the existing GitHub App tools. Retain the old branch and PR as history, carry exactly the reviewed composed tree, and keep every release gate. No new tool, permission, fixture or child is in scope.
+No application or spec-level capability change. The reviewed sync child replaces the direct App file uploads. The managed child push, exact-head review and GitHub App squash are separate from the parent draft and its A1-A5 acceptance. No new product issue, tool, permission or fixture is in scope.
 
 ## Impact
 
-Route Storefront and Admin PR #29 to `integration/teccl-10-commerce` alongside backend PR #42. Verify both landings there before Stage 3. Draft #39 is the historical integration PR; after the reviewed cutover, its replacement is the sole open Commerce integration PR into `main`. Preserve the existing security, coverage, web maintenance and purchase requirements.
+Teck.Cloud only. Begin with the landed backend #42, web #29 and fixture #93. Keep draft #39 and both older integration refs untouched. Teck Lab Coordination owns the refreshed integration and parent candidate, Columbo (Local) is the sole sync writer, and Lovelace owns existing assembled acceptance. Preserve the security, coverage and purchase requirements; final merge and deployment are on hold.
