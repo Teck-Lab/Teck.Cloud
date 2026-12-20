@@ -162,11 +162,18 @@ a concrete requirement.
 
 ## Security
 
-Security CI runs on PRs, main and weekly. It audits all NuGet dependencies including
-transitives, Bun's lockfile and Git history with checksum-pinned Gitleaks. Dependency
+Security CI runs on PRs, pushes to main, a weekly schedule and manual dispatch.
+Checksum-pinned Gitleaks scans each PR's commits relative to its actual target
+(`base..head`), including commits that later removed a secret. Pushes to main
+scan the entire push (`before..after`). Creating main scans its reachable history.
+Weekly and manual runs scan all fetched branches and tags (`--all`). A missing
+commit fails the check. Only newer runs for the same PR cancel older runs.
+
+Every run audits all NuGet dependencies including transitives and Bun's lockfile. Dependency
 findings at any severity and secret findings fail their job. The locked NuGet
 restore audits every project and fails on missing audit coverage or feed errors.
-The security-audits artifact includes nuget.log, bun.json and stderr logs.
+The security-audits artifact includes nuget.log, bun.json, stderr logs and
+the redacted Gitleaks report (secrets.json).
 Failed dependency checks also print both output streams in the job log.
 CodeQL scans C#, JavaScript/TypeScript and Actions with the extended
 security suite and uploads findings. C# is built under tracing, including generated
