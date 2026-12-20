@@ -194,18 +194,31 @@ The affected image lane builds candidates without a Keycloak-specific Trivy scan
 
 Use the repository's Bun lockfile and install Gitleaks on PATH (CI uses 8.30.1).
 Run `bun run hooks:install` after `bun install --frozen-lockfile` in a trusted clone.
-This explicitly installs the pinned Lefthook hooks. Linked worktrees normally share
-hooks. Keep the existing Git hook path and Multica's `prepare-commit-msg` hook.
+Rerun the install command when upgrading from commit-only hooks. Linked worktrees
+normally share hooks. Keep the existing Git hook path and Multica's
+`prepare-commit-msg` hook. Before .NET builds in a fresh checkout or after
+dependency changes, run `dotnet restore Teck.Cloud.slnx --locked-mode`.
 
-- Pre-commit runs Gitleaks on the staged diff and Biome on staged paths in
-  parallel. Neither job rewrites or stages files. For partially staged files,
-  Biome may see working-tree edits. Review the staged diff before committing.
+- Pre-commit runs Gitleaks on the staged diff and Biome on staged paths.
+  In parallel it checks C# whitespace with `dotnet format whitespace`, parses all
+  documents in staged YAML files, checks GitHub workflows with actionlint
+  (1.7.12) and checks Terraform files with `terraform fmt -check` (1.17.3).
+  Install the latter two tools on PATH when editing those files. These checks
+  leave files untouched. File-based checks can see unstaged edits in partially
+  staged files, so review the staged diff.
 - Commit-msg checks the subject using the PR's Conventional Commit rules.
   Commitlint's standard local exceptions allow generated merge and fixup subjects.
   Commit bodies and attribution trailers are preserved.
+- Pre-push runs affected Nx type checks, builds (including .NET analyzers)
+  and unit tests with up to two
+  concurrent tasks. It skips architecture, integration, E2E and Kubernetes
+  test projects. Push the checked-out HEAD. Git supplies the destination tip
+  for existing branches. A new branch compares against `origin/main` by default.
+  For a new child branch, set `NX_BASE` to the fetched integration ref for
+  that push. Tags and deletions skip these checks.
 
-Run `bun run lefthook run pre-commit` to repeat the staged checks. Run affected
-tests and the applicable coverage preflight before publication. GitHub API file
+Run `bun run lefthook run pre-commit` to repeat the staged checks. Run the
+applicable coverage preflight before publication. GitHub API file
 writes skip local hooks. CI still scans history and validates the PR title.
 
 ## Additional gates and provenance
