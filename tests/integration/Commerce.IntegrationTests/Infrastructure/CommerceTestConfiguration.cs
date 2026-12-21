@@ -94,7 +94,7 @@ internal static class CommerceTestConfiguration
     internal static string[] CustomerGateway(CommerceKeycloakFixture keycloak, Uri ordersHttp) =>
     [
         Argument("environment", HostEnvironment),
-        Argument("urls", "http://127.0.0.1:0"),
+        Argument("urls", "https://127.0.0.1:0"),
         Argument("Commerce:Transport", IsolatedDevelopment),
         Argument("Commerce:Orders:HttpAddress", ordersHttp.ToString()),
         Argument("Commerce:Identity:ServerUrl", keycloak.ServerUrl.ToString()),
@@ -110,7 +110,7 @@ internal static class CommerceTestConfiguration
     internal static string[] AdminGateway(CommerceKeycloakFixture keycloak, Uri ordersHttp) =>
     [
         Argument("environment", HostEnvironment),
-        Argument("urls", "http://127.0.0.1:0"),
+        Argument("urls", "https://127.0.0.1:0"),
         Argument("Commerce:Transport", IsolatedDevelopment),
         Argument("Commerce:Orders:HttpAddress", ordersHttp.ToString()),
         Argument("Commerce:Identity:ServerUrl", keycloak.ServerUrl.ToString()),
@@ -142,6 +142,7 @@ internal static class CommerceTestConfiguration
 
     private static void AddOrdersListeners(List<string> args, Uri grpc, Uri http)
     {
+        args.Add(Argument("Commerce:ServiceTransport", IsolatedDevelopment));
         args.Add(Argument("CommerceOrders:Listen:GrpcUrl", grpc.ToString()));
         args.Add(Argument("CommerceOrders:Listen:HttpUrl", http.ToString()));
     }
@@ -197,6 +198,9 @@ internal static class CommerceTestConfiguration
         args.Add(Argument("CommerceOrders:Catalog:Offers:1:AddOns:0:Code", ReplicaAddOnCode));
         args.Add(Argument("CommerceOrders:Catalog:Offers:1:AddOns:0:DisplayName", "Read replica access"));
         args.Add(Argument("CommerceOrders:Catalog:Offers:1:AddOns:0:AmountMinor", "500"));
+        args.Add(Argument("CommerceOrders:Catalog:Offers:1:AddOns:1:Code", "unverifiedFixtureCapability"));
+        args.Add(Argument("CommerceOrders:Catalog:Offers:1:AddOns:1:DisplayName", "Unsupported fixture add-on"));
+        args.Add(Argument("CommerceOrders:Catalog:Offers:1:AddOns:1:AmountMinor", "200"));
     }
 
     private static void AddOrdersPlacements(List<string> args, CommerceKeycloakFixture keycloak, CommercePostgresFixture postgres)

@@ -326,7 +326,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         var arguments = new[]
         {
             "--environment=Testing",
-            "--urls=http://127.0.0.1:0",
+            "--urls=https://127.0.0.1:0",
             "--Commerce:Transport=IsolatedDevelopment",
             "--Commerce:Orders:HttpAddress=" + ordersOrigin,
             "--Commerce:Identity:ServerUrl=" + identityOrigin,
@@ -341,13 +341,15 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         IConfigurationRoot configuration = null!;
         var application = AdminGatewayHostApi.Build(arguments, builder =>
         {
+            CommerceEdgeTls.Configure(builder);
             _ = ((IConfigurationBuilder)builder.Configuration).Add(new ReloadableConfigurationSource(reloadable));
             configuration = builder.Configuration;
         });
         try
         {
             await application.StartAsync(cancellationToken).ConfigureAwait(true);
-            using var client = new HttpClient { BaseAddress = BoundAddress(application) };
+            using var handler = CommerceEdgeTls.CreateHandler();
+            using var client = new HttpClient(handler, disposeHandler: false) { BaseAddress = BoundAddress(application) };
             var path = new Uri(
                 "/v1/admin/commerce/tenants/" + Guid.NewGuid().ToString("D") + "/orders",
                 UriKind.Relative);

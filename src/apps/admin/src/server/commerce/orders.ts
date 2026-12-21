@@ -84,7 +84,17 @@ function gatewayUrl(deps: CommerceDeps, path: string): string | null {
   if (configured.length === 0) return null;
   try {
     const base = configured.endsWith("/") ? configured : `${configured}/`;
-    return new URL(path.replace(/^\//u, ""), base).toString();
+    const origin = new URL(base);
+    if (
+      origin.protocol !== "https:" ||
+      origin.username ||
+      origin.password ||
+      origin.search ||
+      origin.hash
+    ) {
+      return null;
+    }
+    return new URL(path.replace(/^\//u, ""), origin).toString();
   } catch {
     return null;
   }

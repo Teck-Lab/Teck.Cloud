@@ -180,7 +180,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             await AssertAcceptedDocumentsAsync(client, cancellationToken);
             await AssertScalarSurfaceAsync(client, cancellationToken);
             await AssertUnknownSurfaceAsync(client, cancellationToken);
-            await AssertNotOnPublicListenerAsync(BoundLoopback.Read(application, Uri.UriSchemeHttp), cancellationToken);
+            await AssertNotOnPublicListenerAsync(BoundLoopback.Read(application, Uri.UriSchemeHttps), cancellationToken);
             var observations = stub.Observations;
             observations.Count.ShouldBe(2);
             observations.ShouldAllBe(observation => observation.Authorization == null);
@@ -1569,7 +1569,8 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
 
     private static async Task AssertNotOnPublicListenerAsync(Uri address, CancellationToken cancellationToken)
     {
-        using var client = new HttpClient
+        using var handler = CommerceEdgeTls.CreateHandler();
+        using var client = new HttpClient(handler, disposeHandler: false)
         {
             BaseAddress = address,
         };
@@ -1731,6 +1732,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
 
         return AdminGatewayHostApi.Build([.. arguments], builder =>
         {
+            CommerceEdgeTls.Configure(builder);
             CatalogueBoundAddress.Attach(builder.Services);
             if (timeProvider is not null)
             {
@@ -1768,7 +1770,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     private static List<string> BaseArguments(string environment, Uri stubAddress) =>
     [
         "--environment=" + environment,
-        "--urls=http://127.0.0.1:0",
+        "--urls=https://127.0.0.1:0",
         "--Commerce:Transport=IsolatedDevelopment",
         "--Commerce:Orders:HttpAddress=" + stubAddress,
         "--Commerce:ApiCatalog:Trust:Fingerprint=" + TrustFingerprint,

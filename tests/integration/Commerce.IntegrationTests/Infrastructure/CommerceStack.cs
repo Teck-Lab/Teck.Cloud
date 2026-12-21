@@ -361,13 +361,13 @@ internal sealed class CommerceStack : IAsyncDisposable
         await StartOrdersHostAsync(cancellationToken).ConfigureAwait(false);
         await StartLicensingHostAsync(cancellationToken).ConfigureAwait(false);
         _customerGatewayHost = await CommerceHost.StartAsync(
-            CustomerGatewayHostApi.Build,
+            static args => CustomerGatewayHostApi.Build(args, CommerceEdgeTls.Configure),
             CommerceTestConfiguration.CustomerGateway(Keycloak, OrdersHttpAddress),
             httpAddress: null,
             grpcAddress: null,
             cancellationToken).ConfigureAwait(false);
         _adminGatewayHost = await CommerceHost.StartAsync(
-            AdminGatewayHostApi.Build,
+            static args => AdminGatewayHostApi.Build(args, CommerceEdgeTls.Configure),
             CommerceTestConfiguration.AdminGateway(Keycloak, OrdersHttpAddress),
             httpAddress: null,
             grpcAddress: null,

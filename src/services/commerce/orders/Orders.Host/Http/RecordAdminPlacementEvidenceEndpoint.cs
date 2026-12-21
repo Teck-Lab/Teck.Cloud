@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using ErrorOr;
 using FastEndpoints;
 using SharedKernel.Core.MultiTenancy;
@@ -30,10 +29,10 @@ public sealed class RecordAdminPlacementEvidenceEndpoint(IMessageBus bus, Operat
     {
         var tenantId = Route<string>("tenantId")!;
         var orderId = Route<Guid>("orderId");
-        var body = await JsonNode.ParseAsync(HttpContext.Request.Body, cancellationToken: ct).ConfigureAwait(false);
-        var placementId = body?["placementId"]?.GetValue<string>();
-        var reference = body?["evidenceReference"]?.GetValue<string>()?.Trim();
-        var revision = body?["expectedRevision"]?.GetValue<uint>();
+        var body = await CommerceMutationBody.ReadAsync(HttpContext.Request.Body, ct).ConfigureAwait(false);
+        var placementId = CommerceMutationBody.ReadString(body?["placementId"]);
+        var reference = CommerceMutationBody.ReadString(body?["evidenceReference"])?.Trim();
+        var revision = CommerceMutationBody.ReadRevision(body?["expectedRevision"]);
         if (!Guid.TryParse(placementId, out _) ||
             string.IsNullOrWhiteSpace(reference) || reference.Length > 512 || revision is not > 0)
         {

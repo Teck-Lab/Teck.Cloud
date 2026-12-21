@@ -4,9 +4,11 @@ using System.Reflection;
 #endif
 using FastEndpoints;
 using FastEndpoints.Swagger;
+using Grpc.AspNetCore.Server;
 using JasperFx;
 using JasperFx.CodeGeneration;
 using Keycloak.AuthServices.Sdk.Kiota;
+using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.EntityFrameworkCore;
@@ -64,11 +66,12 @@ public static class OrdersHost
         var section = configuration.GetSection("CommerceOrders");
         var identity = ReadIdentity(section, builder.Environment);
         var licensing = CommerceLicensingSettings.Load(section, builder.Environment);
-        var documentListener = ConfigureListeners(builder, section, identity.Transport);
+        var serviceTransport = ReadCommerceTransport(configuration, builder.Environment);
+        var listeners = ConfigureListeners(builder, section, serviceTransport);
         AddHostServices(builder, configuration, section, identity, licensing);
         configureServices?.Invoke(builder.Services);
         var app = builder.Build();
-        ConfigurePipeline(app, documentListener);
+        ConfigurePipeline(app, listeners.Http, listeners.Grpc);
         return app;
     }
 
@@ -103,7 +106,20 @@ public static class OrdersHost
             : throw new InvalidOperationException("CommerceOrders:Identity requires ServerUrl, Realm and TenantReaderClientSecret.");
     }
 
-    private static ListenEndpoint ConfigureListeners(WebApplicationBuilder builder, IConfigurationSection section, IdentityTransport transport)
+    private static IdentityTransport ReadCommerceTransport(ConfigurationManager configuration, IHostEnvironment environment) =>
+        configuration["Commerce:ServiceTransport"] switch
+        {
+            null => IdentityTransport.Https,
+            var value when string.Equals(value, "Https", StringComparison.OrdinalIgnoreCase) => IdentityTransport.Https,
+            var value when string.Equals(value, "IsolatedDevelopment", StringComparison.OrdinalIgnoreCase)
+                && IsTestingOrDevelopment(environment.EnvironmentName) => IdentityTransport.IsolatedDevelopment,
+            _ => throw new InvalidOperationException("Commerce:ServiceTransport must be Https, or IsolatedDevelopment in Testing or Development."),
+        };
+
+    private static (ListenEndpoint Http, ListenEndpoint Grpc) ConfigureListeners(
+        WebApplicationBuilder builder,
+        IConfigurationSection section,
+        IdentityTransport transport)
     {
         var listen = section.GetSection("Listen").Get<OrdersListenOptions>() ?? new OrdersListenOptions();
         var grpc = ParseListen(listen.GrpcUrl, "CommerceOrders:Listen:GrpcUrl", transport, builder.Environment);
@@ -133,7 +149,7 @@ public static class OrdersHost
             });
         });
 
-        return http;
+        return (http, grpc);
     }
 
     private static void AddHostServices(
@@ -373,22 +389,17 @@ public static class OrdersHost
     }
 #endif
 
-    private static void ConfigurePipeline(WebApplication app, ListenEndpoint documentListener)
+    private static void ConfigurePipeline(WebApplication app, ListenEndpoint httpListener, ListenEndpoint grpcListener)
     {
-        _ = app.UseForwardedHeaders();
         _ = app.UseRouting();
-        _ = app.UseAuthentication();
-        _ = app.UseAuthorization();
-        _ = app.UseMiddleware<OperationScopeMiddleware>();
-        _ = app.UseFastEndpoints(config => config.Errors.UseProblemDetails());
-
-        // The versioned document is published only on the configured HTTP service listener, the trusted
-        // catalogue origin for orders-v1. The private gRPC listener is not a document surface, and caller
-        // Host or forwarded headers never admit a request.
         _ = app.Use(next => context =>
         {
-            if (context.Request.Path.StartsWithSegments("/openapi", StringComparison.Ordinal)
-                && !IsDocumentListenerConnection(context.Connection, documentListener))
+            var isGrpc = context.GetEndpoint()?.Metadata.GetMetadata<GrpcMethodMetadata>() is not null;
+            var path = context.Request.Path;
+            if ((isGrpc || path.StartsWithSegments("/openapi", StringComparison.OrdinalIgnoreCase)
+                    || path.StartsWithSegments("/v1", StringComparison.OrdinalIgnoreCase)
+                    || path.StartsWithSegments("/internal/billing", StringComparison.OrdinalIgnoreCase))
+                && !IsListenerConnection(context, isGrpc ? grpcListener : httpListener))
             {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 return Task.CompletedTask;
@@ -396,18 +407,26 @@ public static class OrdersHost
 
             return next(context);
         });
+        _ = app.UseForwardedHeaders();
+        _ = app.UseAuthentication();
+        _ = app.UseAuthorization();
+        _ = app.UseMiddleware<OperationScopeMiddleware>();
+        _ = app.UseFastEndpoints(config => config.Errors.UseProblemDetails());
         _ = app.UseOpenApi(options => options.Path = "/openapi/{documentName}.json");
         app.MapFoundationHealth();
         _ = app.MapGrpcService<OrdersV2GrpcService>();
         app.MapOrdersWebhook();
     }
 
-    private static bool IsDocumentListenerConnection(ConnectionInfo connection, ListenEndpoint documentListener)
+    private static bool IsListenerConnection(HttpContext context, ListenEndpoint listener)
     {
-        var localAddress = connection.LocalIpAddress;
-        return localAddress is not null
-            && connection.LocalPort == documentListener.Port
-            && NormalizeAddress(localAddress).Equals(NormalizeAddress(documentListener.Address));
+        var connection = context.Connection;
+        return connection.LocalIpAddress is { } localAddress
+            && connection.LocalPort == listener.Port
+            && NormalizeAddress(localAddress).Equals(NormalizeAddress(listener.Address))
+            && (listener.Cleartext
+                ? connection.RemoteIpAddress is { } remote && IPAddress.IsLoopback(NormalizeAddress(remote))
+                : context.Features.Get<ITlsHandshakeFeature>() is not null);
     }
 
     private static IPAddress NormalizeAddress(IPAddress address) =>

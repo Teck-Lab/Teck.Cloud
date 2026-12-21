@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using ErrorOr;
 using FastEndpoints;
 using SharedKernel.Core.MultiTenancy;
@@ -30,8 +29,8 @@ public sealed class CreateCommerceOrderEndpoint(
     /// <inheritdoc/>
     public override async Task HandleAsync(CancellationToken ct)
     {
-        var body = await JsonNode.ParseAsync(HttpContext.Request.Body, cancellationToken: ct).ConfigureAwait(false);
-        var basketRevision = body?["basketRevision"]?.GetValue<uint>();
+        var body = await CommerceMutationBody.ReadAsync(HttpContext.Request.Body, ct).ConfigureAwait(false);
+        var basketRevision = CommerceMutationBody.ReadRevision(body?["basketRevision"]);
         var key = HttpContext.Request.Headers["Idempotency-Key"].ToString();
         if (basketRevision is null || !Guid.TryParseExact(key, "D", out _))
         {

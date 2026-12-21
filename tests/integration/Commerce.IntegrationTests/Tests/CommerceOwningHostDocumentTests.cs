@@ -87,6 +87,25 @@ public sealed class CommerceOwningHostDocumentTests(CommerceKeycloakFixture keyc
         rejected.Status.ShouldBe(HttpStatusCode.NotFound);
         rejected.Body.ShouldNotContain("x-teck-document-id", Case.Sensitive);
 
+        var misplacedBusiness = await SendDocumentRequestAsync(
+            stack.OrdersAddress,
+            "/v1/commerce/basket",
+            HttpVersion.Version20,
+            HttpVersionPolicy.RequestVersionExact,
+            host: stack.OrdersHttpAddress.Authority,
+            forwarded: true,
+            cancellationToken).ConfigureAwait(true);
+        misplacedBusiness.Status.ShouldBe(HttpStatusCode.NotFound);
+        var unauthenticatedBusiness = await SendDocumentRequestAsync(
+            stack.OrdersHttpAddress,
+            "/v1/commerce/basket",
+            HttpVersion.Version11,
+            HttpVersionPolicy.RequestVersionExact,
+            host: stack.OrdersAddress.Authority,
+            forwarded: true,
+            cancellationToken).ConfigureAwait(true);
+        unauthenticatedBusiness.Status.ShouldBe(HttpStatusCode.Unauthorized);
+
         var admitted = await SendDocumentRequestAsync(
             stack.OrdersHttpAddress,
             OrdersDocumentPath,

@@ -118,7 +118,9 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         string.Equals((string?)offer["tier"], tier, StringComparison.Ordinal).ShouldBeTrue();
         if (replicaAddOn)
         {
-            _ = offer["addOns"]!.AsArray().Single(addOn => string.Equals((string?)addOn!["code"], CommerceTestConfiguration.ReplicaAddOnCode, StringComparison.Ordinal));
+            var addOn = offer["addOns"]!.AsArray().ShouldHaveSingleItem();
+            addOn!["code"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.ReplicaAddOnCode);
+            await AssertUnsupportedAddOnRejectedAsync(actor, offerId, cancellationToken).ConfigureAwait(true);
         }
         else
         {
@@ -159,6 +161,23 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         string.Equals((string?)unpaidCustomer["status"], "pendingPayment", StringComparison.Ordinal).ShouldBeTrue();
         unpaidCustomer["license"].ShouldBeNull();
         return checkout;
+    }
+
+    private static async Task AssertUnsupportedAddOnRejectedAsync(LifecycleActor actor, string offerId, CancellationToken cancellationToken)
+    {
+        var basket = await actor.Customer.GetAsync("/v1/commerce/basket", actor.CustomerToken, cancellationToken).ConfigureAwait(true);
+        basket.Status.ShouldBe(HttpStatusCode.OK, basket.Body);
+        var rejected = await actor.Customer.PutAsync(
+            "/v1/commerce/basket",
+            actor.CustomerToken,
+            new JsonObject
+            {
+                ["expectedRevision"] = basket.Json()["revision"]!.GetValue<uint>(),
+                ["selection"] = new JsonObject { ["offerId"] = offerId, ["addOnCodes"] = new JsonArray("unverifiedFixtureCapability") },
+            },
+            cancellationToken).ConfigureAwait(true);
+        rejected.Status.ShouldBe(HttpStatusCode.UnprocessableEntity, rejected.Body);
+        rejected.Json()["code"]!.GetValue<string>().ShouldBe("unsupported_option");
     }
 
     private static async Task MarkOrderPaidAsync(

@@ -64,15 +64,8 @@ export function normalizeCommerceBaseUrl(raw: string): string {
     throw new CommerceInputError("COMMERCE_GATEWAY_URL must be an origin or path");
   }
 
-  const loopback =
-    url.hostname === "localhost" ||
-    url.hostname === "127.0.0.1" ||
-    url.hostname === "[::1]" ||
-    url.hostname === "::1";
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
-    throw new CommerceInputError(
-      "COMMERCE_GATEWAY_URL must use HTTPS (loopback HTTP is allowed for local assembly)",
-    );
+  if (url.protocol !== "https:") {
+    throw new CommerceInputError("COMMERCE_GATEWAY_URL must use HTTPS");
   }
 
   return url.href.replace(/\/+$/, "");

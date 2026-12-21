@@ -164,7 +164,7 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         service["ASPNETCORE_ENVIRONMENT"] = "Development";
         service["DOTNET_ENVIRONMENT"] = "Development";
         service["SSL_CERT_FILE"] = Ca;
-        service["Commerce__Transport"] = Transport;
+        service["Commerce__ServiceTransport"] = Transport;
         service[prefix + "ServerUrl"] = Keycloak;
         service[prefix + "Realm"] = realm;
         service[prefix + "PublicIssuer"] = Keycloak + "/realms/" + realm;

@@ -19,7 +19,7 @@ internal sealed class CustomerGatewayProcess : IAsyncDisposable
     {
         _application = application;
         Address = address;
-        _handler = new SocketsHttpHandler { AllowAutoRedirect = false };
+        _handler = CommerceEdgeTls.CreateHandler();
         Client = new HttpClient(_handler, disposeHandler: false) { BaseAddress = address, Timeout = TimeSpan.FromSeconds(30) };
     }
 
@@ -50,6 +50,7 @@ internal sealed class CustomerGatewayProcess : IAsyncDisposable
         var arguments = Settings(backend, keycloak);
         var application = CustomerGatewayHost.Build(arguments, builder =>
         {
+            CommerceEdgeTls.Configure(builder);
             _ = builder.Services.RemoveAll<ITenantDirectory>();
             _ = builder.Services.AddSingleton<ITenantDirectory>(new ActiveTenantDirectory(keycloak.CustomerA.TenantId));
         });
@@ -81,7 +82,7 @@ internal sealed class CustomerGatewayProcess : IAsyncDisposable
         return
         [
             "--environment=" + CommerceTestConfiguration.HostEnvironment,
-            "--urls=http://127.0.0.1:0",
+            "--urls=https://127.0.0.1:0",
             "--Commerce:Orders:HttpAddress=" + backend.HttpAddress,
             "--Commerce:Transport=IsolatedDevelopment",
             "--Commerce:Directory:RedisConnectionString=127.0.0.1:1",

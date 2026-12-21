@@ -279,16 +279,10 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
     }
 
     private static string Connection(PostgresEndpoint endpoint, string user, string password) =>
-        new NpgsqlConnectionStringBuilder
+        new NpgsqlConnectionStringBuilder(endpoint.ConnectionString)
         {
-            Host = endpoint.Host,
-            Port = endpoint.Port,
-            Database = endpoint.Database,
             Username = user,
             Password = password,
-            SslMode = SslMode.Require,
-            Timeout = 10,
-            CommandTimeout = 10,
         }.ConnectionString;
 
     private static async Task CreateLoginRoleAsync(
@@ -404,7 +398,8 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
             Database = database,
             Username = User,
             Password = _password,
-            SslMode = SslMode.Require,
+            SslMode = SslMode.VerifyFull,
+            RootCertificate = Path.Combine(_tlsDirectory, "server.crt"),
             Timeout = 10,
             CommandTimeout = 10,
         };

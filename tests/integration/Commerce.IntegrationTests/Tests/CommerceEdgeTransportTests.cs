@@ -173,6 +173,20 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
             _ = AdminGatewayHostApi.Build(HostArguments(environment, transport, address)));
     }
 
+    /// <summary>The isolated downstream profile does not allow cleartext edge ingress.</summary>
+    /// <returns>The startup rejection assertion task.</returns>
+    [Fact]
+    public async Task AdminEdgeRejectsCleartextIngressInIsolatedProfile()
+    {
+        var arguments = HostArguments("Testing", "IsolatedDevelopment", "http://127.0.0.1:15080");
+        arguments[1] = "--urls=http://127.0.0.1:0";
+        await using var application = AdminGatewayHostApi.Build(arguments);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var error = await Should.ThrowAsync<InvalidOperationException>(
+            () => application.StartAsync(cancellationToken)).ConfigureAwait(true);
+        error.Message.ShouldContain("absolute HTTPS origins", Case.Sensitive);
+    }
+
     /// <summary>A real edge host composes the accepted Testing isolated literal-loopback profile.</summary>
     /// <returns>The composition assertion task.</returns>
     [Fact]
@@ -722,7 +736,7 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
     private static string[] HostArguments(string environment, string transport, string address) =>
     [
         "--environment=" + environment,
-        "--urls=http://127.0.0.1:0",
+        "--urls=https://127.0.0.1:0",
         "--Commerce:Transport=" + transport,
         "--Commerce:Orders:HttpAddress=" + address,
         "--Commerce:Identity:ServerUrl=http://127.0.0.1:1",
@@ -819,7 +833,7 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
         _ = request.Headers.TryAddWithoutValidation("X-Original-URL", "/admin");
         _ = request.Headers.TryAddWithoutValidation("X-Rewrite-URL", "/admin");
         _ = request.Headers.TryAddWithoutValidation("X-Custom-Header", "custom");
-        request.Headers.Host = "evil.example";
+        request.Headers.Host = CommerceEdgeTls.AlternateHost;
     }
 
     private static string ExpandPath(string template, Guid tenantId, Guid orderId) => template
@@ -1324,7 +1338,7 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
         {
             _application = application;
             Address = address;
-            _handler = new SocketsHttpHandler { AllowAutoRedirect = false };
+            _handler = CommerceEdgeTls.CreateHandler();
             Client = new HttpClient(_handler, disposeHandler: false) { BaseAddress = address, Timeout = TimeSpan.FromSeconds(30) };
         }
 
@@ -1354,7 +1368,7 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
             StartAsync(
                 [
                     "--environment=Testing",
-                    "--urls=http://127.0.0.1:0",
+                    "--urls=https://127.0.0.1:0",
                     "--Commerce:Transport=IsolatedDevelopment",
                     "--Commerce:Orders:HttpAddress=" + upstream.Address.AbsoluteUri,
                     "--Commerce:Identity:ServerUrl=" + identity.BaseAddress.AbsoluteUri,
@@ -1373,7 +1387,7 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
             Func<WebApplication, AdminEdgeHarness> create,
             CancellationToken cancellationToken)
         {
-            var application = AdminGatewayHostApi.Build(arguments);
+            var application = AdminGatewayHostApi.Build(arguments, CommerceEdgeTls.Configure);
             try
             {
                 await application.StartAsync(cancellationToken).ConfigureAwait(false);
@@ -1403,7 +1417,7 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
         {
             _application = application;
             Address = address;
-            _handler = new SocketsHttpHandler { AllowAutoRedirect = false };
+            _handler = CommerceEdgeTls.CreateHandler();
             Client = new HttpClient(_handler, disposeHandler: false) { BaseAddress = address, Timeout = TimeSpan.FromSeconds(30) };
         }
 
@@ -1433,7 +1447,7 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
             StartAsync(
                 [
                     "--environment=Testing",
-                    "--urls=http://127.0.0.1:0",
+                    "--urls=https://127.0.0.1:0",
                     "--Commerce:Transport=IsolatedDevelopment",
                     "--Commerce:Orders:HttpAddress=" + upstream.Address.AbsoluteUri,
                     "--Commerce:Identity:ServerUrl=" + identity.BaseAddress.AbsoluteUri,
@@ -1452,7 +1466,7 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
             Func<WebApplication, CustomerEdgeHarness> create,
             CancellationToken cancellationToken)
         {
-            var application = CustomerGatewayHostApi.Build(arguments);
+            var application = CustomerGatewayHostApi.Build(arguments, CommerceEdgeTls.Configure);
             try
             {
                 await application.StartAsync(cancellationToken).ConfigureAwait(false);

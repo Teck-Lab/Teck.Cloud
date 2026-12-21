@@ -85,9 +85,14 @@ public sealed class ApiCatalogueIsolationTests
         {
             await application.StartAsync(cancellationToken);
             var catalogueAddress = CatalogueBoundAddress.Read(application);
-            var publicAddress = BoundLoopback.Read(application, Uri.UriSchemeHttp);
+            var publicAddress = BoundLoopback.Read(application, Uri.UriSchemeHttps);
             using var privateClient = CreateCatalogueClient(catalogueAddress, certificate.Thumbprint);
-            using var publicClient = CreatePublicClient(publicAddress);
+            using var publicHandler = CommerceEdgeTls.CreateHandler();
+            using var publicClient = new HttpClient(publicHandler, disposeHandler: false)
+            {
+                BaseAddress = publicAddress,
+                Timeout = TimeSpan.FromSeconds(10),
+            };
 
             using var served = await SendAuthorizedAsync(privateClient, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             served.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -577,7 +582,7 @@ public sealed class ApiCatalogueIsolationTests
         var arguments = new List<string>
         {
             "--environment=" + environment,
-            "--urls=http://127.0.0.1:0",
+            "--urls=https://127.0.0.1:0",
             "--Commerce:Transport=IsolatedDevelopment",
             "--Commerce:Orders:HttpAddress=" + (topologyAddress ?? ordersAddress).AbsoluteUri,
             "--Commerce:ApiCatalog:Enabled=true",
@@ -617,6 +622,7 @@ public sealed class ApiCatalogueIsolationTests
             [.. arguments],
             builder =>
             {
+                CommerceEdgeTls.Configure(builder);
                 CatalogueBoundAddress.Attach(builder.Services);
                 if (timeProvider is not null)
                 {
@@ -736,13 +742,6 @@ public sealed class ApiCatalogueIsolationTests
             Timeout = TimeSpan.FromSeconds(10),
         };
     }
-
-    private static HttpClient CreatePublicClient(Uri address) =>
-        new()
-        {
-            BaseAddress = address,
-            Timeout = TimeSpan.FromSeconds(10),
-        };
 
     private static TestCertificate CreateListenerCertificate()
     {

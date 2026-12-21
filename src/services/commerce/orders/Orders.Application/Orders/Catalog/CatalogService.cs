@@ -37,10 +37,11 @@ public sealed class CatalogService(IOptions<CatalogOptions> options, IPlacementP
             var addOns = new List<CatalogAddOn>();
             foreach (var addOn in offer.AddOns)
             {
-                if (string.IsNullOrWhiteSpace(addOn.Code)
+                if (!string.Equals(addOn.Code, ReplicaAddOn, StringComparison.Ordinal)
+                    || tier != Tier.Dedicated
+                    || !HasReplicaPlacement()
                     || string.IsNullOrWhiteSpace(addOn.DisplayName)
-                    || addOn.AmountMinor <= 0
-                    || (string.Equals(addOn.Code, ReplicaAddOn, StringComparison.Ordinal) && !HasReplicaPlacement()))
+                    || addOn.AmountMinor <= 0)
                 {
                     continue;
                 }

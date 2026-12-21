@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using ErrorOr;
 using FastEndpoints;
 using SharedKernel.Core.MultiTenancy;
@@ -31,10 +30,10 @@ public sealed class DecideAdminCommerceOrderEndpoint(IMessageBus bus, OperationC
     {
         var tenantId = Route<string>("tenantId")!;
         var orderId = Route<Guid>("orderId");
-        var body = await JsonNode.ParseAsync(HttpContext.Request.Body, cancellationToken: ct).ConfigureAwait(false);
-        var decision = body?["decision"]?.GetValue<string>();
-        var reason = body?["reason"]?.GetValue<string>()?.Trim();
-        var revision = body?["expectedRevision"]?.GetValue<uint>();
+        var body = await CommerceMutationBody.ReadAsync(HttpContext.Request.Body, ct).ConfigureAwait(false);
+        var decision = CommerceMutationBody.ReadString(body?["decision"]);
+        var reason = CommerceMutationBody.ReadString(body?["reason"])?.Trim();
+        var revision = CommerceMutationBody.ReadRevision(body?["expectedRevision"]);
         if (decision is not ("approve" or "reject") ||
             string.IsNullOrWhiteSpace(reason) || reason.Length > 512 || revision is not > 0)
         {

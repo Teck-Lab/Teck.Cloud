@@ -84,10 +84,11 @@ export function readAuthEnv(
     throw new AuthConfigError("BETTER_AUTH_URL must be an origin without a path");
   }
   const issuer = normalizedURL("KEYCLOAK_ISSUER", required(source, "KEYCLOAK_ISSUER"));
-  const gatewayURL = normalizedURL(
-    "COMMERCE_GATEWAY_URL",
-    required(source, "COMMERCE_GATEWAY_URL"),
-  );
+  const gateway = httpURL("COMMERCE_GATEWAY_URL", required(source, "COMMERCE_GATEWAY_URL"));
+  if (gateway.protocol !== "https:") {
+    throw new AuthConfigError("COMMERCE_GATEWAY_URL must use HTTPS");
+  }
+  const gatewayURL = gateway.href.replace(/\/+$/, "");
 
   const secret = required(source, "BETTER_AUTH_SECRET");
   if (secret.trim().length < 32) {

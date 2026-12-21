@@ -157,7 +157,7 @@ internal sealed class PlacementNpgsqlProbe : IPlacementProbe
                 return (null, TargetObservationStatus.Unavailable);
             }
 
-            if (builder.SslMode is SslMode.Disable or SslMode.Allow or SslMode.Prefer)
+            if (builder.SslMode != SslMode.VerifyFull)
             {
                 return (null, TargetObservationStatus.CapabilityUnavailable);
             }

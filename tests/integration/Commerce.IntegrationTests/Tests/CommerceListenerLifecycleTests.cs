@@ -138,8 +138,9 @@ public sealed class CommerceListenerLifecycleTests(CommerceKeycloakFixture keycl
 
     private static void AssertDistinctAddresses(Addresses first, Addresses second)
     {
+        first.AssertSchemes();
+        second.AssertSchemes();
         var addresses = first.All.Concat(second.All).ToArray();
-        addresses.ShouldAllBe(static address => BoundLoopback.IsLoopback(address, Uri.UriSchemeHttp));
         addresses.Select(static address => address.Port).Distinct().Count().ShouldBe(addresses.Length);
     }
 
@@ -269,6 +270,16 @@ public sealed class CommerceListenerLifecycleTests(CommerceKeycloakFixture keycl
             stack.CustomerGatewayAddress,
             stack.AdminGatewayAddress,
             stack.Stripe.BaseUrl);
+
+        internal void AssertSchemes()
+        {
+            BoundLoopback.IsLoopback(Customer, Uri.UriSchemeHttps).ShouldBeTrue();
+            BoundLoopback.IsLoopback(Staff, Uri.UriSchemeHttps).ShouldBeTrue();
+            BoundLoopback.IsLoopback(OrdersGrpc, Uri.UriSchemeHttp).ShouldBeTrue();
+            BoundLoopback.IsLoopback(OrdersHttp, Uri.UriSchemeHttp).ShouldBeTrue();
+            BoundLoopback.IsLoopback(Licensing, Uri.UriSchemeHttp).ShouldBeTrue();
+            BoundLoopback.IsLoopback(Stripe, Uri.UriSchemeHttp).ShouldBeTrue();
+        }
 
         internal async Task AssertDocumentsAsync(HttpClient direct, CancellationToken cancellationToken)
         {

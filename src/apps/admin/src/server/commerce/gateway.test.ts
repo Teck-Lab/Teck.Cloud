@@ -91,18 +91,21 @@ describe("admin commerce gateway boundary", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("fails closed without a gateway call when the gateway base is not configured", async () => {
-    const { calls, fetch } = makeGateway([]);
-    const commerce = createAdminCommerce(makeDeps(fetch, { gatewayUrl: "  " }));
+  it.each(["  ", "http://127.0.0.1:8080"])(
+    "does not call an absent or insecure gateway base %s",
+    async (gatewayUrl) => {
+      const { calls, fetch } = makeGateway([]);
+      const commerce = createAdminCommerce(makeDeps(fetch, { gatewayUrl }));
 
-    const result = await commerce.listOrders(sessionHeaders, {
-      tenantId: TENANT_ID,
-      cursor: null,
-    });
+      const result = await commerce.listOrders(sessionHeaders, {
+        tenantId: TENANT_ID,
+        cursor: null,
+      });
 
-    expect(result.kind).toBe("unavailable");
-    expect(calls).toHaveLength(0);
-  });
+      expect(result.kind).toBe("unavailable");
+      expect(calls).toHaveLength(0);
+    },
+  );
 
   it("maps unauthenticated and forbidden gateway responses to session states", async () => {
     const unauthorizedGateway = makeGateway([

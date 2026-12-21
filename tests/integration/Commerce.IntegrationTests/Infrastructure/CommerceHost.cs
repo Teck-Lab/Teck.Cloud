@@ -117,7 +117,7 @@ internal sealed class CommerceHost : IAsyncDisposable
             await application.StartAsync(cancellationToken).ConfigureAwait(false);
             if (_expectedHttpAddress is null && GrpcAddress is null)
             {
-                HttpAddress = BoundLoopback.Read(application, Uri.UriSchemeHttp);
+                HttpAddress = BoundLoopback.Read(application, Uri.UriSchemeHttps);
             }
             else
             {

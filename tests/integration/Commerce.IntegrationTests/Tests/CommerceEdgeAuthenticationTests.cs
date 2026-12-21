@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using Commerce.IntegrationTests.Gateway;
+using Commerce.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -449,7 +450,7 @@ public sealed class CommerceEdgeAuthenticationTests
         private GatewayProcess(WebApplication application, Uri address)
         {
             _application = application;
-            _handler = new SocketsHttpHandler { AllowAutoRedirect = false };
+            _handler = CommerceEdgeTls.CreateHandler();
             Client = new HttpClient(_handler, disposeHandler: false) { BaseAddress = address, Timeout = TimeSpan.FromSeconds(30) };
         }
 
@@ -476,6 +477,7 @@ public sealed class CommerceEdgeAuthenticationTests
         {
             var application = CustomerGatewayHost.Build(Settings(backend, identity), builder =>
             {
+                CommerceEdgeTls.Configure(builder);
                 _ = builder.Services.RemoveAll<ITenantDirectory>();
                 _ = builder.Services.AddSingleton<ITenantDirectory>(new ActiveTenantDirectory(Guid.Parse(FakeIdentityProvider.TenantIdValue)));
             });
@@ -501,7 +503,7 @@ public sealed class CommerceEdgeAuthenticationTests
         private static string[] Settings(FakeCommerceBackend backend, FakeIdentityProvider identity) =>
         [
             "--environment=Testing",
-            "--urls=http://127.0.0.1:0",
+            "--urls=https://127.0.0.1:0",
             "--Commerce:Orders:HttpAddress=" + backend.HttpAddress,
             "--Commerce:Transport=IsolatedDevelopment",
             "--Commerce:Directory:RedisConnectionString=127.0.0.1:1",

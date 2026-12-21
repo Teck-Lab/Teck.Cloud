@@ -122,6 +122,7 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
                 customerDelegated,
                 staffDelegated);
             await ApplyAndAssertOriginalStateAsync(stack, capture, orders, run, cancellationToken).ConfigureAwait(true);
+            await AssertFixtureTransportBindingAsync(stack, run, customerToken, cancellationToken).ConfigureAwait(true);
         }
         finally
         {
@@ -146,6 +147,31 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
         finally
         {
             await capture.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static async Task AssertFixtureTransportBindingAsync(
+        CommerceStack stack,
+        OriginalRun run,
+        string customerToken,
+        CancellationToken cancellationToken)
+    {
+        using var edge = new CommerceHttp(stack.CustomerGatewayAddress);
+        var order = await CommerceFlow.CustomerOrderAsync(edge, customerToken, run.Checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        order["orderId"]!.GetValue<Guid>().ShouldBe(run.Checkout.OrderId);
+        order["subscriptionId"]!.GetValue<Guid>().ShouldBe(run.Checkout.SubscriptionId);
+        var license = order["license"]!.AsObject()["document"]!.GetValue<string>();
+        var verified = await CommerceFlow.VerifyAsync(stack, license, run.TenantId, run.Checkout.SubscriptionId, cancellationToken).ConfigureAwait(true);
+        verified.Valid.ShouldBeTrue();
+        verified.Claims.TenantId.ShouldBe(run.TenantId.ToString("D"));
+        verified.Claims.OrderId.ShouldBe(run.Checkout.OrderId.ToString("D"));
+        verified.Claims.SubscriptionId.ShouldBe(run.Checkout.SubscriptionId.ToString("D"));
+        foreach (var delivery in new[] { run.Desired, run.State })
+        {
+            var body = ParsePayload(delivery.Broker);
+            PayloadGuid(body, "tenantId").ShouldBe(run.TenantId);
+            PayloadGuid(body, "orderId").ShouldBe(run.Checkout.OrderId);
+            PayloadGuid(body, "subscriptionId").ShouldBe(run.Checkout.SubscriptionId);
         }
     }
 

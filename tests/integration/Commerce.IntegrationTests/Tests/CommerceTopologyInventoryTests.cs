@@ -133,7 +133,7 @@ public sealed class CommerceTopologyInventoryTests
         build(
         [
             "--environment=Testing",
-            "--urls=http://127.0.0.1:0",
+            "--urls=https://127.0.0.1:0",
             "--Commerce:Transport=IsolatedDevelopment",
             "--Commerce:Orders:HttpAddress=" + destination,
             "--Commerce:Identity:ServerUrl=http://127.0.0.1:1",

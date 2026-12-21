@@ -7,11 +7,7 @@ namespace Commerce.IntegrationTests.Infrastructure;
 /// <summary>Minimal JSON HTTP access with bounded timeouts.</summary>
 internal sealed class CommerceHttp : IDisposable
 {
-    private readonly SocketsHttpHandler _handler = new()
-    {
-        AllowAutoRedirect = false,
-        UseCookies = false,
-    };
+    private readonly SocketsHttpHandler _handler = CommerceEdgeTls.CreateHandler();
 
     internal CommerceHttp(Uri baseAddress)
     {

@@ -322,9 +322,9 @@ describe("commerce gateway", () => {
     expect(calls).toHaveLength(0);
   });
 
-  test("accepts only an HTTPS gateway origin or loopback HTTP", () => {
+  test("requires HTTPS even for loopback gateway origins", () => {
     expect(normalizeCommerceBaseUrl("https://gateway.example/")).toBe("https://gateway.example");
-    expect(normalizeCommerceBaseUrl("http://localhost:8080")).toBe("http://localhost:8080");
+    expect(() => normalizeCommerceBaseUrl("http://localhost:8080")).toThrow(CommerceInputError);
     expect(() => normalizeCommerceBaseUrl("http://gateway.example")).toThrow();
     expect(() => normalizeCommerceBaseUrl("https://user:pass@gateway.example")).toThrow();
     expect(() => normalizeCommerceBaseUrl("https://gateway.example?path=1")).toThrow();

@@ -24,6 +24,103 @@ namespace Commerce.IntegrationTests.Tests;
 [Collection(CommerceIntegrationSuite.Name)]
 public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
 {
+    /// <summary>Malformed Commerce mutations return the stable validation problem, not a dependency failure.</summary>
+    /// <returns>The validation assertion task.</returns>
+    [Fact]
+    public async Task MalformedCommerceMutationsReturnInvalidRequest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(ct).ConfigureAwait(true);
+        var customerToken = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, ct).ConfigureAwait(true)).AccessToken;
+        var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        using var staff = new CommerceHttp(stack.AdminGatewayAddress);
+        var order = $"/v1/admin/commerce/tenants/{keycloak.CustomerA.TenantId:D}/orders/{Guid.NewGuid():D}";
+        var basket = await customer.PutAsync(
+            "/v1/commerce/basket",
+            customerToken,
+            new JsonObject { ["expectedRevision"] = "0", ["selection"] = null },
+            ct).ConfigureAwait(true);
+        AssertMutationProblem(basket, HttpStatusCode.BadRequest, "invalid_request");
+        var wrongAddOns = await customer.PutAsync(
+            "/v1/commerce/basket",
+            customerToken,
+            new JsonObject
+            {
+                ["expectedRevision"] = 0,
+                ["selection"] = new JsonObject
+                {
+                    ["offerId"] = CommerceTestConfiguration.SharedOfferId,
+                    ["addOnCodes"] = new JsonArray((JsonNode?)null),
+                },
+            },
+            ct).ConfigureAwait(true);
+        AssertMutationProblem(wrongAddOns, HttpStatusCode.BadRequest, "invalid_request");
+        var checkout = await customer.PostRawAsync(
+            "/v1/commerce/orders",
+            "{",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["Authorization"] = "Bearer " + customerToken,
+                ["Idempotency-Key"] = Guid.NewGuid().ToString("D"),
+            },
+            ct).ConfigureAwait(true);
+        AssertMutationProblem(checkout, HttpStatusCode.BadRequest, "invalid_request");
+        var decision = await staff.PostAsync(
+            order + "/decision",
+            staffToken,
+            new JsonObject { ["decision"] = new JsonArray(), ["reason"] = "review", ["expectedRevision"] = 2 },
+            ct).ConfigureAwait(true);
+        AssertMutationProblem(decision, HttpStatusCode.BadRequest, "invalid_request");
+        var evidence = await staff.PostAsync(
+            order + "/placement-evidence",
+            staffToken,
+            new JsonObject { ["placementId"] = true, ["evidenceReference"] = "verified", ["expectedRevision"] = 2 },
+            ct).ConfigureAwait(true);
+        AssertMutationProblem(evidence, HttpStatusCode.BadRequest, "invalid_request");
+    }
+
+    /// <summary>A stale clear and competing initial or subsequent writes never overwrite the winning basket.</summary>
+    /// <returns>The basket conflict assertion task.</returns>
+    [Fact]
+    public async Task BasketConflictsPreserveTheWinningRevision()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var stack = await CommerceStack.StartAsync(keycloak, ct).ConfigureAwait(true);
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, ct).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        const string path = "/v1/commerce/basket";
+        var staleClear = await customer.PutAsync(
+            path,
+            token,
+            new JsonObject { ["expectedRevision"] = 1, ["selection"] = null },
+            ct).ConfigureAwait(true);
+        AssertMutationProblem(staleClear, HttpStatusCode.Conflict, "stale_revision");
+
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        var inserted = await AssertRaceAsync(0).ConfigureAwait(true);
+        var updated = await AssertRaceAsync(1).ConfigureAwait(true);
+        updated.ShouldBe(inserted);
+
+        var stale = await customer.PutAsync(path, token, BasketWrite(1, CommerceTestConfiguration.SharedOfferId), ct).ConfigureAwait(true);
+        AssertMutationProblem(stale, HttpStatusCode.Conflict, "stale_revision");
+
+        async Task<Guid> AssertRaceAsync(uint revision)
+        {
+            Task<ApiResponse> WriteAsync(string offerId)
+            {
+                return customer.PutAsync(path, token, BasketWrite(revision, offerId), ct);
+            }
+
+            var results = await RaceBasketWritesAsync(connectionString, revision == 0, WriteAsync, ct).ConfigureAwait(true);
+            var winner = AssertBasketWinner(results, revision + 1);
+            var current = await customer.GetAsync(path, token, ct).ConfigureAwait(true);
+            current.Status.ShouldBe(HttpStatusCode.OK, current.Body);
+            JsonNode.DeepEquals(current.Json(), winner).ShouldBeTrue();
+            return await AssertCommittedBasketAsync(connectionString, keycloak.CustomerA, winner, ct).ConfigureAwait(true);
+        }
+    }
+
     /// <summary>One intent survives concurrency, restart and basket replacement.</summary>
     /// <returns>The durability assertion task.</returns>
     [Fact]
@@ -1240,6 +1337,127 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
 
 #pragma warning restore MA0051
 #pragma warning disable SA1202 // Scenario helpers sit beside the tests that use them.
+    private static JsonObject BasketWrite(uint revision, string offerId) => new()
+    {
+        ["expectedRevision"] = revision,
+        ["selection"] = new JsonObject { ["offerId"] = offerId, ["addOnCodes"] = new JsonArray() },
+    };
+
+    private static async Task<ApiResponse[]> RaceBasketWritesAsync(
+        string connectionString,
+        bool inserting,
+        Func<string, Task<ApiResponse>> write,
+        CancellationToken cancellationToken)
+    {
+        var locker = new NpgsqlConnection(connectionString);
+        await using var lockerLifetime = locker.ConfigureAwait(true);
+        await locker.OpenAsync(cancellationToken).ConfigureAwait(true);
+        var transaction = await locker.BeginTransactionAsync(cancellationToken).ConfigureAwait(true);
+        await using var transactionLifetime = transaction.ConfigureAwait(true);
+
+        // SHARE allows the initial reads, but stalls both writes after the revision check.
+        var command = new NpgsqlCommand("LOCK TABLE orders.\"Baskets\" IN SHARE MODE", locker, transaction);
+        await using var commandLifetime = command.ConfigureAwait(true);
+        _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(true);
+
+        var shared = write(CommerceTestConfiguration.SharedOfferId);
+        var dedicated = write(CommerceTestConfiguration.DedicatedOfferId);
+        var responses = Task.WhenAll(shared, dedicated);
+        var operation = inserting ? "INSERT" : "UPDATE";
+        try
+        {
+            await BoundedWait.UntilAsync(
+                async probe =>
+                {
+                    shared.IsCompleted.ShouldBeFalse("The shared writer must still be waiting for persistence.");
+                    dedicated.IsCompleted.ShouldBeFalse("The dedicated writer must still be waiting for persistence.");
+                    return await CountBlockedBasketWritesAsync(connectionString, locker.ProcessID, inserting, probe).ConfigureAwait(true) == 2;
+                },
+                TimeSpan.FromSeconds(7),
+                $"Expected two basket {operation} attempts blocked by the test transaction.",
+                cancellationToken).ConfigureAwait(true);
+            shared.IsCompleted.ShouldBeFalse();
+            dedicated.IsCompleted.ShouldBeFalse();
+            Console.WriteLine($"basket conflict: {operation} blocked writers=2");
+        }
+        finally
+        {
+            try
+            {
+                await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(true);
+            }
+            finally
+            {
+                // Always drain the requests; preserve the observation error if the probe failed.
+                await ((Task)responses).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+            }
+        }
+
+        return await responses.ConfigureAwait(true);
+    }
+
+    private static Task<long> CountBlockedBasketWritesAsync(string connectionString, int lockerPid, bool inserting, CancellationToken cancellationToken)
+    {
+        const string query = "SELECT count(DISTINCT pid) FROM pg_stat_activity WHERE datname = current_database() AND state = 'active' " +
+            "AND wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid)) AND ltrim(query) LIKE $2";
+        return Db.ScalarAsync(
+            connectionString,
+            query,
+            cancellationToken,
+            lockerPid,
+            inserting ? "INSERT INTO orders.\"Baskets\" %" : "UPDATE orders.\"Baskets\" %");
+    }
+
+    private static JsonNode AssertBasketWinner(ApiResponse[] results, uint revision)
+    {
+        var winnerIndex = results[0].Status == HttpStatusCode.OK ? 0 : 1;
+        var winner = results[winnerIndex];
+        winner.Status.ShouldBe(HttpStatusCode.OK, winner.Body);
+        AssertMutationProblem(results[1 - winnerIndex], HttpStatusCode.Conflict, "stale_revision");
+        var body = winner.Json();
+        var expectedOffer = winnerIndex == 0 ? CommerceTestConfiguration.SharedOfferId : CommerceTestConfiguration.DedicatedOfferId;
+        body["selection"]!["offerId"]!.GetValue<string>().ShouldBe(expectedOffer);
+        body["selection"]!["addOnCodes"]!.AsArray().ShouldBeEmpty();
+        body["revision"]!.GetValue<uint>().ShouldBe(revision);
+        return body;
+    }
+
+    private static async Task<Guid> AssertCommittedBasketAsync(
+        string connectionString,
+        CustomerAccount account,
+        JsonNode winner,
+        CancellationToken cancellationToken)
+    {
+        var connection = new NpgsqlConnection(connectionString);
+        await using var connectionLifetime = connection.ConfigureAwait(true);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(true);
+        var command = new NpgsqlCommand(
+            "SELECT \"Id\", \"OfferId\", \"AddOnCodesCsv\", \"TotalAmountMinor\", \"TotalCurrency\", \"Revision\", \"IsDeleted\" " +
+            "FROM orders.\"Baskets\" WHERE \"TenantId\" = $1 AND \"SubjectId\" = $2",
+            connection);
+        await using var commandLifetime = command.ConfigureAwait(true);
+        _ = command.Parameters.AddWithValue(account.TenantId.ToString("D"));
+        _ = command.Parameters.AddWithValue(account.SubjectId);
+        var row = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(true);
+        await using var rowLifetime = row.ConfigureAwait(true);
+        (await row.ReadAsync(cancellationToken).ConfigureAwait(true)).ShouldBeTrue("The winning basket must be committed.");
+        var id = row.GetGuid(0);
+        row.GetString(1).ShouldBe(winner["selection"]!["offerId"]!.GetValue<string>());
+        row.GetString(2).ShouldBeEmpty();
+        row.GetInt64(3).ShouldBe(winner["total"]!["amountMinor"]!.GetValue<long>());
+        row.GetString(4).ShouldBe(winner["total"]!["currency"]!.GetValue<string>());
+        row.GetInt64(5).ShouldBe(winner["revision"]!.GetValue<long>());
+        row.GetBoolean(6).ShouldBeFalse();
+        (await row.ReadAsync(cancellationToken).ConfigureAwait(true)).ShouldBeFalse("Only one basket row may exist for the subject.");
+        return id;
+    }
+
+    private static void AssertMutationProblem(ApiResponse response, HttpStatusCode status, string code)
+    {
+        response.Status.ShouldBe(status, response.Body);
+        response.Json()["code"]!.GetValue<string>().ShouldBe(code);
+    }
+
     private static BillingOrder ToBillingOrder(OrderWorkFact facts) => new(
         Guid.Parse(facts.TenantId),
         facts.OrderId,

@@ -1,5 +1,5 @@
-using System.Net;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
@@ -7,7 +7,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
-using SharedKernel.Infrastructure.Auth;
 using Teck.Cloud.Commerce.Gateway.Composition;
 using Teck.Cloud.Commerce.Gateway.Errors;
 using Yarp.ReverseProxy.Configuration;
@@ -160,15 +159,12 @@ public static partial class CommerceEdgeProxyExtensions
             _configuration = configuration;
             _environment = environment;
             _logger = logger;
+            ValidateConfiguredListeners();
             Volatile.Write(ref _open, SnapshotStillApplies());
             _subscription = ChangeToken.OnChange(configuration.GetReloadToken, Reload);
         }
 
         internal CommerceGatewayOptions Installed { get; }
-
-        internal bool AllowsIsolatedCleartextListener =>
-            Installed.Transport == IdentityTransport.IsolatedDevelopment
-            && IsTestingOrDevelopment();
 
         internal bool IsOpen => Volatile.Read(ref _open);
 
@@ -223,34 +219,13 @@ public static partial class CommerceEdgeProxyExtensions
                     || url.Query.Length != 0
                     || url.Fragment.Length != 0
                     || !string.Equals(url.AbsolutePath, "/", StringComparison.Ordinal)
-                    || (!string.Equals(url.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal)
-                        && !string.Equals(url.Scheme, Uri.UriSchemeHttp, StringComparison.Ordinal)))
+                    || !string.Equals(url.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))
                 {
                     throw new InvalidOperationException(
-                        "Commerce edge listeners must be absolute HTTP(S) origins without path, query, fragment or user information.");
-                }
-
-                if (string.Equals(url.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                if (Installed.Transport != IdentityTransport.IsolatedDevelopment
-                    || !IsTestingOrDevelopment()
-                    || url.IsDefaultPort
-                    || !IPAddress.TryParse(url.Host.Trim('[', ']'), out var address)
-                    || !IPAddress.IsLoopback(address))
-                {
-                    throw new InvalidOperationException(
-                        "A cleartext Commerce edge listener is permitted only as a literal 127.0.0.1 or ::1 URL"
-                        + " with an explicit port under IsolatedDevelopment in Testing or Development.");
+                        "Commerce edge listeners must be absolute HTTPS origins without path, query, fragment or user information.");
                 }
             }
         }
-
-        private bool IsTestingOrDevelopment() =>
-            string.Equals(_environment.EnvironmentName, "Testing", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(_environment.EnvironmentName, Environments.Development, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Rejects every request before credential parsing on a listener the transport policy forbids.</summary>
@@ -268,16 +243,12 @@ public static partial class CommerceEdgeProxyExtensions
             };
         }
 
-        private static bool IsLoopback(IPAddress? address) =>
-            address is not null
-            && IPAddress.IsLoopback(address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address);
-
         private static async Task InvokeAsync(
             HttpContext context,
             RequestDelegate next,
             CommerceEdgeAdmission admission)
         {
-            if (!IsListenerAdmitted(context, admission))
+            if (context.Features.Get<ITlsHandshakeFeature>() is null)
             {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 context.Response.ContentLength = 0;
@@ -294,11 +265,5 @@ public static partial class CommerceEdgeProxyExtensions
 
             await next(context).ConfigureAwait(false);
         }
-
-        private static bool IsListenerAdmitted(HttpContext context, CommerceEdgeAdmission admission) =>
-            context.Request.IsHttps
-            || (admission.AllowsIsolatedCleartextListener
-                && IsLoopback(context.Connection.LocalIpAddress)
-                && IsLoopback(context.Connection.RemoteIpAddress));
     }
 }

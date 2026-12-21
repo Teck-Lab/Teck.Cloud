@@ -4,28 +4,28 @@
     "branch": 100
   },
   "Commerce.Gateway": {
-    "line": 87.558,
-    "branch": 71.851
+    "line": 87.696,
+    "branch": 72.338
   },
   "CustomerGateway.Host": {
     "line": 73.913,
     "branch": 100
   },
   "Orders.Application": {
-    "line": 90.408,
-    "branch": 74.38
+    "line": 91.028,
+    "branch": 75.813
   },
   "Orders.Domain": {
-    "line": 80.536,
-    "branch": 66.586
+    "line": 80.872,
+    "branch": 66.826
   },
   "Orders.Host": {
-    "line": 86.968,
-    "branch": 64.657
+    "line": 87.88,
+    "branch": 69.009
   },
   "Orders.Infrastructure": {
     "line": 81.994,
-    "branch": 68.543
+    "branch": 68.573
   },
   "SharedKernel.Core": {
     "line": 60.759,
