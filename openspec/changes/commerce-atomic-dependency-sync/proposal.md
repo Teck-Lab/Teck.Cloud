@@ -6,7 +6,7 @@ Reconcile Commerce integration with the landed main dependency, history-scan and
 
 Refresh the landed Commerce implementation and Lefthook controls on one new release head based on verified `main`. Open one draft into `main` for TECCL-10 and collect its native CI and both-tier acceptance. TECCL-63 records preparation and publication evidence, not a separate PR. Retain the landed history ledger and scan scope; no new exemption, scanner change, history rewrite, receipt infrastructure or workflow.
 
-Draft #105 already received its one authorized update. The completed payment-fence and basket-conflict proofs stand. This amendment changes only how Columbo measures full coverage locally: use the existing direct runner to compare the clean candidate with the unchanged baseline, without generating a publication receipt or allowing a baseline write. No product, test, PR or release changes are authorized.
+Draft #105 already received its one authorized update. The completed payment-fence, basket-conflict and read-only full coverage results stand. This amendment plans a local baseline-only successor that records exactly the nine measured coverage increases. Verify against the retained full-run summary, not by rerunning coverage. No coverage policy, product, test, receipt, PR or release change is authorized.
 
 ## Capabilities
 
