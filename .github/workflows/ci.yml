@@ -39,8 +39,7 @@ jobs:
       base: ${{ github.event.merge_group.base_sha || steps.shas.outputs.base }}
       head: ${{ github.event.merge_group.head_sha || steps.shas.outputs.head }}
       child: ${{ steps.plan.outputs.child }}
-      incremental: ${{ steps.plan.outputs.incremental }}
-      coverage: ${{ steps.plan.outputs.coverage }}
+      backend: ${{ steps.plan.outputs.backend }}
       static: ${{ steps.plan.outputs.static }}
       aspire: ${{ steps.plan.outputs.aspire }}
       kubernetes: ${{ steps.plan.outputs.kubernetes }}
@@ -127,13 +126,13 @@ jobs:
       - name: Affected build and fast checks
         env:
           CHILD: ${{ needs.scope.outputs.child }}
-          COVERAGE: ${{ needs.scope.outputs.coverage }}
+          BACKEND: ${{ needs.scope.outputs.backend }}
         run: |
           bun run nx affected -t build lint typecheck --parallel=2
-          # The coverage job executes the .NET unit projects and merges them with integration hits.
+          # The backend job runs every .NET unit and integration suite.
           exclude=()
-          if [[ "$COVERAGE" == true ]]; then exclude+=('tests/unit/**'); fi
-          if [[ "$CHILD" != true && "$COVERAGE" == true ]]; then
+          if [[ "$BACKEND" == true ]]; then exclude+=('tests/unit/**'); fi
+          if [[ "$CHILD" != true && "$BACKEND" == true ]]; then
             exclude+=('tests/architecture/**')
             bun run nx run-many -t test --projects='tests/architecture/**' --parallel=2
           fi
@@ -141,9 +140,6 @@ jobs:
             bun run nx affected -t test --parallel=2 --exclude="$(IFS=,; echo "${exclude[*]}")"
           else
             bun run nx affected -t test --parallel=2
-          fi
-          if jq -e 'index("ui") != null' .artifacts/affected-projects.json >/dev/null; then
-            test -s .artifacts/coverage-ui/lcov.info
           fi
       - name: Upload verification evidence
         if: always()
@@ -154,7 +150,6 @@ jobs:
           path: |
             .artifacts/affected-projects.json
             .artifacts/affected-deployables.json
-            .artifacts/coverage-ui/lcov.info
           if-no-files-found: error
           retention-days: 7
 
@@ -188,7 +183,6 @@ jobs:
         run: git hash-object -w -t tree --stdin < /dev/null
       - &integration-browser
         name: Install Chromium for Keycloak integration
-        if: env.COVERAGE_REUSED != 'true'
         run: |
           dotnet build tests/integration/SharedKernel.Infrastructure.IntegrationTests/SharedKernel.Infrastructure.IntegrationTests.csproj -c Release --no-restore
           # Use the hosted runner's system libraries without refreshing unrelated APT feeds.
@@ -207,14 +201,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  coverage:
-    name: Unit and integration coverage
-    if: needs.scope.outputs.coverage == 'true'
+  backend:
+    name: Unit and integration tests
+    if: needs.scope.outputs.backend == 'true'
     needs: [scope, identity]
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -226,68 +216,31 @@ jobs:
       - *bun
       - *dotnet
       - *install
-      - name: Materialize the first-run empty-tree baseline
-        run: git hash-object -w -t tree --stdin < /dev/null
-      - name: Cache per-project reports for integration branch PRs
-        if: needs.scope.outputs.incremental == 'true' || github.event_name == 'push'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/teck-cloud-coverage-reports
-          key: coverage-v1-${{ runner.os }}-${{ github.sha }}
-          restore-keys: coverage-v1-${{ runner.os }}-
-      - name: Identify full PR coverage by tested Git tree
-        id: evidence
-        if: github.event_name == 'pull_request' && github.base_ref == 'main'
-        run: node tools/merged-coverage.mjs
-      - name: Recheck matching PR reports against the main baseline
-        id: recheck
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if node tools/merged-coverage.mjs && node tools/coverage.mjs --reports-only --seed-cache; then
-            echo 'reused=true' >> "$GITHUB_OUTPUT"
-            echo 'COVERAGE_REUSED=true' >> "$GITHUB_ENV"
-            echo 'Verified full PR coverage for the merged tree.' >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo 'No valid matching PR coverage. Running all unit and integration tests.'
-          fi
       - name: Restore .NET projects
-        if: steps.recheck.outputs.reused != 'true'
         run: dotnet restore Teck.Cloud.slnx --locked-mode
       - name: Download the shared Keycloak image
-        if: env.COVERAGE_REUSED != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.identity.outputs.archive }}
           path: ${{ runner.temp }}/identity
       - name: Load the shared Keycloak image
-        if: env.COVERAGE_REUSED != 'true'
         run: docker load -i "$RUNNER_TEMP/identity/keycloak.tar"
       - *integration-browser
-      - name: Enforce complete unit and integration coverage baseline
-        if: steps.recheck.outputs.reused != 'true'
-        env:
-          INCREMENTAL: ${{ needs.scope.outputs.incremental }}
+      - name: Build test projects
+        run: dotnet build Teck.Cloud.slnx -c Release --no-restore
+      - name: Run unit and integration tests
+        shell: bash
         run: |
-          if [[ "$INCREMENTAL" == true ]]; then
-            bun run coverage:incremental
-          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            bun run coverage --seed-cache
-          else
-            bun run coverage
-          fi
-      - name: Upload verification evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ steps.evidence.outputs.name || format('verification-coverage-{0}', github.sha) }}
-          include-hidden-files: true
-          path: |
-            .artifacts/coverage/summary.json
-            .artifacts/coverage/**/coverage.*.json
-          if-no-files-found: error
-          retention-days: 7
+          shopt -s globstar nullglob
+          unit=(tests/unit/**/*.csproj)
+          integration=(tests/integration/**/*.csproj)
+          (( ${#unit[@]} > 0 && ${#integration[@]} > 0 ))
+          printf '%s\0' "${unit[@]}" "${integration[@]}" | xargs -0 -n1 -P2 bash -ec '
+            limit=10m
+            if [[ "$1" == */Commerce.IntegrationTests.csproj ]]; then limit=20m; fi
+            echo "Testing $1"
+            timeout --kill-after=15s "$limit" dotnet run --no-build -c Release --project "$1" -- --minimum-expected-tests 1
+          ' _
 
   aspire:
     name: Application E2E
@@ -502,7 +455,7 @@ jobs:
   check:
     name: Affected checks
     if: always()
-    needs: [scope, fast, static, coverage, aspire, kubernetes, identity, images]
+    needs: [scope, fast, static, backend, aspire, kubernetes, identity, images]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

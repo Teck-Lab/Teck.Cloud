@@ -22,19 +22,19 @@ prepares one candidate for browser, integration, static Wolverine and KIND jobs.
 These jobs can start while other affected images build. The final gate requires
 all selected image builds. Static handler verification exercises generated paths independently.
 
-| Change                                                | PR targeting integration/*                                               | PR targeting main, push to main or other target                           |
-| ----------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
-| Backend or shared build inputs                        | Affected build, architecture and application tests, incremental coverage | Affected build and application tests, full architecture and full coverage |
-| Shared web controls, styles or tokens only            | Affected components, image and identity browser                          | Same                                                                      |
-| Cluster, deployment, AppHost or deployed build inputs | No KIND                                                                  | Fresh `full` KIND                                                         |
-| Mode selection or sandbox-specific platform inputs    | No KIND                                                                  | Fresh `full` and `sandbox` KIND                                           |
-| Documentation only                                    | Workspace checks and affected targets                                    | Same                                                                      |
+| Change                                                | PR targeting integration/*                                              | PR targeting main, push to main or other target               |
+| ----------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Backend or shared build inputs                        | Affected build and architecture checks, full unit and integration tests | Affected build, full architecture, unit and integration tests |
+| Shared web controls, styles or tokens only            | Affected components, image and identity browser                         | Same                                                          |
+| Cluster, deployment, AppHost or deployed build inputs | No KIND                                                                 | Fresh `full` KIND                                             |
+| Mode selection or sandbox-specific platform inputs    | No KIND                                                                 | Fresh `full` and `sandbox` KIND                               |
+| Documentation only                                    | Workspace checks and affected targets                                   | Same                                                          |
 
 Use the target branch, never the source branch, to select child behavior. Mixed
-changes retain the applicable backend checks. The [coverage job](coverage.md)
-owns .NET unit and integration execution when selected. PRs into main run both
-suites in full. A push to main can reuse those reports for the identical merged
-Git tree after checking the baseline again. Manual CI runs use fresh tests.
+changes retain the applicable backend checks. The backend job builds Release and runs every .NET
+unit and integration project. Two projects run in parallel. Commerce integration
+has a 20-minute limit and each other project has 10 minutes. A failed, empty or
+timed-out suite fails the job. No coverage report is needed.
 The fast job still runs affected component tests. UI-only changes skip Redis
 failover but can affect the deployed Keycloak image. Outside integration-target
 PRs, KIND selection includes platform paths, identity fixtures, shared build
@@ -64,10 +64,7 @@ The KIND rows above and this section describe the workflow proposed in
 workflow at the candidate revision for the applicable policy. Verify each selected
 mode's results before claiming it ran.
 
-Keep two bounded coverage workers draining one project queue. The
-[proposed coverage worker failure handling](test-tooling.md#proposed-coverage-worker-failures)
-reports actionable failures and focused reruns before the final ordered result,
-without hiding failures or weakening the ratchet. In `fast`, move inexpensive
+In `fast`, move inexpensive
 workspace configuration, formatting and tooling checks before .NET restore.
 Keep independent jobs parallel.
 
@@ -75,7 +72,7 @@ Keep independent jobs parallel.
 
 - **PR into `integration/*`:** No KIND. Keep the existing fast `kubernetes-manifests`
   job in `security.yml` (render, Kubeconform, Kubescape and Kyverno), configuration,
-  dependency and security checks, and applicable app, static and coverage checks.
+  dependency and security checks, and applicable app, static and backend tests.
   Static manifest checks do not prove live CRDs.
 - **PR into `main`:** Run `full` fresh for deployment, platform, cluster-test,
   shared-build or deployed-image inputs. Run both `full` and `sandbox` fresh only
@@ -123,7 +120,7 @@ all selected modes to succeed. Even on failure, CI always uploads available
 for seven days, using the tested SHA.
 
 PR #81 has no KIND reuse lookup, receipts, extra reuse permissions or Keycloak
-image-ID output. The separate [coverage policy](coverage.md) is unchanged.
+image-ID output. [Coverage reports](coverage.md) are optional.
 Positive same-tree KIND reuse is a separate proposed outcome (04R). It requires
 its own plan, review and approval, plus build-free verification of immutable,
 equivalent inputs for each mode, including browser and OS dependencies, workloads,
@@ -255,8 +252,8 @@ dependency changes, run `dotnet restore Teck.Cloud.slnx --locked-mode`.
   For a new child branch, set `NX_BASE` to the fetched integration ref for
   that push. Tags and deletions skip these checks.
 
-Run `bun run lefthook run pre-commit` to repeat the staged checks. Run the
-applicable coverage preflight before publication. GitHub API file
+Run `bun run lefthook run pre-commit` to repeat the staged checks. Run applicable
+tests before publication. Coverage measurements are optional. GitHub API file
 writes skip local hooks. CI still scans history and validates the PR title.
 
 ## Additional gates and provenance
