@@ -1,6 +1,8 @@
 using System.Net;
+using Grpc.AspNetCore.Server;
 using JasperFx;
 using JasperFx.CodeGeneration;
+using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.EntityFrameworkCore;
 using SharedKernel.Core.MultiTenancy;
@@ -148,6 +150,7 @@ public static class LicensingHost
             || url.Fragment.Length != 0
             || !IsRootPath(url.AbsolutePath)
             || url.IsDefaultPort
+            || url.Port == 0
             || (!string.Equals(url.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal)
                 && !string.Equals(url.Scheme, Uri.UriSchemeHttp, StringComparison.Ordinal)))
         {
@@ -163,21 +166,23 @@ public static class LicensingHost
                 "CommerceLicensing:Grpc:CleartextHttp2 must match the configured ListenUrl scheme.");
         }
 
-        if (IPAddress.TryParse(url.Host.Trim('[', ']'), out var address))
+        if (!IPAddress.TryParse(url.Host, out var address)
+            || NormalizeAddress(address).Equals(IPAddress.Any)
+            || address.Equals(IPAddress.IPv6Any))
         {
-            const string CleartextMessage = "A cleartext Licensing gRPC listener is permitted only on a literal"
-                + " loopback address under IsolatedDevelopment in Testing or Development.";
-            Require(
-                !cleartext
-                    || (transport == IdentityTransport.IsolatedDevelopment
-                        && IsTestingOrDevelopment(environment.EnvironmentName)
-                        && IPAddress.IsLoopback(address)),
-                CleartextMessage);
-            return new GrpcListener(address, url.Port, cleartext);
+            throw new InvalidOperationException(
+                "CommerceLicensing:Grpc:ListenUrl must bind a specific IP address, not a DNS name or wildcard.");
         }
 
-        throw new InvalidOperationException(
-            "CommerceLicensing:Grpc:ListenUrl must bind an explicit IP address, not a DNS name.");
+        var httpPrefix = Uri.UriSchemeHttp + Uri.SchemeDelimiter;
+        Require(
+            !cleartext
+                || (transport == IdentityTransport.IsolatedDevelopment
+                    && IsTestingOrDevelopment(environment.EnvironmentName)
+                    && (value.StartsWith(httpPrefix + "127.0.0.1:", StringComparison.OrdinalIgnoreCase)
+                        || value.StartsWith(httpPrefix + "[::1]:", StringComparison.OrdinalIgnoreCase))),
+            "A cleartext Licensing gRPC listener is permitted only on literal 127.0.0.1 or ::1 under IsolatedDevelopment in Testing or Development.");
+        return new GrpcListener(address, url.Port, cleartext);
     }
 
     private static void ValidateFallbackListeners(
@@ -257,10 +262,20 @@ public static class LicensingHost
 
     private static void ConfigureTransport(WebApplicationBuilder builder, GrpcListener? listener)
     {
+        var kestrel = builder.Configuration.GetSection("Kestrel");
+        if (listener is not null
+            && (kestrel.GetSection("Endpoints").GetChildren().Any()
+                || builder.Configuration.GetValue<bool>(WebHostDefaults.PreferHostingUrlsKey)))
+        {
+            throw new InvalidOperationException(
+                "CommerceLicensing:Grpc:ListenUrl cannot be combined with Kestrel endpoints or preferred hosting URLs.");
+        }
+
         _ = builder.WebHost.ConfigureKestrel(options =>
         {
             if (listener is not null)
             {
+                _ = options.Configure(kestrel, reloadOnChange: false);
                 options.Listen(listener.Address, listener.Port, endpoint =>
                 {
                     endpoint.Protocols = listener.Cleartext ? HttpProtocols.Http2 : HttpProtocols.Http1AndHttp2;
@@ -413,13 +428,13 @@ public static class LicensingHost
             throw new InvalidOperationException("Commerce licensing requires a registered ITenantDirectory.");
         }
 
-        // The versioned document is published only by the configured private listener. The gate runs
-        // before authentication so another listener never parses credentials for a document request,
-        // and an absent listener configuration never admits the document.
+        // Endpoint metadata identifies the RPC; only the transport's socket can admit it.
+        _ = app.UseRouting();
         _ = app.Use((context, next) =>
         {
-            if (context.Request.Path.StartsWithSegments("/openapi", StringComparison.Ordinal)
-                && !IsDocumentListenerConnection(context.Connection, listener))
+            var isGrpc = context.GetEndpoint()?.Metadata.GetMetadata<GrpcMethodMetadata>() is not null;
+            if ((isGrpc || context.Request.Path.StartsWithSegments("/openapi", StringComparison.OrdinalIgnoreCase))
+                && !IsListenerConnection(context, listener))
             {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 context.Response.ContentLength = 0;
@@ -428,7 +443,6 @@ public static class LicensingHost
 
             return next(context);
         });
-        _ = app.UseRouting();
         _ = app.UseAuthentication();
         _ = app.UseAuthorization();
         _ = app.MapGet(
@@ -438,13 +452,20 @@ public static class LicensingHost
         app.MapFoundationHealth();
     }
 
-    private static bool IsDocumentListenerConnection(ConnectionInfo connection, GrpcListener? listener) =>
-        listener is not null
-        && connection.LocalIpAddress is not null
-        && connection.LocalPort == listener.Port
-        && (listener.Address.Equals(IPAddress.Any)
-            || listener.Address.Equals(IPAddress.IPv6Any)
-            || NormalizeAddress(connection.LocalIpAddress).Equals(NormalizeAddress(listener.Address)));
+    private static bool IsListenerConnection(HttpContext context, GrpcListener? listener)
+    {
+        var connection = context.Connection;
+        return listener is not null
+            && connection.LocalIpAddress is { } local
+            && connection.LocalPort == listener.Port
+            && NormalizeAddress(local).Equals(NormalizeAddress(listener.Address))
+            && (listener.Cleartext
+                ? connection.RemoteIpAddress is { } remote && IsCommerceLoopback(NormalizeAddress(remote))
+                : context.Features.Get<ITlsHandshakeFeature>() is not null);
+    }
+
+    private static bool IsCommerceLoopback(IPAddress address) =>
+        address.Equals(IPAddress.Loopback) || address.Equals(IPAddress.IPv6Loopback);
 
     private static void Require(bool condition, string message)
     {

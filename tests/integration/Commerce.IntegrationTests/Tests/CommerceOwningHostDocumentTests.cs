@@ -58,6 +58,46 @@ public sealed class CommerceOwningHostDocumentTests(CommerceKeycloakFixture keyc
         await application.DisposeAsync().ConfigureAwait(true);
     }
 
+    /// <summary>Both Orders listeners reject HTTPS bindings that cannot match a protected socket.</summary>
+    /// <param name="binding">The configured HTTPS origin.</param>
+    /// <param name="allowed">Whether the origin identifies a specific socket.</param>
+    /// <returns>The startup validation assertion.</returns>
+    [Theory]
+    [InlineData("https://0.0.0.0:15080", false)]
+    [InlineData("https://[::]:15080", false)]
+    [InlineData("https://127.0.0.1:0", false)]
+    [InlineData("https://127.0.0.1:15080", true)]
+    public async Task OrdersHostValidatesHttpsListenerBindings(string binding, bool allowed)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(ct).ConfigureAwait(true);
+        foreach (var name in new[] { "HttpUrl", "GrpcUrl" })
+        {
+            var key = "CommerceOrders:Listen:" + name;
+            var arguments = CommerceTestConfiguration.Orders(
+                keycloak,
+                stack.Postgres,
+                stack.Rabbit,
+                stack.Redis,
+                stack.Stripe,
+                stack.OrdersAddress,
+                stack.OrdersHttpAddress,
+                stack.LicensingAddress);
+            var prefix = "--" + key + "=";
+            var index = Array.FindIndex(arguments, value => value.StartsWith(prefix, StringComparison.Ordinal));
+            arguments[index] = prefix + binding;
+            if (allowed)
+            {
+                await OrdersHost.Build(arguments).DisposeAsync().ConfigureAwait(true);
+            }
+            else
+            {
+                var error = Should.Throw<InvalidOperationException>(() => _ = OrdersHost.Build(arguments));
+                error.Message.ShouldContain(key, Case.Sensitive);
+            }
+        }
+    }
+
     /// <summary>The real Orders host serves its own v1 document directly on the private HTTP listener.</summary>
     /// <returns>The document publication assertion task.</returns>
     [Fact]

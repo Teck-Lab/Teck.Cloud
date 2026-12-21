@@ -473,10 +473,12 @@ public static class OrdersHost
             }
         }
 
-        var address = IPAddress.TryParse(uri.Host, out var parsed)
-            ? parsed
-            : throw new InvalidOperationException(key + " must bind a literal IP address, never a DNS name or wildcard.");
-        return new ListenEndpoint(uri, address, uri.Port, cleartext);
+        return uri.Port != 0
+            && IPAddress.TryParse(uri.Host, out var address)
+            && !NormalizeAddress(address).Equals(IPAddress.Any)
+            && !address.Equals(IPAddress.IPv6Any)
+                ? new ListenEndpoint(uri, address, uri.Port, cleartext)
+                : throw new InvalidOperationException(key + " must bind a specific IP address on a nonzero port, never a DNS name or wildcard.");
     }
 
     private static Uri ParseDestination(

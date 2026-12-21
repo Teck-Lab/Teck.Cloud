@@ -1,6 +1,7 @@
 using System.Net;
 using Commerce.IntegrationTests.Infrastructure;
 using Grpc.Core;
+using Grpc.Net.Client;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -260,6 +261,9 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
     /// <param name="cleartext">Whether the cleartext HTTP/2 flag is set.</param>
     [Theory]
     [InlineData("http://0.0.0.0:15081", true)]
+    [InlineData("http://127.0.0.2:15081", true)]
+    [InlineData("http://127.1:15081", true)]
+    [InlineData("http://127.0.0.1:0", true)]
     [InlineData("http://localhost:15081", true)]
     [InlineData("http://127.0.0.1", true)]
     [InlineData("https://127.0.0.1:15081", true)]
@@ -280,6 +284,17 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
         _ = application.Services.GetRequiredService<CommerceAuthOptions>().ShouldNotBeNull();
     }
 
+    /// <summary>An explicitly configured private socket cannot be combined with alternate endpoints.</summary>
+    /// <param name="argument">The competing Kestrel setting.</param>
+    [Theory]
+    [InlineData("--Kestrel:Endpoints:Alternate:Url=https://127.0.0.1:15082")]
+    [InlineData("--preferHostingUrls=true")]
+    public void LicensingRejectsCompetingPrivateListenerConfiguration(string argument)
+    {
+        var failure = Should.Throw<InvalidOperationException>(() => LicensingHostApi.Build([.. LicensingGuardArguments(), argument]));
+        failure.Message.ShouldContain("CommerceLicensing:Grpc:ListenUrl", Case.Sensitive);
+    }
+
     /// <summary>A Licensing host without a configured private listener never publishes the versioned document.</summary>
     /// <returns>The listener-publication assertion task.</returns>
     [Fact]
@@ -293,18 +308,40 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
             await application.StartAsync(cancellationToken).ConfigureAwait(true);
             var address = BoundAddress(application);
             using var client = new HttpClient { BaseAddress = address };
-            using var response = await client
-                .GetAsync(new Uri("/openapi/licensing-v1.json", UriKind.Relative), cancellationToken)
-                .ConfigureAwait(true);
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/openapi/licensing-v1.json", UriKind.Relative))
+            {
+                Version = HttpVersion.Version20,
+                VersionPolicy = HttpVersionPolicy.RequestVersionExact,
+            };
+            using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(true);
 
             response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
             (await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(true)).ShouldBeEmpty();
+
+            using var fallbackChannel = GrpcChannel.ForAddress(address);
+            await AssertLicensingRpcAdmissionAsync(fallbackChannel, StatusCode.Unimplemented, cancellationToken).ConfigureAwait(true);
+            using var privateChannel = CommerceFlow.LicensingChannel(stack);
+            await AssertLicensingRpcAdmissionAsync(privateChannel, StatusCode.Unauthenticated, cancellationToken).ConfigureAwait(true);
         }
         finally
         {
             await application.StopAsync(CancellationToken.None).ConfigureAwait(true);
             await application.DisposeAsync().ConfigureAwait(true);
         }
+    }
+
+    private static async Task AssertLicensingRpcAdmissionAsync(
+        GrpcChannel channel,
+        StatusCode expected,
+        CancellationToken cancellationToken)
+    {
+        var client = new LicenseV2.Licensing.LicensingClient(channel);
+        var read = await Should.ThrowAsync<RpcException>(() => client.GetCurrentLicenseAsync(
+            new LicenseV2.GetCurrentLicenseRequest(), cancellationToken: cancellationToken).ResponseAsync).ConfigureAwait(true);
+        read.StatusCode.ShouldBe(expected);
+        var verify = await Should.ThrowAsync<RpcException>(() => client.VerifyLicenseAsync(
+            new LicenseV2.VerifyLicenseRequest(), cancellationToken: cancellationToken).ResponseAsync).ConfigureAwait(true);
+        verify.StatusCode.ShouldBe(expected);
     }
 
     private static string[] LicensingFallbackArguments(CommerceKeycloakFixture keycloak, CommerceStack stack)
@@ -321,7 +358,8 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
                 stack.KeyRing.Initial())
             .Where(static argument => !argument.StartsWith("--CommerceLicensing:Grpc:ListenUrl=", StringComparison.Ordinal)
                 && !argument.StartsWith("--CommerceLicensing:Grpc:CleartextHttp2=", StringComparison.Ordinal))
-            .Append("--urls=http://127.0.0.1:0");
+            .Append("--Kestrel:Endpoints:Fallback:Url=http://127.0.0.1:0")
+            .Append("--Kestrel:Endpoints:Fallback:Protocols=Http2");
         return [.. arguments];
     }
 
