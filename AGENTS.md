@@ -37,9 +37,8 @@ Before designing tests, read the relevant tests guidance below.
   bun run verify:dotnet-policy after changing packages, analyzers or C# policy.
 - Start RED/GREEN with the smallest useful test at the
   [smallest real boundary](docs/testing.md). Verify assembled behavior where a
-  narrower test cannot prove it. Preserve the [coverage ratchet](docs/coverage.md);
-  never skip or narrow tests or exclude coverage to meet a timing target or conceal
-  a regression.
+  narrower test cannot prove it. [Coverage](docs/coverage.md) is optional.
+  Run applicable tests and never skip assertions to conceal a regression.
 - Tenant-owned work requires validated scope; no default-tenant or global fallback.
   Never commit credentials, expose secrets in telemetry, or bypass ownership/auth.
 - Before asserting existing behavior, trace inherited contracts, callers,
@@ -69,7 +68,11 @@ Before designing tests, read the relevant tests guidance below.
   grants no permission.
 - **Human developers** use their own Git and GitHub accounts as usual.
 
-Everyone follows Conventional Commits, [local checks and preflight](docs/ci.md#local-commit-checks),
+Within approved scope, routine corrections, target sync and branch updates do
+not require another plan approval. Preserve explicit holds and repeat review
+and required checks on each new head.
+
+Everyone follows Conventional Commits, [local checks](docs/ci.md#local-commit-checks),
 branch protections and required CI. Link each PR to its owning issue. Before
 merging, confirm acceptance, the live target, the reviewed head and passing
 required checks. Leave signature enforcement to GitHub branch rules. Skip

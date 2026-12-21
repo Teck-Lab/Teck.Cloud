@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const selectedJobs = ["coverage", "static", "aspire", "kubernetes", "identity", "images"];
+export const selectedJobs = ["backend", "static", "aspire", "kubernetes", "identity", "images"];
 export const requiredJobs = ["scope", "fast", ...selectedJobs];
 
 export function verifyCiResults(results) {

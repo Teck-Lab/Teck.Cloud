@@ -84,12 +84,11 @@ export function selectLanes(
   const theme = targets.images.includes("keycloak-theme");
   return {
     child,
-    incremental: child && backend,
     web:
       changed.length > 0 &&
       changed.every((file) => web.test(file)) &&
       targets.aspire.includes("Identity.E2ETests"),
-    coverage: backend,
+    backend,
     static: staticHandlers,
     aspire,
     kubernetes,

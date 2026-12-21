@@ -17,12 +17,11 @@ test("queued candidates run the main lanes without a PR base ref", () => {
   const files = [".github/workflows/ci.yml"];
   const queued = selectLanes(files, targets, "", { eventName: "merge_group" });
   assert.deepEqual(queued, selectLanes(files, targets, "main", pr));
-  assert.equal(queued.incremental, false);
-  assert.equal(queued.coverage, true);
+  assert.equal(queued.backend, true);
   assert.deepEqual(queued.modes, ["full", "sandbox"]);
 });
 
-test("transitive theme inputs select the deployed image and browser without .NET coverage", () => {
+test("transitive theme inputs select the deployed image and browser without backend tests", () => {
   for (const file of [
     "src/packages/ui/button.tsx",
     "src/packages/styles/theme.css",
@@ -33,7 +32,7 @@ test("transitive theme inputs select the deployed image and browser without .NET
     assert.equal(plan.web, true);
     assert.equal(plan.identity, true);
     assert.equal(plan.images, false);
-    assert.equal(plan.coverage, false);
+    assert.equal(plan.backend, false);
     assert.equal(plan.static, false);
     assert.deepEqual(plan.modes, ["full"]);
   }
@@ -46,8 +45,7 @@ test("mixed edits and unknown inputs keep backend checks, including a baseline-o
     "Directory.Build.props",
   ]) {
     const plan = selectLanes(["src/packages/ui/button.tsx", file], targets, "main", pr);
-    assert.equal(plan.coverage, true);
-    assert.equal(plan.incremental, false);
+    assert.equal(plan.backend, true);
     assert.equal(plan.static, true);
     assert.equal(plan.aspire, true);
     assert.deepEqual(plan.modes, ["full"]);
@@ -64,7 +62,7 @@ test("only same-target integration PRs suppress KIND, not other affected lanes",
     assert.deepEqual(child.modes, []);
     assert.equal(child.kubernetes, false);
     assert.equal(child.aspire, true);
-    assert.equal(child.incremental, !file.startsWith("deployment/"));
+    assert.equal(child.backend, !file.startsWith("deployment/"));
   }
   for (const base of ["main", "", "unexpected"]) {
     assert.deepEqual(
@@ -83,12 +81,7 @@ test("prose never selects KIND; machine contracts reach backend and only deploye
   ]) {
     const plan = selectLanes([file], empty, "main", pr);
     assert.equal(
-      plan.identity ||
-        plan.images ||
-        plan.aspire ||
-        plan.coverage ||
-        plan.static ||
-        plan.kubernetes,
+      plan.identity || plan.images || plan.aspire || plan.backend || plan.static || plan.kubernetes,
       false,
     );
     assert.deepEqual(selectLanes([file], targets, "main", pr).modes, []);
@@ -96,7 +89,7 @@ test("prose never selects KIND; machine contracts reach backend and only deploye
   for (const ext of ["proto", "json", "yaml"]) {
     const files = [`docs/contracts/commerce/v2/api.${ext}`];
     const plan = selectLanes(files, { ...targets, images: ["Orders"] }, "main", pr);
-    assert.equal(plan.coverage && plan.static && plan.aspire, true);
+    assert.equal(plan.backend && plan.static && plan.aspire, true);
     assert.deepEqual(plan.modes, []);
     assert.deepEqual(
       selectLanes(files, { ...empty, images: ["Identity.TestHost"] }, "", push).modes,
@@ -198,7 +191,7 @@ test("dispatch affects KIND only and cannot override required PR or push modes",
     const plan = selectLanes([], empty, "", { eventName, manualKindMode });
     assert.deepEqual(plan.modes, modes);
     assert.equal(plan.kubernetes && plan.identity, true);
-    assert.equal(plan.coverage || plan.aspire || plan.images, false);
+    assert.equal(plan.backend || plan.aspire || plan.images, false);
   }
   for (const manualKindMode of [undefined, "", "auto", "constructor"]) {
     assert.throws(() => selectLanes([], empty, "", { eventName, manualKindMode }));
@@ -210,7 +203,7 @@ test("dispatch affects KIND only and cannot override required PR or push modes",
   }
 });
 
-test("service images and coverage run independently even with no affected theme", () => {
+test("service images and backend tests run independently even with no affected theme", () => {
   const plan = selectLanes(
     ["src/services/orders/Order.cs"],
     { ...targets, images: ["Orders"] },
@@ -219,6 +212,6 @@ test("service images and coverage run independently even with no affected theme"
   );
   assert.equal(plan.identity, true);
   assert.equal(plan.images, true);
-  assert.equal(plan.coverage, true);
+  assert.equal(plan.backend, true);
   assert.equal(plan.kubernetes, false);
 });

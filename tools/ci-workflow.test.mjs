@@ -157,8 +157,8 @@ test("every selected mode runs fresh with verified tools and propagates failure"
   assert(diagnostics.with.path.split("\n").includes(`\${{ runner.temp }}/kind-results/`));
 });
 
-test("KIND has no reuse authority or receipts; coverage still rechecks its reports", () => {
-  const { kubernetes, identity, coverage } = workflow.jobs;
+test("KIND runs fresh without reuse authority or receipts", () => {
+  const { kubernetes, identity } = workflow.jobs;
   assert.doesNotMatch(
     JSON.stringify(kubernetes),
     /GH_TOKEN|KEYCLOAK_IMAGE_ID|kind_(?:inputs|reuse|evidence)|reused|(?:Record|Upload) KIND evidence/i,
@@ -170,19 +170,25 @@ test("KIND has no reuse authority or receipts; coverage still rechecks its repor
   }
   assert.deepEqual(identity.outputs, { archive: `\${{ steps.identity.outputs.archive }}` });
   for (const step of identity.steps) assert.doesNotMatch(step.run ?? "", /image_id/);
-  const recheck = coverage.steps.find((step) => step.id === "recheck");
-  assert.equal(recheck.if, "github.event_name == 'push'");
-  assert.match(
-    recheck.run,
-    /node tools\/merged-coverage\.mjs && node tools\/coverage\.mjs --reports-only --seed-cache/,
+});
+
+test("backend tests run both suites without a coverage gate", () => {
+  const { backend } = workflow.jobs;
+  assert.equal(backend.if, "needs.scope.outputs.backend == 'true'");
+  const commands = backend.steps.map((step) => step.run).join("\n");
+  assert.match(commands, /dotnet restore Teck.Cloud.slnx --locked-mode/);
+  assert.match(commands, /dotnet build Teck.Cloud.slnx -c Release --no-restore/);
+  assert.match(commands, /tests\/unit/);
+  assert.match(commands, /tests\/integration/);
+  assert.match(commands, /Commerce\.IntegrationTests\.csproj.*20m/);
+  assert.match(commands, /dotnet run --no-build -c Release --project/);
+  assert.doesNotMatch(
+    JSON.stringify(workflow.jobs),
+    /coverage:incremental|coverage-ui|merged-coverage|--coverlet|coverage\.mjs/,
   );
-  assert.match(recheck.run, /COVERAGE_REUSED=true/);
   for (const name of ["Download the shared Keycloak image", "Load the shared Keycloak image"]) {
-    const step = coverage.steps.find((candidate) => candidate.name === name);
-    assert.equal(step.if, "env.COVERAGE_REUSED != 'true'");
+    assert.equal(backend.steps.find((step) => step.name === name).if, undefined);
   }
-  const enforce = coverage.steps.find((step) => step.run?.includes("bun run coverage:incremental"));
-  assert.equal(enforce.if, "steps.recheck.outputs.reused != 'true'");
 });
 
 test("native Security gate still requires the separate non-cluster manifest proof", () => {

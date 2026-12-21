@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
-import { fingerprintTree, imageBuildCommand } from "./image/build.mjs";
+import {
+  ensureFixtureImage,
+  fingerprintTree,
+  imageBuildCommand,
+  imageSourceFingerprint,
+} from "./image/build.mjs";
 import {
   accountControlLabels,
   accountLanguageLinks,
@@ -64,6 +69,34 @@ test("image cache fingerprint changes with source but ignores generated outputs"
   }
 });
 
+test("Keycloak image fingerprint changes for a preset-only edit", () => {
+  const root = mkdtempSync(join(tmpdir(), "teck-theme-preset-fingerprint-"));
+  try {
+    for (const path of [
+      ".dockerignore",
+      "bun.lock",
+      "package.json",
+      "tsconfig.base.json",
+      "src/apps/keycloak-theme/src/main.tsx",
+      "src/aspire/Teck.Cloud.AppHost/Identity/runtime.json",
+      "src/packages/design-tokens/tokens.json",
+      "src/packages/styles/tailwind.js",
+      "src/packages/ui/button.tsx",
+    ]) {
+      const file = join(root, path);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, "placeholder");
+    }
+    const preset = join(root, "src/packages/styles/tailwind.js");
+    writeFileSync(preset, 'export default { darkMode: "class" };\n');
+    const initial = imageSourceFingerprint(root);
+    writeFileSync(preset, 'export default { darkMode: "media" };\n');
+    assert.notEqual(imageSourceFingerprint(root), initial);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("image builder rejects an arbitrary executable or shell command", () => {
   for (const runtime of ["", "sh", "docker; echo injected", "../podman"]) {
     assert.throws(() => imageBuildCommand(runtime), /must be docker or podman/);
@@ -95,6 +128,132 @@ test("optimized and final Keycloak stages use the descriptor's exact digest-pinn
   assert.match(runtime.baseImage, /@sha256:[a-f0-9]{64}$/);
   assert.equal(bases.length, 2);
   assert.deepEqual(bases, [runtime.baseImage, runtime.baseImage]);
+});
+
+function fixtureCheckout(t) {
+  const root = mkdtempSync(join(tmpdir(), "teck-keycloak-fixture-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const [file, contents] of Object.entries({
+    ".dockerignore": "",
+    "bun.lock": "",
+    "package.json": "{}",
+    "tsconfig.base.json": "{}",
+    [runtime.dockerfile]: `FROM ${runtime.baseImage} AS build\nFROM ${runtime.baseImage}\n`,
+    "src/aspire/Teck.Cloud.AppHost/Identity/runtime.json": JSON.stringify(runtime),
+    "src/packages/design-tokens/tokens.json": "{}",
+    "src/packages/styles/preset.js": "export default {};",
+    "src/packages/ui/button.tsx": "export default null;",
+  })) {
+    const path = join(root, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, contents);
+  }
+  return root;
+}
+
+const imageId = `sha256:${"a".repeat(64)}`;
+const installed = (fingerprint) => ({
+  status: 0,
+  stdout: JSON.stringify([
+    { Id: imageId, Config: { Labels: { "org.teck.cloud.source-sha256": fingerprint } } },
+  ]),
+});
+const missing = { status: 1, stderr: "Error response from daemon: No such image" };
+
+test("owned fixture identity separates physical checkouts and source, not generated outputs", (t) => {
+  const first = fixtureCheckout(t);
+  const second = fixtureCheckout(t);
+  const ready = (root) =>
+    ensureFixtureImage({ root, run: () => installed(imageSourceFingerprint(root)) });
+  const version = runtime.baseImage.split("@")[0].split(":").at(-1);
+  const prefix = `localhost/teck/keycloak-fixture:${version}-`;
+  const owner = (image, root) => {
+    const fingerprint = imageSourceFingerprint(root);
+    assert.equal(image.fingerprint, fingerprint);
+    assert.ok(image.image.startsWith(prefix));
+    assert.ok(image.image.endsWith(`-${fingerprint}`));
+    const ownerPart = image.image.slice(prefix.length, -(fingerprint.length + 1));
+    assert.match(ownerPart, /^[a-f0-9]{32}$/);
+    return ownerPart;
+  };
+  const a = ready(first);
+  const b = ready(second);
+  const firstOwner = owner(a, first);
+  assert.notEqual(firstOwner, owner(b, second));
+  assert.equal(a.fingerprint, b.fingerprint);
+  assert.equal(a.id, imageId);
+  const generated = join(first, "src/apps/keycloak-theme/dist_keycloak");
+  mkdirSync(generated);
+  writeFileSync(join(generated, "theme.jar"), "not an input");
+  assert.deepEqual(ready(first), a);
+  writeFileSync(
+    join(first, "src/packages/styles/preset.js"),
+    "export default { darkMode: 'class' };",
+  );
+  const changed = ready(first);
+  assert.equal(owner(changed, first), firstOwner);
+  assert.notEqual(changed.fingerprint, a.fingerprint);
+  assert.deepEqual(ready(second), b);
+});
+
+test("fixture preparation reuses verified images and builds missing or stale tags on the bound daemon", (t) => {
+  const root = fixtureCheckout(t);
+  const fingerprint = imageSourceFingerprint(root);
+  for (const [initial, needsBuild] of [
+    [installed(fingerprint), false],
+    [missing, true],
+    [installed("stale"), true],
+  ]) {
+    const commands = [];
+    const responses = needsBuild ? [initial, { status: 0 }, installed(fingerprint)] : [initial];
+    const endpoint = "unix:///run/test-fixture.sock";
+    const result = ensureFixtureImage({
+      root,
+      endpoint,
+      run(command, args) {
+        assert.equal(command, "docker");
+        assert.deepEqual(args.slice(0, 2), ["--host", endpoint]);
+        commands.push(args.slice(2));
+        return responses.shift();
+      },
+    });
+    assert.deepEqual(commands[0], ["image", "inspect", result.image]);
+    assert.equal(result.fingerprint, fingerprint);
+    assert.equal(commands.length, needsBuild ? 3 : 1);
+    if (needsBuild) {
+      assert.deepEqual(
+        commands[1],
+        imageBuildCommand("docker", { ...runtime, image: result.image }, fingerprint).args,
+      );
+      assert.deepEqual(commands[2], commands[0]);
+    }
+    assert.equal(responses.length, 0);
+  }
+});
+
+test("fixture preparation rejects daemon errors, failed builds and unverified post-build images", (t) => {
+  const root = fixtureCheckout(t);
+  for (const [responses, error] of [
+    [[{ status: 1, stderr: "Cannot connect to the Docker daemon" }], /Could not inspect/],
+    [[missing, { status: 2 }], /build failed/],
+    [[missing, { status: 0 }, { status: 1, stderr: "inspect failed" }], /Could not inspect/],
+    [[missing, { status: 0 }, installed("wrong-label")], /could not be verified/],
+  ]) {
+    assert.throws(() => ensureFixtureImage({ root, run: () => responses.shift() }), error);
+    assert.equal(responses.length, 0);
+  }
+  assert.throws(
+    () =>
+      ensureFixtureImage({
+        root,
+        run: () => {
+          const fingerprint = imageSourceFingerprint(root);
+          writeFileSync(join(root, "src/packages/styles/preset.js"), "changed during inspect");
+          return installed(fingerprint);
+        },
+      }),
+    /inputs changed/,
+  );
 });
 
 test("account languages follow realm-provided links and hide unavailable choices", () => {

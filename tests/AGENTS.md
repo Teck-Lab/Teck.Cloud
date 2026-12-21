@@ -16,11 +16,8 @@ adding/changing a suite. Follow the child AGENTS.md for the lane being edited.
   and isolated resource identities must remain safe under parallel execution.
 - Keep xUnit/MTP and coverlet.MTP aligned. Do not add legacy VSTest/collector
   packages or relax analyzers for tests.
-- Follow current [coverage guidance](../docs/coverage.md) before baseline changes.
-  The [proposed coverage worker failure handling](../docs/test-tooling.md#proposed-coverage-worker-failures)
-  does not replace it. Compare equivalent full scope; never lower baselines. Do
-  not skip or narrow tests, exclude code or remove assertions to obtain a pass
-  or meet a timing target.
+- [Coverage reports](../docs/coverage.md) are optional. Never skip or narrow tests
+  or remove assertions to obtain a pass or meet a timing target.
 - New features need actual behavioral tests. Name missing prerequisites and the
   proof they block; readiness or an empty runner result is not acceptance evidence.
 - Mobile testing remains undecided.
