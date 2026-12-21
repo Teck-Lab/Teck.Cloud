@@ -6,7 +6,7 @@ Reconcile Commerce integration with the landed main dependency, history-scan and
 
 Refresh the landed Commerce implementation and Lefthook controls on one new release head based on verified `main`. Open one draft into `main` for TECCL-10 and collect its native CI and both-tier acceptance. TECCL-63 records preparation and publication evidence, not a separate PR. Retain the landed history ledger and scan scope; no new exemption, scanner change, history rewrite, receipt infrastructure or workflow.
 
-The initial release draft now exists as #105. The current amendment authorizes planning one update of that same draft head from its pinned predecessor to the reviewed three-file correction. The initial creation steps are historical. The update requires independent Plan Review and separate Coordination publication authorization; it is not a new branch, PR, or merge authorization.
+Draft #105 already received its one authorized update. The current amendment covers only local recovery of the existing payment-fence integration test: isolate Orders state, bind the provider gate to the seeded order, and keep the original assertions and full coverage gate. Do not write to the draft, change product behavior, or treat a targeted pass as approval to publish.
 
 ## Capabilities
 
