@@ -455,12 +455,15 @@ public static class LicensingHost
     private static bool IsListenerConnection(HttpContext context, GrpcListener? listener)
     {
         var connection = context.Connection;
+
+        // The socket endpoint is independent of request metadata rewritten by forwarding middleware.
         return listener is not null
             && connection.LocalIpAddress is { } local
             && connection.LocalPort == listener.Port
             && NormalizeAddress(local).Equals(NormalizeAddress(listener.Address))
             && (listener.Cleartext
-                ? connection.RemoteIpAddress is { } remote && IsCommerceLoopback(NormalizeAddress(remote))
+                ? context.Features.Get<IConnectionSocketFeature>()?.Socket.RemoteEndPoint is IPEndPoint peer
+                    && IsCommerceLoopback(NormalizeAddress(peer.Address))
                 : context.Features.Get<ITlsHandshakeFeature>() is not null);
     }
 
