@@ -69,8 +69,6 @@ describe("auth HTTP surface", () => {
   test("no generic Better Auth catch-all route exists", () => {
     const authRoot = join(import.meta.dir, "../..");
     const files = routeFiles(authRoot);
-    expect(files.map((file) => file.replace(`${authRoot}/`, ""))).toEqual([
-      "callback/keycloak/route.ts",
-    ]);
+    expect(files).toEqual([join(authRoot, "callback", "keycloak", "route.ts")]);
   });
 });
