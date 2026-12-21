@@ -235,12 +235,14 @@ jobs:
           unit=(tests/unit/**/*.csproj)
           integration=(tests/integration/**/*.csproj)
           (( ${#unit[@]} > 0 && ${#integration[@]} > 0 ))
-          printf '%s\0' "${unit[@]}" "${integration[@]}" | xargs -0 -n1 -P2 bash -ec '
-            limit=10m
+          run_suite() {
+            local limit=10m
             if [[ "$1" == */Commerce.IntegrationTests.csproj ]]; then limit=20m; fi
             echo "Testing $1"
             timeout --kill-after=15s "$limit" dotnet run --no-build -c Release --project "$1" -- --minimum-expected-tests 1
-          ' _
+          }
+          export -f run_suite
+          printf '%s\0' "${unit[@]}" "${integration[@]}" | xargs -0 -n1 -P2 bash -ec "run_suite \"\$1\"" _
 
   aspire:
     name: Application E2E
