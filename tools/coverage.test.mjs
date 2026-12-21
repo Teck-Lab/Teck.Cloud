@@ -137,7 +137,13 @@ function fixture(t) {
     assert.ifError(result.error);
     return { status: result.status, log: result.stdout + result.stderr };
   };
-  return { run, projects, cache, summary: path.join(root, ".artifacts/coverage/summary.json") };
+  return {
+    run,
+    projects,
+    cache,
+    summary: path.join(root, ".artifacts/coverage/summary.json"),
+    baseline: path.join(root, "tools/coverage-baseline.json"),
+  };
 }
 
 test("coverage uses one locked restore and stops before tests on preparation failures", (t) => {
@@ -281,6 +287,41 @@ test("two workers complete all four projects and aggregate fresh and reused cove
   assert.doesNotMatch(reused.log, /active \d/);
   assert.deepEqual(JSON.parse(fs.readFileSync(summary)), fresh);
   assert.equal(run({}, "--reports-only", "--seed-cache").status, 0);
+});
+
+test("baseline update creates a missing baseline and replaces it on improvement", (t) => {
+  const { run, baseline } = fixture(t);
+  fs.unlinkSync(baseline);
+  const initial = run({}, "--update-baseline");
+  assert.equal(initial.status, 0, initial.log);
+  const expected = { Example: { line: 50, branch: 50 } };
+  assert.deepEqual(JSON.parse(fs.readFileSync(baseline, "utf8")), expected);
+
+  fs.writeFileSync(baseline, JSON.stringify({ Example: { line: 25, branch: 25 } }));
+  const updated = run({}, "--reports-only", "--update-baseline");
+  assert.equal(updated.status, 0, updated.log);
+  assert.deepEqual(JSON.parse(fs.readFileSync(baseline, "utf8")), expected);
+  assert.throws(() => fs.statSync(`${baseline}.lock`), { code: "ENOENT" });
+});
+
+test("baseline update preserves corrupt or higher baselines and another writer's lock", (t) => {
+  const { run, baseline } = fixture(t);
+  const lock = `${baseline}.lock`;
+  for (const contents of ["", JSON.stringify({ Example: { line: 60, branch: 50 } })]) {
+    fs.writeFileSync(baseline, contents);
+    assert.equal(run({}, "--update-baseline").status, 1);
+    assert.equal(fs.readFileSync(baseline, "utf8"), contents);
+    assert.throws(() => fs.statSync(lock), { code: "ENOENT" });
+  }
+
+  const contents = JSON.stringify({ Example: { line: 25, branch: 25 } });
+  fs.writeFileSync(baseline, contents);
+  fs.writeFileSync(lock, "pending baseline");
+  const blocked = run({}, "--reports-only", "--update-baseline");
+  assert.equal(blocked.status, 1);
+  assert.match(blocked.log, /EEXIST/);
+  assert.equal(fs.readFileSync(baseline, "utf8"), contents);
+  assert.equal(fs.readFileSync(lock, "utf8"), "pending baseline");
 });
 
 test("startup, signal, empty and duplicate reports each fail without stopping intake", (t) => {

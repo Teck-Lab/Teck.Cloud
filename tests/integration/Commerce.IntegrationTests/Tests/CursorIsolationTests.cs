@@ -104,8 +104,8 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
             cancellationToken).ConfigureAwait(true);
     }
 
-    /// <summary>Equal update instants keep the customer order list ordered by canonical order id.</summary>
-    /// <returns>The tie-break assertion task.</returns>
+    /// <summary>Customer orders sort by descending update instant, then by canonical order id.</summary>
+    /// <returns>The order-list assertion task.</returns>
     [Fact]
     public async Task CustomerOrderListTieBreaksEqualUpdatedAtByOrderId()
     {
@@ -138,16 +138,15 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
                 (await SetUpdatedOnAsync(connectionString, orderId, tied, cancellationToken).ConfigureAwait(true)).ShouldBe(1);
             }
 
-            var response = await seed.CustomerHttp.GetAsync("/v1/commerce/orders?limit=2", seed.CustomerC, cancellationToken).ConfigureAwait(true);
-            response.Status.ShouldBe(HttpStatusCode.OK, response.Body);
-            var page = response.Json();
-            var items = page["items"]!.AsArray();
-            items.Count.ShouldBe(2);
-            _ = page["nextCursor"].ShouldNotBeNull();
-            var returnedIds = items.Select(item => item!["orderId"]!.GetValue<string>()).ToArray();
-            var expectedIds = seeded.Select(orderId => orderId.ToString("D")).Order(StringComparer.Ordinal).ToArray();
-            returnedIds.ShouldBe(expectedIds);
-            items[0]!["updatedAt"]!.GetValue<string>().ShouldBe(items[1]!["updatedAt"]!.GetValue<string>());
+            var byId = seeded.OrderBy(orderId => orderId.ToString("D"), StringComparer.Ordinal).ToArray();
+            await AssertCustomerOrderPairAsync(
+                seed.CustomerHttp, seed.CustomerC, (byId[0], tied), (byId[1], tied), cancellationToken).ConfigureAwait(true);
+
+            // Give the larger ID the later timestamp so the primary ordering must reverse the tie-break.
+            var later = tied.AddDays(1);
+            (await SetUpdatedOnAsync(connectionString, byId[1], later, cancellationToken).ConfigureAwait(true)).ShouldBe(1);
+            await AssertCustomerOrderPairAsync(
+                seed.CustomerHttp, seed.CustomerC, (byId[1], later), (byId[0], tied), cancellationToken).ConfigureAwait(true);
         }
         finally
         {
@@ -212,6 +211,25 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
         (await SetUpdatedOnAsync(connectionString, other.OrderId, leadingCreatedAt.Value.AddHours(-1), cancellationToken).ConfigureAwait(true)).ShouldBe(1);
         await AssertTwoPageContinuationAsync(stack, customerHttp, customerRoute, customerToken, leading.OrderId, other.OrderId, cancellationToken).ConfigureAwait(true);
         await AssertTwoPageContinuationAsync(stack, adminHttp, adminRoute, staffToken, leading.OrderId, other.OrderId, cancellationToken).ConfigureAwait(true);
+    }
+
+    private static async Task AssertCustomerOrderPairAsync(
+        CommerceHttp client,
+        string token,
+        (Guid Id, DateTimeOffset UpdatedAt) first,
+        (Guid Id, DateTimeOffset UpdatedAt) second,
+        CancellationToken cancellationToken)
+    {
+        var response = await client.GetAsync("/v1/commerce/orders?limit=2", token, cancellationToken).ConfigureAwait(true);
+        response.Status.ShouldBe(HttpStatusCode.OK, response.Body);
+        var page = response.Json();
+        var items = page["items"]!.AsArray();
+        items.Count.ShouldBe(2);
+        _ = page["nextCursor"].ShouldNotBeNull();
+        items[0]!["orderId"]!.GetValue<string>().ShouldBe(first.Id.ToString("D"));
+        items[1]!["orderId"]!.GetValue<string>().ShouldBe(second.Id.ToString("D"));
+        items[0]!["updatedAt"]!.GetValue<DateTimeOffset>().ShouldBe(first.UpdatedAt);
+        items[1]!["updatedAt"]!.GetValue<DateTimeOffset>().ShouldBe(second.UpdatedAt);
     }
 
     private static Task WaitForCommittedCheckoutBindingsAsync(
