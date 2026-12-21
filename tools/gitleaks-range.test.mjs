@@ -15,6 +15,15 @@ test("PRs scan the actual head relative to the target, including integration tar
   assert.equal(gitleaksRange("pull_request", { pull_request }), `${base}..${head}`);
 });
 
+test("queues scan all commits between the group base and the synthetic head", () => {
+  const merge_group = { base_sha: base, head_sha: head };
+  assert.equal(gitleaksRange("merge_group", { merge_group }), `${base}..${head}`);
+  assert.throws(() => gitleaksRange("merge_group", {}));
+  assert.throws(() =>
+    gitleaksRange("merge_group", { merge_group: { ...merge_group, head_sha: zero } }),
+  );
+});
+
 test("pushes scan all incoming commits, or the new branch history on creation", () => {
   assert.equal(gitleaksRange("push", { before: base, after: head }), `${base}..${head}`);
   assert.equal(gitleaksRange("push", { before: zero, after: head }), head);

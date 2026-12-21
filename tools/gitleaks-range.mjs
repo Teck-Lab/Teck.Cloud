@@ -13,6 +13,10 @@ export function gitleaksRange(event, payload) {
       const pr = payload.pull_request;
       return `${commit(pr?.base?.sha)}..${commit(pr?.head?.sha)}`;
     }
+    case "merge_group": {
+      const group = payload.merge_group;
+      return `${commit(group?.base_sha)}..${commit(group?.head_sha)}`;
+    }
     case "push": {
       const head = commit(payload.after);
       return payload.before === "0".repeat(40) ? head : `${commit(payload.before)}..${head}`;

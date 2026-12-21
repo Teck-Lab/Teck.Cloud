@@ -16,6 +16,7 @@ const workflow = parse(
 );
 
 test("required check preserves its name and includes every parallel lane", () => {
+  assert.deepEqual(workflow.on.merge_group, { types: ["checks_requested"] });
   assert.equal(workflow.jobs.check.name, "Affected checks");
   assert.equal(workflow.jobs.check.if, "always()");
   assert.deepEqual([...workflow.jobs.check.needs].sort(), [...requiredJobs].sort());
@@ -40,6 +41,16 @@ test("required check preserves its name and includes every parallel lane", () =>
   );
   assert.equal(workflow.jobs.kubernetes.strategy["fail-fast"], false);
   assert.equal(workflow.jobs.kubernetes.env.TECK_KIND_MODE, `\${{ matrix.mode }}`);
+});
+
+test("queue selection and downstream Nx jobs compare the entire merge group", () => {
+  const { outputs, steps } = workflow.jobs.scope;
+  assert.equal(steps.find((s) => s.id === "shas").if, "github.event_name != 'merge_group'");
+  const { env } = steps.find((s) => s.id === "plan");
+  assert.equal(env.NX_BASE, `\${{ github.event.merge_group.base_sha || steps.shas.outputs.base }}`);
+  assert.equal(env.NX_HEAD, `\${{ github.event.merge_group.head_sha || steps.shas.outputs.head }}`);
+  assert.equal(outputs.base, env.NX_BASE);
+  assert.equal(outputs.head, env.NX_HEAD);
 });
 
 test("dispatch and target are passed as data; fast checks precede restore", () => {
@@ -204,7 +215,7 @@ test("native Security gate still requires the separate non-cluster manifest proo
   ]);
   const [gate] = jobs.gate.steps;
   assert.equal(gate.env.KUBERNETES, `\${{ needs.kubernetes-manifests.result }}`);
-  for (const EVENT of ["pull_request", "push", "schedule", "workflow_dispatch"]) {
+  for (const EVENT of ["pull_request", "merge_group", "push", "schedule", "workflow_dispatch"]) {
     for (const [job, status] of [
       ["KUBERNETES", "success"],
       ...["SCOPE", "SECRET_SCAN", "IMAGES", "DEPENDENCIES", "CONFIGURATION", "KUBERNETES"].flatMap(

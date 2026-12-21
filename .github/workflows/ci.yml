@@ -1,6 +1,8 @@
 name: CI
 on:
   pull_request:
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
   workflow_dispatch:
@@ -34,8 +36,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      base: ${{ steps.shas.outputs.base }}
-      head: ${{ steps.shas.outputs.head }}
+      base: ${{ github.event.merge_group.base_sha || steps.shas.outputs.base }}
+      head: ${{ github.event.merge_group.head_sha || steps.shas.outputs.head }}
       child: ${{ steps.plan.outputs.child }}
       incremental: ${{ steps.plan.outputs.incremental }}
       coverage: ${{ steps.plan.outputs.coverage }}
@@ -58,6 +60,7 @@ jobs:
         run: echo "empty-tree=$(git hash-object -w -t tree --stdin < /dev/null)" >> "$GITHUB_OUTPUT"
       - name: Resolve affected baseline
         id: shas
+        if: github.event_name != 'merge_group'
         uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5.1.0
         with:
           main-branch-name: main
@@ -81,8 +84,8 @@ jobs:
       - name: Select affected verification jobs
         id: plan
         env:
-          NX_BASE: ${{ steps.shas.outputs.base }}
-          NX_HEAD: ${{ steps.shas.outputs.head }}
+          NX_BASE: ${{ github.event.merge_group.base_sha || steps.shas.outputs.base }}
+          NX_HEAD: ${{ github.event.merge_group.head_sha || steps.shas.outputs.head }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GITHUB_BASE_REF: ${{ github.base_ref }}
           TECK_CI_KIND_MODE: ${{ inputs.kind_mode }}
