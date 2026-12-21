@@ -4,6 +4,17 @@ GitHub Actions uses Nx's dependency graph, full Git history and nrwl/nx-set-shas
 PRs compare against their base; main compares against the last successful CI run
 so failed changes are not skipped. Without a successful baseline, select everything.
 
+For a GitHub merge queue, both required workflows also run on
+`merge_group.checks_requested`. They test the synthetic commit GitHub proposes
+to merge. Nx compares the entire group from `base_sha` to `head_sha` and uses the
+same lanes as a PR into `main`. Queued runs cannot publish releases.
+
+Enable **Require merge queue** for `main` only after both workflows and their
+scope tools are on the default branch. Keep **Affected checks** and
+**Security and quality gate** required. Start with squash, one PR at a time
+and all checks green. Verify both checks on the first queued SHA. If either is
+missing, investigate the workflow event before resubmitting the PR.
+
 The scope job resolves NX_BASE and NX_HEAD and uses the Nx graph and changed files
 to select jobs in `tools/ci-scope.mjs`. Fast checks start alongside image builds.
 Workspace configuration, formatting and tooling always run. The Keycloak job
@@ -169,6 +180,7 @@ on Monday at 05:23 UTC. Only a newer run for the same PR cancels a prior run.
 | ---------------------------------- | ------------------------ | --------------------------------------------------- | ----------------------------------------------------------- |
 | PR into a branch other than `main` | Commits unique to the PR | Dependency Review and new Bun and NuGet resolutions | Nx-affected images and deployment checks when inputs change |
 | PR into `main`                     | Commits unique to the PR | Dependency Review and full audits                   | All                                                         |
+| Merge queue                        | Group base to group head | Full audits                                         | All                                                         |
 | Push to `main`                     | All commits in the push  | Full audits                                         | All                                                         |
 | Weekly or manual                   | All fetched refs         | Full audits                                         | All                                                         |
 

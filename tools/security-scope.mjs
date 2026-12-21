@@ -14,7 +14,7 @@ const files = (...args) =>
 
 export function scope({ event, target, base, head }, changed) {
   assert(
-    ["pull_request", "schedule", "push", "workflow_dispatch"].includes(event),
+    ["pull_request", "merge_group", "schedule", "push", "workflow_dispatch"].includes(event),
     "Invalid security event",
   );
   if (event === "pull_request") {
