@@ -13,6 +13,15 @@ const targets = {
   static: ["SharedKernel.Infrastructure.IntegrationTests"],
 };
 
+test("queued candidates run the main lanes without a PR base ref", () => {
+  const files = [".github/workflows/ci.yml"];
+  const queued = selectLanes(files, targets, "", { eventName: "merge_group" });
+  assert.deepEqual(queued, selectLanes(files, targets, "main", pr));
+  assert.equal(queued.incremental, false);
+  assert.equal(queued.coverage, true);
+  assert.deepEqual(queued.modes, ["full", "sandbox"]);
+});
+
 test("transitive theme inputs select the deployed image and browser without .NET coverage", () => {
   for (const file of [
     "src/packages/ui/button.tsx",
