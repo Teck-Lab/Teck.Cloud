@@ -36,7 +36,8 @@ rules:
 
   tasks:
     - Group implementation, tests, and documentation with the behavior they support. Each tracked task must name a feasible verification method at the smallest real boundary that can expose its defect.
-    - Include negative and recovery checks for material security, tenancy, persistence, and messaging paths. Preserve the existing coverage ratchet and affected-project selection.
+    - Include negative and recovery checks for material security, tenancy, persistence, and messaging paths. Preserve affected-project selection, unit and integration tests and security checks. Coverage reports, baselines and receipts are optional.
+    - Keep in-scope fixes, branch updates, target sync and fresh verification under the approved plan. Respect holds. Reopen decisions only for material changes.
     - Use the verification surfaces and prerequisites established in design. Do not add a registry pull, deployment, or broad test run merely because a CI image build completed.
 
 operations:

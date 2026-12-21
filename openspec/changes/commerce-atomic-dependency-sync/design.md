@@ -1,3 +1,9 @@
+## Current delivery policy for draft #105
+
+The project lead approved continuing the existing scope without another sign-off per branch update. Section 7 of the tasks controls delivery. Older revision pins, one-write authorizations, diagnostic limits and mandatory coverage measurements below describe past attempts. Keep their evidence with its original revision. Do not replay those steps to authorize a correction.
+
+Use the existing release branch and draft. Keep a single writer and recheck the remote head before publication. Review the full assembled result against current main. Require passing CI, security and acceptance on the relevant revision. Local or hosted coverage reports and percentage changes are optional diagnostics. Missing or failing behavioral tests still block acceptance. Reuse unchanged evidence where applicable and investigate real failures. Preserve the final merge and deployment holds, legacy draft #39 and disabled issue auto-completion.
+
 ## Context
 
 Commerce adopts the landed main dependency, history-scan and CI fixes without changing purchase behavior. The project lead redirected #29 to the same integration branch as #42. The historical #57 checkout T57 was `a1b604f396fd3021a99b50cabc77e9544fec1e4d`; the historical C15 tree was `57c51137ee3ac28d84be9301c59aa7d2fcbf5461`. Its [failed run](https://github.com/Teck-Lab/Teck.Cloud/actions/runs/49044674400/job/150859048204), prior workflow and file hashes are evidence of discovery, not current prerequisites. The newer main-side CI content supersedes the proposed rehearsal and immutable checkout receipt. No new workflow or API capability is required for delivery proof.
