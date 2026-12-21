@@ -6,7 +6,7 @@ Reconcile Commerce integration with the landed main dependency, history-scan and
 
 Refresh the landed Commerce implementation and Lefthook controls on one new release head based on verified `main`. Open one draft into `main` for TECCL-10 and collect its native CI and both-tier acceptance. TECCL-63 records preparation and publication evidence, not a separate PR. Retain the landed history ledger and scan scope; no new exemption, scanner change, history rewrite, receipt infrastructure or workflow.
 
-The earlier one-time update to draft #105 is spent. The local composed corrections and nine measured baseline increases are complete. This amendment plans one new guarded update to the same draft, using only the verified candidate delta. Require independent Plan Review, separate Coordination execution authorization, the existing full coverage guard, and fresh exact-head hosted evidence and independent composed review. No new code, baseline, scanner, workflow, branch, PR, merge or deployment is in scope.
+The guarded update to draft #105 is complete and its write authorization is spent. The exact-head hosted packet is retained. This amendment plans only one local, isolated two-host Redis invalidation proof against the published product tree, using the existing test-only overlay. No product, baseline, scanner, workflow, ref, PR, merge or deployment change is in scope. Independent composed review remains pending.
 
 ## Capabilities
 
