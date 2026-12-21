@@ -11,6 +11,9 @@ public static class BasketErrors
     /// <summary>Gets the empty basket error.</summary>
     public static Error Empty => Error.Conflict("invalid_transition", "The basket has no selection.");
 
+    /// <summary>Gets the error for a stored selection that can no longer be checked out.</summary>
+    public static Error SelectionUnavailable => Error.Conflict("invalid_transition", "The basket selection is no longer available for checkout.");
+
     /// <summary>Gets the unsupported option error.</summary>
     public static Error UnsupportedOption => Error.Validation("unsupported_option", "The selection contains an option that is not currently offered.");
 

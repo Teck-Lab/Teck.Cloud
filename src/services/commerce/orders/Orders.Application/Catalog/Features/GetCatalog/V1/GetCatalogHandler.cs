@@ -1,5 +1,6 @@
 using ErrorOr;
 using SharedKernel.Core.Database;
+using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Catalog;
 using Teck.Cloud.Commerce.Orders.Application.Orders.ReadModels;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
@@ -28,7 +29,7 @@ public static class GetCatalogHandler
         cancellationToken.ThrowIfCancellationRequested();
         _ = orders;
         IReadOnlyList<OfferDto> offers = [
-            .. catalog.GetOffers().Select(static offer => new OfferDto(
+            .. catalog.GetOffers(query.TenantId).Select(static offer => new OfferDto(
                 offer.OfferId,
                 offer.Tier,
                 offer.DisplayName,
@@ -40,6 +41,9 @@ public static class GetCatalogHandler
                         new MoneyDto(addOn.AmountMinor, offer.Currency))),
                 ])),
         ];
-        return ErrorOrFactory.FromAsync(offers);
+        return offers.Count == 0
+            ? Task.FromResult<ErrorOr<IReadOnlyList<OfferDto>>>(
+                Error.Failure(CommerceErrorCodes.DependencyUnavailable, "No catalog offers are available for this tenant."))
+            : ErrorOrFactory.FromAsync(offers);
     }
 }

@@ -70,7 +70,7 @@ public static class PutBasketHandler
             return canonical.FirstError;
         }
 
-        var resolved = catalog.Resolve(canonical.Value);
+        var resolved = catalog.Resolve(canonical.Value, command.TenantId);
         if (resolved.IsError)
         {
             return resolved.FirstError;

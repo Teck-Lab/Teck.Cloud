@@ -30,10 +30,11 @@ public sealed class DecideAdminCommerceOrderEndpoint(IMessageBus bus, OperationC
     {
         var tenantId = Route<string>("tenantId")!;
         var orderId = Route<Guid>("orderId");
-        var body = await CommerceMutationBody.ReadAsync(HttpContext.Request.Body, ct).ConfigureAwait(false);
-        var decision = CommerceMutationBody.ReadString(body?["decision"]);
-        var reason = CommerceMutationBody.ReadString(body?["reason"])?.Trim();
-        var revision = CommerceMutationBody.ReadRevision(body?["expectedRevision"]);
+        using var body = await CommerceMutationBody.ReadAsync(HttpContext.Request.Body, CommerceMutationBody.Shape.Decision, ct).ConfigureAwait(false);
+        var root = body?.RootElement ?? default;
+        var decision = CommerceMutationBody.ReadString(CommerceMutationBody.Member(root, "decision"));
+        var reason = CommerceMutationBody.ReadString(CommerceMutationBody.Member(root, "reason"))?.Trim();
+        var revision = CommerceMutationBody.ReadRevision(CommerceMutationBody.Member(root, "expectedRevision"));
         if (decision is not ("approve" or "reject") ||
             string.IsNullOrWhiteSpace(reason) || reason.Length > 512 || revision is not > 0)
         {

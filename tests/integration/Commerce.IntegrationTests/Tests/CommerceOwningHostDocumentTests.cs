@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using Commerce.IntegrationTests.Infrastructure;
 using Shouldly;
+using Teck.Cloud.Commerce.Orders.Host;
 using Xunit;
 
 #pragma warning disable MA0004, VSTHRD111 // xUnit test methods must not use ConfigureAwait(false).
@@ -18,6 +19,44 @@ public sealed class CommerceOwningHostDocumentTests(CommerceKeycloakFixture keyc
     private const string OrdersDocumentPath = "/openapi/orders-v1.json";
 
     private const string LicensingDocumentPath = "/openapi/licensing-v1.json";
+
+    /// <summary>Orders permits only the two literal addresses for its isolated configuration.</summary>
+    /// <param name="host">The configured listener address.</param>
+    /// <param name="allowed">Whether the address is a contract literal.</param>
+    /// <returns>The startup boundary assertion task.</returns>
+    [Theory]
+    [InlineData("127.0.0.1", true)]
+    [InlineData("[::1]", true)]
+    [InlineData("127.0.0.2", false)]
+    [InlineData("[::ffff:127.0.0.1]", false)]
+    [InlineData("127.1", false)]
+    public async Task OrdersHostEnforcesIsolatedListenerAddresses(string host, bool allowed)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(ct).ConfigureAwait(true);
+        var arguments = CommerceTestConfiguration.Orders(
+            keycloak,
+            stack.Postgres,
+            stack.Rabbit,
+            stack.Redis,
+            stack.Stripe,
+            stack.OrdersAddress,
+            stack.OrdersHttpAddress,
+            stack.LicensingAddress);
+
+        // Keep the original text so URI normalization cannot turn an alias into the allowed literal.
+        var index = Array.FindIndex(arguments, static value => value.StartsWith("--CommerceOrders:Listen:HttpUrl=", StringComparison.Ordinal));
+        arguments[index] = $"--CommerceOrders:Listen:HttpUrl=http://{host}:15080";
+        if (!allowed)
+        {
+            var error = Should.Throw<InvalidOperationException>(() => _ = OrdersHost.Build(arguments));
+            error.Message.ShouldContain("CommerceOrders:Listen:HttpUrl", Case.Sensitive);
+            return;
+        }
+
+        var application = OrdersHost.Build(arguments);
+        await application.DisposeAsync().ConfigureAwait(true);
+    }
 
     /// <summary>The real Orders host serves its own v1 document directly on the private HTTP listener.</summary>
     /// <returns>The document publication assertion task.</returns>

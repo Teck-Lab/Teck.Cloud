@@ -125,10 +125,13 @@ public static class CreateOrderHandler
             return selection.FirstError;
         }
 
-        var resolved = catalog.Resolve(selection.Value);
+        var resolved = catalog.Resolve(selection.Value, command.TenantId);
         if (resolved.IsError)
         {
-            return resolved.FirstError;
+            var error = resolved.FirstError;
+            return string.Equals(error.Code, BasketErrors.UnsupportedOption.Code, StringComparison.Ordinal)
+                ? BasketErrors.SelectionUnavailable
+                : error;
         }
 
         var orderId = CheckoutIds.OrderId(command.TenantId, command.SubjectId, canonicalKey);

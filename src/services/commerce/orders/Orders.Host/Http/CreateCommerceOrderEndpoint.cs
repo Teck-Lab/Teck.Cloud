@@ -29,8 +29,8 @@ public sealed class CreateCommerceOrderEndpoint(
     /// <inheritdoc/>
     public override async Task HandleAsync(CancellationToken ct)
     {
-        var body = await CommerceMutationBody.ReadAsync(HttpContext.Request.Body, ct).ConfigureAwait(false);
-        var basketRevision = CommerceMutationBody.ReadRevision(body?["basketRevision"]);
+        using var body = await CommerceMutationBody.ReadAsync(HttpContext.Request.Body, CommerceMutationBody.Shape.Checkout, ct).ConfigureAwait(false);
+        var basketRevision = CommerceMutationBody.ReadRevision(CommerceMutationBody.Member(body?.RootElement ?? default, "basketRevision"));
         var key = HttpContext.Request.Headers["Idempotency-Key"].ToString();
         if (basketRevision is null || !Guid.TryParseExact(key, "D", out _))
         {

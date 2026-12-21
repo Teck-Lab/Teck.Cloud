@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ErrorOr;
 using FastEndpoints;
 using SharedKernel.Core.MultiTenancy;
@@ -25,14 +26,13 @@ public sealed class PutCommerceBasketEndpoint(IMessageBus bus, OperationContext 
     /// <inheritdoc/>
     public override async Task HandleAsync(CancellationToken ct)
     {
-        var body = await CommerceMutationBody.ReadAsync(HttpContext.Request.Body, ct).ConfigureAwait(false);
-        var expectedRevision = CommerceMutationBody.ReadRevision(body?["expectedRevision"]);
-        var selection = body?["selection"];
-        var offer = selection as System.Text.Json.Nodes.JsonObject;
-        var offerId = CommerceMutationBody.ReadString(offer?["offerId"]);
-        var addOnCodes = CommerceMutationBody.ReadAddOns(offer?["addOnCodes"]);
-        if (expectedRevision is null || !body!.ContainsKey("selection") ||
-            (selection is not null && (string.IsNullOrWhiteSpace(offerId) || addOnCodes is null)))
+        using var body = await CommerceMutationBody.ReadAsync(HttpContext.Request.Body, CommerceMutationBody.Shape.Basket, ct).ConfigureAwait(false);
+        var root = body?.RootElement ?? default;
+        var expectedRevision = CommerceMutationBody.ReadRevision(CommerceMutationBody.Member(root, "expectedRevision"));
+        var selection = CommerceMutationBody.Member(root, "selection");
+        var offerId = CommerceMutationBody.ReadString(CommerceMutationBody.Member(selection, "offerId"));
+        var addOnCodes = CommerceMutationBody.ReadAddOns(CommerceMutationBody.Member(selection, "addOnCodes"));
+        if (expectedRevision is null || (selection.ValueKind != JsonValueKind.Null && (string.IsNullOrWhiteSpace(offerId) || addOnCodes is null)))
         {
             _ = await Send.ResultAsync(CommerceHttpFailure.Result("invalid_request")).ConfigureAwait(false);
             return;

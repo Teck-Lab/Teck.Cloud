@@ -1,7 +1,11 @@
+using System.Net;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -60,9 +64,11 @@ public static partial class CommerceEdgeProxyExtensions
         ValidateRoutes(routes);
         _ = services.AddSingleton(options);
 
-        // Admission is evaluated from the installed route/cluster snapshot. Configuration reloads can
-        // never partially apply a new origin or transport to that snapshot: an invalid or changed reload
-        // closes admission instead of continuing to serve the startup snapshot.
+        // A live Kestrel rebind could replace the validated socket before admission sees the change.
+        _ = services.AddOptions<KestrelServerOptions>().Configure<IConfiguration>(static (server, configuration) =>
+            _ = server.Configure(configuration.GetSection("Kestrel"), reloadOnChange: false));
+
+        // The listener and routes are fixed at startup; changes to the downstream transport still close admission.
         _ = services.AddSingleton(provider => new CommerceEdgeAdmission(
             options,
             provider.GetRequiredService<IConfiguration>(),
@@ -70,6 +76,7 @@ public static partial class CommerceEdgeProxyExtensions
             provider.GetRequiredService<ILogger<CommerceEdgeAdmission>>()));
         _ = services.AddSingleton<IStartupFilter>(provider =>
             new CommerceEdgeAdmissionStartupFilter(provider.GetRequiredService<CommerceEdgeAdmission>()));
+        _ = services.AddHostedService<CommerceEdgeListenerStartup>();
 
         var proxy = services.AddReverseProxy().LoadFromMemory(RouteConfigs(routes), [OrdersCluster(options)]);
         _ = proxy.AddTransforms(transform =>
@@ -143,6 +150,7 @@ public static partial class CommerceEdgeProxyExtensions
         private readonly ILogger _logger;
         private readonly IDisposable? _subscription;
         private readonly Lock _reloadGate = new();
+        private BoundListener? _listener;
         private bool _open;
 
         internal CommerceEdgeAdmission(
@@ -159,23 +167,84 @@ public static partial class CommerceEdgeProxyExtensions
             _configuration = configuration;
             _environment = environment;
             _logger = logger;
-            ValidateConfiguredListeners();
+            ValidateConfiguredListener(listener: null);
             Volatile.Write(ref _open, SnapshotStillApplies());
             _subscription = ChangeToken.OnChange(configuration.GetReloadToken, Reload);
         }
 
-        internal CommerceGatewayOptions Installed { get; }
+        public CommerceGatewayOptions Installed { get; }
 
-        internal bool IsOpen => Volatile.Read(ref _open);
+        public bool IsOpen => Volatile.Read(ref _open);
 
         /// <inheritdoc/>
         public void Dispose() => _subscription?.Dispose();
+
+        internal void Bind(IServer server)
+        {
+            var addresses = server.Features.Get<IServerAddressesFeature>()?.Addresses;
+            if (addresses is not { Count: 1 })
+            {
+                throw new InvalidOperationException("The Commerce edge requires exactly one effective HTTPS listener.");
+            }
+
+            var origin = ParseHttpsOrigin(addresses.Single());
+            _ = IPAddress.TryParse(origin.Host, out var address);
+            if (origin.Port == 0 || (address is null && !IsLoopbackName(origin.Host)))
+            {
+                throw new InvalidOperationException("The Commerce edge requires an effective TCP HTTPS listener.");
+            }
+
+            var listener = new BoundListener(origin.Port, address);
+            lock (_reloadGate)
+            {
+                ValidateConfiguredListener(listener);
+                Volatile.Write(ref _listener, listener);
+            }
+        }
+
+        internal bool Admits(HttpContext context)
+        {
+            var listener = Volatile.Read(ref _listener);
+            return listener is not null
+                && context.Features.Get<ITlsHandshakeFeature>() is not null
+                && context.Connection.LocalPort == listener.Port
+                && context.Connection.LocalIpAddress is { } local
+                && MatchesAddress(listener.Address, local);
+        }
 
         [LoggerMessage(
             EventId = 1,
             Level = LogLevel.Error,
             Message = "The Commerce edge configuration reload was rejected; proxy admission is closed: {Reason}")]
         private static partial void ConfigurationReloadRejected(ILogger logger, string reason);
+
+        private static Uri ParseHttpsOrigin(string value) =>
+            Uri.TryCreate(value, UriKind.Absolute, out var url)
+            && url.UserInfo.Length == 0
+            && url.Query.Length == 0
+            && url.Fragment.Length == 0
+            && string.Equals(url.AbsolutePath, "/", StringComparison.Ordinal)
+            && string.Equals(url.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal)
+                ? url
+                : throw new InvalidOperationException(
+                    "Commerce edge listeners must be absolute HTTPS origins without path, query, fragment or user information.");
+
+        private static bool IsLoopbackName(string host) =>
+            string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
+
+        private static bool MatchesAddress(IPAddress? address, IPAddress local)
+        {
+            if (address is null)
+            {
+                return IPAddress.IsLoopback(local);
+            }
+
+            var normalized = local.IsIPv4MappedToIPv6 ? local.MapToIPv4() : local;
+            return address.Equals(IPAddress.IPv6Any)
+                || (address.Equals(IPAddress.Any) && normalized.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                || address.Equals(normalized);
+        }
 
         private void Reload()
         {
@@ -189,7 +258,6 @@ public static partial class CommerceEdgeProxyExtensions
         {
             try
             {
-                ValidateConfiguredListeners();
                 var current = CommerceGatewayOptions.Load(_configuration, _environment);
                 return string.Equals(
                         current.OrdersHttpAddress.AbsoluteUri,
@@ -204,7 +272,7 @@ public static partial class CommerceEdgeProxyExtensions
             }
         }
 
-        private void ValidateConfiguredListeners()
+        private void ValidateConfiguredListener(BoundListener? listener)
         {
             var urls = _configuration["urls"];
             if (string.IsNullOrWhiteSpace(urls))
@@ -212,20 +280,38 @@ public static partial class CommerceEdgeProxyExtensions
                 return;
             }
 
-            foreach (var value in urls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            var configured = ParseHttpsOrigin(urls.Trim());
+            if (listener is not null && ((configured.Port != 0 && configured.Port != listener.Port)
+                || (IPAddress.TryParse(configured.Host, out var address) && !address.Equals(listener.Address))
+                || (IsLoopbackName(configured.Host) && listener.Address is { } effective && !IPAddress.IsLoopback(effective))))
             {
-                if (!Uri.TryCreate(value, UriKind.Absolute, out var url)
-                    || url.UserInfo.Length != 0
-                    || url.Query.Length != 0
-                    || url.Fragment.Length != 0
-                    || !string.Equals(url.AbsolutePath, "/", StringComparison.Ordinal)
-                    || !string.Equals(url.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))
-                {
-                    throw new InvalidOperationException(
-                        "Commerce edge listeners must be absolute HTTPS origins without path, query, fragment or user information.");
-                }
+                throw new InvalidOperationException("The effective Commerce edge listener does not match the configured HTTPS origin.");
             }
         }
+
+        private sealed record BoundListener(int Port, IPAddress? Address);
+    }
+
+    /// <summary>Validates Kestrel's effective addresses after binding, including an OS-assigned port.</summary>
+    /// <param name="server">The running edge server.</param>
+    /// <param name="admission">The admission state to bind to the listener.</param>
+    private sealed class CommerceEdgeListenerStartup(IServer server, CommerceEdgeAdmission admission) : IHostedLifecycleService
+    {
+        public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StartedAsync(CancellationToken cancellationToken)
+        {
+            admission.Bind(server);
+            return Task.CompletedTask;
+        }
+
+        public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     /// <summary>Rejects every request before credential parsing on a listener the transport policy forbids.</summary>
@@ -248,7 +334,7 @@ public static partial class CommerceEdgeProxyExtensions
             RequestDelegate next,
             CommerceEdgeAdmission admission)
         {
-            if (context.Features.Get<ITlsHandshakeFeature>() is null)
+            if (!admission.Admits(context))
             {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 context.Response.ContentLength = 0;

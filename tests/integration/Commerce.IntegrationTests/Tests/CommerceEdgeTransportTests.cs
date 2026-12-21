@@ -187,6 +187,71 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
         error.Message.ShouldContain("absolute HTTPS origins", Case.Sensitive);
     }
 
+    /// <summary>Effective Kestrel listeners must match the single public HTTPS boundary.</summary>
+    /// <param name="alternateHttps">Whether to configure two HTTPS listeners rather than one cleartext listener.</param>
+    /// <returns>The startup rejection assertion task.</returns>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AdminEdgeRejectsDisallowedEffectiveBindings(bool alternateHttps)
+    {
+        var arguments = HostArguments("Testing", "IsolatedDevelopment", "http://127.0.0.1:15080");
+        var application = AdminGatewayHostApi.Build(arguments, builder =>
+        {
+            CommerceEdgeTls.Configure(builder);
+            _ = builder.WebHost.ConfigureKestrel(options =>
+            {
+                if (alternateHttps)
+                {
+                    options.Listen(IPAddress.Loopback, 0, static listen => _ = listen.UseHttps());
+                    options.Listen(IPAddress.Loopback, 0, static listen => _ = listen.UseHttps());
+                }
+                else
+                {
+                    options.Listen(IPAddress.Loopback, 0);
+                }
+            });
+        });
+        await using var applicationLifetime = application.ConfigureAwait(true);
+        var ct = TestContext.Current.CancellationToken;
+        var error = await Should.ThrowAsync<InvalidOperationException>(() => application.StartAsync(ct)).ConfigureAwait(true);
+        error.Message.ShouldContain(alternateHttps ? "exactly one effective HTTPS listener" : "absolute HTTPS origins", Case.Sensitive);
+    }
+
+    /// <summary>A rejected listener reload leaves the named HTTPS origin and its authorized route available.</summary>
+    /// <returns>The live listener and forwarding assertions.</returns>
+    [Fact]
+    public async Task AdminEdgeKeepsValidatedHttpsListenerAfterInvalidReload()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var identity = await FakeCommerceIdentityService.StartAsync(ct).ConfigureAwait(true);
+        await using var upstream = await FakeOrdersUpstream.StartAsync(ct).ConfigureAwait(true);
+        const string endpoint = "Kestrel:Endpoints:Commerce:Url";
+        var listener = new MemoryConfigurationOverrides();
+        await using var edge = await AdminEdgeHarness.StartAsync(identity, upstream, ct, listener.Configure).ConfigureAwait(true);
+        var token = AdminIngressToken(identity, kind: null);
+        var tenant = Guid.NewGuid();
+        var order = Guid.NewGuid();
+        await AssertNamedRouteAsync().ConfigureAwait(true);
+
+        listener.Configuration[endpoint] = "http://127.0.0.1:0";
+        listener.Configuration["urls"] = "http://127.0.0.1:0";
+        listener.Configuration.Reload();
+        await AssertNamedRouteAsync().ConfigureAwait(true);
+        edge.EffectiveAddress.ShouldBe(edge.Address);
+        identity.Exchanges.Count.ShouldBe(2);
+        upstream.Requests.Count.ShouldBe(2);
+
+        async Task AssertNamedRouteAsync()
+        {
+            using var request = CreateStaffRequest(StaffRoutes[0], token, tenant, order);
+            request.Headers.Host = CommerceEdgeTls.LoopbackHost;
+            request.Headers.ConnectionClose = true;
+            using var response = await edge.Client.SendAsync(request, ct).ConfigureAwait(true);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+    }
+
     /// <summary>A real edge host composes the accepted Testing isolated literal-loopback profile.</summary>
     /// <returns>The composition assertion task.</returns>
     [Fact]
@@ -1329,6 +1394,21 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
         }
     }
 
+    private sealed class MemoryConfigurationOverrides
+    {
+        internal IConfigurationRoot Configuration { get; private set; } = null!;
+
+        internal void Configure(WebApplicationBuilder builder)
+        {
+            Configuration = builder.Configuration;
+            _ = builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                ["urls"] = "https://" + CommerceEdgeTls.LoopbackHost + ":0",
+                ["Kestrel:Endpoints:Commerce:Url"] = "https://127.0.0.1:0",
+            });
+        }
+    }
+
     private sealed class AdminEdgeHarness : IAsyncDisposable
     {
         private readonly WebApplication _application;
@@ -1345,6 +1425,8 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
         internal Uri Address { get; }
 
         internal HttpClient Client { get; }
+
+        internal Uri EffectiveAddress => BoundAddress(_application);
 
         /// <inheritdoc/>
         public async ValueTask DisposeAsync()
@@ -1364,7 +1446,8 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
         internal static Task<AdminEdgeHarness> StartAsync(
             FakeCommerceIdentityService identity,
             FakeOrdersUpstream upstream,
-            CancellationToken cancellationToken) =>
+            CancellationToken cancellationToken,
+            Action<WebApplicationBuilder>? configure = null) =>
             StartAsync(
                 [
                     "--environment=Testing",
@@ -1379,19 +1462,23 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
                     "--Commerce:Identity:ClientId=" + CommerceAuth.AdminGatewayClientId,
                     "--Commerce:Identity:ClientSecret=admin-edge-test-secret",
                 ],
-                static application => new AdminEdgeHarness(application, BoundAddress(application)),
+                configure,
                 cancellationToken);
 
         private static async Task<AdminEdgeHarness> StartAsync(
             string[] arguments,
-            Func<WebApplication, AdminEdgeHarness> create,
+            Action<WebApplicationBuilder>? configure,
             CancellationToken cancellationToken)
         {
-            var application = AdminGatewayHostApi.Build(arguments, CommerceEdgeTls.Configure);
+            var application = AdminGatewayHostApi.Build(arguments, builder =>
+            {
+                CommerceEdgeTls.Configure(builder);
+                configure?.Invoke(builder);
+            });
             try
             {
                 await application.StartAsync(cancellationToken).ConfigureAwait(false);
-                return create(application);
+                return new AdminEdgeHarness(application, BoundAddress(application));
             }
             catch
             {

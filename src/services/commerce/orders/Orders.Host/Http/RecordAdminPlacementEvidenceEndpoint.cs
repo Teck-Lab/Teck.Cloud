@@ -29,10 +29,11 @@ public sealed class RecordAdminPlacementEvidenceEndpoint(IMessageBus bus, Operat
     {
         var tenantId = Route<string>("tenantId")!;
         var orderId = Route<Guid>("orderId");
-        var body = await CommerceMutationBody.ReadAsync(HttpContext.Request.Body, ct).ConfigureAwait(false);
-        var placementId = CommerceMutationBody.ReadString(body?["placementId"]);
-        var reference = CommerceMutationBody.ReadString(body?["evidenceReference"])?.Trim();
-        var revision = CommerceMutationBody.ReadRevision(body?["expectedRevision"]);
+        using var body = await CommerceMutationBody.ReadAsync(HttpContext.Request.Body, CommerceMutationBody.Shape.PlacementEvidence, ct).ConfigureAwait(false);
+        var root = body?.RootElement ?? default;
+        var placementId = CommerceMutationBody.ReadString(CommerceMutationBody.Member(root, "placementId"));
+        var reference = CommerceMutationBody.ReadString(CommerceMutationBody.Member(root, "evidenceReference"))?.Trim();
+        var revision = CommerceMutationBody.ReadRevision(CommerceMutationBody.Member(root, "expectedRevision"));
         if (!Guid.TryParse(placementId, out _) ||
             string.IsNullOrWhiteSpace(reference) || reference.Length > 512 || revision is not > 0)
         {

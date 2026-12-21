@@ -39,6 +39,116 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         await AssertReadyPlacementAsync(actor, checkout, tier, cancellationToken).ConfigureAwait(true);
     }
 
+    /// <summary>A dedicated placement for another tenant cannot be advertised or billed.</summary>
+    /// <returns>The tenant-scoped catalog and purchase assertions.</returns>
+    [Fact]
+    public async Task ReplicaEligibilityFollowsAuthenticatedTenant()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var stack = await CommerceStack.StartAsync(keycloak, ct).ConfigureAwait(true);
+        await using var stackLifetime = stack.ConfigureAwait(true);
+        var account = keycloak.CustomerC;
+        var token = (await keycloak.CustomerTokenAsync(account, ct).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var catalog = await customer.GetAsync("/v1/commerce/catalog", token, ct).ConfigureAwait(true);
+        catalog.Status.ShouldBe(HttpStatusCode.OK, catalog.Body);
+        var offer = catalog.Json()["offers"]!.AsArray().ShouldHaveSingleItem();
+        offer!["offerId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.SharedOfferId);
+
+        var basket = await CommerceFlow.PutBasketAsync(customer, token, CommerceTestConfiguration.SharedOfferId, [], ct).ConfigureAwait(true);
+        var rejected = await customer.PutAsync(
+            "/v1/commerce/basket",
+            token,
+            new JsonObject
+            {
+                ["expectedRevision"] = basket.Revision,
+                ["selection"] = new JsonObject
+                {
+                    ["offerId"] = CommerceTestConfiguration.DedicatedOfferId,
+                    ["addOnCodes"] = new JsonArray(CommerceTestConfiguration.ReplicaAddOnCode),
+                },
+            },
+            ct).ConfigureAwait(true);
+        AssertUnsupportedOption(rejected);
+        await AssertLegacyReplicaBasketCannotCheckOutAsync(stack, customer, account, token, basket.Revision, ct).ConfigureAwait(true);
+    }
+
+    /// <summary>A catalog with no eligible offers returns the declared unavailable response.</summary>
+    /// <returns>The catalog response assertion.</returns>
+    [Fact]
+    public async Task CatalogWithoutTenantOffersIsUnavailable()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var stack = await CommerceStack.StartAsync(keycloak, ct).ConfigureAwait(true);
+        await using var lifetime = stack.ConfigureAwait(true);
+        var dedicatedOnly = StandardOrdersArguments(stack).Where(static arg =>
+            !arg.StartsWith("--CommerceOrders:Catalog:Offers:0:", StringComparison.Ordinal));
+        await stack.Orders.RestartAsync([.. dedicatedOnly], ct).ConfigureAwait(true);
+
+        const string catalogPath = "/v1/commerce/catalog";
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var eligibleToken = (await keycloak.CustomerTokenAsync(keycloak.CustomerB, ct).ConfigureAwait(true)).AccessToken;
+        var available = await customer.GetAsync(catalogPath, eligibleToken, ct).ConfigureAwait(true);
+        available.Status.ShouldBe(HttpStatusCode.OK, available.Body);
+        var offer = available.Json()["offers"]!.AsArray().ShouldHaveSingleItem();
+        offer!["offerId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.DedicatedOfferId);
+
+        var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerC, ct).ConfigureAwait(true)).AccessToken;
+        var catalog = await customer.GetAsync(catalogPath, token, ct).ConfigureAwait(true);
+        catalog.Status.ShouldBe(HttpStatusCode.ServiceUnavailable, catalog.Body);
+        catalog.Json()["code"]!.GetValue<string>().ShouldBe("dependency_unavailable");
+
+        var delegated = await CommerceFlow.CustomerOrdersTokenAsync(keycloak, token, keycloak.TenantTwoAlias, ct).ConfigureAwait(true);
+        using var orders = new CommerceHttp(stack.OrdersHttpAddress);
+        var owningResponse = await orders.GetAsync(catalogPath, delegated, ct).ConfigureAwait(true);
+        owningResponse.Status.ShouldBe(HttpStatusCode.ServiceUnavailable, owningResponse.Body);
+        owningResponse.Json()["code"]!.GetValue<string>().ShouldBe("dependency_unavailable");
+    }
+
+    /// <summary>A dedicated primary does not inherit replica access from another tenant.</summary>
+    /// <returns>The tenant-scoped offer and purchase assertions.</returns>
+    [Fact]
+    public async Task DedicatedPrimaryCannotUseAnotherTenantsReplica()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var stack = await CommerceStack.StartAsync(keycloak, ct).ConfigureAwait(true);
+        await using var lifetime = stack.ConfigureAwait(true);
+        await stack.Orders.RestartAsync(
+            [
+                .. StandardOrdersArguments(stack),
+                "--CommerceOrders:Placements:2:PlacementId=dedicated-primary-only",
+                "--CommerceOrders:Placements:2:Tier=dedicated",
+                "--CommerceOrders:Placements:2:PrimarySecretReference=" + CommerceTestConfiguration.DedicatedPlacementReference,
+                "--CommerceOrders:Placements:2:DedicatedTenantId=" + keycloak.TenantTwoId.ToString("D"),
+            ],
+            ct).ConfigureAwait(true);
+
+        var account = keycloak.CustomerC;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var token = (await keycloak.CustomerTokenAsync(account, ct).ConfigureAwait(true)).AccessToken;
+        var otherToken = (await keycloak.CustomerTokenAsync(keycloak.CustomerB, ct).ConfigureAwait(true)).AccessToken;
+        var dedicated = await DedicatedOfferAsync(customer, token, ct).ConfigureAwait(true);
+        dedicated["addOns"]!.AsArray().ShouldBeEmpty();
+        var other = await DedicatedOfferAsync(customer, otherToken, ct).ConfigureAwait(true);
+        other["addOns"]!.AsArray().ShouldHaveSingleItem()!["code"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.ReplicaAddOnCode);
+
+        var basket = await CommerceFlow.PutBasketAsync(customer, token, CommerceTestConfiguration.DedicatedOfferId, [], ct).ConfigureAwait(true);
+        AssertUnsupportedOption(await customer.PutAsync(
+            "/v1/commerce/basket",
+            token,
+            new JsonObject
+            {
+                ["expectedRevision"] = basket.Revision,
+                ["selection"] = new JsonObject
+                {
+                    ["offerId"] = CommerceTestConfiguration.DedicatedOfferId,
+                    ["addOnCodes"] = new JsonArray(CommerceTestConfiguration.ReplicaAddOnCode),
+                },
+            },
+            ct).ConfigureAwait(true));
+        await AssertLegacyReplicaBasketCannotCheckOutAsync(stack, customer, account, token, basket.Revision, ct).ConfigureAwait(true);
+    }
+
     /// <summary>A signed paid notification alone never substitutes for the authoritative unpaid read on either tier.</summary>
     /// <param name="tier">The selected tier.</param>
     /// <param name="replicaAddOn">Whether the dedicated replica add-on is selected.</param>
@@ -176,6 +286,60 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
                 ["selection"] = new JsonObject { ["offerId"] = offerId, ["addOnCodes"] = new JsonArray("unverifiedFixtureCapability") },
             },
             cancellationToken).ConfigureAwait(true);
+        AssertUnsupportedOption(rejected);
+    }
+
+    private static string[] StandardOrdersArguments(CommerceStack stack) => CommerceTestConfiguration.Orders(
+        stack.Keycloak,
+        stack.Postgres,
+        stack.Rabbit,
+        stack.Redis,
+        stack.Stripe,
+        stack.OrdersAddress,
+        stack.OrdersHttpAddress,
+        stack.LicensingAddress);
+
+    private static async Task<JsonNode> DedicatedOfferAsync(CommerceHttp customer, string token, CancellationToken cancellationToken)
+    {
+        var catalog = await customer.GetAsync("/v1/commerce/catalog", token, cancellationToken).ConfigureAwait(true);
+        catalog.Status.ShouldBe(HttpStatusCode.OK, catalog.Body);
+        return catalog.Json()["offers"]!.AsArray().Single(static offer =>
+            string.Equals(offer?["offerId"]?.GetValue<string>(), CommerceTestConfiguration.DedicatedOfferId, StringComparison.Ordinal))!;
+    }
+
+    private static async Task AssertLegacyReplicaBasketCannotCheckOutAsync(
+        CommerceStack stack,
+        CommerceHttp customer,
+        CustomerAccount account,
+        string token,
+        uint revision,
+        CancellationToken cancellationToken)
+    {
+        var connection = stack.Postgres.Orders.ConnectionString;
+
+        // Model a basket saved before tenant-specific eligibility was enforced.
+        (await Db.ExecuteAsync(
+            connection,
+            "UPDATE orders.\"Baskets\" SET \"OfferId\" = $1, \"AddOnCodesCsv\" = $2 WHERE \"TenantId\" = $3 AND \"SubjectId\" = $4",
+            cancellationToken,
+            CommerceTestConfiguration.DedicatedOfferId,
+            CommerceTestConfiguration.ReplicaAddOnCode,
+            account.TenantId.ToString("D"),
+            account.SubjectId).ConfigureAwait(true)).ShouldBe(1);
+        var key = Guid.NewGuid().ToString("D");
+        var rejected = await customer.PostAsync(
+            "/v1/commerce/orders",
+            token,
+            new JsonObject { ["basketRevision"] = revision },
+            cancellationToken,
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["Idempotency-Key"] = key }).ConfigureAwait(true);
+        rejected.Status.ShouldBe(HttpStatusCode.Conflict, rejected.Body);
+        rejected.Json()["code"]!.GetValue<string>().ShouldBe("invalid_transition");
+        (await Db.ScalarAsync(connection, "SELECT count(*) FROM orders.\"Orders\"", cancellationToken).ConfigureAwait(true)).ShouldBe(0);
+    }
+
+    private static void AssertUnsupportedOption(ApiResponse rejected)
+    {
         rejected.Status.ShouldBe(HttpStatusCode.UnprocessableEntity, rejected.Body);
         rejected.Json()["code"]!.GetValue<string>().ShouldBe("unsupported_option");
     }

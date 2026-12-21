@@ -15,9 +15,29 @@ public sealed class CatalogService(IOptions<CatalogOptions> options, IPlacementP
     private const string ReplicaAddOn = "replicaReadAccess";
 
     /// <summary>Lists only currently configured and backed offers.</summary>
+    /// <param name="tenantId">The authenticated tenant.</param>
     /// <returns>The advertised offers.</returns>
-    public IReadOnlyList<CatalogOffer> GetOffers()
+    public IReadOnlyList<CatalogOffer> GetOffers(string tenantId)
     {
+        var dedicated = false;
+        var replica = false;
+        if (Guid.TryParse(tenantId, out var tenant))
+        {
+            foreach (var registration in placement.Registrations)
+            {
+                if (registration.DedicatedTenantId == tenant
+                    && string.Equals(registration.Tier, "dedicated", StringComparison.OrdinalIgnoreCase))
+                {
+                    dedicated = true;
+                    if (registration.ReplicaConfigured)
+                    {
+                        replica = true;
+                        break;
+                    }
+                }
+            }
+        }
+
         var advertised = new List<CatalogOffer>();
         foreach (var offer in options.Value.Offers)
         {
@@ -29,7 +49,7 @@ public sealed class CatalogService(IOptions<CatalogOptions> options, IPlacementP
                 continue;
             }
 
-            if (tier == Tier.Dedicated && !HasDedicatedPlacement())
+            if (tier == Tier.Dedicated && !dedicated)
             {
                 continue;
             }
@@ -39,7 +59,7 @@ public sealed class CatalogService(IOptions<CatalogOptions> options, IPlacementP
             {
                 if (!string.Equals(addOn.Code, ReplicaAddOn, StringComparison.Ordinal)
                     || tier != Tier.Dedicated
-                    || !HasReplicaPlacement()
+                    || !replica
                     || string.IsNullOrWhiteSpace(addOn.DisplayName)
                     || addOn.AmountMinor <= 0)
                 {
@@ -57,11 +77,12 @@ public sealed class CatalogService(IOptions<CatalogOptions> options, IPlacementP
 
     /// <summary>Resolves and prices a canonical selection against the advertised catalog.</summary>
     /// <param name="selection">The canonical selection.</param>
+    /// <param name="tenantId">The authenticated tenant.</param>
     /// <returns>The priced selection, or a stable error.</returns>
-    public ErrorOr<ResolvedSelection> Resolve(BasketSelection selection)
+    public ErrorOr<ResolvedSelection> Resolve(BasketSelection selection, string tenantId)
     {
         ArgumentNullException.ThrowIfNull(selection);
-        var offer = GetOffers().FirstOrDefault(candidate => string.Equals(candidate.OfferId, selection.OfferId, StringComparison.Ordinal));
+        var offer = GetOffers(tenantId).FirstOrDefault(candidate => string.Equals(candidate.OfferId, selection.OfferId, StringComparison.Ordinal));
         if (offer is null)
         {
             return BasketErrors.UnsupportedOption;
@@ -89,16 +110,6 @@ public sealed class CatalogService(IOptions<CatalogOptions> options, IPlacementP
             ? money.FirstError
             : new ResolvedSelection(offer.Tier, money.Value, new BillingPrice(offer.OfferId, TierName(offer.Tier), lines));
     }
-
-    /// <summary>Gets whether a dedicated placement is configured.</summary>
-    /// <returns>Whether a dedicated offering is backed.</returns>
-    public bool HasDedicatedPlacement() => placement.Registrations.Any(static registration =>
-        string.Equals(registration.Tier, "dedicated", StringComparison.OrdinalIgnoreCase));
-
-    /// <summary>Gets whether a dedicated placement with a read-only replica is configured.</summary>
-    /// <returns>Whether the replica add-on is backed.</returns>
-    public bool HasReplicaPlacement() => placement.Registrations.Any(static registration =>
-        string.Equals(registration.Tier, "dedicated", StringComparison.OrdinalIgnoreCase) && registration.ReplicaConfigured);
 
     private static bool TryParseTier(string? value, out Tier tier)
     {

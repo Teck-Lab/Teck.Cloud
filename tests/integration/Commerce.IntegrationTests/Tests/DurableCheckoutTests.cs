@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json.Nodes;
 using Commerce.IntegrationTests.Infrastructure;
 using Grpc.Core;
@@ -78,6 +80,47 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             new JsonObject { ["placementId"] = true, ["evidenceReference"] = "verified", ["expectedRevision"] = 2 },
             ct).ConfigureAwait(true);
         AssertMutationProblem(evidence, HttpStatusCode.BadRequest, "invalid_request");
+    }
+
+    /// <summary>All mutation shapes reject undeclared or ambiguous request members.</summary>
+    /// <param name="endpoint">The route receiving the invalid body.</param>
+    /// <param name="body">A representative invalid JSON object.</param>
+    /// <returns>The response contract assertion task.</returns>
+    [Theory]
+    [InlineData("basket", """{"expectedRevision":0,"expectedRevision":0,"selection":null}""")]
+    [InlineData("basket", """{"expectedRevision":0,"selection":{"offerId":"offer","offerId":"offer","addOnCodes":[]}}""")]
+    [InlineData("basket", """{"expectedRevision":0,"selection":{"offerId":"offer","addOnCodes":[],"price":1}}""")]
+    [InlineData("basket", """{"expectedRevision":0,"selection":null,"Selection":null}""")]
+    [InlineData("checkout", """{"basketRevision":1,"currency":"USD"}""")]
+    [InlineData("decision", """{"decision":"approve","reason":"review","expectedRevision":1,"actorId":"other"}""")]
+    [InlineData("placement-evidence", """{"placementId":"22222222-2222-4222-8222-222222222222","evidenceReference":"verified","expectedRevision":1,"extra":null}""")]
+    public async Task UndeclaredOrDuplicateCommerceMutationMembersReturnInvalidRequest(string endpoint, string body)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(ct).ConfigureAwait(true);
+        var staff = string.Equals(endpoint, "decision", StringComparison.Ordinal)
+            || string.Equals(endpoint, "placement-evidence", StringComparison.Ordinal);
+        var token = staff
+            ? await keycloak.StaffTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true)
+            : (await keycloak.CustomerTokenAsync(keycloak.CustomerA, ct).ConfigureAwait(true)).AccessToken;
+        var path = endpoint switch
+        {
+            "basket" => "/v1/commerce/basket",
+            "checkout" => "/v1/commerce/orders",
+            _ => $"/v1/admin/commerce/tenants/{keycloak.CustomerA.TenantId:D}/orders/{Guid.NewGuid():D}/{endpoint}",
+        };
+        var method = string.Equals(endpoint, "basket", StringComparison.Ordinal) ? HttpMethod.Put : HttpMethod.Post;
+        using var client = new CommerceHttp(staff ? stack.AdminGatewayAddress : stack.CustomerGatewayAddress);
+        using var request = new HttpRequestMessage(method, path) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (string.Equals(endpoint, "checkout", StringComparison.Ordinal))
+        {
+            _ = request.Headers.TryAddWithoutValidation("Idempotency-Key", Guid.NewGuid().ToString("D"));
+        }
+
+        using var response = await client.Client.SendAsync(request, ct).ConfigureAwait(true);
+        var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(true);
+        AssertMutationProblem(new ApiResponse(response.StatusCode, text), HttpStatusCode.BadRequest, "invalid_request");
     }
 
     /// <summary>A stale clear and competing initial or subsequent writes never overwrite the winning basket.</summary>

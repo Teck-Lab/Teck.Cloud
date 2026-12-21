@@ -425,9 +425,12 @@ public static class OrdersHost
             && connection.LocalPort == listener.Port
             && NormalizeAddress(localAddress).Equals(NormalizeAddress(listener.Address))
             && (listener.Cleartext
-                ? connection.RemoteIpAddress is { } remote && IPAddress.IsLoopback(NormalizeAddress(remote))
+                ? connection.RemoteIpAddress is { } remote && IsCommerceLoopback(NormalizeAddress(remote))
                 : context.Features.Get<ITlsHandshakeFeature>() is not null);
     }
+
+    private static bool IsCommerceLoopback(IPAddress address) =>
+        address.Equals(IPAddress.Loopback) || address.Equals(IPAddress.IPv6Loopback);
 
     private static IPAddress NormalizeAddress(IPAddress address) =>
         address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
@@ -462,6 +465,12 @@ public static class OrdersHost
         if (cleartext)
         {
             RequireIsolatedLoopback(uri, key, transport, environment);
+            var httpPrefix = Uri.UriSchemeHttp + Uri.SchemeDelimiter;
+            if (!uri.OriginalString.StartsWith(httpPrefix + "127.0.0.1:", StringComparison.OrdinalIgnoreCase)
+                && !uri.OriginalString.StartsWith(httpPrefix + "[::1]:", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(key + " must bind 127.0.0.1 or ::1 for isolated Commerce cleartext.");
+            }
         }
 
         var address = IPAddress.TryParse(uri.Host, out var parsed)

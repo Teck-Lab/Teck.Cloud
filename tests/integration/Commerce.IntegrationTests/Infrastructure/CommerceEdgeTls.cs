@@ -12,6 +12,9 @@ internal static class CommerceEdgeTls
     /// <summary>A fixture-only TLS name for forwarding tests that override the HTTP Host header.</summary>
     internal const string AlternateHost = "commerce-edge.invalid";
 
+    /// <summary>A named loopback HTTPS origin for listener tests.</summary>
+    internal const string LoopbackHost = "commerce-edge.localhost";
+
     private static readonly Lazy<X509Certificate2> Certificate = new(CreateCertificate);
 
     internal static void Configure(WebApplicationBuilder builder) =>
@@ -38,6 +41,7 @@ internal static class CommerceEdgeTls
         var names = new SubjectAlternativeNameBuilder();
         names.AddIpAddress(IPAddress.Loopback);
         names.AddDnsName(AlternateHost);
+        names.AddDnsName(LoopbackHost);
         request.CertificateExtensions.Add(names.Build());
         return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1));
     }
