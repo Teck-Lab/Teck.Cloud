@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using Integration.Containers;
 using RabbitMQ.Client;
 using Teck.Cloud.Commerce.Contracts;
 using Testcontainers.RabbitMq;
@@ -25,7 +26,7 @@ public sealed class CommerceRabbitMqFixture : IAsyncLifetime
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         deadline.CancelAfter(TimeSpan.FromMinutes(3));
-        _container = new RabbitMqBuilder("dhi.io/rabbitmq:4.4.2@sha256:21134c1bdef2438223405f5d88ec6ee01b8bca8691d8a0ef106768fe2bd77db5")
+        _container = TestBroker.CreateBuilder()
             .WithUsername("commerce")
             .WithPassword(_password)
             .Build();

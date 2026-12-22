@@ -13,6 +13,7 @@
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
     <PackageReference Include="Testcontainers.PostgreSql" />
     <PackageReference Include="Testcontainers.Redis" />
+    <Compile Include="../../fixtures/Containers/TestRedis.cs" Link="TestRedis.cs" />
     <ProjectReference Include="../../../src/shared/SharedKernel.Persistence/SharedKernel.Persistence.csproj" />
   </ItemGroup>
 </Project>

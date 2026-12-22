@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Integration.Containers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -8,7 +9,6 @@ using SharedKernel.Api.TestHost;
 using SharedKernel.Infrastructure.Hosting;
 using SharedKernel.Persistence.Caching;
 using Shouldly;
-using Testcontainers.Redis;
 using Xunit;
 
 namespace SharedKernel.Infrastructure.IntegrationTests;
@@ -23,7 +23,7 @@ public sealed class OutputCacheTests
     public async Task ReplicasShareResponsesAndRespectIsolation()
     {
         var cancellation = TestContext.Current.CancellationToken;
-        await using var redis = new RedisBuilder("dhi.io/redis:8.12.2-debian13-compat@sha256:c201e4e5f0c92fe9e092ab74941f8b483cccece7a9a9a9f4d913d950dd8275c5").Build();
+        await using var redis = new TestRedis();
         await redis.StartAsync(cancellation).ConfigureAwait(true);
         await using var first = new CacheHost(redis.GetConnectionString(), "customer");
         await using var second = new CacheHost(redis.GetConnectionString(), "customer");

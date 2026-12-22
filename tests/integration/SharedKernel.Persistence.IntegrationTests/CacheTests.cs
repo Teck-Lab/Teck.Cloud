@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Serialization;
+using Integration.Containers;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -7,7 +8,6 @@ using SharedKernel.Core.Domain;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Persistence.Caching;
 using Shouldly;
-using Testcontainers.Redis;
 using Xunit;
 using ZiggyCreatures.Caching.Fusion;
 using ZiggyCreatures.Caching.Fusion.Backplane;
@@ -48,7 +48,7 @@ public sealed partial class CacheTests
     public async Task RedisBackplaneAndLocksWorkAcrossHosts()
     {
         var cancellation = TestContext.Current.CancellationToken;
-        var redis = new RedisBuilder("dhi.io/redis:8.12.2-debian13-compat@sha256:c201e4e5f0c92fe9e092ab74941f8b483cccece7a9a9a9f4d913d950dd8275c5").Build();
+        var redis = new TestRedis();
         await using var disposeRedis = redis.ConfigureAwait(true);
         await redis.StartAsync(cancellation).ConfigureAwait(true);
         var first = Build(redis.GetConnectionString());
@@ -106,7 +106,7 @@ public sealed partial class CacheTests
     public async Task DisabledBackplaneSharesL2AndKeepsRemoteL1UntilItExpires()
     {
         var cancellation = TestContext.Current.CancellationToken;
-        await using var redis = new RedisBuilder("dhi.io/redis:8.12.2-debian13-compat@sha256:c201e4e5f0c92fe9e092ab74941f8b483cccece7a9a9a9f4d913d950dd8275c5").Build();
+        await using var redis = new TestRedis();
         await redis.StartAsync(cancellation).ConfigureAwait(true);
         var connection = redis.GetConnectionString();
         await using var first = BuildWithoutBackplane(connection);
@@ -189,7 +189,7 @@ public sealed partial class CacheTests
         var connectionless = Host.CreateApplicationBuilder();
         _ = Should.Throw<ArgumentException>(() => connectionless.Services.AddFoundationStandaloneRedis(" "));
 
-        await using var redis = new RedisBuilder("dhi.io/redis:8.12.2-debian13-compat@sha256:c201e4e5f0c92fe9e092ab74941f8b483cccece7a9a9a9f4d913d950dd8275c5").Build();
+        await using var redis = new TestRedis();
         await redis.StartAsync(cancellation).ConfigureAwait(true);
         var firstBuilder = Host.CreateApplicationBuilder();
         _ = firstBuilder.Services.AddFoundationStandaloneRedis(redis.GetConnectionString());

@@ -1,12 +1,11 @@
 using DotNet.Testcontainers.Containers;
+using Integration.Containers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Npgsql;
 using SharedKernel.Core.MultiTenancy;
 using Shouldly;
 using Testcontainers.PostgreSql;
-using Testcontainers.RabbitMq;
-using Testcontainers.Redis;
 using Xunit;
 
 namespace SharedKernel.Infrastructure.IntegrationTests;
@@ -22,8 +21,8 @@ public sealed class HealthDependencyTests
     {
         var cancellation = TestContext.Current.CancellationToken;
         await using var database = new PostgreSqlBuilder("dhi.io/postgres:18.7-alpine@sha256:8bffc47fc01fbad9a7346bb6ec483363bbf1731bf21e2981e4f18630a10bac75").Build();
-        await using var rabbit = new RabbitMqBuilder("dhi.io/rabbitmq:4.4.2@sha256:21134c1bdef2438223405f5d88ec6ee01b8bca8691d8a0ef106768fe2bd77db5").Build();
-        await using var redis = new RedisBuilder("dhi.io/redis:8.12.2-debian13-compat@sha256:c201e4e5f0c92fe9e092ab74941f8b483cccece7a9a9a9f4d913d950dd8275c5").Build();
+        await using var rabbit = TestBroker.CreateBuilder().Build();
+        await using var redis = new TestRedis();
         await Task.WhenAll(database.StartAsync(cancellation), rabbit.StartAsync(cancellation), redis.StartAsync(cancellation)).ConfigureAwait(true);
 
         // A paused server cannot acknowledge cancellation. Bound the driver's waits in this fixture.
@@ -47,7 +46,7 @@ public sealed class HealthDependencyTests
             }
 
             ready.Entries.Keys.ShouldContain("postgres-messaging", StringComparer.Ordinal);
-            foreach (var (container, name) in new (IContainer Container, string Name)[] { (redis, "redis"), (rabbit, "rabbitmq"), (database, "postgres-messaging") })
+            foreach (var (container, name) in new (IContainer Container, string Name)[] { (redis.Container, "redis"), (rabbit, "rabbitmq"), (database, "postgres-messaging") })
             {
                 // Pause to simulate an outage while preserving Docker's random host port.
                 await container.PauseAsync(cancellation).ConfigureAwait(true);
