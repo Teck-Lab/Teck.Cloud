@@ -12,6 +12,8 @@
     <PackageReference Include="Aspire.Hosting.RabbitMQ" />
     <PackageReference Include="Aspire.Hosting.Keycloak" />
     <PackageReference Include="CommunityToolkit.Aspire.Hosting.Kind" />
+    <!-- Direct floor for Aspire.Hosting's transitive YamlDotNet advisory. -->
+    <PackageReference Include="YamlDotNet" />
     <Content Include="Kubernetes/**/*.yaml" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Redis/start.sh" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
