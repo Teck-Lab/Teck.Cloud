@@ -200,6 +200,25 @@ bun.json and stderr logs. The independent Gitleaks job blocks on secret findings
 and stores redacted results in `security-secrets`. Failed dependency checks print
 both output streams in the job log.
 
+### Keycloak registry access
+
+Give Teck.Cloud access to two organization Actions secrets, `DHI_USERNAME`
+and `DHI_PASSWORD`. Use a dedicated Docker identity with pull-only access to
+`dhi.io/keycloak` and store its read-only access token in `DHI_PASSWORD`.
+Keep these credentials separate from GHCR publication credentials.
+
+The shared image job authenticates only when it needs a fresh build. The
+security job builds independently when Keycloak is selected. Each build uses
+a temporary Docker configuration that is removed on exit. Verified GHCR
+reuse and scans of unrelated images do not require DHI access.
+
+GitHub withholds Actions secrets on fork and Dependabot pull requests.
+If those runs need a fresh Keycloak build, the build fails explicitly.
+Keep the required gates enabled and avoid running untrusted changes with
+privileged triggers.
+
+### Container and code scanning
+
 Trivy scans locally built candidate images and blocks on fixable high or critical
 vulnerabilities. The `security-images` artifact contains per-image reports.
 Every new Nx `container:build` target needs an entry in `tools/security-scope.mjs`.

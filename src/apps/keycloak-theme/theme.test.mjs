@@ -122,10 +122,12 @@ test("optimized and final Keycloak stages use the descriptor's exact digest-pinn
     new URL(`../../../${runtime.dockerfile}`, import.meta.url),
     "utf8",
   );
-  const bases = [...dockerfile.matchAll(/^FROM (quay\.io\/keycloak\/keycloak:\S+)/gm)].map(
+  const bases = [...dockerfile.matchAll(/^FROM (dhi\.io\/keycloak:\S+)/gm)].map(
     (match) => match[1],
   );
-  assert.match(runtime.baseImage, /@sha256:[a-f0-9]{64}$/);
+  assert.match(runtime.baseImage, /^dhi\.io\/keycloak:26\.8\.4-debian13@sha256:[a-f0-9]{64}$/);
+  assert.doesNotMatch(dockerfile, /guava-.*\.jar/);
+  assert.match(dockerfile, /^USER 65532:65532$/m);
   assert.equal(bases.length, 2);
   assert.deepEqual(bases, [runtime.baseImage, runtime.baseImage]);
 });

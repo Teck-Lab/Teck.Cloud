@@ -6,7 +6,7 @@ Build the normal `keycloak-theme:container:build` Nx target first, then:
 
 ```sh
 docker build -f tests/fixtures/keycloak-kete/Dockerfile \
-  -t teck/keycloak-kete:26.8.2-evaluation tests/fixtures/keycloak-kete
+  -t teck/keycloak-kete:26.8.4-dhi tests/fixtures/keycloak-kete
 dotnet run --project tests/integration/SharedKernel.Infrastructure.IntegrationTests \
   -c Release -- --explicit only --filter-class '*KeycloakKeteEvaluationTests'
 ```
