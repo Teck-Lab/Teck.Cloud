@@ -14,12 +14,14 @@ namespace SharedKernel.Infrastructure.IntegrationTests;
 
 internal sealed class KeycloakBrowser : IAsyncDisposable
 {
+    private const string RealmPath = "/realms/teck-local";
+
     private readonly IPlaywright _playwright;
     private readonly IBrowser _browser;
     private readonly HttpClient _http = new();
     private readonly Uri _server;
     private readonly IdentityCallback _callback;
-    private readonly string _redirect;
+    private readonly Uri _redirect;
     private readonly string _password = RandomNumberGenerator.GetHexString(48);
     private readonly string _username = "mfa-" + Guid.NewGuid().ToString("N");
     private readonly CancellationToken _runnerCancellation = TestContext.Current.CancellationToken;
@@ -29,7 +31,12 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
     private NavigationBoundary _navigationBoundary;
     private IRequest? _latestNavigationRequest;
     private int? _navigationStatus;
+    private string? _navigationPath;
+    private bool? _navigationHasQuery;
     private string? _browserError;
+    private bool _hasAttributableNavigationRequest;
+    private bool _hasAmbiguousNavigationRequest;
+    private bool _callbackTargeted;
 
     private KeycloakBrowser(IPlaywright playwright, IBrowser browser, IBrowserContext context, IPage page, Uri server, IdentityCallback callback, string redirect)
     {
@@ -39,7 +46,7 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         Page = page;
         _server = server;
         _callback = callback;
-        _redirect = redirect;
+        _redirect = new Uri(redirect);
         page.PageError += (_, error) => _pageErrors.Add(error);
         page.Request += OnNavigationRequest;
         page.Response += OnNavigationResponse;
@@ -114,7 +121,7 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         cancellationToken.ThrowIfCancellationRequested();
         var boundary = StartNavigationBoundary(newAttempt: true);
         var verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
-        var redirect = _redirect;
+        var redirect = _redirect.AbsoluteUri;
         var query = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
             ["client_id"] = client,
@@ -214,7 +221,7 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
             var handle = await RunBrowserActionAsync(
                 () => Page.WaitForFunctionAsync(
                     "redirect => location.origin + location.pathname === redirect && location.search.length > 1",
-                    _redirect,
+                    _redirect.AbsoluteUri,
                     new PageWaitForFunctionOptions { Timeout = 20000 }),
                 cancellationToken).ConfigureAwait(false);
             await handle.DisposeAsync().ConfigureAwait(false);
@@ -282,6 +289,16 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
             _ => null,
         };
     }
+
+    private static bool SameOrigin(Uri uri, Uri origin) =>
+        string.Equals(uri.Scheme, origin.Scheme, StringComparison.Ordinal) && uri.Port == origin.Port && string.Equals(uri.Host, origin.Host, StringComparison.OrdinalIgnoreCase);
+
+    private static string FormatObservation(bool? observation) => observation switch
+    {
+        true => "true",
+        false => "false",
+        null => "unavailable",
+    };
 
     private static IFrame? NavigationFrame(IRequest request)
     {
@@ -370,6 +387,43 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         }
     }
 
+    private bool IsCallbackEndpoint(Uri uri) => SameOrigin(uri, _redirect) && string.Equals(uri.AbsolutePath, _redirect.AbsolutePath, StringComparison.Ordinal);
+
+    private string ClassifyPath(Uri uri)
+    {
+        if (IsCallbackEndpoint(uri))
+        {
+            return "callback-path";
+        }
+
+        if (SameOrigin(uri, _server))
+        {
+            var path = uri.AbsolutePath;
+            if (string.Equals(path, RealmPath, StringComparison.Ordinal) || path.StartsWith(RealmPath + "/", StringComparison.Ordinal))
+            {
+                return "keycloak-realm-path";
+            }
+        }
+
+        return "other";
+    }
+
+    private string ReadFinalPath()
+    {
+        string url;
+        try
+        {
+            url = Page.Url;
+        }
+        catch (Exception urlException)
+        {
+            _ = urlException;
+            return "unavailable";
+        }
+
+        return Uri.TryCreate(url, UriKind.Absolute, out var uri) ? ClassifyPath(uri) : "unavailable";
+    }
+
     private NavigationBoundary StartNavigationBoundary(bool newAttempt)
     {
         lock (_navigationLock)
@@ -377,6 +431,9 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
             _navigationBoundary = newAttempt
                 ? new NavigationBoundary(new object(), Submission: 0)
                 : _navigationBoundary with { Submission = _navigationBoundary.Submission + 1 };
+            _hasAttributableNavigationRequest = false;
+            _hasAmbiguousNavigationRequest = false;
+            _callbackTargeted = false;
             ResetLatestNavigation(request: null);
             return _navigationBoundary;
         }
@@ -422,6 +479,15 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
             var attributable = frame is not null && (predecessor is null || (_navigationOwners.TryGetValue(predecessor, out var prior) && prior.Attributable));
             _navigationOwners.Add(request, new NavigationOwnership(boundary, attributable));
             ResetLatestNavigation(attributable ? request : null);
+            if (attributable)
+            {
+                _hasAttributableNavigationRequest = true;
+                _callbackTargeted = _callbackTargeted || (Uri.TryCreate(request.Url, UriKind.Absolute, out var uri) && IsCallbackEndpoint(uri));
+            }
+            else
+            {
+                _hasAmbiguousNavigationRequest = true;
+            }
         }
     }
 
@@ -429,6 +495,8 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
     {
         _latestNavigationRequest = request;
         _navigationStatus = null;
+        _navigationPath = null;
+        _navigationHasQuery = null;
         _browserError = null;
     }
 
@@ -447,6 +515,15 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
                 owner.Boundary == _navigationBoundary)
             {
                 _navigationStatus = response.Status;
+                var url = response.Url;
+                if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
+                {
+                    _navigationPath = ClassifyPath(uri);
+
+                    // A question mark after the fragment delimiter is not a query.
+                    var delimiter = url.AsSpan().IndexOfAny('?', '#');
+                    _navigationHasQuery = delimiter >= 0 && url[delimiter] == '?';
+                }
             }
         }
     }
@@ -473,16 +550,26 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
     {
         string? browserError = null;
         int? navigationStatus = null;
+        string? navigationPath = null;
+        bool? navigationHasQuery = null;
+        bool? callbackTargeted = null;
         lock (_navigationLock)
         {
             if (boundary == _navigationBoundary)
             {
                 browserError = _browserError;
                 navigationStatus = _navigationStatus;
+                navigationPath = _navigationPath;
+                navigationHasQuery = _navigationHasQuery;
+                if (_callbackTargeted || (_hasAttributableNavigationRequest && !_hasAmbiguousNavigationRequest))
+                {
+                    callbackTargeted = _callbackTargeted;
+                }
             }
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        var finalPath = ReadFinalPath();
         IdentityCallback.Readiness readiness;
         try
         {
@@ -503,7 +590,7 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
             IdentityCallback.Readiness.Unknown => "unknown",
             _ => "unknown",
         };
-        var message = $"Keycloak browser failure: stage={stage}; browserError={browserError ?? "unavailable"}; navigationStatus={navigationStatus?.ToString(CultureInfo.InvariantCulture) ?? "unavailable"}; callbackListener={listener}";
+        var message = $"Keycloak browser failure: stage={stage}; browserError={browserError ?? "unavailable"}; navigationStatus={navigationStatus?.ToString(CultureInfo.InvariantCulture) ?? "unavailable"}; navigationPath={navigationPath ?? "unavailable"}; navigationHasQuery={FormatObservation(navigationHasQuery)}; callbackTargeted={FormatObservation(callbackTargeted)}; finalPath={finalPath}; callbackListener={listener}";
         return exception switch
         {
             TimeoutException => new TimeoutException(message),

@@ -8,6 +8,7 @@
     <PackageReference Include="Aspire.Hosting.PostgreSQL" />
     <PackageReference Include="Aspire.Hosting.RabbitMQ" />
     <PackageReference Include="Aspire.Hosting.Keycloak" />
+    <PackageReference Include="YamlDotNet" />
     <ProjectReference Include="../Identity.TestHost/Identity.TestHost.csproj" />
     <Compile Include="../../../src/aspire/Teck.Cloud.AppHost/FoundationHostingExtensions.cs" Link="FoundationHostingExtensions.cs" />
     <Compile Include="../../../src/aspire/Teck.Cloud.AppHost/RedisSentinelHostingExtensions.cs" Link="RedisSentinelHostingExtensions.cs" />
