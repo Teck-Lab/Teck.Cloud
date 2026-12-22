@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting.AppHost" />
+    <PackageReference Include="YamlDotNet" />
     <ProjectReference Include="../../../src/services/commerce/orders/Orders.Host/Orders.Host.csproj" />
     <ProjectReference Include="../../../src/services/commerce/licensing/Licensing.Host/Licensing.Host.csproj" />
     <ProjectReference Include="../../../src/services/gateway/customer-gateway/CustomerGateway.Host/CustomerGateway.Host.csproj" />
