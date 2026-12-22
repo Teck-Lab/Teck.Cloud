@@ -15,6 +15,12 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
         "INSERT INTO wolverine_outgoing_envelopes(id,owner_id,destination,body,message_type) VALUES(gen_random_uuid(),0,'rabbitmq://queue/event',decode('ff00','hex'),'PendingEvent'); " +
         "INSERT INTO wolverine_dead_letters(id,body,message_type,exception_type,exception_message,replayable,replay_count) VALUES(gen_random_uuid(),decode('0100fe','hex'),'FailedEvent','Validation','Rejected',true,3);";
 
+    private const string OrdersRow = "INSERT INTO orders.\"Baskets\" (\"Id\",\"CreatedAt\",\"IsDeleted\",\"TenantId\",\"SubjectId\",\"Revision\",\"AddOnCodesCsv\") " +
+        "VALUES (gen_random_uuid(),now(),false,'history-witness','customer',12,'support');";
+
+    private const string LicensingRow = "INSERT INTO licensing.license_generations (id,tenant_id,order_id,subscription_id,desired_revision,license_revision,fence,updated_at) " +
+        "VALUES (gen_random_uuid(),'history-witness',gen_random_uuid(),gen_random_uuid(),12,15,7,now());";
+
     private const string Rows = "SELECT jsonb_build_array(" +
         "(SELECT jsonb_agg(jsonb_build_array(i.xmin, to_jsonb(i) - 'group_id') ORDER BY i.id) FROM wolverine_incoming_envelopes i)," +
         "(SELECT jsonb_agg(jsonb_build_array(o.xmin, to_jsonb(o)) ORDER BY o.id) FROM wolverine_outgoing_envelopes o)," +
@@ -118,6 +124,8 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
             name,
             configure);
 
+    internal CommerceMigrationProcess StartSibling() => new(_connection, endpoint.ConnectionString, !orders, schema: null, "migration-sibling", configure: null);
+
     internal async Task MigrateAsync(string? rejection = null, string? searchPath = null)
     {
         using var process = Start("migration-serial", configuredSchema, searchPath: searchPath);
@@ -146,13 +154,13 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
 
     internal Task SeedAsync(string schema) => ExecuteAsync(static sql => sql.CommandText = Seed, schema);
 
+    internal Task SeedBusinessAsync() => orders
+        ? ExecuteAsync(static sql => sql.CommandText = OrdersRow)
+        : ExecuteAsync(static sql => sql.CommandText = LicensingRow);
+
     internal Task MoveHistoryAndSeedBusinessAsync() => orders
-        ? ExecuteAsync(static sql => sql.CommandText = "ALTER TABLE public.\"__EFMigrationsHistory\" SET SCHEMA orders; " +
-            "INSERT INTO orders.\"Baskets\" (\"Id\",\"CreatedAt\",\"IsDeleted\",\"TenantId\",\"SubjectId\",\"Revision\",\"AddOnCodesCsv\") " +
-            "VALUES (gen_random_uuid(),now(),false,'history-witness','customer',12,'support');")
-        : ExecuteAsync(static sql => sql.CommandText = "ALTER TABLE public.\"__EFMigrationsHistory\" SET SCHEMA licensing; " +
-            "INSERT INTO licensing.license_generations (id,tenant_id,order_id,subscription_id,desired_revision,license_revision,fence,updated_at) " +
-            "VALUES (gen_random_uuid(),'history-witness',gen_random_uuid(),gen_random_uuid(),12,15,7,now());");
+        ? ExecuteAsync(static sql => sql.CommandText = "ALTER TABLE public.\"__EFMigrationsHistory\" SET SCHEMA orders; " + OrdersRow)
+        : ExecuteAsync(static sql => sql.CommandText = "ALTER TABLE public.\"__EFMigrationsHistory\" SET SCHEMA licensing; " + LicensingRow);
 
     internal Task CopyHistoryToPublicAsync() => ExecuteAsync(
         static sql => sql.CommandText = "CREATE TABLE public.\"__EFMigrationsHistory\" AS SELECT * FROM \"__EFMigrationsHistory\"",
@@ -271,7 +279,9 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
     internal Task<string?> HistoryTableAsync(string historySchema = "public") =>
         ReadAsync(static sql => sql.CommandText = "SELECT to_regclass(format('%I.\"__EFMigrationsHistory\"', $1))::text", historySchema);
 
-    internal Task<string?> BusinessSchemaAsync() => ReadAsync(static sql => sql.CommandText = "SELECT to_regnamespace($1)::text", Owner);
+    internal Task<string?> BusinessSchemaAsync() => SchemaAsync(Owner);
+
+    internal Task<string?> SchemaAsync(string schema) => ReadAsync(static sql => sql.CommandText = "SELECT to_regnamespace($1)::text", schema);
 
     internal async Task<string> RowsAsync(string schema)
     {

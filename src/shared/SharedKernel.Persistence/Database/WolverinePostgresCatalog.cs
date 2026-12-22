@@ -5,6 +5,8 @@ namespace SharedKernel.Persistence.Database;
 /// <summary>Recognizes only the ID-only 6.64.0 store and its frozen 7.1.1 expansion.</summary>
 internal static class WolverinePostgresCatalog
 {
+    internal const string MarkerPrefix = "teck.cloud.messaging-schema:";
+
     /// <summary>Ignores physical column numbers, live sequence values and generated NOT NULL names.</summary>
     private const string Catalog =
         "WITH objects AS ( " +
@@ -54,7 +56,7 @@ internal static class WolverinePostgresCatalog
         "SELECT 'marker ' || n.nspname || ' ' || c.relname || ' ' || a.attname || ' ' || d.description " +
         "FROM pg_description d JOIN pg_class c ON c.oid = d.objoid JOIN pg_namespace n ON n.oid = c.relnamespace " +
         "JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = d.objsubid " +
-        "WHERE d.classoid = 'pg_class'::regclass AND (starts_with(d.description, @prefix) " +
+        "WHERE d.classoid = 'pg_class'::regclass AND (starts_with(d.description, '" + MarkerPrefix + "') " +
         "   OR (n.nspname = @schema AND c.relname = 'wolverine_incoming_envelopes' AND a.attname = 'group_id')) " +
         "UNION ALL " +
         "SELECT 'not a writable primary' WHERE pg_is_in_recovery() OR current_setting('transaction_read_only') = 'on'";

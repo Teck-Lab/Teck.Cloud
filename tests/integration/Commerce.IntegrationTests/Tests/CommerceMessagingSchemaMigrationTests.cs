@@ -196,6 +196,142 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         }
     }
 
+    /// <summary>A swapped primary rejects the other service even when only its messaging marker identifies the owner.</summary>
+    /// <param name="orders">Whether Orders owns the populated primary.</param>
+    /// <param name="current">Whether the populated store has already expanded.</param>
+    /// <param name="markerOnly">Whether to remove EF history before launching the other service.</param>
+    /// <returns>The verification task.</returns>
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, true)]
+    public async Task SwappedPrimaryRejectsBeforeWrites(bool orders, bool current, bool markerOnly)
+    {
+        using var deadline = Deadline();
+        var database = await CreateAsync(orders, schema: null, deadline.Token).ConfigureAwait(true);
+        await using var lifetime = database.ConfigureAwait(true);
+        await database.SeedPriorAsync().ConfigureAwait(true);
+        await database.SeedBusinessAsync().ConfigureAwait(true);
+        if (current)
+        {
+            await database.MigrateAsync().ConfigureAwait(true);
+            await database.AssertCurrentAsync().ConfigureAwait(true);
+        }
+
+        if (markerOnly)
+        {
+            await database.ExecuteAsync(static sql => sql.CommandText = "DROP TABLE public.\"__EFMigrationsHistory\"").ConfigureAwait(true);
+        }
+
+        var requester = orders ? "licensing" : "orders";
+        var target = orders ? "licensing_messages" : "orders_messaging";
+        var initial = orders ? "20261127000000_InitialOrders" : "20261127120000_InitialLicensing";
+        var snapshot = await database.SnapshotAsync().ConfigureAwait(true);
+        var catalog = await database.CatalogAsync(database.Schema).ConfigureAwait(true);
+        catalog.ShouldNotBeNullOrEmpty();
+        var marker = await database.MarkerAsync(database.Schema).ConfigureAwait(true);
+        marker.ShouldBe(current ? $"teck.cloud.messaging-schema:{database.Owner}:{database.MigrationId}:{database.Schema}" : null);
+        var history = markerOnly ? null : await database.HistoryAsync().ConfigureAwait(true);
+        var rows = await database.RowsAsync(database.Schema).ConfigureAwait(true);
+        var business = await database.BusinessRowsAsync().ConfigureAwait(true);
+        business.ShouldNotBeNullOrEmpty();
+
+        using var process = database.StartSibling();
+        await process.ExpectExitAsync(markerOnly ? Rejected : $"'{initial}' is not owned by service '{requester}'", deadline.Token).ConfigureAwait(true);
+        (await database.SnapshotAsync().ConfigureAwait(true)).ShouldBe(snapshot);
+        (await database.SchemaAsync(requester).ConfigureAwait(true)).ShouldBeNull();
+        (await database.SchemaAsync(target).ConfigureAwait(true)).ShouldBeNull();
+        (await database.CatalogAsync(target).ConfigureAwait(true)).ShouldBeNull();
+        (await database.CatalogAsync(database.Schema).ConfigureAwait(true)).ShouldBe(catalog);
+        (await database.MarkerAsync(database.Schema).ConfigureAwait(true)).ShouldBe(marker);
+        (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(rows);
+        (await database.BusinessRowsAsync().ConfigureAwait(true)).ShouldBe(business);
+        if (markerOnly)
+        {
+            snapshot.ShouldNotBeNull().ShouldNotContain("__EFMigrationsHistory");
+            (await database.HistoryTableAsync().ConfigureAwait(true)).ShouldBeNull();
+        }
+        else
+        {
+            history.ShouldNotBeNull().ShouldContain(initial);
+            (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history);
+        }
+    }
+
+    /// <summary>One foreign migration among owned rows invalidates an otherwise current, visible business history.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+    public async Task MixedHistoryRejectsEvenOnRerun()
+    {
+        using var deadline = Deadline();
+        var database = await CreateAsync(orders: true, schema: null, deadline.Token).ConfigureAwait(true);
+        await using var lifetime = database.ConfigureAwait(true);
+        await database.MigrateAsync().ConfigureAwait(true);
+        await database.MoveHistoryAndSeedBusinessAsync().ConfigureAwait(true);
+        await database.ExecuteAsync(static sql => sql.CommandText = "INSERT INTO orders.\"__EFMigrationsHistory\" (\"MigrationId\",\"ProductVersion\") " +
+            "VALUES ('20261127120000_InitialLicensing','10.0.15')").ConfigureAwait(true);
+        var history = await database.HistoryAsync(database.Owner).ConfigureAwait(true);
+        var snapshot = await database.SnapshotAsync().ConfigureAwait(true);
+        await database.MigrateAsync("'20261127120000_InitialLicensing' is not owned by service 'orders'", searchPath: "public,orders").ConfigureAwait(true);
+        (await database.HistoryAsync(database.Owner).ConfigureAwait(true)).ShouldBe(history);
+        (await database.SnapshotAsync().ConfigureAwait(true)).ShouldBe(snapshot);
+    }
+
+    /// <summary>First-time history cannot be created inside a populated messaging catalog.</summary>
+    /// <param name="orders">Whether to use Orders instead of Licensing.</param>
+    /// <returns>The verification task.</returns>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MessagingFirstRejectsBeforeCreatingHistory(bool orders)
+    {
+        using var deadline = Deadline();
+        var database = await CreateAsync(orders, schema: null, deadline.Token).ConfigureAwait(true);
+        await using var lifetime = database.ConfigureAwait(true);
+        await database.SeedAsync(database.Schema).ConfigureAwait(true);
+        var prior = await database.CatalogAsync(database.Schema).ConfigureAwait(true);
+        prior.ShouldNotBeNullOrEmpty();
+        var rows = await database.RowsAsync(database.Schema).ConfigureAwait(true);
+        var snapshot = await database.SnapshotAsync().ConfigureAwait(true);
+        snapshot.ShouldNotBeNull().ShouldNotContain("__EFMigrationsHistory");
+        await database.MigrateAsync("refusing to create EF migrations history inside the messaging catalog", database.Schema + ",public").ConfigureAwait(true);
+        (await database.SnapshotAsync().ConfigureAwait(true)).ShouldBe(snapshot);
+        (await database.HistoryTableAsync().ConfigureAwait(true)).ShouldBeNull();
+        (await database.HistoryTableAsync(database.Schema).ConfigureAwait(true)).ShouldBeNull();
+        (await database.BusinessSchemaAsync().ConfigureAwait(true)).ShouldBeNull();
+        (await database.CatalogAsync(database.Schema).ConfigureAwait(true)).ShouldBe(prior);
+        (await database.MarkerAsync(database.Schema).ConfigureAwait(true)).ShouldBeNull();
+        (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(rows);
+    }
+
+    /// <summary>A prior catalog can expand alongside first-time business migrations when public receives history.</summary>
+    /// <param name="orders">Whether to use Orders instead of Licensing.</param>
+    /// <returns>The verification task.</returns>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PublicFirstCreatesHistoryOutsidePriorCatalog(bool orders)
+    {
+        using var deadline = Deadline();
+        var database = await CreateAsync(orders, schema: null, deadline.Token).ConfigureAwait(true);
+        await using var lifetime = database.ConfigureAwait(true);
+        await database.SeedAsync(database.Schema).ConfigureAwait(true);
+        (await database.HistoryTableAsync().ConfigureAwait(true)).ShouldBeNull();
+        (await database.BusinessSchemaAsync().ConfigureAwait(true)).ShouldBeNull();
+        var rows = await database.RowsAsync(database.Schema).ConfigureAwait(true);
+        var searchPath = "public," + database.Schema;
+        await database.MigrateAsync(searchPath: searchPath).ConfigureAwait(true);
+        (await database.BusinessSchemaAsync().ConfigureAwait(true)).ShouldBe(database.Owner);
+        (await database.HistoryTableAsync().ConfigureAwait(true)).ShouldNotBeNullOrEmpty();
+        (await database.HistoryTableAsync(database.Schema).ConfigureAwait(true)).ShouldBeNull();
+        (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(rows);
+        await AssertNoOpAsync(database, searchPath: searchPath).ConfigureAwait(true);
+        (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(rows);
+    }
+
     /// <summary>Cancels a migration waiting on its owner lock without DDL or a leaked PostgreSQL session.</summary>
     /// <param name="orders">Whether to use Orders instead of Licensing.</param>
     /// <returns>The verification task.</returns>

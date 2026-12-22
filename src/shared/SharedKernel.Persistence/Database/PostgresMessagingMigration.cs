@@ -29,7 +29,7 @@ public abstract class PostgresMessagingMigration(string service, string migratio
         "'INSERT INTO %I.\"__EFMigrationsHistory\" (\"MigrationId\", \"ProductVersion\") VALUES ($1, $2)', current_setting('teck.history_schema')) " +
         "USING current_setting('teck.history_id'), current_setting('teck.history_version'); END $history$;";
 
-    private string Marker => $"teck.cloud.messaging-schema:{service}:{migrationId}:{schema}";
+    private string Marker => $"{WolverinePostgresCatalog.MarkerPrefix}{service}:{migrationId}:{schema}";
 
     private string Schema => schema;
 
@@ -174,8 +174,19 @@ public abstract class PostgresMessagingMigration(string service, string migratio
         where TWrite : WriteDbContext
     {
         var historySchema = await ResolveHistorySchemaAsync(connection, cancellationToken).ConfigureAwait(false);
+        if (historySchema is null)
+        {
+            // EF creates unqualified history in the first effective schema, even on an existing store.
+            var command = connection.CreateCommand();
+            await using var lifetime = command.ConfigureAwait(false);
+            command.CommandText = "SELECT current_schema() = @schema";
+            Bind(command, "schema", schema);
+            if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true)
+            {
+                throw new InvalidOperationException($"Service '{service}' is refusing to create EF migrations history inside the messaging catalog '{schema}'.");
+            }
+        }
 
-        // EF issues CREATE TABLE IF NOT EXISTS in the first schema for unqualified history.
         // Qualify existing history so a later entry in search_path doesn't get a second table.
         _ = builder.Services.AddDbContextWithWolverineIntegration<TWrite>(options => configure(options, connection, historySchema), Schema);
         using var host = builder.Build();
@@ -183,7 +194,8 @@ public abstract class PostgresMessagingMigration(string service, string migratio
         await using var scopeLifetime = scope.ConfigureAwait(false);
         scope.ServiceProvider.GetRequiredService<OperationContext>().Initialize(DataScope.Global);
         var context = scope.ServiceProvider.GetRequiredService<TWrite>();
-        var before = await InspectAsync(context, cancellationToken).ConfigureAwait(false);
+        var businessMigrations = context.Database.GetMigrations().ToHashSet(StringComparer.Ordinal);
+        var before = await InspectAsync(context, businessMigrations, cancellationToken).ConfigureAwait(false);
         if ((await context.Database.GetPendingMigrationsAsync(cancellationToken).ConfigureAwait(false)).Any())
         {
             await context.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
@@ -201,20 +213,32 @@ public abstract class PostgresMessagingMigration(string service, string migratio
             await ExpandAsync(connection, recordingSchema, before == WolverinePostgresCatalog.State.Absent, cancellationToken).ConfigureAwait(false);
         }
 
-        if (await InspectAsync(context, cancellationToken).ConfigureAwait(false) != WolverinePostgresCatalog.State.Current)
+        if (await InspectAsync(context, businessMigrations, cancellationToken).ConfigureAwait(false) != WolverinePostgresCatalog.State.Current)
         {
             throw new InvalidOperationException("The messaging migration was not recorded.");
         }
     }
 
-    private async Task<WolverinePostgresCatalog.State> InspectAsync(WriteDbContext context, CancellationToken cancellationToken)
+    private async Task<WolverinePostgresCatalog.State> InspectAsync(WriteDbContext context, HashSet<string> businessMigrations, CancellationToken cancellationToken)
     {
         var applied = await context.Database.GetAppliedMigrationsAsync(cancellationToken).ConfigureAwait(false);
+        var messagingApplied = false;
+        foreach (var id in applied)
+        {
+            if (string.Equals(id, migrationId, StringComparison.Ordinal))
+            {
+                messagingApplied = true;
+            }
+            else if (!businessMigrations.Contains(id))
+            {
+                throw new InvalidOperationException($"EF migration '{id}' is not owned by service '{service}'.");
+            }
+        }
+
         var command = context.Database.GetDbConnection().CreateCommand();
         await using var lifetime = command.ConfigureAwait(false);
         Bind(command, "schema", schema);
-        Bind(command, "prefix", $"teck.cloud.messaging-schema:{service}:");
-        return await WolverinePostgresCatalog.ValidateAsync(command, schema, Marker, applied.Contains(migrationId, StringComparer.Ordinal), cancellationToken).ConfigureAwait(false);
+        return await WolverinePostgresCatalog.ValidateAsync(command, schema, Marker, messagingApplied, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task ExpandAsync(DbConnection connection, string historySchema, bool fresh, CancellationToken cancellationToken)
