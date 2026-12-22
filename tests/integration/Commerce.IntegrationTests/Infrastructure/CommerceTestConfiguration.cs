@@ -12,6 +12,7 @@ internal static class CommerceTestConfiguration
     internal const string TenantReaderClientId = "tenant-reader";
     internal const string IsolatedDevelopment = "IsolatedDevelopment";
     internal const string HostEnvironment = "Testing";
+    internal const string OrdersMessagingSchema = "orders_messaging";
 
     internal const string SharedPlacementReference = "commerce-placement-shared";
     internal const string DedicatedPlacementReference = "commerce-placement-dedicated";
@@ -35,10 +36,11 @@ internal static class CommerceTestConfiguration
         Uri grpc,
         Uri http,
         Uri licensingGrpc,
-        string? ordersReadConnection = null)
+        string? ordersReadConnection = null,
+        string? runtimeConnection = null)
     {
         var args = new List<string> { Argument("environment", HostEnvironment) };
-        AddOrdersDependencies(args, postgres, rabbit, redis, ordersReadConnection);
+        AddOrdersDependencies(args, runtimeConnection ?? postgres.Orders.ConnectionString, rabbit, redis, ordersReadConnection);
         AddOrdersListeners(args, grpc, http);
         AddOrdersIdentity(args, keycloak);
         AddOrdersLicensing(args, keycloak, licensingGrpc);
@@ -56,21 +58,21 @@ internal static class CommerceTestConfiguration
         Uri grpc,
         Uri orders,
         string activeKeyId,
-        IReadOnlyList<(string Key, string Value)> keyRing)
+        IReadOnlyList<(string Key, string Value)> keyRing,
+        string? runtimeConnection = null)
     {
+        var connection = runtimeConnection ?? postgres.Licensing.ConnectionString;
         var args = new List<string>
         {
             Argument("environment", HostEnvironment),
             Argument("Commerce:Transport", IsolatedDevelopment),
-            Argument("ConnectionStrings:LicensingWrite", postgres.Licensing.ConnectionString),
-            Argument("ConnectionStrings:LicensingRead", postgres.Licensing.ConnectionString),
+            Argument("ConnectionStrings:LicensingWrite", connection),
+            Argument("ConnectionStrings:LicensingRead", connection),
             Argument("ConnectionStrings:rabbitmq", rabbit.Uri.ToString()),
             Argument("ConnectionStrings:redis", redis.ConnectionString),
             Argument("CommerceLicensing:Redis:Standalone", "true"),
             Argument("CommerceLicensing:Grpc:ListenUrl", grpc.ToString()),
             Argument("CommerceLicensing:Grpc:CleartextHttp2", "true"),
-            Argument("CommerceLicensing:Database:AutoMigrate", "true"),
-            Argument("CommerceLicensing:Messaging:AutoCreate", "true"),
             Argument("CommerceLicensing:ActiveKeyId", activeKeyId),
             Argument("CommerceOrders:GrpcAddress", orders.ToString()),
             Argument("Commerce:Identity:ServerUrl", keycloak.ServerUrl.ToString()),
@@ -126,17 +128,17 @@ internal static class CommerceTestConfiguration
 
     private static void AddOrdersDependencies(
         List<string> args,
-        CommercePostgresFixture postgres,
+        string connection,
         CommerceRabbitMqFixture rabbit,
         CommerceRedisFixture redis,
         string? ordersReadConnection)
     {
-        args.Add(Argument("ConnectionStrings:orders", postgres.Orders.ConnectionString));
-        args.Add(Argument("ConnectionStrings:orders-read", ordersReadConnection ?? postgres.Orders.ConnectionString));
+        args.Add(Argument("ConnectionStrings:orders", connection));
+        args.Add(Argument("ConnectionStrings:orders-read", ordersReadConnection ?? connection));
         args.Add(Argument("ConnectionStrings:rabbitmq", rabbit.Uri.ToString()));
         args.Add(Argument("ConnectionStrings:redis", redis.ConnectionString));
         args.Add(Argument("CommerceOrders:Redis:Standalone", "true"));
-        args.Add(Argument("CommerceOrders:MessagingSchema", "orders_messaging"));
+        args.Add(Argument("CommerceOrders:MessagingSchema", OrdersMessagingSchema));
         args.Add(Argument("CommerceOrders:Cursor:SigningKey", CursorSigningKey));
     }
 

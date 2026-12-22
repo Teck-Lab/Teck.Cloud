@@ -16,6 +16,11 @@ namespace Internal.Generated.WolverineHandlers
         {
             return System.Array.Empty<System.Type>();
         }
+
+        public override System.Type[] RootedTypes()
+        {
+            return new System.Type[] { typeof(Teck.Cloud.Commerce.Licensing.Application.Entitlements.EventHandlers.IntegrationEvents.LicenseDesiredHandler), typeof(Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.GetCurrentLicense.V1.GetCurrentLicenseHandler), typeof(Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.VerifyLicense.V1.VerifyLicenseHandler), typeof(Teck.Cloud.Commerce.Contracts.LicenseDesiredEvent), typeof(Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.GetCurrentLicense.V1.GetCurrentLicenseQuery), typeof(Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.VerifyLicense.V1.VerifyLicenseQuery) };
+        }
     }
 
     // END: GeneratedHandlerRegistry

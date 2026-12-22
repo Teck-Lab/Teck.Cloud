@@ -671,11 +671,13 @@ internal sealed class CommerceHandlerGeneration
 
     private static bool IsLowercaseHex(char value) => value is (>= '0' and <= '9') or (>= 'a' and <= 'f');
 
+    /// <summary>The generator composes and inspects these hosts but never starts their application listeners.</summary>
+    /// <returns>The host generation inputs.</returns>
+    /// <exception cref="InvalidOperationException">A host project is missing from the disposable copy.</exception>
     private HostGeneration[] CreateHosts()
     {
         var ordersAssembly = HostAssemblyName(typeof(Teck.Cloud.Commerce.Orders.Host.OrdersHost), "Orders");
         var licensingAssembly = HostAssemblyName(typeof(Teck.Cloud.Commerce.Licensing.Host.LicensingHost), "Licensing");
-        // The generator composes and inspects these hosts but never starts their application listeners.
         var hosts = new HostGeneration[]
         {
             new(

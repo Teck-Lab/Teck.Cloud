@@ -1170,7 +1170,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task LegacyBoundSessionsWithoutExpiryRefreshAfterMigrationBackfill()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        await using var stack = await CommerceStack.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
         var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
         using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
         var connectionString = stack.Postgres.Orders.ConnectionString;
@@ -1186,6 +1186,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             cancellationToken,
             retained.OrderId).ConfigureAwait(true);
         retainedUrl.ShouldNotBeNullOrWhiteSpace();
+        await stack.StopOrdersAsync(cancellationToken).ConfigureAwait(true);
         var staleUrl = "https://checkout.stripe.test/c/pay/legacy-" + replaced.OrderId.ToString("N");
         (await ExecuteAsync(
             stack,
@@ -1219,7 +1220,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             """WITH removed AS (DELETE FROM "__EFMigrationsHistory" WHERE "MigrationId" = $1 RETURNING 1) SELECT count(*) FROM removed""",
             cancellationToken,
             "20261201000000_BackfillBoundCheckoutReconciliation").ConfigureAwait(true)).ShouldBe(1);
-        await stack.RestartOrdersAsync(cancellationToken).ConfigureAwait(true);
+        await MigrateAndStartOrdersAsync(stack, cancellationToken).ConfigureAwait(true);
 
         (await Db.ScalarAsync(
             connectionString,
@@ -1287,7 +1288,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task ExpiredLegacyBoundSessionClearsStaleUrlAfterBackfill()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        await using var stack = await CommerceStack.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
         var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
         using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
         var connectionString = stack.Postgres.Orders.ConnectionString;
@@ -1295,6 +1296,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         var boundSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
         await AwaitStoredCheckoutExpiryAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
 
+        await stack.StopOrdersAsync(cancellationToken).ConfigureAwait(true);
         stack.Stripe.SetSessionExpired(checkout.OrderId);
         var staleUrl = "https://checkout.stripe.test/c/pay/expired-" + checkout.OrderId.ToString("N");
         (await ExecuteAsync(
@@ -1315,7 +1317,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             """WITH removed AS (DELETE FROM "__EFMigrationsHistory" WHERE "MigrationId" = $1 RETURNING 1) SELECT count(*) FROM removed""",
             cancellationToken,
             "20261201000000_BackfillBoundCheckoutReconciliation").ConfigureAwait(true)).ShouldBe(1);
-        await stack.RestartOrdersAsync(cancellationToken).ConfigureAwait(true);
+        await MigrateAndStartOrdersAsync(stack, cancellationToken).ConfigureAwait(true);
 
         await BoundedWait.UntilAsync(
             async probe => await Db.ScalarAsync(
@@ -1380,6 +1382,17 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
 
 #pragma warning restore MA0051
 #pragma warning disable SA1202 // Scenario helpers sit beside the tests that use them.
+    private static async Task MigrateAndStartOrdersAsync(CommerceStack stack, CancellationToken cancellationToken)
+    {
+        const string history = """SELECT xmin::text FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261217000000_AddOrdersMessagingCompatibility'""";
+        var connection = stack.Postgres.Orders.ConnectionString;
+        var messagingRow = await Db.TextAsync(connection, history, cancellationToken).ConfigureAwait(true);
+        messagingRow.ShouldNotBeNullOrEmpty();
+        await stack.MigrateOrdersAsync(cancellationToken).ConfigureAwait(true);
+        (await Db.TextAsync(connection, history, cancellationToken).ConfigureAwait(true)).ShouldBe(messagingRow);
+        await stack.StartOrdersAsync(cancellationToken).ConfigureAwait(true);
+    }
+
     private static JsonObject BasketWrite(uint revision, string offerId) => new()
     {
         ["expectedRevision"] = revision,
@@ -3246,7 +3259,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task PredecessorSchemaBackfillPreservesLookupOnlyRecovery()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        await using var stack = await CommerceStack.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
         var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
         using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -3255,7 +3268,10 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         await WaitForInitialVerificationToResettleAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
 
         await stack.StopOrdersAsync(cancellationToken).ConfigureAwait(true);
-        try
+        await SeedPredecessorAsync().ConfigureAwait(true);
+        await MigrateAndStartOrdersAsync(stack, cancellationToken).ConfigureAwait(true);
+
+        async Task SeedPredecessorAsync()
         {
             // Model an evidence-free two-hour-old predecessor attempt: the new
             // columns never existed, the binding and lease are gone, and no
@@ -3322,16 +3338,6 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                     "SELECT count(*) FROM requeued"),
                 cancellationToken,
                 checkout.OrderId).ConfigureAwait(true);
-            await stack.StartOrdersAsync(cancellationToken).ConfigureAwait(true);
-        }
-        catch
-        {
-            if (!stack.Orders.IsRunning)
-            {
-                await stack.StartOrdersAsync(CancellationToken.None).ConfigureAwait(true);
-            }
-
-            throw;
         }
 
         // Fail closed: every unbound predecessor attempt is lookup-only and its
@@ -3371,7 +3377,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task EarlierRevisionMigrationIsCorrectedForward()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        await using var stack = await CommerceStack.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
         var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
         using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -3380,7 +3386,10 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         await WaitForInitialVerificationToResettleAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
 
         await stack.StopOrdersAsync(cancellationToken).ConfigureAwait(true);
-        try
+        await SeedPredecessorAsync().ConfigureAwait(true);
+        await MigrateAndStartOrdersAsync(stack, cancellationToken).ConfigureAwait(true);
+
+        async Task SeedPredecessorAsync()
         {
             // Model a database that already ran the broad closure: the ambiguous
             // unbound attempt carries its lookup-only marker and an open original
@@ -3443,16 +3452,6 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                     "SELECT count(*) FROM requeued"),
                 cancellationToken,
                 checkout.OrderId).ConfigureAwait(true);
-            await stack.StartOrdersAsync(cancellationToken).ConfigureAwait(true);
-        }
-        catch
-        {
-            if (!stack.Orders.IsRunning)
-            {
-                await stack.StartOrdersAsync(CancellationToken.None).ConfigureAwait(true);
-            }
-
-            throw;
         }
 
         // The repair migration ran before any claim, but the ambiguous row is
@@ -3495,7 +3494,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task AlreadyAppliedMigrationRestoresProvableNoDispatchCreate()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        await using var stack = await CommerceStack.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
         var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
         using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -3504,7 +3503,10 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         await WaitForInitialVerificationToResettleAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
 
         await stack.StopOrdersAsync(cancellationToken).ConfigureAwait(true);
-        try
+        await SeedPredecessorAsync().ConfigureAwait(true);
+        await MigrateAndStartOrdersAsync(stack, cancellationToken).ConfigureAwait(true);
+
+        async Task SeedPredecessorAsync()
         {
             // Model a database that already ran the broad closure: the provable
             // no-dispatch attempt is unbound and marked lookup-only even though
@@ -3593,16 +3595,6 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             stack.Stripe.ForgetProviderSession(checkout.OrderId);
             stack.Stripe.SessionCreateAttemptCount(checkout.OrderId).ShouldBe(0);
             stack.Stripe.CreateCount(checkout.OrderId).ShouldBe(0);
-            await stack.StartOrdersAsync(cancellationToken).ConfigureAwait(true);
-        }
-        catch
-        {
-            if (!stack.Orders.IsRunning)
-            {
-                await stack.StartOrdersAsync(CancellationToken.None).ConfigureAwait(true);
-            }
-
-            throw;
         }
 
         // The repair migration ran before any claim: the marker is cleared, the
@@ -3649,7 +3641,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task RecoveryWindowOnlyStateStaysLookupOnly()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        await using var stack = await CommerceStack.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
         var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
         using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -3658,7 +3650,10 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         await WaitForInitialVerificationToResettleAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
 
         await stack.StopOrdersAsync(cancellationToken).ConfigureAwait(true);
-        try
+        await SeedPredecessorAsync().ConfigureAwait(true);
+        await MigrateAndStartOrdersAsync(stack, cancellationToken).ConfigureAwait(true);
+
+        async Task SeedPredecessorAsync()
         {
             // Model an already-applied closure whose only durable lookup evidence
             // is one half of the fixed recovery window. The recorded attempt
@@ -3742,16 +3737,6 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                 """SELECT count(*) FROM "__EFMigrationsHistory" WHERE "MigrationId" = $1""",
                 cancellationToken,
                 "20261209030000_RestoreProvableNoDispatchCheckout").ConfigureAwait(true)).ShouldBe(0);
-            await stack.StartOrdersAsync(cancellationToken).ConfigureAwait(true);
-        }
-        catch
-        {
-            if (!stack.Orders.IsRunning)
-            {
-                await stack.StartOrdersAsync(CancellationToken.None).ConfigureAwait(true);
-            }
-
-            throw;
         }
 
         // The repair migration ran before any claim, but the window alone makes
@@ -3798,7 +3783,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task FullPredecessorSequenceRestoresProvableNoDispatchCreate()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        await using var stack = await CommerceStack.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
         var token = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
         using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -3807,7 +3792,10 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         await WaitForInitialVerificationToResettleAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
 
         await stack.StopOrdersAsync(cancellationToken).ConfigureAwait(true);
-        try
+        await SeedPredecessorAsync().ConfigureAwait(true);
+        await MigrateAndStartOrdersAsync(stack, cancellationToken).ConfigureAwait(true);
+
+        async Task SeedPredecessorAsync()
         {
             // Model a database created before the deadline/lookup-only
             // migration: the two columns never existed, the single attempt
@@ -3903,16 +3891,6 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
                 """SELECT count(*) FROM "__EFMigrationsHistory" WHERE "MigrationId" = $1""",
                 cancellationToken,
                 "20261209000000_AddCheckoutCreateForbidden").ConfigureAwait(true)).ShouldBe(1);
-            await stack.StartOrdersAsync(cancellationToken).ConfigureAwait(true);
-        }
-        catch
-        {
-            if (!stack.Orders.IsRunning)
-            {
-                await stack.StartOrdersAsync(CancellationToken.None).ConfigureAwait(true);
-            }
-
-            throw;
         }
 
         // All three later migrations ran in order: the closure is recorded

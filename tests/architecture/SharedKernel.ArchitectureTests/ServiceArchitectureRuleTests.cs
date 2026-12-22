@@ -111,7 +111,7 @@ public sealed class ServiceArchitectureRuleTests
         Assert.Contains(nameof(InvalidServiceDomain.Order), failure.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>A command/query outside a capability feature namespace fails the slice convention.</summary>
+    /// <summary>Authored types outside a capability feature namespace fail the slice convention.</summary>
     [Fact]
     public void QueryOutsideVersionedFeatureSliceIsRejected()
     {
@@ -122,6 +122,7 @@ public sealed class ServiceArchitectureRuleTests
 
         Assert.Contains("GetOrderQuery", failure.Message, StringComparison.Ordinal);
         Assert.Contains("GetOrderHandler", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("JasperFx.Generated.DiscoveredEventModelsRoots", failure.Message, StringComparison.Ordinal);
     }
 
     private static Architecture LoadArchitecture(params System.Reflection.Assembly[] serviceAssemblies) => new ArchLoader()
