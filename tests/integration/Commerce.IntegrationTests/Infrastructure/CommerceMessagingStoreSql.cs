@@ -3,6 +3,23 @@ namespace Commerce.IntegrationTests.Infrastructure;
 /// <summary>Independent schema-only snapshots from the unmodified Wolverine stores.</summary>
 internal static class CommerceMessagingStoreSql
 {
+    internal const string History = "SELECT string_agg(\"MigrationId\" || ':' || \"ProductVersion\", ',' ORDER BY \"MigrationId\") FROM public.\"__EFMigrationsHistory\"";
+
+    /// <summary>Physical identities and definitions, excluding mutable row and sequence statistics.</summary>
+    internal const string CatalogSnapshot =
+        "WITH schemas AS (SELECT oid, nspname FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname <> 'information_schema'), " +
+        "objects AS (SELECT oid, relnamespace, relname, relkind, relowner FROM pg_class WHERE relnamespace IN (SELECT oid FROM schemas)), " +
+        "signatures AS (SELECT concat('schema:', oid, ':', nspname) AS item FROM schemas UNION ALL " +
+        "SELECT concat('object:', oid, ':', relnamespace, ':', relname, ':', relkind, ':', relowner) FROM objects UNION ALL " +
+        "SELECT concat('column:', attrelid, ':', attnum, ':', attname, ':', format_type(atttypid, atttypmod), ':', attnotnull, " +
+        "':', pg_get_expr(adbin, adrelid), ':', col_description(attrelid, attnum)) " +
+        "FROM pg_attribute LEFT JOIN pg_attrdef ON adrelid=attrelid AND adnum=attnum " +
+        "WHERE attrelid IN (SELECT oid FROM objects) AND attnum>0 AND NOT attisdropped UNION ALL " +
+        "SELECT concat('index:', indexrelid, ':', pg_get_indexdef(indexrelid)) FROM pg_index WHERE indexrelid IN (SELECT oid FROM objects) UNION ALL " +
+        "SELECT concat('constraint:', oid, ':', conname, ':', pg_get_constraintdef(oid)) FROM pg_constraint WHERE conrelid IN (SELECT oid FROM objects) UNION ALL " +
+        "SELECT concat('sequence:', to_jsonb(s)) FROM pg_sequence s WHERE seqrelid IN (SELECT oid FROM objects)) " +
+        "SELECT string_agg(item, E'\\n' ORDER BY item) FROM signatures";
+
     internal const string Prior =
         "CREATE SCHEMA %1$I; " +
         "CREATE TABLE %1$I.wolverine_agent_restrictions ( " +

@@ -128,6 +128,26 @@ internal sealed class CommerceStack : IAsyncDisposable
         }
     }
 
+    internal async Task ProvisionStoresAsync(CancellationToken cancellationToken)
+    {
+        await MigrateOrdersAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        await LicensingHostApi.MigrateAsync([
+            "--migrate",
+            CommerceTestConfiguration.Argument("ConnectionStrings:LicensingWrite", Postgres.Licensing.ConnectionString),
+        ]).ConfigureAwait(false);
+    }
+
+    internal Task MigrateOrdersAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return OrdersHostApi.MigrateAsync([
+            "--migrate",
+            CommerceTestConfiguration.Argument("ConnectionStrings:orders", Postgres.Orders.ConnectionString),
+            CommerceTestConfiguration.Argument("CommerceOrders:MessagingSchema", CommerceTestConfiguration.OrdersMessagingSchema),
+        ]);
+    }
+
     internal Task RestartOrdersAsync(CancellationToken cancellationToken) =>
         _orders is null
             ? throw new InvalidOperationException("Orders is not running.")
@@ -247,9 +267,10 @@ internal sealed class CommerceStack : IAsyncDisposable
 
     /// <summary>Starts the real Orders host with the same arguments as the full stack.</summary>
     /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <param name="runtimeConnection">Optional restricted login for the initial start and its restarts.</param>
     /// <returns>The start task.</returns>
     /// <exception cref="InvalidOperationException">The Orders listener pair is not owned.</exception>
-    internal async Task StartOrdersHostAsync(CancellationToken cancellationToken)
+    internal async Task StartOrdersHostAsync(CancellationToken cancellationToken, string? runtimeConnection = null)
     {
         if (_orders is not null)
         {
@@ -263,7 +284,7 @@ internal sealed class CommerceStack : IAsyncDisposable
         {
             _orders = await CommerceHost.StartAsync(
                 args => BuildOrdersHost(args, grpc, http),
-                CommerceTestConfiguration.Orders(Keycloak, Postgres, Rabbit, Redis, Stripe, OrdersAddress, OrdersHttpAddress, LicensingAddress),
+                CommerceTestConfiguration.Orders(Keycloak, Postgres, Rabbit, Redis, Stripe, OrdersAddress, OrdersHttpAddress, LicensingAddress, runtimeConnection: runtimeConnection),
                 OrdersHttpAddress,
                 OrdersAddress,
                 cancellationToken).ConfigureAwait(false);
@@ -279,8 +300,9 @@ internal sealed class CommerceStack : IAsyncDisposable
 
     /// <summary>Starts the real Licensing host with the same arguments as the full stack.</summary>
     /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <param name="runtimeConnection">Optional restricted login for the initial start and its restarts.</param>
     /// <returns>The start task.</returns>
-    internal async Task StartLicensingHostAsync(CancellationToken cancellationToken)
+    internal async Task StartLicensingHostAsync(CancellationToken cancellationToken, string? runtimeConnection = null)
     {
         if (_licensing is not null)
         {
@@ -293,7 +315,7 @@ internal sealed class CommerceStack : IAsyncDisposable
         {
             _licensing = await CommerceHost.StartAsync(
                 args => BuildLicensingHost(args, bind),
-                LicensingArgs("K1", KeyRing.Initial()),
+                LicensingArgs("K1", KeyRing.Initial(), runtimeConnection),
                 httpAddress: null,
                 grpcAddress: LicensingAddress,
                 cancellationToken).ConfigureAwait(false);
@@ -357,6 +379,7 @@ internal sealed class CommerceStack : IAsyncDisposable
     private async Task InitializeAsync(CancellationToken cancellationToken)
     {
         await InitializeDependenciesAsync(cancellationToken).ConfigureAwait(false);
+        await ProvisionStoresAsync(cancellationToken).ConfigureAwait(false);
         await BindListenersAsync(cancellationToken).ConfigureAwait(false);
         await StartOrdersHostAsync(cancellationToken).ConfigureAwait(false);
         await StartLicensingHostAsync(cancellationToken).ConfigureAwait(false);
@@ -416,6 +439,6 @@ internal sealed class CommerceStack : IAsyncDisposable
         });
     }
 
-    private string[] LicensingArgs(string activeKeyId, IReadOnlyList<(string Key, string Value)> keyRing) =>
-        CommerceTestConfiguration.Licensing(Keycloak, Postgres, Rabbit, Redis, LicensingAddress, OrdersAddress, activeKeyId, keyRing);
+    private string[] LicensingArgs(string activeKeyId, IReadOnlyList<(string Key, string Value)> keyRing, string? runtimeConnection = null) =>
+        CommerceTestConfiguration.Licensing(Keycloak, Postgres, Rabbit, Redis, LicensingAddress, OrdersAddress, activeKeyId, keyRing, runtimeConnection);
 }

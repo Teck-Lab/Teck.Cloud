@@ -480,8 +480,17 @@ public sealed partial class CommerceEdgeTransportTests(CommerceKeycloakFixture k
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var stack = await CommerceStack.StartDependenciesAsync(_keycloak, cancellationToken).ConfigureAwait(true);
-        await stack.StartOrdersHostAsync(cancellationToken).ConfigureAwait(true);
-        await stack.StartLicensingHostAsync(cancellationToken).ConfigureAwait(true);
+        await stack.ProvisionStoresAsync(cancellationToken).ConfigureAwait(true);
+        var orders = await CommerceRuntimeStore.CreateAsync(stack.Postgres.Orders, cancellationToken).ConfigureAwait(true);
+        var licensing = await CommerceRuntimeStore.CreateAsync(stack.Postgres.Licensing, cancellationToken).ConfigureAwait(true);
+        await stack.StartOrdersHostAsync(cancellationToken, orders.Connection).ConfigureAwait(true);
+        await stack.StartLicensingHostAsync(cancellationToken, licensing.Connection).ConfigureAwait(true);
+        await orders.AssertUnchangedAsync(cancellationToken).ConfigureAwait(true);
+        await licensing.AssertUnchangedAsync(cancellationToken).ConfigureAwait(true);
+        await stack.Orders.RestartAsync(cancellationToken).ConfigureAwait(true);
+        await stack.Licensing.RestartAsync(cancellationToken).ConfigureAwait(true);
+        await orders.AssertUnchangedAsync(cancellationToken).ConfigureAwait(true);
+        await licensing.AssertUnchangedAsync(cancellationToken).ConfigureAwait(true);
         var tenant = _keycloak.TenantOneId;
         var otherTenant = _keycloak.TenantTwoId;
         var orderId = Guid.NewGuid();

@@ -1,11 +1,16 @@
 using System.Globalization;
 using System.Net.Sockets;
+using System.Text.Json;
 using Commerce.IntegrationTests.Infrastructure;
+using Grpc.Core;
 using JasperFx.CodeGeneration;
 using JasperFx.CodeGeneration.Model;
 using JasperFx.CodeGeneration.Services;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 using Shouldly;
+using Teck.Cloud.Commerce.Contracts;
 using Wolverine.Runtime;
 using Wolverine.Runtime.Handlers;
 using Xunit;
@@ -39,10 +44,48 @@ public sealed class CommerceStaticStartupTests(CommerceKeycloakFixture keycloak)
             var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
             AssertHost(stack.Orders, stack.OrdersLogs, CommerceStaticCase.Orders, profile);
             AssertHost(stack.Licensing, stack.LicensingLogs, CommerceStaticCase.Licensing, profile);
+            await AssertStaticDispatchAsync(stack, cancellationToken).ConfigureAwait(true);
             return;
         }
 
         await AssertNegativeAsync(keycloak, negative, profile, cancellationToken).ConfigureAwait(true);
+    }
+
+    private static async Task AssertStaticDispatchAsync(CommerceStack stack, CancellationToken cancellationToken)
+    {
+        var tenant = stack.Keycloak.TenantOneId;
+        var order = Guid.NewGuid();
+        var subscription = Guid.NewGuid();
+        await AssertAbsentAsync(stack, order, subscription, cancellationToken).ConfigureAwait(true);
+
+        var licensing = await CommerceFlow.LicensingWorkloadTokenAsync(stack.Keycloak, cancellationToken).ConfigureAwait(true);
+        var beforeOrders = stack.OrdersStoreReads.Sequence;
+        var eligible = await CommerceFlow.CheckEntitlementAsync(stack, licensing, tenant, order, subscription, 1, cancellationToken).ConfigureAwait(true);
+        eligible.ShouldBeFalse();
+        stack.OrdersStoreReads.CorrelatedReads(beforeOrders, order, CommerceStoreReadObserver.OrdersTable).ShouldNotBeEmpty();
+
+        var orders = await CommerceFlow.WorkloadTokenAsync(stack.Keycloak, cancellationToken).ConfigureAwait(true);
+        var token = new JsonWebToken(orders);
+        token.Azp.ShouldBe(stack.Keycloak.OrdersWorkloadClientId);
+        token.Audiences.ShouldContain(CommerceAuth.LicensingGrpcAudience, StringComparer.Ordinal);
+        using var payload = JsonDocument.Parse(Base64UrlEncoder.DecodeBytes(token.EncodedPayload));
+        payload.RootElement.GetProperty("resource_access").GetProperty(CommerceAuth.LicensingGrpcAudience).GetProperty("roles")
+            .EnumerateArray().ShouldContain(role => role.ValueEquals(CommerceAuth.LicenseReadPermission));
+        var beforeLicensing = stack.LicensingStoreReads.Sequence;
+        var miss = await CommerceFlow.GetCurrentLicenseMissWithTokenAsync(stack, orders, tenant, order, subscription, 1, cancellationToken).ConfigureAwait(true);
+        miss.StatusCode.ShouldBe(StatusCode.NotFound);
+        stack.LicensingStoreReads.CorrelatedReads(beforeLicensing, order, CommerceStoreReadObserver.LicenseGenerationsTable).ShouldNotBeEmpty();
+        stack.LicensingStoreReads.CorrelatedReads(beforeLicensing, order, CommerceStoreReadObserver.LicenseGrantsTable).ShouldBeEmpty();
+        await AssertAbsentAsync(stack, order, subscription, cancellationToken).ConfigureAwait(true);
+    }
+
+    private static async Task AssertAbsentAsync(CommerceStack stack, Guid order, Guid subscription, CancellationToken cancellationToken)
+    {
+        const string orders = """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1 OR "SubscriptionId" = $2""";
+        const string licensing = "SELECT (SELECT count(*) FROM licensing.license_generations WHERE order_id = $1 OR subscription_id = $2) + " +
+            "(SELECT count(*) FROM licensing.license_grants WHERE order_id = $1 OR subscription_id = $2)";
+        (await Db.ScalarAsync(stack.Postgres.Orders.ConnectionString, orders, cancellationToken, order, subscription).ConfigureAwait(true)).ShouldBe(0);
+        (await Db.ScalarAsync(stack.Postgres.Licensing.ConnectionString, licensing, cancellationToken, order, subscription).ConfigureAwait(true)).ShouldBe(0);
     }
 
     private static void AssertHost(CommerceHost host, HostLogCapture logs, CommerceStaticHost expected, string profile)
@@ -124,6 +167,7 @@ public sealed class CommerceStaticStartupTests(CommerceKeycloakFixture keycloak)
 
         var stack = await CommerceStack.StartDependenciesAsync(keycloak, cancellationToken).ConfigureAwait(true);
         await using var stackLease = stack.ConfigureAwait(false);
+        await stack.ProvisionStoresAsync(cancellationToken).ConfigureAwait(true);
         await StartHostAsync(stack, other, cancellationToken).ConfigureAwait(true);
         AssertHostHeldBy(stack, other, profile);
 
@@ -145,6 +189,7 @@ public sealed class CommerceStaticStartupTests(CommerceKeycloakFixture keycloak)
         }
 
         await AssertNotListeningAsync(stack, host, cancellationToken).ConfigureAwait(true);
+        AssertHostHeldBy(stack, other, profile);
     }
 
     private static void AssertHostHeldBy(CommerceStack stack, CommerceStaticHost expected, string profile) =>

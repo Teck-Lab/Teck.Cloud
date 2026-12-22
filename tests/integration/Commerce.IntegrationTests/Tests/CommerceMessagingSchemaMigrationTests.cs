@@ -25,8 +25,18 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         using var deadline = Deadline();
         var database = await CreateAsync(orders, schema, deadline.Token).ConfigureAwait(true);
         await using var lifetime = database.ConfigureAwait(true);
+        var read = orders ? postgres.Orders.ConnectionString : postgres.Licensing.ConnectionString;
+        var standby = postgres.DedicatedStandby.ConnectionString;
+        var readBefore = await Db.TextAsync(read, CommerceMessagingStoreSql.CatalogSnapshot, deadline.Token).ConfigureAwait(true);
+        var standbyBefore = await Db.TextAsync(standby, CommerceMessagingStoreSql.CatalogSnapshot, deadline.Token).ConfigureAwait(true);
+        var unrelated = await database.CatalogAsync("reference").ConfigureAwait(true);
         await database.MigrateAsync().ConfigureAwait(true);
         await AssertNoOpAsync(database).ConfigureAwait(true);
+        using var withStandby = database.Start("migration-standby", schema, standby);
+        await withStandby.ExpectExitAsync(rejection: null, deadline.Token).ConfigureAwait(true);
+        (await Db.TextAsync(read, CommerceMessagingStoreSql.CatalogSnapshot, deadline.Token).ConfigureAwait(true)).ShouldBe(readBefore);
+        (await Db.TextAsync(standby, CommerceMessagingStoreSql.CatalogSnapshot, deadline.Token).ConfigureAwait(true)).ShouldBe(standbyBefore);
+        (await database.CatalogAsync("reference").ConfigureAwait(true)).ShouldBe(unrelated);
         if (schema is not null)
         {
             using var retarget = database.Start("migration-retarget", schema: null);
@@ -35,9 +45,11 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
             await database.AssertCurrentAsync().ConfigureAwait(true);
         }
 
+        var history = await database.HistoryAsync().ConfigureAwait(true);
         await database.ExecuteAsync(static sql => sql.CommandText = "COMMENT ON COLUMN wolverine_incoming_envelopes.group_id IS 'wrong-owner'").ConfigureAwait(true);
         await database.MigrateAsync(Rejected).ConfigureAwait(true);
         (await database.MarkerAsync(database.Schema).ConfigureAwait(true)).ShouldBe("wrong-owner");
+        (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history);
     }
 
     /// <summary>Invalid explicit targets must not silently provision the default or run business migrations.</summary>
@@ -94,6 +106,8 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         await using var lifetime = database.ConfigureAwait(true);
         await database.SeedPriorAsync().ConfigureAwait(true);
         var prior = await database.CatalogAsync(database.Schema).ConfigureAwait(true);
+        var snapshot = await database.SnapshotAsync().ConfigureAwait(true);
+        var unrelated = await database.CatalogAsync("reference").ConfigureAwait(true);
         var history = await database.HistoryAsync().ConfigureAwait(true);
         var rows = await database.RowsAsync(database.Schema).ConfigureAwait(true);
         var barrier = await BlockAsync(database, deadline.Token).ConfigureAwait(true);
@@ -110,11 +124,15 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
             (await database.CatalogAsync(database.Schema).ConfigureAwait(true)).ShouldBe(prior);
             (await database.MarkerAsync(database.Schema).ConfigureAwait(true)).ShouldBeNull();
             (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history);
+            (await database.SnapshotAsync().ConfigureAwait(true)).ShouldBe(snapshot);
+            (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(rows);
         }
 
         await database.MigrateAsync().ConfigureAwait(true);
         await AssertNoOpAsync(database).ConfigureAwait(true);
         (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(rows);
+        (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history + "," + database.MigrationId + ":10.0.15");
+        (await database.CatalogAsync("reference").ConfigureAwait(true)).ShouldBe(unrelated);
     }
 
     /// <summary>Independent processes contend on the owner lock even for two different eligible Orders schemas.</summary>
@@ -143,15 +161,26 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
             losingRows = await database.RowsAsync("orders_messaging").ConfigureAwait(true);
         }
 
+        var unrelated = await database.CatalogAsync("reference").ConfigureAwait(true);
         var barrier = await BlockAsync(database, deadline.Token).ConfigureAwait(true);
         await using var blocker = barrier.ConfigureAwait(true);
+        var owner = await database.OpenAsync().ConfigureAwait(true);
+        await using var ownerLifetime = owner.ConfigureAwait(true);
+        var command = owner.CreateCommand();
+        await using var commandLifetime = command.ConfigureAwait(true);
+        command.CommandText = "SELECT pg_advisory_lock(hashtextextended('teck.cloud.messaging-migration:' || $1 || ':' || current_database(), 0))";
+        _ = command.Parameters.AddWithValue(orders ? "orders" : "licensing");
+        _ = await command.ExecuteNonQueryAsync(deadline.Token).ConfigureAwait(true);
         using var first = database.Start("migration-first", schema);
-        var pid = await database.WaitForLockAsync(second: false).ConfigureAwait(true);
+        await database.WaitForOwnersAsync(owner.ProcessID, 1).ConfigureAwait(true);
         using var second = database.Start("migration-second", schema: null);
-        (await database.WaitForLockAsync(second: true).ConfigureAwait(true)).ShouldBe(pid);
+        await database.WaitForOwnersAsync(owner.ProcessID, 2).ConfigureAwait(true);
+        await owner.CloseAsync().ConfigureAwait(true);
+        _ = await database.WaitForLockAsync(second: true).ConfigureAwait(true);
         await barrier.CloseAsync().ConfigureAwait(true);
         await first.ExpectExitAsync(rejection: null, deadline.Token).ConfigureAwait(true);
         await second.ExpectExitAsync(differentTargets ? Rejected : null, deadline.Token).ConfigureAwait(true);
+        (await database.CatalogAsync("reference").ConfigureAwait(true)).ShouldBe(unrelated);
         await AssertNoOpAsync(database).ConfigureAwait(true);
         (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history + "," + database.MigrationId + ":10.0.15");
         (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(rows);
@@ -192,8 +221,10 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
     {
         await database.AssertCurrentAsync().ConfigureAwait(true);
         var history = await database.HistoryAsync().ConfigureAwait(true);
+        var snapshot = await database.SnapshotAsync().ConfigureAwait(true);
         await database.MigrateAsync().ConfigureAwait(true);
         await database.AssertCurrentAsync().ConfigureAwait(true);
+        (await database.SnapshotAsync().ConfigureAwait(true)).ShouldBe(snapshot);
         (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history);
     }
 

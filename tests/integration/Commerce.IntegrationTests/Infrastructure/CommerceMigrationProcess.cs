@@ -10,7 +10,7 @@ internal sealed class CommerceMigrationProcess : IDisposable
 {
     private readonly Process _process;
 
-    internal CommerceMigrationProcess(string connection, bool orders, string? schema, string application)
+    internal CommerceMigrationProcess(string connection, string readConnection, bool orders, string? schema, string application)
     {
         var info = new ProcessStartInfo("dotnet")
         {
@@ -27,6 +27,7 @@ internal sealed class CommerceMigrationProcess : IDisposable
 
         info.Environment[orders ? "ConnectionStrings__orders" : "ConnectionStrings__LicensingWrite"] =
             new NpgsqlConnectionStringBuilder(connection) { ApplicationName = application }.ConnectionString;
+        info.Environment[orders ? "ConnectionStrings__orders-read" : "ConnectionStrings__LicensingRead"] = readConnection;
         _process = Process.Start(info) ?? throw new InvalidOperationException("Could not launch migration host.");
     }
 

@@ -1,11 +1,9 @@
 using System.Net.Sockets;
-using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Exceptions;
-using SharedKernel.Core.MultiTenancy;
+using Teck.Cloud.Commerce.Licensing.Host;
 using Teck.Cloud.Commerce.Orders.Host;
-using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
 
 namespace Commerce.Lifecycle;
 
@@ -54,45 +52,15 @@ internal static class Provisioning
             await WaitForPlacementAsync(run.Database("placement", target, reader: true), standby, token).ConfigureAwait(false);
         }
 
+        token.ThrowIfCancellationRequested();
+        await OrdersHost.MigrateAsync([
+            "--migrate",
+            "--ConnectionStrings:orders=" + run.Database("orders"),
+            "--CommerceOrders:MessagingSchema=" + RunSettings.OrdersMessagingSchema,
+        ]).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        await LicensingHost.MigrateAsync(["--migrate", "--ConnectionStrings:LicensingWrite=" + run.Database("licensing")]).ConfigureAwait(false);
         await DeclareAsync(run, token).ConfigureAwait(false);
-    }
-
-    internal static async Task MigrateOrdersAsync(RunSettings run, CancellationToken token)
-    {
-        // Reuse the service-owned composition and migrations, but establish the explicit
-        // global scope that the scoped write context requires for migration.
-        var previous = new Dictionary<string, string?>(StringComparer.Ordinal);
-        try
-        {
-            foreach (var pair in run.Settings("orders"))
-            {
-                previous[pair.Key] = Environment.GetEnvironmentVariable(pair.Key);
-                Environment.SetEnvironmentVariable(pair.Key, pair.Value);
-            }
-
-            var app = OrdersHost.Build([]);
-            try
-            {
-                var scope = app.Services.CreateAsyncScope();
-                await using (scope.ConfigureAwait(false))
-                {
-                    scope.ServiceProvider.GetRequiredService<OperationContext>().Initialize(DataScope.Global);
-                    var context = scope.ServiceProvider.GetRequiredService<OrdersWriteDbContext>();
-                    await context.Database.MigrateAsync(token).ConfigureAwait(false);
-                }
-            }
-            finally
-            {
-                await app.DisposeAsync().ConfigureAwait(false);
-            }
-        }
-        finally
-        {
-            foreach (var pair in previous)
-            {
-                Environment.SetEnvironmentVariable(pair.Key, pair.Value);
-            }
-        }
     }
 
     internal static async Task BindAsync(RunSettings run, string tier, Payment payment, CancellationToken token)

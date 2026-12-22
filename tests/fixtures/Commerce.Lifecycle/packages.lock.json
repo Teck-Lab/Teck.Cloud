@@ -1417,6 +1417,55 @@
           "SharedKernel.Infrastructure": "[1.0.0, )"
         }
       },
+      "Teck.Cloud.Commerce.Licensing.Application": {
+        "type": "Project",
+        "dependencies": {
+          "Ardalis.Specification": "[9.3.1, )",
+          "ErrorOr": "[2.1.1, )",
+          "SharedKernel.Core": "[1.0.0, )",
+          "Teck.Cloud.Commerce.Contracts": "[1.0.0, )",
+          "Teck.Cloud.Commerce.Licensing.Domain": "[1.0.0, )",
+          "WolverineFx": "[7.1.1, )"
+        }
+      },
+      "Teck.Cloud.Commerce.Licensing.Domain": {
+        "type": "Project",
+        "dependencies": {
+          "ErrorOr": "[2.1.1, )",
+          "SharedKernel.Core": "[1.0.0, )"
+        }
+      },
+      "Teck.Cloud.Commerce.Licensing.Host": {
+        "type": "Project",
+        "dependencies": {
+          "Grpc.AspNetCore": "[2.85.0, )",
+          "Grpc.Net.ClientFactory": "[2.85.0, )",
+          "Keycloak.AuthServices.Sdk.Kiota": "[26.5.6, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.3, )",
+          "SharedKernel.Infrastructure": "[1.0.0, )",
+          "Teck.Cloud.Commerce.Contracts": "[1.0.0, )",
+          "Teck.Cloud.Commerce.Licensing.Application": "[1.0.0, )",
+          "Teck.Cloud.Commerce.Licensing.Infrastructure": "[1.0.0, )",
+          "WolverineFx": "[7.1.1, )",
+          "WolverineFx.EntityFrameworkCore": "[7.1.1, )",
+          "WolverineFx.Postgresql": "[7.1.1, )",
+          "WolverineFx.RabbitMQ": "[7.1.1, )"
+        }
+      },
+      "Teck.Cloud.Commerce.Licensing.Infrastructure": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.Configuration.Abstractions": "[11.0.0, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.3, )",
+          "SharedKernel.Persistence": "[1.0.0, )",
+          "Standard.Licensing": "[1.3.1, )",
+          "Teck.Cloud.Commerce.Contracts": "[1.0.0, )",
+          "Teck.Cloud.Commerce.Licensing.Application": "[1.0.0, )",
+          "Teck.Cloud.Commerce.Licensing.Domain": "[1.0.0, )",
+          "WolverineFx": "[7.1.1, )",
+          "WolverineFx.EntityFrameworkCore": "[7.1.1, )"
+        }
+      },
       "Ardalis.Specification": {
         "type": "CentralTransitive",
         "requested": "[9.3.1, )",

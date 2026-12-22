@@ -135,7 +135,6 @@ internal static class Program
             await Realms.ProvisionAsync(run, setup).ConfigureAwait(false);
             await Provisioning.InitializeAsync(run, setup).ConfigureAwait(false);
             run.Configure();
-            await Provisioning.MigrateOrdersAsync(run, setup).ConfigureAwait(false);
             await Task.WhenAll(StartAsync(app, "orders", setup), StartAsync(app, "licensing", setup)).ConfigureAwait(false);
             await Task.WhenAll(
                 Readiness.BackendAsync(http, run, "orders", negative: false, setup),

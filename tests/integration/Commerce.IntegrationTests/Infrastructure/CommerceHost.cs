@@ -1,8 +1,4 @@
-using System.Reflection;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
-using SharedKernel.Core.MultiTenancy;
 
 namespace Commerce.IntegrationTests.Infrastructure;
 
@@ -113,7 +109,6 @@ internal sealed class CommerceHost : IAsyncDisposable
         var application = _build(_args);
         try
         {
-            await MigrateAsync(application, cancellationToken).ConfigureAwait(false);
             await application.StartAsync(cancellationToken).ConfigureAwait(false);
             if (_expectedHttpAddress is null && GrpcAddress is null)
             {
@@ -162,51 +157,6 @@ internal sealed class CommerceHost : IAsyncDisposable
         await StopAsync(cancellationToken).ConfigureAwait(false);
         _args = args;
         await StartAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    private static async Task MigrateAsync(WebApplication application, CancellationToken cancellationToken)
-    {
-        foreach (var name in new[] { "Orders.Infrastructure", "Licensing.Infrastructure" })
-        {
-            try
-            {
-                _ = Assembly.Load(name);
-            }
-            catch (FileNotFoundException)
-            {
-                // The host has not composed this service assembly in the current lane.
-            }
-        }
-
-        var contexts = AppDomain.CurrentDomain.GetAssemblies()
-            .SelectMany(assembly =>
-            {
-                try
-                {
-                    return assembly.GetTypes();
-                }
-                catch (ReflectionTypeLoadException)
-                {
-                    return [];
-                }
-            })
-            .Where(type => !type.IsAbstract
-                && typeof(DbContext).IsAssignableFrom(type)
-                && type.Name.EndsWith("WriteDbContext", StringComparison.Ordinal))
-            .Distinct()
-            .ToArray();
-        foreach (var type in contexts)
-        {
-            var scope = application.Services.CreateAsyncScope();
-            await using var configuredScope = scope.ConfigureAwait(false);
-            if (scope.ServiceProvider.GetService(type) is not DbContext context)
-            {
-                continue;
-            }
-
-            scope.ServiceProvider.GetRequiredService<OperationContext>().Initialize(DataScope.Global);
-            await context.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
-        }
     }
 
     private static void EnsureListened(WebApplication application, Uri? httpAddress, Uri? grpcAddress)
