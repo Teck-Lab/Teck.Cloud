@@ -221,7 +221,7 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
             var handle = await RunBrowserActionAsync(
                 () => Page.WaitForFunctionAsync(
                     "redirect => location.origin + location.pathname === redirect && location.search.length > 1",
-                    _redirect,
+                    _redirect.AbsoluteUri,
                     new PageWaitForFunctionOptions { Timeout = 20000 }),
                 cancellationToken).ConfigureAwait(false);
             await handle.DisposeAsync().ConfigureAwait(false);
