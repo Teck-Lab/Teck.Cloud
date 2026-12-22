@@ -352,7 +352,8 @@ test("external SIGTERM cancels both active suites, kills resistant descendants a
 });
 
 test("external SIGINT completes before the hosted SIGINT/SIGTERM cutoff in the actual workflow step", {
-  skip: windows,
+  // The hosted signal fixture relies on the Linux subreaper that writes runner.pid.
+  skip: process.platform !== "linux",
   timeout: 20000,
 }, async (t) => {
   const workflow = parseYaml(
