@@ -11,7 +11,6 @@ using Keycloak.AuthServices.Sdk.Kiota;
 using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
-using Microsoft.EntityFrameworkCore;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.Auth;
 using SharedKernel.Infrastructure.Hosting;
@@ -78,14 +77,7 @@ public static class OrdersHost
     /// <summary>Applies service-owned migrations and exits without starting the host.</summary>
     /// <param name="args">Process arguments.</param>
     /// <returns>The migration task.</returns>
-    public static async Task MigrateAsync(string[] args)
-    {
-        var app = Build(args);
-        await using (app.ConfigureAwait(false))
-        {
-            await ApplyMigrationsAsync(app.Services, app.Lifetime.ApplicationStopping).ConfigureAwait(false);
-        }
-    }
+    public static Task MigrateAsync(string[] args) => OrdersMigrationRunner.RunAsync(args);
 
     private static (OrdersIdentityOptions Identity, Uri ServerUrl, IdentityTransport Transport) ReadIdentity(
         IConfigurationSection section,
@@ -166,7 +158,7 @@ public static class OrdersHost
         AddOrdersServices(builder, configuration, section);
         AddIdentityServices(builder, identity);
         AddLicensingServices(builder, identity, licensing);
-        AddMessaging(builder, configuration, section);
+        AddMessaging(builder, configuration);
 
         // Start Wolverine before workers can claim durable work and dispatch commands.
         _ = builder.Services.AddHostedService<PlacementProbeWorker>();
@@ -281,7 +273,7 @@ public static class OrdersHost
         _ = builder.Services.AddScoped<CommerceLicenseResolver>();
     }
 
-    private static void AddMessaging(WebApplicationBuilder builder, IConfiguration configuration, IConfigurationSection section)
+    private static void AddMessaging(WebApplicationBuilder builder, IConfiguration configuration)
     {
 #if !COMMERCE_WOLVERINE_CODEGEN
         RequireGeneratedHandlerRegistry();
@@ -290,10 +282,12 @@ public static class OrdersHost
             ?? throw new InvalidOperationException("ConnectionStrings:orders is required.");
         var rabbit = configuration.GetConnectionString("rabbitmq")
             ?? throw new InvalidOperationException("ConnectionStrings:rabbitmq is required.");
-        var messagingSchema = section["MessagingSchema"] ?? "orders_messaging";
+        var messagingSchema = OrdersMigrationRunner.ResolveSchema(configuration);
         _ = builder.Host.UseWolverine(options =>
         {
             options.ApplicationAssembly = typeof(OrdersHost).Assembly;
+            options.ServiceName = typeof(OrdersHost).Assembly.GetName().Name!;
+            options.AutoBuildMessageStorageOnStartup = AutoCreate.None;
             options.UseFoundationMessaging<OrdersWriteDbContext>(writeConnection, messagingSchema);
             _ = options.CodeGeneration.AlwaysUseServiceLocationFor<ITenantDirectory>();
             options.UseRequiredRabbitMq(new Uri(rabbit, UriKind.Absolute));
@@ -434,20 +428,6 @@ public static class OrdersHost
 
     private static IPAddress NormalizeAddress(IPAddress address) =>
         address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
-
-    private static async Task ApplyMigrationsAsync(IServiceProvider services, CancellationToken cancellationToken)
-    {
-        var scope = services.CreateAsyncScope();
-        try
-        {
-            var context = scope.ServiceProvider.GetRequiredService<OrdersWriteDbContext>();
-            await context.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            await scope.DisposeAsync().ConfigureAwait(false);
-        }
-    }
 
     private static ListenEndpoint ParseListen(
         string value,

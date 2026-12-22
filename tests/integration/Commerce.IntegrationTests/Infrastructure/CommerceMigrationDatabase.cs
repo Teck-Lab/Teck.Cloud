@@ -1,0 +1,205 @@
+using Npgsql;
+using Shouldly;
+
+namespace Commerce.IntegrationTests.Infrastructure;
+
+internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool orders, string? configuredSchema, CancellationToken token) : IAsyncDisposable
+{
+    private const string Reference = "DO $seed$ BEGIN EXECUTE format($ddl$ " + CommerceMessagingStoreSql.Current + " $ddl$, 'reference'); END $seed$;";
+    private const string Seed = "DO $seed$ BEGIN EXECUTE format($ddl$ " + CommerceMessagingStoreSql.Prior + " $ddl$, current_setting('fixture.target')); END $seed$; " +
+        "INSERT INTO wolverine_incoming_envelopes(id,status,owner_id,body,message_type,keep_until) VALUES(gen_random_uuid(),'Handled',0,decode('00ff30','hex'),'HandledEvent',now()+interval '1 day'); " +
+        "INSERT INTO wolverine_outgoing_envelopes(id,owner_id,destination,body,message_type) VALUES(gen_random_uuid(),0,'rabbitmq://queue/event',decode('ff00','hex'),'PendingEvent'); " +
+        "INSERT INTO wolverine_dead_letters(id,body,message_type,exception_type,exception_message,replayable,replay_count) VALUES(gen_random_uuid(),decode('0100fe','hex'),'FailedEvent','Validation','Rejected',true,3);";
+
+    private const string Rows = "SELECT jsonb_build_array(" +
+        "(SELECT jsonb_agg(to_jsonb(i) - 'group_id') FROM wolverine_incoming_envelopes i)," +
+        "(SELECT jsonb_agg(to_jsonb(o)) FROM wolverine_outgoing_envelopes o)," +
+        "(SELECT jsonb_agg(to_jsonb(d) - 'saga_id' - 'tag') FROM wolverine_dead_letters d))::text";
+
+    private const string Catalog = "WITH objects AS (SELECT * FROM pg_class WHERE relnamespace = to_regnamespace($1)), signatures AS (" +
+        "SELECT concat(relkind, ':', relname) AS item FROM objects UNION ALL " +
+        "SELECT concat(c.relname, ':', a.attnum, ':', a.attname, ':', format_type(atttypid, atttypmod), ':', attnotnull, ':', pg_get_expr(adbin,adrelid)) " +
+        "FROM objects c JOIN pg_attribute a ON c.oid=attrelid LEFT JOIN pg_attrdef ON adrelid=c.oid AND adnum=a.attnum " +
+        "WHERE c.relkind='r' AND a.attnum>0 AND NOT a.attisdropped UNION ALL " +
+        "SELECT concat(relname, ':', conname, ':', pg_get_constraintdef(k.oid)) FROM objects JOIN pg_constraint k ON conrelid=objects.oid UNION ALL " +
+        "SELECT pg_get_indexdef(indexrelid) FROM objects JOIN pg_index ON indexrelid=oid UNION ALL " +
+        "SELECT concat(relname, ':', to_jsonb(s) - 'seqrelid') FROM objects JOIN pg_sequence s ON seqrelid=oid) " +
+        "SELECT string_agg(replace(item,$1 || '.', ''), E'\\n' ORDER BY item) FROM signatures";
+
+    private const string History = "SELECT string_agg(\"MigrationId\" || ':' || \"ProductVersion\", ',' ORDER BY \"MigrationId\") FROM public.\"__EFMigrationsHistory\"";
+    private const string Marker = "SELECT col_description(attrelid,attnum) FROM pg_attribute WHERE attrelid=to_regclass($1 || '.wolverine_incoming_envelopes') AND attname='group_id' AND NOT attisdropped";
+    private const string Wait = "SELECT ddl.pid FROM pg_stat_activity ddl " +
+        "JOIN pg_locks inbox ON inbox.pid=ddl.pid AND inbox.granted AND inbox.mode='AccessExclusiveLock' AND inbox.relation=to_regclass($1 || '.wolverine_incoming_envelopes') " +
+        "JOIN pg_locks dead ON dead.pid=ddl.pid AND NOT dead.granted AND dead.mode='AccessExclusiveLock' AND dead.relation=to_regclass($1 || '.wolverine_dead_letters') " +
+        "JOIN pg_locks held ON held.pid=ddl.pid AND held.granted AND held.locktype='advisory' " +
+        "WHERE ddl.datname=current_database() AND ddl.application_name='migration-first' AND ddl.wait_event_type='Lock' " +
+        "AND (NOT $2 OR EXISTS (SELECT FROM pg_stat_activity other JOIN pg_locks waiter ON waiter.pid=other.pid " +
+        "WHERE other.datname=current_database() AND other.application_name='migration-second' AND other.wait_event_type='Lock' " +
+        "AND NOT waiter.granted AND waiter.locktype='advisory' AND waiter.classid=held.classid AND waiter.objid=held.objid " +
+        "AND ddl.pid=ANY(pg_blocking_pids(other.pid))))";
+
+    private readonly string _connection = new NpgsqlConnectionStringBuilder(endpoint.AdminConnectionString)
+    {
+        Database = configuredSchema is null ? "migration_primary" : "migration_custom",
+        Pooling = false,
+        CommandTimeout = 35,
+    }.ConnectionString;
+
+    internal string Schema => configuredSchema ?? (orders ? "orders_messaging" : "licensing_messages");
+
+    internal string MigrationId => orders ? "20261217000000_AddOrdersMessagingCompatibility" : "20261217000000_AddLicensingMessagingCompatibility";
+
+    /// <inheritdoc/>
+    public async ValueTask DisposeAsync()
+    {
+        using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var connection = new NpgsqlConnection(endpoint.AdminConnectionString);
+        await using var lifetime = connection.ConfigureAwait(false);
+        await connection.OpenAsync(cleanup.Token).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        await using var commandLifetime = command.ConfigureAwait(false);
+        command.CommandText = "DROP DATABASE migration_primary WITH (FORCE)";
+        if (configuredSchema is not null)
+        {
+            command.CommandText = "DROP DATABASE migration_custom WITH (FORCE)";
+        }
+
+        _ = await command.ExecuteNonQueryAsync(cleanup.Token).ConfigureAwait(false);
+    }
+
+    internal async Task CreateAsync()
+    {
+        var connection = new NpgsqlConnection(endpoint.AdminConnectionString);
+        await using var lifetime = connection.ConfigureAwait(false);
+        await connection.OpenAsync(token).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        await using var commandLifetime = command.ConfigureAwait(false);
+        command.CommandText = "CREATE DATABASE migration_primary";
+        if (configuredSchema is not null)
+        {
+            command.CommandText = "CREATE DATABASE migration_custom";
+        }
+
+        _ = await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+        await ExecuteAsync(static sql => sql.CommandText = Reference).ConfigureAwait(false);
+    }
+
+    internal CommerceMigrationProcess Start(string name, string? schema) => new(_connection, orders, schema, name);
+
+    internal async Task MigrateAsync(string? rejection = null)
+    {
+        using var process = Start("migration-serial", configuredSchema);
+        await process.ExpectExitAsync(rejection, token).ConfigureAwait(false);
+    }
+
+    internal async Task SeedPriorAsync()
+    {
+        await MigrateAsync().ConfigureAwait(false);
+        await ExecuteAsync(sql =>
+        {
+            sql.CommandText = "DELETE FROM public.\"__EFMigrationsHistory\" WHERE \"MigrationId\"=@id; " +
+                "DO $seed$ BEGIN EXECUTE format('DROP SCHEMA %I CASCADE', current_setting('fixture.target')); END $seed$;";
+            _ = sql.Parameters.AddWithValue("id", MigrationId);
+        }).ConfigureAwait(false);
+        await SeedAsync(Schema).ConfigureAwait(false);
+    }
+
+    internal Task SeedAsync(string schema) => ExecuteAsync(static sql => sql.CommandText = Seed, schema);
+
+    internal async Task ExecuteAsync(Action<NpgsqlCommand> configure, string? schema = null)
+    {
+        var connection = await OpenAsync(schema).ConfigureAwait(false);
+        await using var lifetime = connection.ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        await using var commandLifetime = command.ConfigureAwait(false);
+        configure(command);
+        _ = await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+    }
+
+    internal async Task<NpgsqlConnection> OpenAsync(string? schema = null)
+    {
+        var connection = new NpgsqlConnection(_connection);
+        await connection.OpenAsync(token).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        await using var lifetime = command.ConfigureAwait(false);
+        command.CommandText = "SELECT set_config('fixture.target', $1, false), set_config('search_path', quote_ident($1) || ',public', false)";
+        _ = command.Parameters.AddWithValue(schema ?? Schema);
+        _ = await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+        return connection;
+    }
+
+    internal async Task<int> WaitForLockAsync(bool second)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        var connection = await OpenAsync().ConfigureAwait(false);
+        await using var lifetime = connection.ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        await using var commandLifetime = command.ConfigureAwait(false);
+        command.CommandText = Wait;
+        _ = command.Parameters.AddWithValue(Schema);
+        _ = command.Parameters.AddWithValue(second);
+        try
+        {
+            while (true)
+            {
+                if (await command.ExecuteScalarAsync(deadline.Token).ConfigureAwait(false) is int pid)
+                {
+                    return pid;
+                }
+
+                await Task.Delay(TimeSpan.FromMilliseconds(50), deadline.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
+        {
+            throw new TimeoutException($"No in-flight inbox/dead-letter DDL barrier for {Schema} (waiting for advisory contender: {second}).", ex);
+        }
+    }
+
+    internal Task<string?> CatalogAsync(string schema) => ReadAsync(static sql => sql.CommandText = Catalog, schema);
+
+    internal Task<string?> HistoryAsync() => ReadAsync(static sql => sql.CommandText = History);
+
+    internal Task<string?> MarkerAsync(string schema) => ReadAsync(static sql => sql.CommandText = Marker, schema);
+
+    internal Task<string?> BusinessSchemaAsync() => ReadAsync(static sql => sql.CommandText = "SELECT to_regclass('public.\"__EFMigrationsHistory\"')::text");
+
+    internal async Task<string> RowsAsync(string schema)
+    {
+        var rows = await ReadAsync(static sql => sql.CommandText = Rows, searchPath: schema).ConfigureAwait(false);
+        _ = rows.ShouldNotBeNull();
+        rows.ShouldContain("HandledEvent");
+        rows.ShouldContain("PendingEvent");
+        rows.ShouldContain("Rejected");
+        return rows;
+    }
+
+    internal async Task AssertCurrentAsync()
+    {
+        var expected = await CatalogAsync("reference").ConfigureAwait(false);
+        expected.ShouldNotBeNullOrEmpty();
+        (await CatalogAsync(Schema).ConfigureAwait(false)).ShouldBe(expected);
+        var owner = orders ? "orders" : "licensing";
+        (await MarkerAsync(Schema).ConfigureAwait(false)).ShouldBe($"teck.cloud.messaging-schema:{owner}:{MigrationId}:{Schema}");
+        var history = await HistoryAsync().ConfigureAwait(false);
+        _ = history.ShouldNotBeNull();
+        history.ShouldContain(orders ? "20261127000000_InitialOrders" : "20261127120000_InitialLicensing");
+        history.Split(',').Count(row => row.StartsWith(MigrationId + ":10.0.15", StringComparison.Ordinal)).ShouldBe(1);
+    }
+
+    private async Task<string?> ReadAsync(Action<NpgsqlCommand> configure, string? parameter = null, string searchPath = "public")
+    {
+        var connection = await OpenAsync(searchPath).ConfigureAwait(false);
+        await using var lifetime = connection.ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        await using var commandLifetime = command.ConfigureAwait(false);
+        configure(command);
+        if (parameter is not null)
+        {
+            _ = command.Parameters.AddWithValue(parameter);
+        }
+
+        return await command.ExecuteScalarAsync(token).ConfigureAwait(false) as string;
+    }
+}

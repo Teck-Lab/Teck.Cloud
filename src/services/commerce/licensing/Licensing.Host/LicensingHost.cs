@@ -28,8 +28,6 @@ namespace Teck.Cloud.Commerce.Licensing.Host;
 /// <summary>Composes the separate licensing process without opening a database during Build.</summary>
 public static class LicensingHost
 {
-    private const string MessagingSchema = "licensing_messages";
-
     private const string VersionedDocumentPath = "/openapi/licensing-v1.json";
 
     private const string VersionedDocument =
@@ -60,12 +58,17 @@ public static class LicensingHost
 
         ConfigureTransport(builder, runtime.Listener);
         AddHostServices(builder, connections, runtime);
-        AddMessaging(builder, connections, runtime);
+        AddMessaging(builder, connections);
         configureServices?.Invoke(builder.Services);
         var app = builder.Build();
         ConfigurePipeline(app, runtime.Listener);
         return app;
     }
+
+    /// <summary>Applies service-owned migrations without starting the host.</summary>
+    /// <param name="args">Process arguments.</param>
+    /// <returns>The migration task.</returns>
+    public static Task MigrateAsync(string[] args) => LicensingMigrationRunner.RunAsync(args);
 
     private static LicensingConnections ReadConnections(ConfigurationManager configuration)
     {
@@ -99,17 +102,13 @@ public static class LicensingHost
         var standaloneRedis = configuration.GetValue("CommerceLicensing:Redis:Standalone", defaultValue: false);
         var keyRing = LicensingKeyRingOptions.FromConfiguration(configuration.GetSection(LicensingKeyRingOptions.SectionName));
         var auth = CommerceAuth.FromConfiguration(configuration);
-        var autoCreateMessaging = configuration.GetValue("CommerceLicensing:Messaging:AutoCreate", defaultValue: false);
-        var autoMigrate = configuration.GetValue("CommerceLicensing:Database:AutoMigrate", defaultValue: false);
         return new LicensingRuntimeOptions(
             standaloneRedis,
             keyRing,
             auth,
             commerceTransport,
             ordersAddress,
-            listener,
-            autoCreateMessaging,
-            autoMigrate);
+            listener);
     }
 
     private static IdentityTransport ReadCommerceTransport(ConfigurationManager configuration, IHostEnvironment environment)
@@ -314,29 +313,23 @@ public static class LicensingHost
         _ = builder.Services.AddDbContext<LicensingReadDbContext>(options => options.UseNpgsql(connections.Read));
         _ = builder.Services.AddDbContextWithWolverineIntegration<LicensingWriteDbContext>(
             options => options.UseNpgsql(connections.Write, provider => provider.MigrationsAssembly(typeof(LicensingWriteDbContext).Assembly.GetName().Name)),
-            MessagingSchema);
+            LicensingMigrationRunner.MessagingSchema);
         _ = builder.Services.AddCommerceLicensingServiceAuthV2(runtime.Auth);
         _ = builder.Services.AddGrpcClient<OrdersV2.Orders.OrdersClient>(options => options.Address = runtime.OrdersAddress)
             .AddCommerceOperationCredentials(CommerceAuth.OrdersGrpcAudience, runtime.CommerceTransport);
-
-        if (runtime.AutoMigrate)
-        {
-            _ = builder.Services.AddHostedService<LicensingDatabaseMigrator>();
-        }
     }
 
-    private static void AddMessaging(
-        WebApplicationBuilder builder,
-        LicensingConnections connections,
-        LicensingRuntimeOptions runtime)
+    private static void AddMessaging(WebApplicationBuilder builder, LicensingConnections connections)
     {
         RequireGeneratedHandlerRegistry();
         _ = builder.UseWolverine(options =>
         {
             options.ApplicationAssembly = typeof(LicensingHost).Assembly;
+            options.ServiceName = typeof(LicensingHost).Assembly.GetName().Name!;
+            options.AutoBuildMessageStorageOnStartup = AutoCreate.None;
             _ = options.Discovery.IncludeAssembly(typeof(GetCurrentLicenseQuery).Assembly);
             _ = options.Discovery.IncludeAssembly(typeof(LicensingHost).Assembly);
-            options.UseFoundationMessaging<LicensingWriteDbContext>(connections.Write, MessagingSchema);
+            options.UseFoundationMessaging<LicensingWriteDbContext>(connections.Write, LicensingMigrationRunner.MessagingSchema);
             _ = options.CodeGeneration.AlwaysUseServiceLocationFor<ITenantDirectory>();
             _ = options.CodeGeneration.AlwaysUseServiceLocationFor<OrdersV2.Orders.OrdersClient>();
             options.UseRequiredRabbitMq(new Uri(connections.Broker));
@@ -371,10 +364,6 @@ public static class LicensingHost
                 configuration.Production.GeneratedCodeMode = TypeLoadMode.Static;
                 configuration.Production.AssertAllPreGeneratedTypesExist = true;
 #endif
-                if (runtime.AutoCreateMessaging)
-                {
-                    configuration.Production.ResourceAutoCreate = AutoCreate.All;
-                }
             });
         });
     }
@@ -504,7 +493,5 @@ public static class LicensingHost
         CommerceAuthOptions Auth,
         IdentityTransport CommerceTransport,
         Uri OrdersAddress,
-        GrpcListener? Listener,
-        bool AutoCreateMessaging,
-        bool AutoMigrate);
+        GrpcListener? Listener);
 }

@@ -16,7 +16,7 @@
     <PackageVersion Include="AspNetCore.HealthChecks.ApplicationStatus" Version="9.0.0" />
     <PackageVersion Include="AspNetCore.HealthChecks.OpenIdConnectServer" Version="9.0.0" />
     <PackageVersion Include="AspNetCore.HealthChecks.System" Version="9.0.0" />
-    <PackageVersion Include="WolverineFx.HealthChecks" Version="6.64.0" />
+    <PackageVersion Include="WolverineFx.HealthChecks" Version="7.1.1" />
     <PackageVersion Include="FastEndpoints" Version="9.0.0" />
     <PackageVersion Include="FastEndpoints.Generator" Version="9.0.0" />
     <PackageVersion Include="FastEndpoints.Swagger" Version="9.0.0" />
@@ -26,16 +26,16 @@
     <PackageVersion Include="ServiceScan.SourceGenerator" Version="3.2.2" />
     <PackageVersion Include="FluentValidation" Version="12.2.0" />
     <PackageVersion Include="Riok.Mapperly" Version="4.3.1" />
-    <PackageVersion Include="WolverineFx" Version="6.64.0" />
-    <PackageVersion Include="WolverineFx.FluentValidation" Version="6.64.0" />
-    <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="6.64.0" />
-    <PackageVersion Include="WolverineFx.MemoryPack" Version="6.64.0" />
+    <PackageVersion Include="WolverineFx" Version="7.1.1" />
+    <PackageVersion Include="WolverineFx.FluentValidation" Version="7.1.1" />
+    <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="7.1.1" />
+    <PackageVersion Include="WolverineFx.MemoryPack" Version="7.1.1" />
     <!-- Approved foundation pin and transitive floor. WolverineFx.MemoryPack requires 1.21.3,
          but FusionCache.Serialization.CysharpMemoryPack 2.9.0 requires MemoryPack >= 1.21.4, so
          every consumer of the persistence stack resolves 1.21.4. No project references
          MemoryPack directly; the messaging test receives the 1.21.4 generator transitively. -->
     <PackageVersion Include="MemoryPack" Version="1.21.3" />
-    <PackageVersion Include="WolverineFx.EntityFrameworkCore" Version="6.64.0" />
+    <PackageVersion Include="WolverineFx.EntityFrameworkCore" Version="7.1.1" />
     <PackageVersion Include="Ardalis.Specification" Version="9.3.1" />
     <PackageVersion Include="Ardalis.SmartEnum" Version="8.2.0" />
     <PackageVersion Include="Ardalis.Specification.EntityFrameworkCore" Version="9.3.1" />
@@ -75,8 +75,8 @@
     <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="11.0.0" />
     <PackageVersion Include="StackExchange.Redis" Version="3.4.35" />
     <PackageVersion Include="DistributedLock.Redis" Version="1.1.1" />
-    <PackageVersion Include="WolverineFx.RabbitMQ" Version="6.64.0" />
-    <PackageVersion Include="WolverineFx.Postgresql" Version="6.64.0" />
+    <PackageVersion Include="WolverineFx.RabbitMQ" Version="7.1.1" />
+    <PackageVersion Include="WolverineFx.Postgresql" Version="7.1.1" />
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
     <PackageVersion Include="Testcontainers.PostgreSql" Version="4.16.0" />
