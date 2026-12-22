@@ -15,7 +15,7 @@ namespace SharedKernel.Persistence.IntegrationTests;
 /// <summary>Exercises real PostgreSQL isolation and transaction behavior.</summary>
 public sealed partial class PersistenceTests : IAsyncLifetime
 {
-    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:18-alpine").Build();
+    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("dhi.io/postgres:18.7-alpine@sha256:8bffc47fc01fbad9a7346bb6ec483363bbf1731bf21e2981e4f18630a10bac75").Build();
 
     /// <inheritdoc/>
     public async ValueTask InitializeAsync()

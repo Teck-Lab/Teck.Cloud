@@ -146,7 +146,7 @@ test("every selected mode runs fresh with verified tools and propagates failure"
   assert.match(tools.run, /echo "\$RUNNER_TEMP" >> "\$GITHUB_PATH"/);
   assert.deepEqual(selected.run.trim().split("\n"), [
     'mkdir "$RUNNER_TEMP/kind-results"',
-    'bun run test:kubernetes --args="--no-build --no-restore --results-directory $RUNNER_TEMP/kind-results --report-xunit-ctrf --report-xunit-ctrf-filename tests.json"',
+    'bash tools/with-dhi.sh bun run test:kubernetes --args="--no-build --no-restore --results-directory $RUNNER_TEMP/kind-results --report-xunit-ctrf --report-xunit-ctrf-filename tests.json"',
     "node tools/merged-kind.mjs result",
   ]);
   assert.match(diagnostics.uses, /^actions\/upload-artifact@/);
@@ -159,26 +159,35 @@ test("every selected mode runs fresh with verified tools and propagates failure"
   assert(diagnostics.with.path.split("\n").includes(`\${{ runner.temp }}/kind-results/`));
 });
 
-test("only fresh Keycloak builds receive DHI secrets in both required workflows", () => {
+test("only steps building DHI images receive the registry secrets", () => {
   const security = parse(
     fs.readFileSync(new URL("../.github/workflows/security.yml", import.meta.url), "utf8"),
   );
-  for (const [file, job, condition] of [
-    [workflow, "identity", "steps.candidate.outputs.kind == 'build'"],
-    [security, "images", "steps.selection.outputs.keycloak == 'true'"],
+  for (const [file, job, command, condition] of [
+    [
+      workflow,
+      "identity",
+      "node src/apps/keycloak-theme/image/build.mjs",
+      "steps.candidate.outputs.kind == 'build'",
+    ],
+    [workflow, "images", "bun run affected:images", undefined],
+    [workflow, "kubernetes", "bun run test:kubernetes", undefined],
+    [security, "images", "bash -euo pipefail", "steps.selection.outputs.images == 'true'"],
   ]) {
     const steps = file.jobs[job].steps;
-    const build = steps.find((step) => step.run === "bash tools/build-keycloak-ci.sh");
+    const build = steps.find((step) => step.run?.includes(`bash tools/with-dhi.sh ${command}`));
     assert.ok(build, job);
     assert.equal(build.if, condition);
     assert.deepEqual(build.env, {
       DHI_USERNAME: `\${{ secrets.DHI_USERNAME }}`,
       DHI_PASSWORD: `\${{ secrets.DHI_PASSWORD }}`,
     });
-    assert.equal(JSON.stringify(file).match(/secrets\.DHI_/g)?.length, 2);
     assert(!build["continue-on-error"]);
-    assert(steps.indexOf(build) < steps.findIndex((s) => /docker save|trivy" image/.test(s.run)));
+    if (condition)
+      assert(steps.indexOf(build) < steps.findIndex((s) => /docker save|trivy" image/.test(s.run)));
   }
+  assert.equal(JSON.stringify(workflow).match(/secrets\.DHI_/g)?.length, 10);
+  assert.equal(JSON.stringify(security).match(/secrets\.DHI_/g)?.length, 2);
 });
 
 test("DHI credentials are required, isolated from the builder and cleaned up on failure", () => {
@@ -195,7 +204,7 @@ test("DHI credentials are required, isolated from the builder and cleaned up on 
       echo build
       return "$BUILD_STATUS"
     }
-    source tools/build-keycloak-ci.sh
+    source tools/with-dhi.sh node src/apps/keycloak-theme/image/build.mjs
   `;
   for (const [username, password, login, build, expected] of [
     ["", "dummy token", 0, 0, 1],

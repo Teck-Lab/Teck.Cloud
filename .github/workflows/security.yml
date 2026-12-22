@@ -159,16 +159,22 @@ jobs:
         id: selection
         run: |
           node tools/security-scope.mjs images > "$RUNNER_TEMP/images.txt"
-          if grep -q '^keycloak-theme ' "$RUNNER_TEMP/images.txt"; then
-            echo 'keycloak=true' >> "$GITHUB_OUTPUT"
+          if [[ -s "$RUNNER_TEMP/images.txt" ]]; then
+            echo 'images=true' >> "$GITHUB_OUTPUT"
           fi
-      - name: Build the Keycloak scan candidate
-        if: steps.selection.outputs.keycloak == 'true'
+      - name: Build selected scan candidates
+        if: steps.selection.outputs.images == 'true'
         env:
           DHI_USERNAME: ${{ secrets.DHI_USERNAME }}
           DHI_PASSWORD: ${{ secrets.DHI_PASSWORD }}
-        run: bash tools/build-keycloak-ci.sh
-      - name: Build remaining candidates and scan all selected images
+        run: |
+          bash tools/with-dhi.sh bash -euo pipefail -c '
+            while read -r name script image; do
+              echo "Building $name for $image"
+              node "$script" </dev/null
+            done < "$RUNNER_TEMP/images.txt"
+          '
+      - name: Scan all selected images
         run: |
           mkdir -p .artifacts/security/images
           if [[ ! -s "$RUNNER_TEMP/images.txt" ]]; then
@@ -179,12 +185,8 @@ jobs:
           echo "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf  $RUNNER_TEMP/trivy.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP" trivy
           failed=0
-          while read -r name script image; do
+          while read -r name _ image; do
             echo "Scanning $name"
-            if [[ "$name" != keycloak-theme ]] && ! node "$script" </dev/null; then
-              failed=1
-              continue
-            fi
             report=".artifacts/security/images/$name.json"
             if ! "$RUNNER_TEMP/trivy" image --image-src docker --scanners vuln --severity HIGH,CRITICAL \
                 --ignore-unfixed --exit-code 1 --format json --output "$report" "$image" </dev/null; then

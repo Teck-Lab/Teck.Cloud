@@ -45,7 +45,7 @@ public static class Program
     {
         using var runtime = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Identity", "runtime.json")));
         var image = runtime.RootElement.GetProperty("image").GetString()!.Split(':');
-        var postgres = builder.AddContainer("database", "postgres", "18-alpine")
+        var postgres = builder.AddContainer("database", "dhi.io/postgres", "18.7-alpine").WithImageSHA256("8bffc47fc01fbad9a7346bb6ec483363bbf1731bf21e2981e4f18630a10bac75")
             .WithEnvironment("POSTGRES_DB", "keycloak").WithEndpoint(targetPort: 5432, name: "tcp", isProxied: false);
         _ = builder.AddContainer("keycloak", image[0], image[1])
             .WithImagePullPolicy(ImagePullPolicy.Never)
@@ -60,11 +60,11 @@ public static class Program
             .WithEnvironment("KC_DB", "postgres").WithEnvironment("KC_DB_USERNAME", "postgres")
             .WithEnvironment("KC_DB_URL", "jdbc:postgresql://database:5432/keycloak")
             .WithArgs("start", "--optimized", "--import-realm").WaitFor(postgres);
-        _ = builder.AddContainer("rabbitmq", "rabbitmq", "4-alpine")
+        _ = builder.AddContainer("rabbitmq", "dhi.io/rabbitmq", "4.4.2").WithImageSHA256("21134c1bdef2438223405f5d88ec6ee01b8bca8691d8a0ef106768fe2bd77db5")
             .WithEnvironment("RABBITMQ_DEFAULT_USER", "commerce").WithEndpoint(targetPort: 5672, name: "tcp", isProxied: false);
         foreach (var name in new[] { "shared", "dedicated", "standby" })
         {
-            _ = builder.AddContainer(name, "postgres", "18-alpine")
+            _ = builder.AddContainer(name, "dhi.io/postgres", "18.7-alpine").WithImageSHA256("8bffc47fc01fbad9a7346bb6ec483363bbf1731bf21e2981e4f18630a10bac75")
                 .WithEndpoint(targetPort: 5432, name: "tcp", isProxied: false)
                 .WithContainerFiles("/opt/placement", Path.Combine(directory, "postgres"))
                 .WithEnvironment("TARGET", name).WithEnvironment("POSTGRES_DB", "placement")
@@ -86,7 +86,7 @@ public static class Program
 
         IResourceBuilder<ContainerResource> Node(string name, string role, int targetPort)
         {
-            var node = builder.AddContainer(name, "redis", "8-alpine")
+            var node = builder.AddContainer(name, "dhi.io/redis", "8.12.2-debian13-compat").WithImageSHA256("c201e4e5f0c92fe9e092ab74941f8b483cccece7a9a9a9f4d913d950dd8275c5")
                 .WithEndpoint(targetPort: targetPort, name: "tcp", isProxied: false)
                 .WithEndpoint("tcp", endpoint => endpoint.TargetHost = "0.0.0.0")
                 .WithEnvironment("REDIS_ROLE", role).WithEntrypoint("sh").WithArgs("-ec", script);

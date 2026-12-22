@@ -36,7 +36,7 @@ public sealed partial class KeycloakFixture : IAsyncLifetime
         using var runtime = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Identity", "runtime.json")));
         _image = KeycloakFixtureImage.Resolve(runtime.RootElement, imageOverride);
         var databasePassword = RandomNumberGenerator.GetHexString(48);
-        _database = new PostgreSqlBuilder("postgres:18-alpine")
+        _database = new PostgreSqlBuilder("dhi.io/postgres:18.7-alpine@sha256:8bffc47fc01fbad9a7346bb6ec483363bbf1731bf21e2981e4f18630a10bac75")
             .WithNetwork(Network)
             .WithNetworkAliases("identity-db")
             .WithDatabase("keycloak")

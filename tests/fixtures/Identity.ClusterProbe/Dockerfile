@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM mcr.microsoft.com/dotnet/sdk:10.0.401@sha256:e70cdb7f80b0348f5cb85f19a8f670fca061f033d57eed12fa003d58b0e06317 AS build
+FROM dhi.io/dotnet:10.0.405-sdk-debian13@sha256:a4bc11fd0b0045a7fa33e7ba7136d6d1c725dc45850cbd7a78b25ec6bbfee3c3 AS build
 WORKDIR /source
 ARG TECK_DELTA_AUDIT=false
 COPY global.json nuget.config Directory.Build.props Directory.Packages.props stylecop.json .editorconfig ./
@@ -8,9 +8,11 @@ COPY tests/e2e/web/Identity.E2ETests/IdentityProvisioner.cs ./tests/e2e/web/Iden
 COPY tests/fixtures/Identity.TestHost/Assets/index.html ./tests/fixtures/Identity.TestHost/Assets/index.html
 RUN dotnet restore tests/fixtures/Identity.ClusterProbe/Identity.ClusterProbe.csproj --locked-mode
 RUN dotnet publish tests/fixtures/Identity.ClusterProbe/Identity.ClusterProbe.csproj -c Release --no-restore --no-self-contained -o /app
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.16@sha256:a84a78a01d38f9fe54058562a507c0fc24f9193625a4d3df124755a985d14d72
+FROM dhi.io/aspnetcore:10.0.16-debian13-dev@sha256:e74130fe34d9f2d426ac773f41ae1b842264c2eb5024f502396808696bb4198e
 USER root
-RUN apt-get update && apt-get install --no-install-recommends -y libnss3-tools ca-certificates fonts-liberation && rm -rf /var/lib/apt/lists/* \
+ENV APP_UID=1654
+RUN apt-get update && apt-get install --no-install-recommends -y passwd init-system-helpers && groupadd -g "$APP_UID" app && useradd --no-log-init -m -u "$APP_UID" -g app app \
+    && apt-get install --no-install-recommends -y libnss3-tools ca-certificates fonts-liberation && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /home/app/.pki/nssdb && chown -R "$APP_UID:$APP_UID" /home/app
 WORKDIR /app
 COPY --from=build /app ./

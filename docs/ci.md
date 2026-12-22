@@ -200,20 +200,24 @@ bun.json and stderr logs. The independent Gitleaks job blocks on secret findings
 and stores redacted results in `security-secrets`. Failed dependency checks print
 both output streams in the job log.
 
-### Keycloak registry access
+### Hardened image registry access
 
 Give Teck.Cloud access to two organization Actions secrets, `DHI_USERNAME`
 and `DHI_PASSWORD`. Use a dedicated Docker identity with pull-only access to
-`dhi.io/keycloak` and store its read-only access token in `DHI_PASSWORD`.
+the DHI build images, service dependencies, Helm charts and their runtime images. Store its read-only
+access token in `DHI_PASSWORD`.
 Keep these credentials separate from GHCR publication credentials.
 
 The shared image job authenticates only when it needs a fresh build. The
-security job builds independently when Keycloak is selected. Each build uses
-a temporary Docker configuration that is removed on exit. Verified GHCR
-reuse and scans of unrelated images do not require DHI access.
+security job builds every selected image independently. The affected image
+job, backend tests, application E2E and Kubernetes tests use the same temporary
+Docker configuration. Helm reads the same file and the disposable KIND nodes
+mount it read-only for image pulls. Each authenticated command removes its
+configuration on exit. Local developers should log into dhi.io using their
+container runtime before building these images.
 
 GitHub withholds Actions secrets on fork and Dependabot pull requests.
-If those runs need a fresh Keycloak build, the build fails explicitly.
+If those runs need a hardened image build, the build fails explicitly.
 Keep the required gates enabled and avoid running untrusted changes with
 privileged triggers.
 

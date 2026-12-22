@@ -83,7 +83,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: http
-          image: busybox:1.37.0
+          image: dhi.io/busybox:1.37.0-alpine@sha256:391cbc40df21c14113570ef819c1166c79f9cab4bd929fdb68817e8ac6e8f1e2
           command:
             [
               sh,
@@ -129,63 +129,7 @@ metadata:
   namespace: platform-proof
 stringData:
   password: GENERATED_TEST_PASSWORD
----
-apiVersion: redis.redis.opstreelabs.in/v1beta2
-kind: RedisReplication
-metadata:
-  name: redis
-  namespace: platform-proof
-spec:
-  clusterSize: 2
-  podSecurityContext:
-    runAsUser: 1000
-    fsGroup: 1000
-  kubernetesConfig:
-    image: quay.io/opstree/redis:v8.10.1
-    redisSecret:
-      name: redis-password
-      key: password
-    resources:
-      requests:
-        cpu: 25m
-        memory: 64Mi
-      limits:
-        memory: 128Mi
-  storage:
-    volumeClaimTemplate:
-      spec:
-        accessModes: [ReadWriteOnce]
-        resources:
-          requests:
-            storage: 1Gi
----
-apiVersion: redis.redis.opstreelabs.in/v1beta2
-kind: RedisSentinel
-metadata:
-  name: redis
-  namespace: platform-proof
-spec:
-  clusterSize: 3
-  podSecurityContext:
-    runAsUser: 1000
-    fsGroup: 1000
-  redisSentinelConfig:
-    redisReplicationName: redis
-    redisReplicationPassword:
-      secretKeyRef:
-        name: redis-password
-        key: password
-  kubernetesConfig:
-    image: quay.io/opstree/redis-sentinel:v8.10.1
-    redisSecret:
-      name: redis-password
-      key: password
-    resources:
-      requests:
-        cpu: 25m
-        memory: 64Mi
-      limits:
-        memory: 128Mi
+  sentinel: GENERATED_SENTINEL_PASSWORD
 ---
 apiVersion: v1
 kind: Namespace

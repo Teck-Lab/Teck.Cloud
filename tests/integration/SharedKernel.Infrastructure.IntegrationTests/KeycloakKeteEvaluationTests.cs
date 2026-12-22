@@ -22,7 +22,7 @@ public sealed class KeycloakKeteEvaluationTests
         var password = RandomNumberGenerator.GetHexString(48);
         await using var fixture = new KeycloakFixture("teck/keycloak-kete:26.8.4-dhi", Settings(password));
         await fixture.Network.CreateAsync(cancellation).ConfigureAwait(true);
-        await using var rabbit = new RabbitMqBuilder("rabbitmq:4-alpine").WithNetwork(fixture.Network).WithNetworkAliases("identity-rabbit").WithUsername("fixture-admin").WithPassword(RandomNumberGenerator.GetHexString(48)).Build();
+        await using var rabbit = new RabbitMqBuilder("dhi.io/rabbitmq:4.4.2@sha256:21134c1bdef2438223405f5d88ec6ee01b8bca8691d8a0ef106768fe2bd77db5").WithNetwork(fixture.Network).WithNetworkAliases("identity-rabbit").WithUsername("fixture-admin").WithPassword(RandomNumberGenerator.GetHexString(48)).Build();
         await rabbit.StartAsync(cancellation).ConfigureAwait(true);
         await using var connection = await new ConnectionFactory { Uri = new Uri(rabbit.GetConnectionString()) }.CreateConnectionAsync(cancellation).ConfigureAwait(true);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: cancellation).ConfigureAwait(true);

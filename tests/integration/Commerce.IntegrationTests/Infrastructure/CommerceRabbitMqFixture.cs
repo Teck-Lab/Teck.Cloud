@@ -25,7 +25,7 @@ public sealed class CommerceRabbitMqFixture : IAsyncLifetime
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         deadline.CancelAfter(TimeSpan.FromMinutes(3));
-        _container = new RabbitMqBuilder("rabbitmq:4-alpine")
+        _container = new RabbitMqBuilder("dhi.io/rabbitmq:4.4.2@sha256:21134c1bdef2438223405f5d88ec6ee01b8bca8691d8a0ef106768fe2bd77db5")
             .WithUsername("commerce")
             .WithPassword(_password)
             .Build();
