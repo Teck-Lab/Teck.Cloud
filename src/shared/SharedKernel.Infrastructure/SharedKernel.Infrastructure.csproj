@@ -21,6 +21,8 @@
     <PackageReference Include="WolverineFx.FluentValidation" />
     <PackageReference Include="FastEndpoints" />
     <PackageReference Include="FastEndpoints.Swagger" />
+    <!-- Direct floor for the NSwag/NJsonSchema.Yaml transitive YamlDotNet advisory. -->
+    <PackageReference Include="YamlDotNet" />
     <PackageReference Include="Scalar.AspNetCore" />
     <PackageReference Include="ErrorOr" />
     <PackageReference Include="WolverineFx.RabbitMQ" />

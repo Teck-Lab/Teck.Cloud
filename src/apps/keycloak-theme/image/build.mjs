@@ -98,7 +98,7 @@ export function ensureFixtureImage({
       /^FROM\s+(quay\.io\/keycloak\/keycloak:\S+)/gm,
     ),
   ].map((match) => match[1]);
-  const base = /^quay\.io\/keycloak\/keycloak:(26\.8\.2-5)@sha256:[a-f0-9]{64}$/.exec(
+  const base = /^quay\.io\/keycloak\/keycloak:(26\.8\.4-1)@sha256:[a-f0-9]{64}$/.exec(
     identity.baseImage,
   );
   if (!base || bases.length !== 2 || bases.some((entry) => entry !== identity.baseImage)) {
