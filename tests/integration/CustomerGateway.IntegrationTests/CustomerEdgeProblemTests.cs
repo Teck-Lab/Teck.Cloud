@@ -1,0 +1,108 @@
+using System.Net;
+using System.Text.Json;
+using Shouldly;
+using Teck.Cloud.Commerce.Contracts;
+using Xunit;
+
+namespace CustomerGateway.IntegrationTests;
+
+#pragma warning disable MA0004, VSTHRD111 // xUnit test methods resume on xUnit's context.
+#pragma warning disable CA1707 // Keep the requested suite-qualified migration witness names.
+
+/// <summary>Proves the edge preserves declared problem responses and does not retry or follow redirects.</summary>
+/// <param name="keycloak">The shared disposable Keycloak realm.</param>
+[Collection(CustomerGatewaySuite.Name)]
+public sealed class CustomerEdgeProblemTests(CommerceKeycloakFixture keycloak)
+{
+    private const string Query = "?limit=17&cursor=next%2Fpage%3D";
+    private const string ProblemMediaType = "application/problem+json";
+
+    /// <summary>Relays the first declared Orders dependency problem without a fallback request on each Orders surface.</summary>
+    /// <param name="method">The Orders operation verb.</param>
+    /// <param name="path">The Orders operation path.</param>
+    /// <returns>The Orders failure assertions.</returns>
+    [Theory]
+    [InlineData("GET", CustomerEdgeHarness.DetailPath)]
+    [InlineData("GET", CustomerEdgeHarness.OrdersPath)]
+    [InlineData("POST", CustomerEdgeHarness.OrdersPath)]
+    public Task InitialOrdersProblemFailsClosed_CustomerGateway(string method, string path) =>
+        AssertDeclaredProblemAsync(method, path, HttpStatusCode.ServiceUnavailable, CommerceErrorCodes.DependencyUnavailable, "dependency-unavailable");
+
+    /// <summary>Preserves the safe Orders not-found reason without looking up another order or license.</summary>
+    /// <returns>The scoped not-found assertions.</returns>
+    [Fact]
+    public Task OrdersProblemIsNotRewrittenBeforeLicenseLookup_CustomerGateway() =>
+        AssertDeclaredProblemAsync("GET", CustomerEdgeHarness.DetailPath, HttpStatusCode.NotFound, CommerceErrorCodes.NotFound, "not-found");
+
+    /// <summary>Undeclared success, redirects and malformed or undeclared errors fail closed without another upstream call.</summary>
+    /// <param name="status">The scripted upstream status.</param>
+    /// <param name="mediaType">The scripted upstream media type.</param>
+    /// <param name="body">The scripted upstream body.</param>
+    /// <returns>The fail-closed response assertions.</returns>
+    [Theory]
+    [InlineData(202, "application/json", "{\"source\":\"orders\"}")]
+    [InlineData(302, "text/plain", "internal-redirect")]
+    [InlineData(500, "text/plain", "internal-upstream-error")]
+    [InlineData(404, ProblemMediaType, "not-json")]
+    [InlineData(404, ProblemMediaType, "{\"type\":\"urn:foreign\",\"title\":\"Not visible\",\"status\":404,\"code\":\"foreign\"}")]
+    public async Task CustomerEdgeRejectsUnexpectedOrdersResponses(int status, string mediaType, string body)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var token = await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellation);
+        await using var edge = await CustomerEdgeHarness.StartAsync(keycloak, cancellation);
+        const string Path = CustomerEdgeHarness.DetailPath;
+        edge.Respond("GET", "/unexpected-redirect-target", 200, "{\"source\":\"redirect-target\"}");
+        edge.Respond("GET", Path, status, body, mediaType, ("Location", new Uri(edge.OrdersAddress, "/unexpected-redirect-target").AbsoluteUri));
+        using var request = CustomerEdgeHarness.Request(HttpMethod.Get, Path + Query, token.AccessToken);
+
+        using var response = await edge.Client.SendAsync(request, cancellation);
+
+        await CustomerEdgeHarness.AssertProblemAsync(response, HttpStatusCode.ServiceUnavailable, CommerceErrorCodes.DependencyUnavailable, cancellation);
+        response.Headers.Location.ShouldBeNull();
+        (await response.Content.ReadAsStringAsync(cancellation)).ShouldNotContain(body);
+        AssertSingleOrdersCall(edge, "GET", Path);
+    }
+
+    private static void AssertSingleOrdersCall(CustomerEdgeHarness edge, string method, string path)
+    {
+        edge.Exchanges.ShouldBe(1);
+        var forwarded = edge.Requests.ShouldHaveSingleItem();
+        forwarded.Method.ShouldBe(method);
+        forwarded.Path.ShouldBe(path);
+        edge.RawTargets.ShouldHaveSingleItem().ShouldBe(path + Query);
+    }
+
+    private async Task AssertDeclaredProblemAsync(string method, string path, HttpStatusCode status, string code, string typeSuffix)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var token = await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellation);
+        await using var edge = await CustomerEdgeHarness.StartAsync(keycloak, cancellation);
+        var expected = JsonSerializer.Serialize(new
+        {
+            type = "https://api.teck.cloud/problems/" + typeSuffix,
+            title = "Orders could not complete the request",
+            status = (int)status,
+            code,
+            detail = "A safe upstream explanation",
+            instance = path,
+        });
+        var upstream = expected[..^1] + ",\"unlisted\":\"internal-diagnostic\"}";
+        edge.Respond(method, path, (int)status, upstream, ProblemMediaType);
+        using var request = CustomerEdgeHarness.Request(new HttpMethod(method), path + Query, token.AccessToken);
+        if (string.Equals(method, "POST", StringComparison.Ordinal))
+        {
+            _ = request.Headers.TryAddWithoutValidation("Idempotency-Key", Guid.NewGuid().ToString("D"));
+        }
+
+        using var response = await edge.Client.SendAsync(request, cancellation);
+
+        await CustomerEdgeHarness.AssertProblemAsync(response, status, code, cancellation);
+        (await response.Content.ReadAsStringAsync(cancellation)).ShouldBe(expected);
+        if (status == HttpStatusCode.ServiceUnavailable)
+        {
+            (response.Headers.RetryAfter?.Delta).ShouldBe(TimeSpan.FromSeconds(1));
+        }
+
+        AssertSingleOrdersCall(edge, method, path);
+    }
+}

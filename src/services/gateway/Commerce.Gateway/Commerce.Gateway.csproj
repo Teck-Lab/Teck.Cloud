@@ -12,5 +12,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Commerce.IntegrationTests" />
+    <InternalsVisibleTo Include="CustomerGateway.IntegrationTests" />
+    <InternalsVisibleTo Include="AdminGateway.IntegrationTests" />
   </ItemGroup>
 </Project>

@@ -1,4 +1,5 @@
 using Commerce.IntegrationTests.Infrastructure;
+using Shouldly;
 using Xunit;
 
 namespace Commerce.IntegrationTests.Tests;
@@ -17,5 +18,8 @@ public sealed class CommerceHandlerGenerationTests(CommerceKeycloakFixture keycl
         var root = CommerceHandlerGeneration.ResolveRoot();
         await using var stack = await CommerceStack.StartDependenciesAsync(keycloak, cancellationToken).ConfigureAwait(true);
         await new CommerceHandlerGeneration(root, stack).RunAsync(cancellationToken).ConfigureAwait(true);
+        var evidence = Path.Combine(root, ".artifacts", "commerce-handler-generation", "evidence.json");
+        File.Exists(evidence).ShouldBeTrue();
+        new FileInfo(evidence).Length.ShouldBeGreaterThan(0);
     }
 }
