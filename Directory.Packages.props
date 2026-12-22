@@ -21,6 +21,8 @@
     <PackageVersion Include="FastEndpoints.Generator" Version="9.0.0" />
     <PackageVersion Include="FastEndpoints.Swagger" Version="9.0.0" />
     <PackageVersion Include="Scalar.AspNetCore" Version="2.21.0" />
+    <!-- Transitive advisory floor for NJsonSchema.Yaml/NSwag and Aspire.Hosting graphs. -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <PackageVersion Include="Yarp.ReverseProxy" Version="2.3.0" />
     <PackageVersion Include="ErrorOr" Version="2.1.1" />
     <PackageVersion Include="ServiceScan.SourceGenerator" Version="3.2.2" />

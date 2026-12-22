@@ -98,6 +98,28 @@ Aspire E2E proves isolation through actual ingress.
 
 The Redis Sentinel E2E suite now boots the real Aspire AppHost and verifies primary-loss recovery. See [local Sentinel](redis-sentinel.md) for its advertised-host prerequisite; HTTP gateway output-cache tests remain focused Testcontainers integration tests.
 
+## Independent reads and current authority
+
+For a service replica claim, pause replay on a disposable, independent replica,
+commit a write on the primary and use fresh read contexts with separate read-only
+credentials. Prove the read stays stale without falling back to the primary and
+catches up after replay resumes. Verify migrations and writes stay on the owning
+primary and reads stay tenant-scoped. A physical placement standby proves placement,
+not a service read path; neither a mock nor a stale projection proves replica lag.
+
+For current entitlement, exercise the actual authority path: an eligible but
+stale projection must not override a newer ineligible generation on the primary.
+Assert the old entitlement is rejected, not merely that the projection is stale.
+
+Existing `CommerceAuthorityTests` in `tests/integration/Commerce.IntegrationTests`
+covers the primary-authority stale-projection rejection when run through
+`bun run nx run commerce-backend-integration:test:integration` (or
+`bun run test:integration` for all integration projects). The physical placement
+standby fixture is placement data only; no current suite proves a service read
+path. The planned app integration suites must supply the separate
+pause/write/stale/resume proof before a service-replica read claim; do not cite
+their targets as existing coverage.
+
 ## Identity acceptance
 
 The browser journey provisions one Aspire stack. Separate browser contexts exercise

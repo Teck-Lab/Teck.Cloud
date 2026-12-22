@@ -16,7 +16,8 @@ relevant [shared runtime](../../docs/shared-runtime.md) and
 - Test actual authorization and tenant scope at the owning boundary. For denied
   access, assert no protected data access or mutation, not just status. Prove
   read-only credentials, primary-only migrations and cross-tenant isolation
-  where relevant.
+  where relevant. A physical placement standby is not a service read replica;
+  follow the [independent read and authority proofs](../../docs/testing.md#independent-reads-and-current-authority).
 - Use the framework fixture lifecycle for async setup and teardown. Start
   dependencies before the host, bound readiness and dispose only owned resources.
   Shared fixtures need isolated data, tenant and correlation identities.

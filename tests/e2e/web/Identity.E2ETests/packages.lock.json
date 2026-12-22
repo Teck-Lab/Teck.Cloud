@@ -1762,18 +1762,14 @@
           "xunit.v3.runner.common": "[4.0.3]"
         }
       },
-      "YamlDotNet": {
-        "type": "Transitive",
-        "resolved": "18.1.0",
-        "contentHash": "5K+9KFg2TdTl7VXv88Qzi/0lqK6JFoNP3lRuImPYGRV7K/QYklDyTrj4+A+KAki1JsQi6qKY+hDyY7d6WRqjrw=="
-      },
       "identity.apphost": {
         "type": "Project",
         "dependencies": {
           "Aspire.Hosting.AppHost": "[13.6.5, )",
           "Aspire.Hosting.Keycloak": "[13.6.5-preview.1.26559.7, )",
           "Aspire.Hosting.PostgreSQL": "[13.6.5, )",
-          "Aspire.Hosting.RabbitMQ": "[13.6.5, )"
+          "Aspire.Hosting.RabbitMQ": "[13.6.5, )",
+          "YamlDotNet": "[18.1.2, )"
         }
       },
       "identity.testhost": {
@@ -1853,6 +1849,7 @@
           "WolverineFx.MemoryPack": "[7.1.1, )",
           "WolverineFx.Postgresql": "[7.1.1, )",
           "WolverineFx.RabbitMQ": "[7.1.1, )",
+          "YamlDotNet": "[18.1.2, )",
           "ZiggyCreatures.FusionCache.AspNetCore.OutputCaching": "[2.9.0, )",
           "ZiggyCreatures.FusionCache.OpenTelemetry": "[2.9.0, )"
         }
@@ -2816,6 +2813,12 @@
         "dependencies": {
           "xunit.v3.common": "[4.0.3]"
         }
+      },
+      "YamlDotNet": {
+        "type": "CentralTransitive",
+        "requested": "[18.1.2, )",
+        "resolved": "18.1.2",
+        "contentHash": "tICOyA2dfHxfaz1zYUQuos988sMUk/EMjmZ+BR97Y0I6vdjwSdAsIiZM5ev8abxYc+8Sbej1mYCYT2J3sjJ98w=="
       },
       "ZiggyCreatures.FusionCache": {
         "type": "CentralTransitive",

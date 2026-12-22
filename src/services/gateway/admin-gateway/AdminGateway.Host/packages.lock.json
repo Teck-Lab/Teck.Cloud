@@ -988,11 +988,6 @@
           "WolverineFx": "7.1.1"
         }
       },
-      "YamlDotNet": {
-        "type": "Transitive",
-        "resolved": "16.3.0",
-        "contentHash": "SgMOdxbz8X65z8hraIs6hOEdnkH6hESTAIUa7viEngHOYaH+6q5XJmwr1+yb9vJpNQ19hCQY69xbFsLtXpobQA=="
-      },
       "commerce.gateway": {
         "type": "Project",
         "dependencies": {
@@ -1068,6 +1063,7 @@
           "WolverineFx.MemoryPack": "[7.1.1, )",
           "WolverineFx.Postgresql": "[7.1.1, )",
           "WolverineFx.RabbitMQ": "[7.1.1, )",
+          "YamlDotNet": "[18.1.2, )",
           "ZiggyCreatures.FusionCache.AspNetCore.OutputCaching": "[2.9.0, )",
           "ZiggyCreatures.FusionCache.OpenTelemetry": "[2.9.0, )"
         }
@@ -1792,6 +1788,12 @@
           "WolverineFx": "7.1.1",
           "WolverineFx.Newtonsoft": "7.1.1"
         }
+      },
+      "YamlDotNet": {
+        "type": "CentralTransitive",
+        "requested": "[18.1.2, )",
+        "resolved": "18.1.2",
+        "contentHash": "tICOyA2dfHxfaz1zYUQuos988sMUk/EMjmZ+BR97Y0I6vdjwSdAsIiZM5ev8abxYc+8Sbej1mYCYT2J3sjJ98w=="
       },
       "ZiggyCreatures.FusionCache": {
         "type": "CentralTransitive",
