@@ -159,7 +159,7 @@ test("every selected mode runs fresh with verified tools and propagates failure"
   assert(diagnostics.with.path.split("\n").includes(`\${{ runner.temp }}/kind-results/`));
 });
 
-test("only steps building DHI images receive the registry secrets", () => {
+test("only steps building or pulling DHI images receive the registry secrets", () => {
   const security = parse(
     fs.readFileSync(new URL("../.github/workflows/security.yml", import.meta.url), "utf8"),
   );
@@ -171,6 +171,7 @@ test("only steps building DHI images receive the registry secrets", () => {
       "steps.candidate.outputs.kind == 'build'",
     ],
     [workflow, "images", "bun run affected:images", undefined],
+    [workflow, "static", "bun run nx affected -t verify:static --parallel=1", undefined],
     [workflow, "kubernetes", "bun run test:kubernetes", undefined],
     [security, "images", "bash -euo pipefail", "steps.selection.outputs.images == 'true'"],
   ]) {
@@ -186,7 +187,7 @@ test("only steps building DHI images receive the registry secrets", () => {
     if (condition)
       assert(steps.indexOf(build) < steps.findIndex((s) => /docker save|trivy" image/.test(s.run)));
   }
-  assert.equal(JSON.stringify(workflow).match(/secrets\.DHI_/g)?.length, 10);
+  assert.equal(JSON.stringify(workflow).match(/secrets\.DHI_/g)?.length, 12);
   assert.equal(JSON.stringify(security).match(/secrets\.DHI_/g)?.length, 2);
 });
 

@@ -188,7 +188,11 @@ jobs:
           # Use the hosted runner's system libraries without refreshing unrelated APT feeds.
           pwsh tests/integration/SharedKernel.Infrastructure.IntegrationTests/bin/Release/net10.0/playwright.ps1 install chromium
       - name: Affected static Wolverine handlers
-        run: bun run nx affected -t verify:static --parallel=1
+        # Static verification runs the SharedKernel integration fixtures with Testcontainers.
+        env: &dhi-pull
+          DHI_USERNAME: ${{ secrets.DHI_USERNAME }}
+          DHI_PASSWORD: ${{ secrets.DHI_PASSWORD }}
+        run: bash tools/with-dhi.sh bun run nx affected -t verify:static --parallel=1
       - name: Upload verification evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -230,9 +234,7 @@ jobs:
         run: dotnet build Teck.Cloud.slnx -c Release --no-restore
       - name: Run unit and integration tests
         shell: bash
-        env: &dhi-pull
-          DHI_USERNAME: ${{ secrets.DHI_USERNAME }}
-          DHI_PASSWORD: ${{ secrets.DHI_PASSWORD }}
+        env: *dhi-pull
         run: |
           bash tools/with-dhi.sh bash -euo pipefail <<'TESTS'
           shopt -s globstar nullglob

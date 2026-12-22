@@ -210,8 +210,9 @@ Keep these credentials separate from GHCR publication credentials.
 
 The shared image job authenticates only when it needs a fresh build. The
 security job builds every selected image independently. The affected image
-job, backend tests, application E2E and Kubernetes tests use the same temporary
-Docker configuration. Helm reads the same file and the disposable KIND nodes
+job, static Wolverine verification, backend tests, application E2E and Kubernetes
+tests use the same temporary Docker configuration. Static verification runs
+Testcontainers fixtures. Helm reads the same file and the disposable KIND nodes
 mount it read-only for image pulls. Each authenticated command removes its
 configuration on exit. Local developers should log into dhi.io using their
 container runtime before building these images.
