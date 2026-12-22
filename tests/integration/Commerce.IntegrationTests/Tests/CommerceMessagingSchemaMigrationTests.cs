@@ -28,7 +28,7 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         var read = orders ? postgres.Orders.ConnectionString : postgres.Licensing.ConnectionString;
         var standby = postgres.DedicatedStandby.ConnectionString;
         var readBefore = await Db.TextAsync(read, CommerceMessagingStoreSql.CatalogSnapshot, deadline.Token).ConfigureAwait(true);
-        var standbyBefore = await Db.TextAsync(standby, CommerceMessagingStoreSql.CatalogSnapshot, deadline.Token).ConfigureAwait(true);
+        var standbyBefore = await WaitForTextAsync(standby, CommerceMessagingStoreSql.CatalogSnapshot, deadline.Token).ConfigureAwait(true);
         var unrelated = await database.CatalogAsync("reference").ConfigureAwait(true);
         await database.MigrateAsync().ConfigureAwait(true);
         await AssertNoOpAsync(database).ConfigureAwait(true);
@@ -226,6 +226,31 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         await database.AssertCurrentAsync().ConfigureAwait(true);
         (await database.SnapshotAsync().ConfigureAwait(true)).ShouldBe(snapshot);
         (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history);
+    }
+
+    private static async Task<string> WaitForTextAsync(
+        string connectionString,
+        string sql,
+        CancellationToken cancellationToken)
+    {
+        string? text = null;
+        await BoundedWait.UntilAsync(
+            async token =>
+            {
+                try
+                {
+                    text = await Db.TextAsync(connectionString, sql, token).ConfigureAwait(true);
+                    return text is not null;
+                }
+                catch (NpgsqlException)
+                {
+                    return false;
+                }
+            },
+            TimeSpan.FromSeconds(60),
+            "physical standby did not accept reads",
+            cancellationToken).ConfigureAwait(true);
+        return text!;
     }
 
     private async Task<CommerceMigrationDatabase> CreateAsync(bool orders, string? schema, CancellationToken token)
