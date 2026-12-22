@@ -3,7 +3,8 @@ namespace Commerce.IntegrationTests.Infrastructure;
 /// <summary>Independent schema-only snapshots from the unmodified Wolverine stores.</summary>
 internal static class CommerceMessagingStoreSql
 {
-    internal const string History = "SELECT string_agg(\"MigrationId\" || ':' || \"ProductVersion\", ',' ORDER BY \"MigrationId\") FROM public.\"__EFMigrationsHistory\"";
+    internal const string HistoryRows = "SELECT string_agg(\"MigrationId\" || ':' || \"ProductVersion\", ',' ORDER BY \"MigrationId\") FROM ";
+    internal const string History = HistoryRows + "public.\"__EFMigrationsHistory\"";
 
     /// <summary>Physical identities and definitions, excluding mutable row and sequence statistics.</summary>
     internal const string CatalogSnapshot =

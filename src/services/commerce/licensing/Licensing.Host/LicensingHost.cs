@@ -68,7 +68,13 @@ public static class LicensingHost
     /// <summary>Applies service-owned migrations without starting the host.</summary>
     /// <param name="args">Process arguments.</param>
     /// <returns>The migration task.</returns>
-    public static Task MigrateAsync(string[] args) => LicensingMigrationRunner.RunAsync(args);
+    public static Task MigrateAsync(string[] args) => MigrateAsync(args, CancellationToken.None);
+
+    /// <summary>Applies service-owned migrations without starting the host.</summary>
+    /// <param name="args">Process arguments.</param>
+    /// <param name="cancellationToken">Migration cancellation.</param>
+    /// <returns>The migration task.</returns>
+    public static Task MigrateAsync(string[] args, CancellationToken cancellationToken) => LicensingMigrationRunner.RunAsync(args, cancellationToken);
 
     private static LicensingConnections ReadConnections(ConfigurationManager configuration)
     {

@@ -131,21 +131,20 @@ internal sealed class CommerceStack : IAsyncDisposable
     internal async Task ProvisionStoresAsync(CancellationToken cancellationToken)
     {
         await MigrateOrdersAsync(cancellationToken).ConfigureAwait(false);
-        cancellationToken.ThrowIfCancellationRequested();
-        await LicensingHostApi.MigrateAsync([
-            "--migrate",
-            CommerceTestConfiguration.Argument("ConnectionStrings:LicensingWrite", Postgres.Licensing.ConnectionString),
-        ]).ConfigureAwait(false);
+        await LicensingHostApi.MigrateAsync(
+            ["--migrate", CommerceTestConfiguration.Argument("ConnectionStrings:LicensingWrite", Postgres.Licensing.ConnectionString)],
+            cancellationToken).ConfigureAwait(false);
     }
 
     internal Task MigrateOrdersAsync(CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        return OrdersHostApi.MigrateAsync([
-            "--migrate",
-            CommerceTestConfiguration.Argument("ConnectionStrings:orders", Postgres.Orders.ConnectionString),
-            CommerceTestConfiguration.Argument("CommerceOrders:MessagingSchema", CommerceTestConfiguration.OrdersMessagingSchema),
-        ]);
+        return OrdersHostApi.MigrateAsync(
+            [
+                "--migrate",
+                CommerceTestConfiguration.Argument("ConnectionStrings:orders", Postgres.Orders.ConnectionString),
+                CommerceTestConfiguration.Argument("CommerceOrders:MessagingSchema", CommerceTestConfiguration.OrdersMessagingSchema),
+            ],
+            cancellationToken);
     }
 
     internal Task RestartOrdersAsync(CancellationToken cancellationToken) =>

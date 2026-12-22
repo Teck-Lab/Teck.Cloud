@@ -10,13 +10,14 @@ internal static class LicensingMigrationRunner
 {
     internal const string MessagingSchema = "licensing_messages";
 
-    internal static Task RunAsync(string[] args) =>
+    internal static Task RunAsync(string[] args, CancellationToken cancellationToken) =>
         PostgresMessagingMigration.RunAsync<LicensingWriteDbContext>(
             args,
             "LicensingWrite",
             static _ => new AddLicensingMessagingCompatibility(MessagingSchema),
-            static (options, connection) => options.UseNpgsql(
-                new NpgsqlConnectionStringBuilder(connection) { Pooling = false }.ConnectionString,
-                provider => provider.MigrationsAssembly(typeof(LicensingWriteDbContext).Assembly)),
-            CancellationToken.None);
+            static connection => new NpgsqlConnection(new NpgsqlConnectionStringBuilder(connection) { Pooling = false }.ConnectionString),
+            static (options, connection, historySchema) => options.UseNpgsql(connection, contextOwnsConnection: false, provider => provider
+                .MigrationsAssembly(typeof(LicensingWriteDbContext).Assembly)
+                .MigrationsHistoryTable("__EFMigrationsHistory", historySchema)),
+            cancellationToken);
 }

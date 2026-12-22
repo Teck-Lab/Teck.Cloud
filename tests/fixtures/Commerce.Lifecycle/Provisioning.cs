@@ -52,14 +52,14 @@ internal static class Provisioning
             await WaitForPlacementAsync(run.Database("placement", target, reader: true), standby, token).ConfigureAwait(false);
         }
 
-        token.ThrowIfCancellationRequested();
-        await OrdersHost.MigrateAsync([
-            "--migrate",
-            "--ConnectionStrings:orders=" + run.Database("orders"),
-            "--CommerceOrders:MessagingSchema=" + RunSettings.OrdersMessagingSchema,
-        ]).ConfigureAwait(false);
-        token.ThrowIfCancellationRequested();
-        await LicensingHost.MigrateAsync(["--migrate", "--ConnectionStrings:LicensingWrite=" + run.Database("licensing")]).ConfigureAwait(false);
+        await OrdersHost.MigrateAsync(
+            [
+                "--migrate",
+                "--ConnectionStrings:orders=" + run.Database("orders"),
+                "--CommerceOrders:MessagingSchema=" + RunSettings.OrdersMessagingSchema,
+            ],
+            token).ConfigureAwait(false);
+        await LicensingHost.MigrateAsync(["--migrate", "--ConnectionStrings:LicensingWrite=" + run.Database("licensing")], token).ConfigureAwait(false);
         await DeclareAsync(run, token).ConfigureAwait(false);
     }
 

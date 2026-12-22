@@ -77,7 +77,13 @@ public static class OrdersHost
     /// <summary>Applies service-owned migrations and exits without starting the host.</summary>
     /// <param name="args">Process arguments.</param>
     /// <returns>The migration task.</returns>
-    public static Task MigrateAsync(string[] args) => OrdersMigrationRunner.RunAsync(args);
+    public static Task MigrateAsync(string[] args) => MigrateAsync(args, CancellationToken.None);
+
+    /// <summary>Applies service-owned migrations and exits without starting the host.</summary>
+    /// <param name="args">Process arguments.</param>
+    /// <param name="cancellationToken">Migration cancellation.</param>
+    /// <returns>The migration task.</returns>
+    public static Task MigrateAsync(string[] args, CancellationToken cancellationToken) => OrdersMigrationRunner.RunAsync(args, cancellationToken);
 
     private static (OrdersIdentityOptions Identity, Uri ServerUrl, IdentityTransport Transport) ReadIdentity(
         IConfigurationSection section,
