@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { parse as parseYaml } from "yaml";
 import { projectTimeoutMs } from "./backend-tests.mjs";
 
 const windows = process.platform === "win32";
@@ -147,12 +148,13 @@ function kill(pid, signal) {
   }
 }
 
-function start(t, checkout, { reap = false, nodeArgs = [fileURLToPath(runner)] } = {}) {
+function start(t, checkout, { reap = false, nodeArgs = [fileURLToPath(runner)], argv } = {}) {
   const { cwd, env, events } = checkout;
   const supervised = reap && process.platform === "linux";
+  const invocation = argv ?? [process.execPath, ...nodeArgs];
   const [command, ...args] = supervised
-    ? ["/usr/bin/env", "python3", "-I", "-c", subreaper, process.execPath, ...nodeArgs]
-    : [process.execPath, ...nodeArgs];
+    ? ["/usr/bin/env", "python3", "-I", "-c", subreaper, ...invocation]
+    : invocation;
   const child = spawn(command, args, {
     cwd,
     env: supervised ? { ...env, PATH: `${env.PATH}${path.delimiter}${process.env.PATH}` } : env,
@@ -317,7 +319,7 @@ function checkReaped(pids) {
 
 test("external SIGTERM cancels both active suites, kills resistant descendants and stops intake", {
   skip: windows,
-  timeout: 28000,
+  timeout: 15000,
 }, async (t) => {
   const checkout = fixture(projects, { mode: "cancel" });
   const run = start(t, checkout, { reap: true });
@@ -326,10 +328,13 @@ test("external SIGTERM cancels both active suites, kills resistant descendants a
     run.output,
   );
   const pids = descendantPids(checkout, ["A", "B"]);
+  const started = performance.now();
   process.kill(run.runnerPid(), "SIGTERM");
   const { code, signal, output } = await run.result;
+  const elapsed = performance.now() - started;
   assert.equal(signal, null);
   assert.equal(code, 143, output);
+  assert(elapsed < 7000, `external cancellation took ${elapsed}ms`);
   const events = checkout.events();
   checkArgs(events, [A, B]);
   assert.deepEqual(
@@ -339,6 +344,109 @@ test("external SIGTERM cancels both active suites, kills resistant descendants a
       .sort(),
     [A, B],
   );
+  checkReaped([...pids, ...events.filter(({ type }) => type === "start").map(({ pid }) => pid)]);
+  assert(output.includes(`${A}: descendant received TERM`), output);
+  assert(output.includes(`${B}: descendant received TERM`), output);
+  assert.doesNotMatch(output, /Rerun:|: FAIL|cleanup failed/);
+  checkSummary(output, [`${A}: CANCELLED`, `${B}: CANCELLED`, `${C}: NOT RUN`, `${D}: NOT RUN`]);
+});
+
+test("external SIGINT completes before the hosted SIGINT/SIGTERM cutoff in the actual workflow step", {
+  skip: windows,
+  timeout: 20000,
+}, async (t) => {
+  const workflow = parseYaml(
+    fs.readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"),
+  );
+  const step = workflow.jobs.backend.steps.find(
+    ({ name }) => name === "Run unit and integration tests",
+  );
+  assert.equal(step.run, "exec node tools/backend-tests.mjs");
+  const checkout = fixture(projects, { mode: "cancel" });
+  fs.mkdirSync(path.join(checkout.cwd, "tools"));
+  fs.copyFileSync(fileURLToPath(runner), path.join(checkout.cwd, "tools/backend-tests.mjs"));
+  const bin = path.join(checkout.cwd, "fake-bin");
+  checkout.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+  const run = start(t, checkout, {
+    reap: true,
+    argv: ["/bin/bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run],
+  });
+  await until(
+    () =>
+      ["A", "B"].every((name) => fs.existsSync(path.join(checkout.cwd, `${name}.descendant`))) &&
+      fs.existsSync(path.join(checkout.cwd, "runner.pid")),
+    run.output,
+  );
+  const pids = descendantPids(checkout, ["A", "B"]);
+  const started = performance.now();
+  kill(run.runnerPid(), "SIGINT");
+  let finished = false;
+  let sentTerm = false;
+  let sentKill = false;
+  const termTimer = setTimeout(() => {
+    if (finished) return;
+    sentTerm = true;
+    kill(run.runnerPid(), "SIGTERM");
+  }, 7500);
+  const killTimer = setTimeout(() => {
+    if (finished) return;
+    sentKill = true;
+    kill(run.runnerPid(), "SIGKILL");
+  }, 10000);
+  const { code, signal, output } = await run.result;
+  finished = true;
+  clearTimeout(termTimer);
+  clearTimeout(killTimer);
+  const elapsed = performance.now() - started;
+  assert.equal(signal, null, output);
+  assert.equal(sentTerm, false, `hosted sequence sent SIGTERM after ${elapsed}ms`);
+  assert.equal(sentKill, false);
+  assert.equal(code, 130, output);
+  assert(elapsed < 7500, `hosted cancellation took ${elapsed}ms`);
+  const events = checkout.events();
+  checkArgs(events, [A, B]);
+  checkReaped([...pids, ...events.filter(({ type }) => type === "start").map(({ pid }) => pid)]);
+  assert(output.includes(`${A}: descendant received TERM`), output);
+  assert(output.includes(`${B}: descendant received TERM`), output);
+  assert.doesNotMatch(output, /Rerun:|: FAIL|cleanup failed/);
+  checkSummary(output, [`${A}: CANCELLED`, `${B}: CANCELLED`, `${C}: NOT RUN`, `${D}: NOT RUN`]);
+});
+
+test("external cancellation shortens a per-project timeout cleanup already underway", {
+  skip: windows,
+  timeout: 15000,
+}, async (t) => {
+  const checkout = fixture(projects, { mode: "cancel" });
+  const run = start(t, checkout, {
+    reap: true,
+    nodeArgs: [
+      "--input-type=module",
+      "-e",
+      `import { runQueue } from ${JSON.stringify(runner.href)};
+       const controller = new AbortController();
+       process.on("SIGINT", () => controller.abort("SIGINT"));
+       process.exitCode = await runQueue({
+         signal: controller.signal,
+         timeoutFor: (project) => (project === ${JSON.stringify(A)} ? 300 : 60000),
+       });`,
+    ],
+  });
+  await until(
+    () =>
+      checkout.events().some(({ type, project }) => type === "term" && project === A) &&
+      ["A", "B"].every((name) => fs.existsSync(path.join(checkout.cwd, `${name}.descendant`))),
+    run.output,
+  );
+  const pids = descendantPids(checkout, ["A", "B"]);
+  const started = performance.now();
+  process.kill(run.runnerPid(), "SIGINT");
+  const { code, signal, output } = await run.result;
+  const elapsed = performance.now() - started;
+  assert.equal(signal, null, output);
+  assert.equal(code, 130, output);
+  assert(elapsed < 7500, `cancellation during timeout cleanup took ${elapsed}ms`);
+  const events = checkout.events();
+  checkArgs(events, [A, B]);
   checkReaped([...pids, ...events.filter(({ type }) => type === "start").map(({ pid }) => pid)]);
   assert(output.includes(`${A}: descendant received TERM`), output);
   assert(output.includes(`${B}: descendant received TERM`), output);

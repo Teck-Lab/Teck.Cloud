@@ -7,6 +7,9 @@ import { promisify, stripVTControlCharacters } from "node:util";
 
 const windows = process.platform === "win32";
 const cleanupWaitMs = 2000;
+// GitHub Actions sends SIGINT, waits 7.5s, sends SIGTERM, waits 2.5s, then SIGKILL.
+// Bound external cancellation (including a suite cleanup already in progress) inside that budget.
+const externalCancellationGraceMs = 2000;
 const cancellationCodes = { SIGINT: 130, SIGTERM: 143 };
 
 async function projectsUnder(root) {
@@ -73,9 +76,15 @@ function signalGroup(pid, signal) {
   }
 }
 
-async function waitForGroupExit(pid, limitMs) {
-  const deadline = performance.now() + limitMs;
+async function waitForGroupExit(pid, limitMs, cancellation) {
+  const started = performance.now();
   while (signalGroup(pid, 0)) {
+    const deadline = Math.min(
+      started + limitMs,
+      cancellation?.abortedAt == null
+        ? Infinity
+        : cancellation.abortedAt + externalCancellationGraceMs,
+    );
     const remaining = deadline - performance.now();
     if (remaining <= 0) return false;
     await delay(Math.min(25, remaining));
@@ -83,21 +92,21 @@ async function waitForGroupExit(pid, limitMs) {
   return true;
 }
 
-async function stopTree(pid, graceMs) {
+async function stopTree(pid, graceMs, cancellation) {
   if (!pid) return;
   if (windows) {
     await promisify(execFile)("taskkill", ["/pid", String(pid), "/t", "/f"], {
       timeout: 5000,
       windowsHide: true,
     });
-  } else if (signalGroup(pid, "SIGTERM") && !(await waitForGroupExit(pid, graceMs))) {
+  } else if (signalGroup(pid, "SIGTERM") && !(await waitForGroupExit(pid, graceMs, cancellation))) {
     if (signalGroup(pid, "SIGKILL") && !(await waitForGroupExit(pid, cleanupWaitMs))) {
       throw Error("dotnet process group still alive after SIGKILL");
     }
   }
 }
 
-async function runProject(project, signal, timeoutMs, graceMs) {
+async function runProject(project, signal, timeoutMs, graceMs, cancellation) {
   console.log(`Testing ${project}`);
   const child = spawn(
     "dotnet",
@@ -135,7 +144,7 @@ async function runProject(project, signal, timeoutMs, graceMs) {
     if (stopping) return;
     stopping = true;
     clearTimeout(timer);
-    stopped.resolve(stopTree(child.pid, graceMs).catch((error) => error));
+    stopped.resolve(stopTree(child.pid, graceMs, cancellation).catch((error) => error));
   }
   const timer = setTimeout(() => {
     timedOut = true;
@@ -198,15 +207,30 @@ export async function runQueue({
   ]);
   const projects = [...unit, ...integration];
   const statuses = projects.map(() => "NOT RUN");
+  const cancellation = { abortedAt: signal.aborted ? performance.now() : null };
+  const markAborted = () => {
+    cancellation.abortedAt ??= performance.now();
+  };
+  signal.addEventListener("abort", markAborted, { once: true });
   let next = 0;
   async function worker() {
     while (!signal.aborted && next < projects.length) {
       const index = next++;
       const project = projects[index];
-      statuses[index] = await runProject(project, signal, timeoutFor(project), graceMs);
+      statuses[index] = await runProject(
+        project,
+        signal,
+        timeoutFor(project),
+        graceMs,
+        cancellation,
+      );
     }
   }
-  await Promise.all([worker(), worker()]);
+  try {
+    await Promise.all([worker(), worker()]);
+  } finally {
+    signal.removeEventListener("abort", markAborted);
+  }
   console.log("Backend test results:");
   for (const [index, project] of projects.entries()) console.log(`${project}: ${statuses[index]}`);
   return (
