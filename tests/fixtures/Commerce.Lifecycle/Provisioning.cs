@@ -1,0 +1,201 @@
+using System.Net.Sockets;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using RabbitMQ.Client;
+using RabbitMQ.Client.Exceptions;
+using SharedKernel.Core.MultiTenancy;
+using Teck.Cloud.Commerce.Orders.Host;
+using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
+
+namespace Commerce.Lifecycle;
+
+internal static class Provisioning
+{
+    private const string CreateRole = "DO $do$ BEGIN EXECUTE format('CREATE ROLE %I LOGIN PASSWORD %L'," +
+        "current_setting('fixture.login'), current_setting('fixture.pass')); END $do$;";
+
+    internal static async Task InitializeAsync(RunSettings run, CancellationToken token)
+    {
+        var connection = new NpgsqlConnection(run.Database("postgres"));
+        await using var lifetime = connection.ConfigureAwait(false);
+        await connection.OpenAsync(token).ConfigureAwait(false);
+        foreach (var name in new[] { "storefront_auth", "admin_auth" })
+        {
+            var settings = new NpgsqlCommand("SELECT set_config('fixture.login', $1, false), set_config('fixture.pass', $2, false)", connection);
+            await using var settingsLifetime = settings.ConfigureAwait(false);
+            _ = settings.Parameters.AddWithValue(name);
+            _ = settings.Parameters.AddWithValue(run.Secret(name));
+            _ = await settings.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            var role = new NpgsqlCommand(CreateRole, connection);
+            await using var roleLifetime = role.ConfigureAwait(false);
+            _ = await role.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+        }
+
+        var create = new NpgsqlBatch(connection)
+        {
+            BatchCommands =
+            {
+                new NpgsqlBatchCommand("CREATE DATABASE orders"),
+                new NpgsqlBatchCommand("CREATE DATABASE licensing"),
+                new NpgsqlBatchCommand("CREATE DATABASE storefront_auth OWNER storefront_auth"),
+                new NpgsqlBatchCommand("CREATE DATABASE admin_auth OWNER admin_auth"),
+                new NpgsqlBatchCommand("REVOKE CONNECT ON DATABASE orders, licensing, keycloak, storefront_auth, admin_auth FROM PUBLIC"),
+                new NpgsqlBatchCommand("GRANT CONNECT ON DATABASE storefront_auth TO storefront_auth"),
+                new NpgsqlBatchCommand("GRANT CONNECT ON DATABASE admin_auth TO admin_auth"),
+            },
+            EnableErrorBarriers = true,
+        };
+        await using var createLifetime = create.ConfigureAwait(false);
+        _ = await create.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+
+        foreach (var target in new[] { "shared", "dedicated", "standby" })
+        {
+            var standby = string.Equals(target, "standby", StringComparison.Ordinal);
+            await WaitForPlacementAsync(run.Database("placement", target, reader: true), standby, token).ConfigureAwait(false);
+        }
+
+        await DeclareAsync(run, token).ConfigureAwait(false);
+    }
+
+    internal static async Task MigrateOrdersAsync(RunSettings run, CancellationToken token)
+    {
+        // Reuse the service-owned composition and migrations, but establish the explicit
+        // global scope that the scoped write context requires for migration.
+        var previous = new Dictionary<string, string?>(StringComparer.Ordinal);
+        try
+        {
+            foreach (var pair in run.Settings("orders"))
+            {
+                previous[pair.Key] = Environment.GetEnvironmentVariable(pair.Key);
+                Environment.SetEnvironmentVariable(pair.Key, pair.Value);
+            }
+
+            var app = OrdersHost.Build([]);
+            try
+            {
+                var scope = app.Services.CreateAsyncScope();
+                await using (scope.ConfigureAwait(false))
+                {
+                    scope.ServiceProvider.GetRequiredService<OperationContext>().Initialize(DataScope.Global);
+                    var context = scope.ServiceProvider.GetRequiredService<OrdersWriteDbContext>();
+                    await context.Database.MigrateAsync(token).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                await app.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            foreach (var pair in previous)
+            {
+                Environment.SetEnvironmentVariable(pair.Key, pair.Value);
+            }
+        }
+    }
+
+    internal static async Task BindAsync(RunSettings run, string tier, Payment payment, CancellationToken token)
+    {
+        const string approved = """SELECT "SubscriptionId" FROM orders."Orders" WHERE "Id" = $1 AND "TenantId" = $2 AND "PaymentStatus" = 2 AND "ApprovalStatus" = 2 AND "CheckoutProviderSessionId" = $3""";
+        var orders = new NpgsqlConnection(run.Database("orders"));
+        await using var lifetime = orders.ConfigureAwait(false);
+        await orders.OpenAsync(token).ConfigureAwait(false);
+        var query = new NpgsqlCommand(approved, orders);
+        await using var queryLifetime = query.ConfigureAwait(false);
+        _ = query.Parameters.AddWithValue(payment.OrderId);
+        _ = query.Parameters.AddWithValue(run.Tenants[tier].ToString("D"));
+        _ = query.Parameters.AddWithValue(payment.SessionId);
+        if (await query.ExecuteScalarAsync(token).ConfigureAwait(false) is not Guid subscription || subscription != payment.SubscriptionId)
+        {
+            throw new InvalidOperationException("No approved provider binding.");
+        }
+
+        var marker = run.Placements[tier].ToString("D");
+        _ = await MarkerAsync(run, tier, payment, marker, token).ConfigureAwait(false);
+        if (string.Equals(tier, "dedicated", StringComparison.Ordinal))
+        {
+            while (!await MarkerAsync(run, "standby", payment, marker, token).ConfigureAwait(false))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(250), token).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static async Task<bool> MarkerAsync(RunSettings run, string target, Payment payment, string marker, CancellationToken token)
+    {
+        const string insert = "INSERT INTO teck_commerce.placement_binding (tenant_id, order_id, subscription_id, placement_id) VALUES ($1,$2,$3,$4) RETURNING true";
+        const string replay = "SELECT pg_is_in_recovery() FROM teck_commerce.placement_binding WHERE tenant_id=$1 AND order_id=$2 AND subscription_id=$3 AND placement_id=$4";
+        var connection = new NpgsqlConnection(run.Database("placement", target));
+        await using var lifetime = connection.ConfigureAwait(false);
+        await connection.OpenAsync(token).ConfigureAwait(false);
+        var command = string.Equals(target, "standby", StringComparison.Ordinal) ? new NpgsqlCommand(replay, connection) : new NpgsqlCommand(insert, connection);
+        await using var commandLifetime = command.ConfigureAwait(false);
+        _ = command.Parameters.AddWithValue(payment.TenantId);
+        _ = command.Parameters.AddWithValue(payment.OrderId);
+        _ = command.Parameters.AddWithValue(payment.SubscriptionId);
+        _ = command.Parameters.AddWithValue(marker);
+        return await command.ExecuteScalarAsync(token).ConfigureAwait(false) is true;
+    }
+
+    private static async Task WaitForPlacementAsync(string connectionString, bool standby, CancellationToken token)
+    {
+        while (true)
+        {
+            object? scalar;
+            try
+            {
+                var placement = new NpgsqlConnection(connectionString);
+                await using var placementLifetime = placement.ConfigureAwait(false);
+                await placement.OpenAsync(token).ConfigureAwait(false);
+                var verify = new NpgsqlCommand("SELECT pg_is_in_recovery() FROM pg_stat_ssl WHERE pid = pg_backend_pid() AND ssl", placement);
+                await using var queryLifetime = verify.ConfigureAwait(false);
+                scalar = await verify.ExecuteScalarAsync(token).ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is NpgsqlException { IsTransient: true } or TimeoutException or SocketException)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(500), token).ConfigureAwait(false);
+                continue;
+            }
+
+            if (scalar is not bool replica || replica != standby)
+            {
+                throw new InvalidOperationException("Invalid placement database role or TLS session.");
+            }
+
+            return;
+        }
+    }
+
+    private static async Task<IConnection> ConnectBrokerAsync(ConnectionFactory factory, CancellationToken token)
+    {
+        while (true)
+        {
+            try
+            {
+                return await factory.CreateConnectionAsync(token).ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is BrokerUnreachableException or ConnectFailureException or TimeoutException or SocketException)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(500), token).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static async Task DeclareAsync(RunSettings run, CancellationToken token)
+    {
+        const string dead = "wolverine-dead-letter-queue";
+        var factory = new ConnectionFactory { Uri = new Uri(run.Broker), RequestedConnectionTimeout = TimeSpan.FromSeconds(2) };
+        var connection = await ConnectBrokerAsync(factory, token).ConfigureAwait(false);
+        await using var lifetime = connection.ConfigureAwait(false);
+        var channel = await connection.CreateChannelAsync(cancellationToken: token).ConfigureAwait(false);
+        await using var channelLifetime = channel.ConfigureAwait(false);
+        var args = new Dictionary<string, object?>(StringComparer.Ordinal) { ["x-dead-letter-exchange"] = dead };
+        foreach (var name in new[] { dead, "commerce.license-desired.v1", "commerce.license-state.v1" })
+        {
+            await channel.ExchangeDeclareAsync(name, ExchangeType.Fanout, durable: true, cancellationToken: token).ConfigureAwait(false);
+            _ = await channel.QueueDeclareAsync(name, durable: true, exclusive: false, autoDelete: false, arguments: string.Equals(name, dead, StringComparison.Ordinal) ? null : args, cancellationToken: token).ConfigureAwait(false);
+            await channel.QueueBindAsync(name, name, name, cancellationToken: token).ConfigureAwait(false);
+        }
+    }
+}

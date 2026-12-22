@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cachedReport, coverageFiles, saveReport, validateReport } from "./coverage-cache.mjs";
 import { mergeReports, percentages, verifyBaseline } from "./coverage-lib.mjs";
-import { dotnet, rerun } from "./coverage-process.mjs";
+import { dotnet, prepareCoverage, rerun } from "./coverage-process.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 process.chdir(root);
@@ -135,7 +135,7 @@ async function collect(index, project, failures) {
     {
       project,
       failures,
-      timeout: 600_000,
+      timeout: path.basename(project) === "Commerce.IntegrationTests.csproj" ? 1_200_000 : 600_000,
     },
   );
   signal.throwIfAborted();
@@ -175,7 +175,7 @@ async function runProjects(pending) {
 try {
   if (!reportsOnly) {
     fs.mkdirSync(output, { recursive: true });
-    await dotnet(["build", "Teck.Cloud.slnx", "-c", "Release"], signal);
+    await prepareCoverage(signal, { restored: process.argv.includes("--no-restore") });
   }
   const pending = projectFiles.entries();
   await Promise.all([runProjects(pending), runProjects(pending)]);
@@ -205,10 +205,28 @@ if (process.env.NX_BASE) {
     );
 }
 if (process.argv.includes("--update-baseline")) {
-  if (fs.existsSync(baselinePath))
-    verifyBaseline(result, JSON.parse(fs.readFileSync(baselinePath, "utf8")));
-  if (previous) verifyBaseline(result, previous);
-  fs.writeFileSync(baselinePath, `${JSON.stringify(result, null, 2)}\n`);
+  // Serialize baseline updates and publish only a complete, validated replacement.
+  const lockPath = `${baselinePath}.lock`;
+  const lock = fs.openSync(lockPath, "wx");
+  try {
+    try {
+      let current;
+      try {
+        current = fs.readFileSync(baselinePath, "utf8");
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      if (current !== undefined) verifyBaseline(result, JSON.parse(current));
+      if (previous) verifyBaseline(result, previous);
+      fs.writeFileSync(lock, `${JSON.stringify(result, null, 2)}\n`);
+    } finally {
+      fs.closeSync(lock);
+    }
+    fs.renameSync(lockPath, baselinePath);
+  } catch (error) {
+    fs.rmSync(lockPath, { force: true });
+    throw error;
+  }
 } else {
   const baseline = JSON.parse(fs.readFileSync(baselinePath, "utf8"));
   if (previous) verifyBaseline(baseline, previous);

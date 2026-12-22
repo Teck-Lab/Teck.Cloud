@@ -21,7 +21,7 @@ test("PR scope follows the target and fails closed on missing revisions", () => 
     assert.equal(result.manifests, false);
     assert.equal(result.config, false);
   }
-  for (const event of ["push", "workflow_dispatch", "schedule", "pull_request"]) {
+  for (const event of ["push", "workflow_dispatch", "schedule", "pull_request", "merge_group"]) {
     const result = scope({ event, target: "main", base, head }, []);
     assert(result.full && result.manifests && result.config);
   }
@@ -156,6 +156,7 @@ test("weekly runs stay independent from pushes and each scanner is required", ()
     /github\.event\.pull_request\.number \|\| github\.run_id/,
   );
   assert.deepEqual(security.on.push.branches, ["main"]);
+  assert.deepEqual(security.on.merge_group, { types: ["checks_requested"] });
   assert.equal(security.jobs.codeql.if, undefined);
   assert.equal(security.jobs["dependency-review"].if, "github.event_name == 'pull_request'");
   assert.equal(security.jobs.dependencies.needs, "scope");

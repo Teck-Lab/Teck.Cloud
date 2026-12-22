@@ -145,6 +145,42 @@ test("reuses only reports whose test and transitive source inputs are unchanged"
       else process.env.CI = previousCi;
     }
 
+    const fixtureProjects = [
+      "tests/integration/Commerce.IntegrationTests/Commerce.IntegrationTests.csproj",
+      "tests/integration/SharedKernel.Infrastructure.IntegrationTests/SharedKernel.Infrastructure.IntegrationTests.csproj",
+    ];
+    const previousActions = process.env.GITHUB_ACTIONS;
+    try {
+      process.env.CI = "true";
+      for (const project of fixtureProjects) {
+        put(project, "<Project />");
+        const fixtureArgs = [
+          root,
+          project,
+          assemblies,
+          [...projects, ...fixtureProjects],
+          coverageFiles(root),
+          "10.0.401",
+        ];
+        const save = () =>
+          saveReport(...fixtureArgs.slice(0, 2), reports[0], ...fixtureArgs.slice(2));
+        delete process.env.GITHUB_ACTIONS;
+        save();
+        assert.deepEqual(cachedReport(...fixtureArgs), reports[0]);
+        process.env.GITHUB_ACTIONS = "true";
+        assert.equal(cachedReport(...fixtureArgs), null);
+        save();
+        assert.deepEqual(cachedReport(...fixtureArgs), reports[0]);
+        delete process.env.GITHUB_ACTIONS;
+        assert.equal(cachedReport(...fixtureArgs), null);
+      }
+    } finally {
+      if (previousCi === undefined) delete process.env.CI;
+      else process.env.CI = previousCi;
+      if (previousActions === undefined) delete process.env.GITHUB_ACTIONS;
+      else process.env.GITHUB_ACTIONS = previousActions;
+    }
+
     put("src/shared/Core/Code.cs", "changed");
     assert.equal(cachedReport(...args(0)), null);
     assert.equal(cachedReport(...args(1)), null);

@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,12 +16,8 @@ const generatedDirectories = new Set([
   "node_modules",
   "obj",
 ]);
-const descriptor = JSON.parse(
-  readFileSync(
-    new URL("../../../aspire/Teck.Cloud.AppHost/Identity/runtime.json", import.meta.url),
-    "utf8",
-  ),
-);
+const descriptorPath = "src/aspire/Teck.Cloud.AppHost/Identity/runtime.json";
+const descriptor = JSON.parse(readFileSync(join(repositoryRoot, descriptorPath), "utf8"));
 
 export function fingerprintTree(root, paths) {
   const hash = createHash("sha256");
@@ -50,7 +46,7 @@ export function imageSourceFingerprint(root = repositoryRoot) {
     "bun.lock",
     "package.json",
     "src/apps/keycloak-theme",
-    "src/aspire/Teck.Cloud.AppHost/Identity/runtime.json",
+    descriptorPath,
     "src/packages/design-tokens",
     "src/packages/styles",
     "src/packages/ui",
@@ -88,28 +84,98 @@ function installedFingerprint(runtime, image) {
   return installed?.Config?.Labels?.[labelName] ?? installed?.Labels?.[labelName];
 }
 
+export function ensureFixtureImage({
+  root = repositoryRoot,
+  runtime = "docker",
+  endpoint,
+  run = spawnSync,
+} = {}) {
+  root = realpathSync(root);
+  const fingerprint = imageSourceFingerprint(root);
+  const identity = JSON.parse(readFileSync(join(root, descriptorPath), "utf8"));
+  const bases = [
+    ...readFileSync(join(root, identity.dockerfile), "utf8").matchAll(
+      /^FROM\s+(quay\.io\/keycloak\/keycloak:\S+)/gm,
+    ),
+  ].map((match) => match[1]);
+  const base = /^quay\.io\/keycloak\/keycloak:(26\.8\.2-5)@sha256:[a-f0-9]{64}$/.exec(
+    identity.baseImage,
+  );
+  if (!base || bases.length !== 2 || bases.some((entry) => entry !== identity.baseImage)) {
+    throw new Error(
+      "The Keycloak Dockerfile must use the descriptor's pinned base in both stages.",
+    );
+  }
+  const owner = createHash("sha256").update(root).digest("hex").slice(0, 32);
+  // Testcontainers selects the readiness port from the tag's leading Keycloak version.
+  const image = `localhost/teck/keycloak-fixture:${base[1]}-${owner}-${fingerprint}`;
+  const { command, args } = imageBuildCommand(runtime, { ...identity, image }, fingerprint);
+  const prefix = endpoint ? [command === "podman" ? "--url" : "--host", endpoint] : [];
+  const env = { ...process.env };
+  if (endpoint) {
+    delete env.DOCKER_CONTEXT;
+    delete env.BUILDX_BUILDER;
+  }
+  const invoke = (args, stdio) => {
+    const result = run(command, [...prefix, ...args], { cwd: root, env, encoding: "utf8", stdio });
+    if (result.error) throw result.error;
+    return result;
+  };
+  const inspect = () => {
+    const result = invoke(["image", "inspect", image]);
+    if (result.status !== 0) {
+      if (result.status === 1 && /(?:no such image|image not known)/i.test(result.stderr ?? ""))
+        return null;
+      throw new Error(
+        `Could not inspect fixture image ${image} (${result.status ?? result.signal}).`,
+      );
+    }
+    const [installed] = JSON.parse(result.stdout);
+    const id = installed?.Id;
+    const label = (installed?.Config?.Labels ?? installed?.Labels)?.[labelName];
+    return label === fingerprint && /^(?:sha256:)?[a-f0-9]{64}$/.test(id)
+      ? { image, fingerprint, id: `sha256:${id.replace(/^sha256:/, "")}` }
+      : null;
+  };
+  let verified = inspect();
+  if (!verified) {
+    const built = invoke(args, ["ignore", 2, 2]);
+    if (built.status !== 0)
+      throw new Error(`Fixture image build failed (${built.status ?? built.signal}).`);
+    verified = inspect();
+    if (!verified) throw new Error(`Built fixture image ${image} could not be verified.`);
+  }
+  if (imageSourceFingerprint(root) !== fingerprint) {
+    throw new Error("Keycloak fixture image inputs changed during preparation.");
+  }
+  return verified;
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const options = process.argv.slice(2);
-    if (options.some((option) => option !== "--if-changed")) {
-      throw new Error("Only --if-changed is supported.");
-    }
     const runtime = process.env.ASPIRE_CONTAINER_RUNTIME;
-    const fingerprint = imageSourceFingerprint();
-    const { command, args } = imageBuildCommand(runtime, descriptor, fingerprint);
-    if (
-      options.includes("--if-changed") &&
-      installedFingerprint(command, descriptor.image) === fingerprint
-    ) {
-      console.log(`Keycloak image ${descriptor.image} matches source; build skipped.`);
+    if (options[0] === "--ensure-fixture" && options.length <= 2) {
+      console.log(JSON.stringify(ensureFixtureImage({ runtime, endpoint: options[1] })));
+    } else if (options.some((option) => option !== "--if-changed")) {
+      throw new Error("Only --if-changed and --ensure-fixture are supported.");
     } else {
-      const result = spawnSync(command, args, {
-        cwd: repositoryRoot,
-        stdio: "inherit",
-        shell: false,
-      });
-      if (result.error) throw result.error;
-      process.exitCode = result.status ?? 1;
+      const fingerprint = imageSourceFingerprint();
+      const { command, args } = imageBuildCommand(runtime, descriptor, fingerprint);
+      if (
+        options.includes("--if-changed") &&
+        installedFingerprint(command, descriptor.image) === fingerprint
+      ) {
+        console.log(`Keycloak image ${descriptor.image} matches source; build skipped.`);
+      } else {
+        const result = spawnSync(command, args, {
+          cwd: repositoryRoot,
+          stdio: "inherit",
+          shell: false,
+        });
+        if (result.error) throw result.error;
+        process.exitCode = result.status ?? 1;
+      }
     }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

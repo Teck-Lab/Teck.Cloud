@@ -45,7 +45,7 @@ function kindModes(changed, images, child, eventName, manualKindMode, uncertainP
     return manualKindMode === "both" ? ["full", "sandbox"] : [manualKindMode];
   }
   assert(manualKindMode === undefined || manualKindMode === "", "kind_mode requires dispatch");
-  assert(["pull_request", "push"].includes(eventName), "Unknown CI event");
+  assert(["pull_request", "merge_group", "push"].includes(eventName), "Unknown CI event");
   if (child || !changed.length) return [];
   if (
     changed.some(
@@ -84,12 +84,11 @@ export function selectLanes(
   const theme = targets.images.includes("keycloak-theme");
   return {
     child,
-    incremental: child && backend,
     web:
       changed.length > 0 &&
       changed.every((file) => web.test(file)) &&
       targets.aspire.includes("Identity.E2ETests"),
-    coverage: backend,
+    backend,
     static: staticHandlers,
     aspire,
     kubernetes,

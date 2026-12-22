@@ -1,0 +1,167 @@
+{
+  "schemaVersion": 1,
+  "routes": [
+    {
+      "edge": "customer",
+      "operationId": "getCommerceCatalog",
+      "method": "GET",
+      "path": "/v1/commerce/catalog",
+      "clusterId": "orders-v1"
+    },
+    {
+      "edge": "customer",
+      "operationId": "getCommerceBasket",
+      "method": "GET",
+      "path": "/v1/commerce/basket",
+      "clusterId": "orders-v1"
+    },
+    {
+      "edge": "customer",
+      "operationId": "putCommerceBasket",
+      "method": "PUT",
+      "path": "/v1/commerce/basket",
+      "clusterId": "orders-v1"
+    },
+    {
+      "edge": "customer",
+      "operationId": "listCommerceOrders",
+      "method": "GET",
+      "path": "/v1/commerce/orders",
+      "clusterId": "orders-v1"
+    },
+    {
+      "edge": "customer",
+      "operationId": "createCommerceOrder",
+      "method": "POST",
+      "path": "/v1/commerce/orders",
+      "clusterId": "orders-v1"
+    },
+    {
+      "edge": "customer",
+      "operationId": "getCommerceOrder",
+      "method": "GET",
+      "path": "/v1/commerce/orders/{orderId}",
+      "clusterId": "orders-v1"
+    },
+    {
+      "edge": "admin",
+      "operationId": "listAdminCommerceOrders",
+      "method": "GET",
+      "path": "/v1/admin/commerce/tenants/{tenantId}/orders",
+      "clusterId": "orders-v1"
+    },
+    {
+      "edge": "admin",
+      "operationId": "getAdminCommerceOrder",
+      "method": "GET",
+      "path": "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}",
+      "clusterId": "orders-v1"
+    },
+    {
+      "edge": "admin",
+      "operationId": "decideAdminCommerceOrder",
+      "method": "POST",
+      "path": "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision",
+      "clusterId": "orders-v1"
+    },
+    {
+      "edge": "admin",
+      "operationId": "recordAdminPlacementEvidence",
+      "method": "POST",
+      "path": "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence",
+      "clusterId": "orders-v1"
+    }
+  ],
+  "documents": [
+    {
+      "clusterId": "orders-v1",
+      "service": "orders",
+      "majorVersion": 1,
+      "documentId": "orders-v1",
+      "documentPath": "/openapi/orders-v1.json"
+    },
+    {
+      "clusterId": "licensing-v1",
+      "service": "licensing",
+      "majorVersion": 1,
+      "documentId": "licensing-v1",
+      "documentPath": "/openapi/licensing-v1.json"
+    }
+  ],
+  "tokenProfiles": [
+    {
+      "realm": "commerce-customer",
+      "requester": "storefront",
+      "audience": "commerce-orders-http",
+      "authorizedParty": "commerce-customer-gateway"
+    },
+    {
+      "realm": "commerce-admin",
+      "requester": "admin",
+      "audience": "commerce-orders-http",
+      "authorizedParty": "commerce-admin-gateway"
+    },
+    {
+      "realm": "commerce-admin",
+      "requester": "commerce-orders-workload",
+      "audience": "commerce-licensing-grpc",
+      "authorizedParty": "commerce-orders-workload"
+    },
+    {
+      "realm": "commerce-admin",
+      "requester": "commerce-licensing-workload",
+      "audience": "commerce-orders-grpc",
+      "authorizedParty": "commerce-licensing-workload"
+    }
+  ],
+  "transportProfiles": [
+    {
+      "from": "storefront",
+      "to": "commerce-customer-gateway",
+      "wire": "http",
+      "protectedScheme": "https",
+      "fixtureCleartext": "never"
+    },
+    {
+      "from": "admin",
+      "to": "commerce-admin-gateway",
+      "wire": "http",
+      "protectedScheme": "https",
+      "fixtureCleartext": "never"
+    },
+    {
+      "from": "commerce-customer-gateway",
+      "to": "commerce-orders-http",
+      "wire": "http",
+      "protectedScheme": "https",
+      "fixtureCleartext": "loopback-only"
+    },
+    {
+      "from": "commerce-admin-gateway",
+      "to": "commerce-orders-http",
+      "wire": "http",
+      "protectedScheme": "https",
+      "fixtureCleartext": "loopback-only"
+    },
+    {
+      "from": "commerce-orders-workload",
+      "to": "commerce-licensing-grpc",
+      "wire": "grpc",
+      "protectedScheme": "https",
+      "fixtureCleartext": "loopback-only"
+    },
+    {
+      "from": "commerce-licensing-workload",
+      "to": "commerce-orders-grpc",
+      "wire": "grpc",
+      "protectedScheme": "https",
+      "fixtureCleartext": "loopback-only"
+    }
+  ],
+  "catalogue": {
+    "edge": "admin",
+    "listener": "loopback",
+    "scheme": "https",
+    "auth": "basic"
+  }
+}

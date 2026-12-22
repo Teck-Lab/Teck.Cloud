@@ -1,0 +1,96 @@
+using System.Globalization;
+using System.Text.Json;
+
+namespace Commerce.AppHost;
+
+/// <summary>Ephemeral commerce network. The lifecycle driver supplies per-resource secrets and start fences.</summary>
+public static class Program
+{
+    /// <summary>Builds the browser fixture.</summary>
+    /// <param name="args">Aspire settings.</param>
+    /// <returns>The owned stack lifetime.</returns>
+    /// <exception cref="InvalidOperationException">The private run directory was not supplied.</exception>
+    public static async Task Main(string[] args)
+    {
+        var builder = DistributedApplication.CreateBuilder(args);
+        var root = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..", "..", ".."));
+        var directory = Path.GetDirectoryName(Environment.GetEnvironmentVariable("COMMERCE_E2E_DISCOVERY_FILE"))
+            ?? throw new InvalidOperationException("Launch through the Commerce.E2ETests driver.");
+        AddDependencies(builder, directory);
+        AddRedis(builder);
+        _ = builder.AddProject<Projects.Orders_Host>("orders", launchProfileName: null)
+            .WithHttpEndpoint(name: "http", isProxied: false)
+            .WithHttpEndpoint(name: "grpc", isProxied: false).WithExplicitStart();
+        _ = builder.AddProject<Projects.Licensing_Host>("licensing", launchProfileName: null)
+            .WithHttpEndpoint(name: "grpc", isProxied: false).WithExplicitStart();
+        _ = builder.AddProject<Projects.CustomerGateway_Host>("customer-gateway", launchProfileName: null)
+            .WithHttpsEndpoint(name: "https", isProxied: false).WithExplicitStart();
+        _ = builder.AddProject<Projects.AdminGateway_Host>("admin-gateway", launchProfileName: null)
+            .WithHttpsEndpoint(name: "https", isProxied: false).WithExplicitStart();
+        foreach (var name in new[] { "storefront", "admin" })
+        {
+            var cwd = Path.Combine(root, "src", "apps", name);
+            _ = builder.AddExecutable(name, "bun", cwd, "run", "start", "--hostname", "127.0.0.1")
+                .WithHttpEndpoint(name: "http", env: "PORT", isProxied: false).WithExplicitStart();
+            _ = builder.AddExecutable(name + "-migrate", "bun", cwd, "run", "db:migrate:auth").WithExplicitStart();
+            _ = builder.AddExecutable(name + "-repeat", "bun", cwd, "run", "db:migrate:auth").WithExplicitStart();
+        }
+
+        var app = builder.Build();
+        await using var lifetime = app.ConfigureAwait(false);
+        await app.RunAsync().ConfigureAwait(false);
+    }
+
+    private static void AddDependencies(IDistributedApplicationBuilder builder, string directory)
+    {
+        using var runtime = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Identity", "runtime.json")));
+        var image = runtime.RootElement.GetProperty("image").GetString()!.Split(':');
+        var postgres = builder.AddContainer("database", "postgres", "18-alpine")
+            .WithEnvironment("POSTGRES_DB", "keycloak").WithEndpoint(targetPort: 5432, name: "tcp", isProxied: false);
+        _ = builder.AddContainer("keycloak", image[0], image[1])
+            .WithImagePullPolicy(ImagePullPolicy.Never)
+            .WithHttpsEndpoint(targetPort: 8443, name: "https", isProxied: false)
+            .WithContainerFiles("/opt/keycloak/data/import", Path.Combine(directory, "realms"), 1000, 0)
+            .WithContainerFiles("/opt/keycloak/tls", Path.Combine(directory, "keycloak"), 1000, 0)
+            .WithEnvironment("KC_HTTP_ENABLED", "false")
+            .WithEnvironment("KC_HTTPS_CERTIFICATE_FILE", "/opt/keycloak/tls/server.crt")
+            .WithEnvironment("KC_HTTPS_CERTIFICATE_KEY_FILE", "/opt/keycloak/tls/server.key")
+            .WithEnvironment("KC_HOSTNAME_STRICT", "false")
+            .WithEnvironment("KC_BOOTSTRAP_ADMIN_USERNAME", "admin")
+            .WithEnvironment("KC_DB", "postgres").WithEnvironment("KC_DB_USERNAME", "postgres")
+            .WithEnvironment("KC_DB_URL", "jdbc:postgresql://database:5432/keycloak")
+            .WithArgs("start", "--optimized", "--import-realm").WaitFor(postgres);
+        _ = builder.AddContainer("rabbitmq", "rabbitmq", "4-alpine")
+            .WithEnvironment("RABBITMQ_DEFAULT_USER", "commerce").WithEndpoint(targetPort: 5672, name: "tcp", isProxied: false);
+        foreach (var name in new[] { "shared", "dedicated", "standby" })
+        {
+            _ = builder.AddContainer(name, "postgres", "18-alpine")
+                .WithEndpoint(targetPort: 5432, name: "tcp", isProxied: false)
+                .WithContainerFiles("/opt/placement", Path.Combine(directory, "postgres"))
+                .WithEnvironment("TARGET", name).WithEnvironment("POSTGRES_DB", "placement")
+                .WithEntrypoint("sh").WithArgs("-ec", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "placement.sh")));
+        }
+    }
+
+    private static void AddRedis(IDistributedApplicationBuilder builder)
+    {
+        var script = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "redis.sh"));
+        var primary = Node("redis-primary", "primary", 6379);
+        var port = primary.GetEndpoint("tcp", KnownNetworkIdentifiers.LocalhostNetwork).Property(EndpointProperty.Port);
+        _ = Node("redis-replica", "replica", 6379).WithEnvironment("REDIS_PRIMARY_PORT", port).WaitFor(primary);
+        for (var index = 1; index <= 3; index++)
+        {
+            _ = Node("sentinel-" + index.ToString(CultureInfo.InvariantCulture), "sentinel", 26379)
+                .WithEnvironment("REDIS_PRIMARY_PORT", port).WaitFor(primary);
+        }
+
+        IResourceBuilder<ContainerResource> Node(string name, string role, int targetPort)
+        {
+            var node = builder.AddContainer(name, "redis", "8-alpine")
+                .WithEndpoint(targetPort: targetPort, name: "tcp", isProxied: false)
+                .WithEndpoint("tcp", endpoint => endpoint.TargetHost = "0.0.0.0")
+                .WithEnvironment("REDIS_ROLE", role).WithEntrypoint("sh").WithArgs("-ec", script);
+            return node.WithEnvironment("REDIS_ADVERTISED_PORT", node.GetEndpoint("tcp", KnownNetworkIdentifiers.LocalhostNetwork).Property(EndpointProperty.Port));
+        }
+    }
+}

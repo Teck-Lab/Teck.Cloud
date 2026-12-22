@@ -74,6 +74,14 @@ public sealed class OutputCacheTests
         }
     }
 
+    /// <summary>A gateway with no Redis endpoint refuses to start instead of serving uncached responses.</summary>
+    [Fact]
+    public void GatewayStartupRejectsMissingRedisConfiguration()
+    {
+        using var host = new CacheHost(string.Empty, "customer");
+        _ = Should.Throw<ArgumentException>(() => _ = host.Services);
+    }
+
     private sealed class CacheHost(string redis, string gateway) : WebApplicationFactory<ProbeEndpoint>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder) => builder.ConfigureServices(services =>
