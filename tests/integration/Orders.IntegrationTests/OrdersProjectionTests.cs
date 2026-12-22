@@ -89,12 +89,18 @@ public sealed class OrdersProjectionTests(OrdersProjectionFixture fixture) : ICl
     [InlineData("Detail", "Forbidden")]
     [InlineData("Detail", "NotFound")]
     [InlineData("Detail", "Transport")]
+    [InlineData("Detail", "EmptyEnvelope")]
+    [InlineData("Detail", "TraileredOk")]
     [InlineData("List", "Forbidden")]
     [InlineData("List", "NotFound")]
     [InlineData("List", "Transport")]
+    [InlineData("List", "EmptyEnvelope")]
+    [InlineData("List", "TraileredOk")]
     [InlineData("Replay", "Forbidden")]
     [InlineData("Replay", "NotFound")]
     [InlineData("Replay", "Transport")]
+    [InlineData("Replay", "EmptyEnvelope")]
+    [InlineData("Replay", "TraileredOk")]
     public Task ConfirmationFailureFailsWholeResponseWithoutRereadOrPartialBody_Orders(string surface, string failure) =>
         ExerciseAsync(surface, async (request, context) =>
         {
@@ -109,6 +115,8 @@ public sealed class OrdersProjectionTests(OrdersProjectionFixture fixture) : ICl
                 "Forbidden" => throw OrdersLicenseScript.Failure(StatusCode.PermissionDenied, CommerceErrorCodes.Forbidden),
                 "NotFound" => throw Miss(),
                 "Transport" => await AbortStreamAsync(context).ConfigureAwait(false),
+                "EmptyEnvelope" => new GetCurrentLicenseResponse(),
+                "TraileredOk" => TraileredOk(context),
                 _ => throw new InvalidOperationException("Unknown confirmation failure: " + failure),
             };
         }, (response, reads) => AssertFailure(response, reads, 1), [7u, 8u]);
@@ -125,16 +133,9 @@ public sealed class OrdersProjectionTests(OrdersProjectionFixture fixture) : ICl
     [InlineData("Replay", "EmptyEnvelope")]
     [InlineData("Replay", "TraileredOk")]
     public Task MalformedLicenseSuccessFailsClosedWithoutReread_Orders(string surface, string success) =>
-        ExerciseAsync(surface, (_, context) =>
-        {
-            if (string.Equals(success, "EmptyEnvelope", StringComparison.Ordinal))
-            {
-                return Task.FromResult(new GetCurrentLicenseResponse());
-            }
-
-            OrdersLicenseScript.AddTrailers(context.ResponseTrailers, [CommerceErrorCodes.Forbidden]);
-            return Task.FromResult(OrdersLicenseScript.Envelope(29));
-        }, (response, reads) => AssertFailure(response, reads, 0), [7u]);
+        ExerciseAsync(surface, (_, context) => Task.FromResult(string.Equals(success, "EmptyEnvelope", StringComparison.Ordinal)
+            ? new GetCurrentLicenseResponse()
+            : TraileredOk(context)), (response, reads) => AssertFailure(response, reads, 0), [7u]);
 
     /// <summary>Malformed errors cannot authorize the scoped reread on any customer operation.</summary>
     /// <param name="surface">Detail, list or idempotent replay.</param>
@@ -315,6 +316,12 @@ public sealed class OrdersProjectionTests(OrdersProjectionFixture fixture) : ICl
         }, [7u], spoofTenant: true);
 
     private static RpcException Miss() => OrdersLicenseScript.Failure(StatusCode.NotFound, CommerceErrorCodes.NotFound);
+
+    private static GetCurrentLicenseResponse TraileredOk(ServerCallContext context)
+    {
+        OrdersLicenseScript.AddTrailers(context.ResponseTrailers, [CommerceErrorCodes.Forbidden]);
+        return OrdersLicenseScript.Envelope(29);
+    }
 
     private static Task<GetCurrentLicenseResponse> AbortStreamAsync(ServerCallContext context)
     {

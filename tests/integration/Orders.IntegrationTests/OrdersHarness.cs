@@ -20,7 +20,7 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak) : IAsyncDi
 
     internal CommerceKeycloakFixture Keycloak { get; } = keycloak;
 
-    internal CommercePostgresFixture Postgres { get; } = new();
+    internal CommercePostgresFixture Postgres { get; } = new(provisionDedicatedStandby: false);
 
     internal CommerceRabbitMqFixture Rabbit { get; } = new();
 

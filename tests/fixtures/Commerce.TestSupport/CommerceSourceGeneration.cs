@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Shouldly;
 
 namespace Commerce.TestSupport;
 
@@ -100,19 +101,10 @@ public sealed class CommerceSourceGeneration
     /// <exception cref="InvalidOperationException">A host project is missing or generation failed validation.</exception>
     public async Task RunAsync(CancellationToken cancellationToken)
     {
-        var hosts = _hosts.ToArray();
-        foreach (var host in hosts)
-        {
-            if (!File.Exists(Path.Combine(_root, host.ProjectPath)))
-            {
-                throw new InvalidOperationException(
-                    "The " + RootVariable + " copy is missing the " + host.Name + " host project at '" + host.ProjectPath + "'.");
-            }
-        }
-
+        var hosts = ResolveHosts(_root, _hosts);
         var candidateSha = await ResolveCandidateShaAsync(cancellationToken).ConfigureAwait(false);
         var projects = await EvaluateClosureAsync(hosts, cancellationToken).ConfigureAwait(false);
-        EnsureGeneratorExclusions(projects);
+        EnsureGeneratorExclusions(projects, _root);
         var witnesses = CaptureNormalWitnesses(hosts);
         EnsureCompileItemsStayOutOfNormalBuilds(projects, witnesses);
 
@@ -122,7 +114,7 @@ public sealed class CommerceSourceGeneration
             var environment = BuildGeneratorEnvironment(host);
             var execution = await ExecuteGeneratorAsync(host, environment, cancellationToken).ConfigureAwait(false);
             AssertGeneratorResult(host, execution);
-            generated.Add(InspectGeneratedOutput(host, ExpectedAttestation(host)));
+            generated.Add(InspectGeneratedOutput(_root, host, ExpectedAttestation(host)));
         }
 
         foreach (var witness in witnesses)
@@ -133,13 +125,160 @@ public sealed class CommerceSourceGeneration
         await WriteEvidenceAsync(candidateSha, projects, witnesses, generated, cancellationToken).ConfigureAwait(false);
     }
 
-    private static string ExpectedAttestation(CommerceGenerationHost host)
+    internal static GenerationEvidence ReadValidatedEvidence(string root, IReadOnlyCollection<string> expectedHosts)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(root);
+        ArgumentNullException.ThrowIfNull(expectedHosts);
+        var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        _ = ValidatedRoot(new DirectoryInfo(normalized), normalized);
+        var path = Path.Combine(normalized, ".artifacts", "commerce-handler-generation", "evidence.json");
+        File.Exists(path).ShouldBeTrue("Handler-generation evidence is missing at '" + path + "'.");
+        new FileInfo(path).Length.ShouldBeGreaterThan(0, "Handler-generation evidence at '" + path + "' is empty.");
+        GenerationEvidence evidence;
+        try
+        {
+            evidence = JsonSerializer.Deserialize<GenerationEvidence>(File.ReadAllText(path), EvidenceJson)
+                ?? throw new InvalidOperationException("Handler-generation evidence at '" + path + "' is empty.");
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidOperationException("Handler-generation evidence at '" + path + "' is malformed JSON.", exception);
+        }
+
+        evidence.CandidateSha.ShouldNotBeNullOrWhiteSpace();
+        evidence.CodegenRoot.ShouldNotBeNullOrWhiteSpace();
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(evidence.CodegenRoot)).ShouldBe(
+            normalized,
+            "Handler-generation evidence must name the verified disposable root.");
+        ValidateEvidenceProjects(normalized, evidence);
+        ValidateEvidenceWitnesses(normalized, evidence, expectedHosts);
+        ValidateEvidenceGenerated(normalized, evidence);
+        return evidence;
+    }
+
+    private static void ValidateEvidenceProjects(string root, GenerationEvidence evidence)
+    {
+        evidence.Projects.ShouldNotBeEmpty("Handler-generation evidence must list the evaluated project closure.");
+        foreach (var project in evidence.Projects)
+        {
+            var projectPath = EvidencePath(root, project, "evaluated project");
+            File.Exists(projectPath).ShouldBeTrue("The recorded evaluated project '" + project + "' is missing under the disposable root.");
+        }
+    }
+
+    private static void ValidateEvidenceWitnesses(
+        string root,
+        GenerationEvidence evidence,
+        IReadOnlyCollection<string> expectedHosts)
+    {
+        expectedHosts.ShouldNotBeEmpty();
+        evidence.NormalWitnesses.Count.ShouldBe(expectedHosts.Count, "Handler-generation evidence must record one normal build witness per expected host.");
+        evidence.Generated.Count.ShouldBe(expectedHosts.Count, "Handler-generation evidence must record one generated output per expected host.");
+        foreach (var host in expectedHosts)
+        {
+            host.ShouldNotBeNullOrWhiteSpace();
+            var witness = evidence.NormalWitnesses.Where(item => string.Equals(item.Host, host, StringComparison.Ordinal)).ToArray();
+            witness.Length.ShouldBe(1, "Handler-generation evidence must record exactly one normal build witness for " + host + ".");
+            var witnessPath = EvidencePath(root, witness[0].RelativePath, host + " normal build witness");
+            File.Exists(witnessPath).ShouldBeTrue("The " + host + " normal build witness is missing under the disposable root.");
+            new FileInfo(witnessPath).Length.ShouldBeGreaterThan(0, "The " + host + " normal build witness is empty.");
+            FileSha256(witnessPath).ShouldBe(witness[0].Sha256, "The " + host + " normal build witness hash does not match the evidence.");
+            evidence.Generated.Any(output => string.Equals(output.Host, host, StringComparison.Ordinal))
+                .ShouldBeTrue("Handler-generation evidence is missing generated output for " + host + ".");
+        }
+    }
+
+    private static void ValidateEvidenceGenerated(string root, GenerationEvidence evidence)
+    {
+        foreach (var output in evidence.Generated)
+        {
+            output.Attestation.ShouldNotBeNullOrWhiteSpace("Generated output for " + output.Host + " has no attestation.");
+            output.HandlerFiles.ShouldBeGreaterThan(0, "Generated output for " + output.Host + " lists no handler files.");
+            output.Files.ShouldNotBeEmpty("Generated output for " + output.Host + " lists no generated files.");
+            var registry = EvidencePath(root, output.RegistryFile, output.Host + " generated registry");
+            File.Exists(registry).ShouldBeTrue("The " + output.Host + " generated registry is missing under the disposable root.");
+            new FileInfo(registry).Length.ShouldBeGreaterThan(0, "The " + output.Host + " generated registry is empty.");
+            output.Files.Any(file => string.Equals(file.Path, output.RegistryFile, StringComparison.Ordinal))
+                .ShouldBeTrue("The " + output.Host + " generated file list must include its registry.");
+            foreach (var file in output.Files)
+            {
+                var filePath = EvidencePath(root, file.Path, output.Host + " generated file");
+                File.Exists(filePath).ShouldBeTrue("The " + output.Host + " generated file '" + file.Path + "' is missing under the disposable root.");
+                new FileInfo(filePath).Length.ShouldBeGreaterThan(0, "The " + output.Host + " generated file '" + file.Path + "' is empty.");
+                FileSha256(filePath).ShouldBe(file.Sha256, "The " + output.Host + " generated file '" + file.Path + "' hash does not match the evidence.");
+            }
+        }
+    }
+
+    private static string EvidencePath(string root, string relativePath, string description)
+    {
+        relativePath.ShouldNotBeNullOrWhiteSpace(description + " path must be recorded in the evidence.");
+        Path.IsPathFullyQualified(relativePath).ShouldBeFalse(description + " path must be relative to the disposable root: " + relativePath);
+        var fullPath = Path.GetFullPath(relativePath, root);
+        IsUnder(fullPath, root).ShouldBeTrue(description + " path must resolve inside the disposable root: " + relativePath);
+        return fullPath;
+    }
+
+    private static ResolvedHost[] ResolveHosts(string root, IReadOnlyList<CommerceGenerationHost> hosts)
+    {
+        _ = ValidatedRoot(new DirectoryInfo(root), root);
+        var resolved = new ResolvedHost[hosts.Count];
+        for (var index = 0; index < resolved.Length; index++)
+        {
+            resolved[index] = ResolveHost(root, hosts[index]);
+        }
+
+        return resolved;
+    }
+
+    private static ResolvedHost ResolveHost(string root, CommerceGenerationHost host)
+    {
+        if (string.IsNullOrWhiteSpace(host.ProjectPath))
+        {
+            throw new InvalidOperationException("The " + host.Name + " host descriptor has no project path.");
+        }
+
+        var projectPath = Path.GetFullPath(host.ProjectPath, root);
+        if (!IsUnder(projectPath, root))
+        {
+            throw new InvalidOperationException(
+                "The " + host.Name + " host project path '" + host.ProjectPath + "' resolves outside the disposable root.");
+        }
+
+        EnsureNoReparsePoints(root, projectPath, "The " + host.Name + " host project");
+        return File.Exists(projectPath)
+            ? new ResolvedHost(host, projectPath)
+            : throw new InvalidOperationException(
+                "The " + RootVariable + " copy is missing the " + host.Name + " host project at '" + host.ProjectPath + "'.");
+    }
+
+    private static void EnsureNoReparsePoints(string root, string path, string description)
+    {
+        var relative = Path.GetRelativePath(root, path);
+        var current = root;
+        foreach (var segment in relative.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, segment);
+            if (!File.Exists(current) && !Directory.Exists(current))
+            {
+                return;
+            }
+
+            if (File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
+            {
+                throw new InvalidOperationException(
+                    description + " path contains a symlink or reparse point at '" + ToRelativePath(root, current) + "'.");
+            }
+        }
+    }
+
+    private static string ExpectedAttestation(ResolvedHost host)
     {
         var names = host.ServiceLocationTypes.Order(StringComparer.Ordinal);
         return AttestationPrefix + host.AssemblyName + " NotAllowed " + string.Join(", ", names);
     }
 
-    private static void AssertGeneratorResult(CommerceGenerationHost host, ProcessResult execution)
+    private static void AssertGeneratorResult(ResolvedHost host, ProcessResult execution)
     {
         if (execution.ExitCode != 0)
         {
@@ -183,7 +322,7 @@ public sealed class CommerceSourceGeneration
         return lines.Length == 0 ? "(none)" : string.Join(" | ", lines);
     }
 
-    private static Dictionary<string, string> BuildGeneratorEnvironment(CommerceGenerationHost host)
+    private static Dictionary<string, string> BuildGeneratorEnvironment(ResolvedHost host)
     {
         var environment = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var argument in host.Arguments())
@@ -215,7 +354,7 @@ public sealed class CommerceSourceGeneration
     }
 
     private static async Task<ProcessResult> ExecuteGeneratorAsync(
-        CommerceGenerationHost host,
+        ResolvedHost host,
         IReadOnlyDictionary<string, string> environment,
         CancellationToken cancellationToken)
     {
@@ -530,7 +669,7 @@ public sealed class CommerceSourceGeneration
             ? value.GetString()
             : null;
 
-    private static void EnsureGeneratorExclusions(IReadOnlyList<EvaluatedProject> projects)
+    private static void EnsureGeneratorExclusions(IReadOnlyList<EvaluatedProject> projects, string root)
     {
         foreach (var project in projects)
         {
@@ -538,12 +677,12 @@ public sealed class CommerceSourceGeneration
             if (!tokens.Contains("bin/**", StringComparer.Ordinal) || !tokens.Contains("obj/**", StringComparer.Ordinal))
             {
                 throw new InvalidOperationException(
-                    "Opt-in evaluation of '" + project.ProjectPath + "' did not exclude the project-local bin/** and obj/** build trees.");
+                    "Opt-in evaluation of '" + Relative(root, project.ProjectPath) + "' did not exclude the project-local bin/** and obj/** build trees.");
             }
         }
     }
 
-    private static GeneratedOutput InspectGeneratedOutput(CommerceGenerationHost host, string attestation)
+    private static GeneratedOutput InspectGeneratedOutput(string root, ResolvedHost host, string attestation)
     {
         var directory = Path.Combine(ProjectDirectory(host), "Internal", "Generated");
         if (!Directory.Exists(directory))
@@ -551,6 +690,13 @@ public sealed class CommerceSourceGeneration
             throw new InvalidOperationException("The " + host.Name + " generator produced no Internal/Generated directory.");
         }
 
+        if (!IsUnder(directory, root))
+        {
+            throw new InvalidOperationException(
+                "The " + host.Name + " generator produced output outside the disposable root at '" + directory + "'.");
+        }
+
+        EnsureNoReparsePoints(root, directory, "The " + host.Name + " generated output");
         var files = EnumerateGeneratedFiles(directory);
         const string registryName = GeneratedRegistryTypeName + ".cs";
         var registries = files.Where(file => string.Equals(Path.GetFileName(file), registryName, StringComparison.Ordinal)).ToArray();
@@ -574,7 +720,7 @@ public sealed class CommerceSourceGeneration
         {
             var bytes = File.ReadAllBytes(file);
             contents[file] = Encoding.UTF8.GetString(bytes);
-            evidence.Add(new GeneratedFile(ToRelativePath(ProjectDirectory(host), file), Convert.ToHexStringLower(SHA256.HashData(bytes))));
+            evidence.Add(new GeneratedFile(Relative(root, file), Convert.ToHexStringLower(SHA256.HashData(bytes))));
         }
 
         var registryText = contents[registry];
@@ -590,14 +736,14 @@ public sealed class CommerceSourceGeneration
             ? new GeneratedOutput(
                 host.Name,
                 attestation,
-                ToRelativePath(ProjectDirectory(host), registry),
+                Relative(root, registry),
                 handlers.Length,
                 evidence)
             : throw new InvalidOperationException(
                 "No " + host.Name + " generated handler references the production '" + host.ExpectedHandlerIdentifier + "' handler.");
     }
 
-    private static void ValidateRegistryAccessors(CommerceGenerationHost host, string registryText)
+    private static void ValidateRegistryAccessors(ResolvedHost host, string registryText)
     {
         if (!registryText.Contains("HandlerTypes", StringComparison.Ordinal)
             || !registryText.Contains("MessageTypes", StringComparison.Ordinal))
@@ -644,7 +790,16 @@ public sealed class CommerceSourceGeneration
     private static string ToRelativePath(string basePath, string path) =>
         Path.GetRelativePath(basePath, path).Replace(Path.DirectorySeparatorChar, '/');
 
-    private static string ProjectDirectory(CommerceGenerationHost host) =>
+    private static string Relative(string root, string path)
+    {
+        var fullPath = Path.GetFullPath(path);
+        return IsUnder(fullPath, root)
+            ? ToRelativePath(root, fullPath)
+            : throw new InvalidOperationException(
+                "The path '" + fullPath + "' is outside the disposable root.");
+    }
+
+    private static string ProjectDirectory(ResolvedHost host) =>
         Path.GetDirectoryName(host.ProjectPath)
         ?? throw new InvalidOperationException("The " + host.Name + " host project has no directory.");
 
@@ -704,14 +859,14 @@ public sealed class CommerceSourceGeneration
     }
 
     private async Task<IReadOnlyList<EvaluatedProject>> EvaluateClosureAsync(
-        CommerceGenerationHost[] hosts,
+        IReadOnlyList<ResolvedHost> hosts,
         CancellationToken cancellationToken)
     {
         var visited = new Dictionary<string, EvaluatedProject>(StringComparer.Ordinal);
         var pending = new Queue<string>();
         foreach (var host in hosts)
         {
-            pending.Enqueue(Path.GetFullPath(host.ProjectPath));
+            pending.Enqueue(host.ProjectPath);
         }
 
         while (pending.Count > 0)
@@ -720,6 +875,12 @@ public sealed class CommerceSourceGeneration
             if (visited.ContainsKey(projectPath))
             {
                 continue;
+            }
+
+            if (!IsUnder(projectPath, _root))
+            {
+                throw new InvalidOperationException(
+                    "Evaluated project '" + projectPath + "' is outside the disposable root.");
             }
 
             var project = await EvaluateProjectAsync(projectPath, cancellationToken).ConfigureAwait(false);
@@ -756,13 +917,13 @@ public sealed class CommerceSourceGeneration
         if (execution.ExitCode != 0)
         {
             throw new InvalidOperationException(
-                "Opt-in evaluation of '" + Relative(projectPath) + "' failed with exit code "
+                "Opt-in evaluation of '" + Relative(_root, projectPath) + "' failed with exit code "
                 + execution.ExitCode.ToString(CultureInfo.InvariantCulture) + ": " + execution.StandardError.Text.Trim());
         }
 
         if (execution.StandardOutput.Truncated)
         {
-            throw new InvalidOperationException("Opt-in evaluation of '" + Relative(projectPath) + "' exceeded the output bound.");
+            throw new InvalidOperationException("Opt-in evaluation of '" + Relative(_root, projectPath) + "' exceeded the output bound.");
         }
 
         try
@@ -775,7 +936,7 @@ public sealed class CommerceSourceGeneration
                 || excludes.ValueKind != JsonValueKind.String)
             {
                 throw new InvalidOperationException(
-                    "Opt-in evaluation of '" + Relative(projectPath) + "' did not report both items and DefaultItemExcludes.");
+                    "Opt-in evaluation of '" + Relative(_root, projectPath) + "' did not report both items and DefaultItemExcludes.");
             }
 
             var directory = Path.GetDirectoryName(projectPath)
@@ -789,20 +950,21 @@ public sealed class CommerceSourceGeneration
         catch (JsonException exception)
         {
             throw new InvalidOperationException(
-                "Opt-in evaluation of '" + Relative(projectPath) + "' produced malformed JSON: " + exception.Message,
+                "Opt-in evaluation of '" + Relative(_root, projectPath) + "' produced malformed JSON: " + exception.Message,
                 exception);
         }
     }
 
-    private List<NormalWitness> CaptureNormalWitnesses(CommerceGenerationHost[] hosts)
+    private List<NormalWitness> CaptureNormalWitnesses(IReadOnlyList<ResolvedHost> hosts)
     {
-        var witnesses = new List<NormalWitness>(hosts.Length);
+        var witnesses = new List<NormalWitness>(hosts.Count);
         foreach (var host in hosts)
         {
             var directory = Path.Combine(ProjectDirectory(host), "obj", "Release");
             var candidates = new List<string>();
             if (Directory.Exists(directory))
             {
+                EnsureNoReparsePoints(_root, directory, "The " + host.Name + " Release output");
                 candidates.AddRange(Directory.EnumerateFiles(directory, "*AssemblyInfo.cs", SearchOption.AllDirectories));
                 candidates.AddRange(Directory.EnumerateFiles(directory, "*AssemblyAttributes.cs", SearchOption.AllDirectories));
             }
@@ -810,13 +972,14 @@ public sealed class CommerceSourceGeneration
             if (candidates.Count == 0)
             {
                 throw new InvalidOperationException(
-                    "The ordinary Release build left no AssemblyInfo witness under '" + Relative(directory)
+                    "The ordinary Release build left no AssemblyInfo witness under '" + Relative(_root, directory)
                     + "' for the " + host.Name + " host; the opt-in generator requires the normal build outputs in the same tree.");
             }
 
             candidates.Sort(StringComparer.Ordinal);
             var witness = candidates[0];
-            witnesses.Add(new NormalWitness(host.Name, Relative(witness), FileSha256(witness)));
+            EnsureNoReparsePoints(_root, witness, "The " + host.Name + " normal build witness");
+            witnesses.Add(new NormalWitness(host.Name, Relative(_root, witness), FileSha256(witness)));
         }
 
         return witnesses;
@@ -844,8 +1007,8 @@ public sealed class CommerceSourceGeneration
                     if (IsUnder(compile, root))
                     {
                         throw new InvalidOperationException(
-                            "Opt-in evaluation of '" + Relative(project.ProjectPath) + "' included the compile item '"
-                            + Relative(compile) + "' from the normal build tree '" + Relative(root) + "'.");
+                            "Opt-in evaluation of '" + Relative(_root, project.ProjectPath) + "' included the compile item '"
+                            + Relative(_root, compile) + "' from the normal build tree '" + Relative(_root, root) + "'.");
                     }
                 }
             }
@@ -892,38 +1055,49 @@ public sealed class CommerceSourceGeneration
         var evidence = new GenerationEvidence(
             candidateSha,
             _root,
-            [.. projects.Select(project => Relative(project.ProjectPath))],
+            [.. projects.Select(project => Relative(_root, project.ProjectPath))],
             witnesses,
             generated);
         var path = Path.Combine(directory, "evidence.json");
         return File.WriteAllTextAsync(path, JsonSerializer.Serialize(evidence, EvidenceJson), cancellationToken);
     }
 
-    private string Relative(string path) => ToRelativePath(_root, path);
+    internal sealed record NormalWitness(string Host, string RelativePath, string Sha256);
 
-    private sealed record EvaluatedProject(
-        string ProjectPath,
-        IReadOnlyList<string> CompileItems,
-        IReadOnlyList<string> ProjectReferences,
-        string DefaultItemExcludes);
+    internal sealed record GeneratedFile(string Path, string Sha256);
 
-    private sealed record NormalWitness(string Host, string RelativePath, string Sha256);
-
-    private sealed record GeneratedFile(string Path, string Sha256);
-
-    private sealed record GeneratedOutput(
+    internal sealed record GeneratedOutput(
         string Host,
         string Attestation,
         string RegistryFile,
         int HandlerFiles,
         IReadOnlyList<GeneratedFile> Files);
 
-    private sealed record GenerationEvidence(
+    internal sealed record GenerationEvidence(
         string CandidateSha,
         string CodegenRoot,
         IReadOnlyList<string> Projects,
         IReadOnlyList<NormalWitness> NormalWitnesses,
         IReadOnlyList<GeneratedOutput> Generated);
+
+    private sealed record ResolvedHost(CommerceGenerationHost Descriptor, string ProjectPath)
+    {
+        public string Name => Descriptor.Name;
+
+        public string AssemblyName => Descriptor.AssemblyName;
+
+        public IReadOnlyList<string> ServiceLocationTypes => Descriptor.ServiceLocationTypes;
+
+        public string ExpectedHandlerIdentifier => Descriptor.ExpectedHandlerIdentifier;
+
+        public string[] Arguments() => Descriptor.Arguments();
+    }
+
+    private sealed record EvaluatedProject(
+        string ProjectPath,
+        IReadOnlyList<string> CompileItems,
+        IReadOnlyList<string> ProjectReferences,
+        string DefaultItemExcludes);
 
     private sealed record CapturedStream(string Text, IReadOnlyList<string> Lines, int LineCount, bool Truncated);
 

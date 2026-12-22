@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Sockets;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
@@ -27,10 +26,11 @@ internal sealed class AdminEdgeHarness : IAsyncDisposable
     private readonly IdentityTraffic _identityTraffic;
     private readonly SocketsHttpHandler _handler;
 
-    private AdminEdgeHarness(EdgeHost host, OrdersUpstream orders, IdentityTraffic identityTraffic, ConfigurationManager configuration)
+    private AdminEdgeHarness(EdgeHost host, OrdersUpstream orders, Uri ordersAddress, IdentityTraffic identityTraffic, ConfigurationManager configuration)
     {
         _host = host;
         _orders = orders;
+        OrdersAddress = ordersAddress;
         _identityTraffic = identityTraffic;
         Configuration = configuration;
         Address = EffectiveAddress;
@@ -42,7 +42,7 @@ internal sealed class AdminEdgeHarness : IAsyncDisposable
 
     internal Uri Address { get; }
 
-    internal Uri OrdersAddress => _orders.Address;
+    internal Uri OrdersAddress { get; }
 
     internal Uri EffectiveAddress => BoundLoopback.Read(_host.Application, Uri.UriSchemeHttps);
 
@@ -148,9 +148,10 @@ internal sealed class AdminEdgeHarness : IAsyncDisposable
         try
         {
             orders.Reply(HttpStatusCode.OK, ResponseBody, "application/json", location: null);
+            var ordersAddress = orders.ReadAddress();
             ConfigurationManager? configuration = null;
             var traffic = new IdentityTraffic();
-            var application = AdminGatewayHostApi.Build(arguments(orders.Address), builder =>
+            var application = AdminGatewayHostApi.Build(arguments(ordersAddress), builder =>
             {
                 CommerceEdgeTls.Configure(builder);
                 _ = builder.Services.AddTransient<IHttpMessageHandlerBuilderFilter>(_ => traffic);
@@ -166,7 +167,7 @@ internal sealed class AdminEdgeHarness : IAsyncDisposable
             using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             startup.CancelAfter(TimeSpan.FromSeconds(20));
             await application.StartAsync(startup.Token).ConfigureAwait(false);
-            return new AdminEdgeHarness(host, orders, traffic, configuration!);
+            return new AdminEdgeHarness(host, orders, ordersAddress, traffic, configuration!);
         }
         catch (Exception failure)
         {
@@ -187,11 +188,9 @@ internal sealed class AdminEdgeHarness : IAsyncDisposable
         }
     }
 
-    private sealed class OrdersUpstream(WireMockServer server, Uri address) : IAsyncDisposable
+    private sealed class OrdersUpstream(WireMockServer server) : IAsyncDisposable
     {
         internal WireMockServer Server => server;
-
-        internal Uri Address { get; } = address;
 
         /// <inheritdoc/>
         public ValueTask DisposeAsync()
@@ -200,21 +199,19 @@ internal sealed class AdminEdgeHarness : IAsyncDisposable
             return ValueTask.CompletedTask;
         }
 
-        internal static OrdersUpstream Start()
+        internal static OrdersUpstream Start() => new(WireMockServer.Start(new WireMockServerSettings
         {
-            using var reservation = new TcpListener(IPAddress.Loopback, 0);
-            reservation.Start();
-            var port = ((IPEndPoint)reservation.LocalEndpoint).Port;
-            reservation.Stop();
-            var origin = new Uri(string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{port}"));
-            var wireMock = WireMockServer.Start(new WireMockServerSettings
-            {
-                Urls = [origin.AbsoluteUri],
-                StartTimeout = 10_000,
-            });
+            Urls = ["http://127.0.0.1:0"],
+            StartTimeout = 10_000,
+        }));
 
-            // WireMock reports localhost for ListenLocalhost; the gateway requires the literal loopback origin.
-            return new OrdersUpstream(wireMock, origin);
+        internal Uri ReadAddress()
+        {
+            var port = server.Ports.Single();
+            var origin = new Uri("http://127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture));
+            return BoundLoopback.IsLoopback(origin, Uri.UriSchemeHttp)
+                ? origin
+                : throw new InvalidOperationException("The Orders stub must be bound to a nonzero loopback HTTP port.");
         }
 
         internal void Reply(HttpStatusCode status, string body, string mediaType, string? location)

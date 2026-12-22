@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using SharedKernel.Core.MultiTenancy;
@@ -32,14 +33,14 @@ internal sealed class CustomerEdgeHarness : IAsyncDisposable
     private static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(15);
     private readonly EdgeLifetime _edge;
     private readonly OrdersLifetime _orders;
-    private readonly ExchangeCounter _exchange;
+    private readonly ConcurrentQueue<ExchangeObservation> _exchanges;
     private readonly SocketsHttpHandler _handler;
 
-    private CustomerEdgeHarness(EdgeLifetime edge, OrdersLifetime orders, ExchangeCounter exchange, Uri ordersAddress)
+    private CustomerEdgeHarness(EdgeLifetime edge, OrdersLifetime orders, ConcurrentQueue<ExchangeObservation> exchanges, Uri ordersAddress)
     {
         _edge = edge;
         _orders = orders;
-        _exchange = exchange;
+        _exchanges = exchanges;
         OrdersAddress = ordersAddress;
         var address = BoundLoopback.Read(edge.Application, Uri.UriSchemeHttps);
         _handler = CommerceEdgeTls.CreateHandler();
@@ -58,7 +59,9 @@ internal sealed class CustomerEdgeHarness : IAsyncDisposable
 
     internal ICollection<string> ListenerAddresses => BoundLoopback.ObservedAddresses(_edge.Application);
 
-    internal int Exchanges => _exchange.Count;
+    internal int Exchanges => _exchanges.Count;
+
+    internal IEnumerable<ExchangeObservation> ExchangeRequests => _exchanges;
 
     internal IEnumerable<IRequestMessage> Requests => _orders.Server.LogEntries.Select(entry =>
         entry.RequestMessage ?? throw new InvalidOperationException("Missing WireMock request log data."));
@@ -120,7 +123,7 @@ internal sealed class CustomerEdgeHarness : IAsyncDisposable
             var actualPort = orders.Server.Ports.ShouldHaveSingleItem();
             var ordersAddress = new Uri("http://127.0.0.1:" + actualPort.ToString(CultureInfo.InvariantCulture));
             BoundLoopback.IsLoopback(ordersAddress, Uri.UriSchemeHttp).ShouldBeTrue();
-            var exchange = new ExchangeCounter();
+            var exchanges = new ConcurrentQueue<ExchangeObservation>();
             var args = identitySettings(ordersAddress);
             var application = CustomerGatewayHostApi.Build(
                 [
@@ -138,13 +141,13 @@ internal sealed class CustomerEdgeHarness : IAsyncDisposable
 
                     // Observe the product's real OAuth client; do not intercept issuer discovery or substitute exchange.
                     _ = builder.Services.AddHttpClient(nameof(OAuthTokenClient))
-                        .AddHttpMessageHandler(() => new ExchangeObserver(exchange));
+                        .AddHttpMessageHandler(() => new ExchangeObserver(exchanges));
                 });
             edge = new EdgeLifetime(application);
             using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             startup.CancelAfter(StartupTimeout);
             await application.StartAsync(startup.Token).ConfigureAwait(false);
-            return new CustomerEdgeHarness(edge, orders, exchange, ordersAddress);
+            return new CustomerEdgeHarness(edge, orders, exchanges, ordersAddress);
         }
         catch (Exception failure)
         {
@@ -199,6 +202,8 @@ internal sealed class CustomerEdgeHarness : IAsyncDisposable
         _orders.Server.Given(WireMock.RequestBuilders.Request.Create().WithPath(path).UsingMethod(method)).RespondWith(response);
     }
 
+    internal readonly record struct ExchangeObservation(string? GrantType, string? Audience, string? Scope, string? ClientId);
+
     private sealed class EdgeLifetime(WebApplication application) : IAsyncDisposable
     {
         internal WebApplication Application { get; } = application;
@@ -227,21 +232,37 @@ internal sealed class CustomerEdgeHarness : IAsyncDisposable
         }
     }
 
-    private sealed class ExchangeCounter
+    private sealed class ExchangeObserver(ConcurrentQueue<ExchangeObservation> exchanges) : DelegatingHandler
     {
-        private int _count;
-
-        internal int Count => Volatile.Read(ref _count);
-
-        internal void Increment() => Interlocked.Increment(ref _count);
-    }
-
-    private sealed class ExchangeObserver(ExchangeCounter exchange) : DelegatingHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            exchange.Increment();
-            return base.SendAsync(request, cancellationToken);
+            exchanges.Enqueue(await ObserveAsync(request.Content, cancellationToken).ConfigureAwait(false));
+            return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+
+        private static async Task<ExchangeObservation> ObserveAsync(HttpContent? content, CancellationToken cancellationToken)
+        {
+            if (content is null || !string.Equals(content.Headers.ContentType?.MediaType, "application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase))
+            {
+                return default;
+            }
+
+            // ReadAsStringAsync buffers the content for the real transport; only decode and retain allowlisted values.
+            var form = await content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var observation = default(ExchangeObservation);
+            foreach (var field in new QueryStringEnumerable(form))
+            {
+                observation = field.DecodeName().Span switch
+                {
+                    "grant_type" => observation with { GrantType = field.DecodeValue().ToString() },
+                    "audience" => observation with { Audience = field.DecodeValue().ToString() },
+                    "scope" => observation with { Scope = field.DecodeValue().ToString() },
+                    "client_id" => observation with { ClientId = field.DecodeValue().ToString() },
+                    _ => observation,
+                };
+            }
+
+            return observation;
         }
     }
 

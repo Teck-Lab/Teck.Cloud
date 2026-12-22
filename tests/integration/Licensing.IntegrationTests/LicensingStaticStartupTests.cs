@@ -187,7 +187,7 @@ public sealed class LicensingStaticStartupTests(CommerceKeycloakFixture keycloak
 
     private sealed class NegativeEnvironment : IAsyncDisposable
     {
-        private readonly CommercePostgresFixture _postgres = new();
+        private readonly CommercePostgresFixture _postgres = new(provisionDedicatedStandby: false);
         private readonly CommerceRabbitMqFixture _rabbit = new();
         private readonly CommerceRedisFixture _redis = new();
         private OwnedLoopbackListener? _grpc;

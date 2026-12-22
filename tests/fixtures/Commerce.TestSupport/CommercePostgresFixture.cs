@@ -97,11 +97,27 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
     private readonly string _tenantTwoPassword = RandomNumberGenerator.GetHexString(48);
     private readonly string _tlsDirectory = Path.Combine(Path.GetTempPath(), "commerce-tls-" + RandomNumberGenerator.GetHexString(12));
     private readonly INetwork _network = new NetworkBuilder().Build();
+    private readonly bool _provisionDedicatedStandby;
     private PostgreSqlContainer _orders = null!;
     private PostgreSqlContainer _licensing = null!;
     private PostgreSqlContainer _shared = null!;
     private PostgreSqlContainer _dedicated = null!;
-    private PostgreSqlContainer _standby = null!;
+    private PostgreSqlContainer? _standby;
+    private PostgreSqlContainer? _ordersStandby;
+    private PostgresEndpoint? _dedicatedStandby;
+
+    /// <summary>Initializes a new instance of the <see cref="CommercePostgresFixture"/> class with both placement targets and their dedicated standby.</summary>
+    public CommercePostgresFixture()
+        : this(provisionDedicatedStandby: true)
+    {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="CommercePostgresFixture"/> class, optionally omitting the dedicated placement standby.</summary>
+    /// <param name="provisionDedicatedStandby">Whether to provision the dedicated placement physical standby.</param>
+    internal CommercePostgresFixture(bool provisionDedicatedStandby)
+    {
+        _provisionDedicatedStandby = provisionDedicatedStandby;
+    }
 
     /// <summary>Gets the Orders service database endpoint.</summary>
     public PostgresEndpoint Orders { get; private set; } = null!;
@@ -116,7 +132,10 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
     public PostgresEndpoint DedicatedTarget { get; private set; } = null!;
 
     /// <summary>Gets the physical read-only standby of the dedicated target.</summary>
-    public PostgresEndpoint DedicatedStandby { get; private set; } = null!;
+    /// <exception cref="InvalidOperationException">The fixture was created without the dedicated placement standby.</exception>
+    public PostgresEndpoint DedicatedStandby =>
+        _dedicatedStandby
+        ?? throw new InvalidOperationException("The dedicated placement standby was not provisioned for this fixture.");
 
     /// <summary>Gets the shared-target read-only marker connection.</summary>
     public string SharedMarkerConnection => Connection(SharedTarget, "commerce_marker_reader", _password);
@@ -133,26 +152,27 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
     /// <summary>Gets the tenant-two fixture role connection string for the shared target.</summary>
     public string TenantTwoReadConnection => Connection(SharedTarget, "fixture_tenant_two", _tenantTwoPassword);
 
-    internal IReadOnlyList<string> ContainerIds => [_orders.Id, _licensing.Id, _shared.Id, _dedicated.Id, _standby.Id];
+    /// <summary>Gets a value indicating whether the dedicated placement standby is provisioned.</summary>
+    internal bool HasDedicatedStandby => _dedicatedStandby is not null;
 
-    private string StandbyScript => string.Join(
-        '\n',
-        "set -e",
-        "until pg_isready -h commerce-dedicated-target -p 5432 -U replicator; do sleep 1; done",
-        "install -d -o postgres -g postgres \"$PGDATA\"",
-        "rm -rf \"$PGDATA\"/*",
-        $"PGPASSWORD={_replicationPassword} pg_basebackup \\",
-        "  -h commerce-dedicated-target -p 5432 -U replicator \\",
-        "  -D \"$PGDATA\" -Fp -Xs -R",
-        "chown -R postgres:postgres \"$PGDATA\"",
-        "cp /tmp/commerce-tls/server.crt /var/lib/postgresql/server.crt",
-        "cp /tmp/commerce-tls/server.key /var/lib/postgresql/server.key",
-        "chown postgres:postgres /var/lib/postgresql/server.crt /var/lib/postgresql/server.key",
-        "chmod 600 /var/lib/postgresql/server.key",
-        "exec /usr/local/bin/docker-entrypoint.sh postgres \\",
-        "  -c ssl=on \\",
-        "  -c ssl_cert_file=/var/lib/postgresql/server.crt \\",
-        "  -c ssl_key_file=/var/lib/postgresql/server.key");
+    internal IReadOnlyList<string> ContainerIds
+    {
+        get
+        {
+            var ids = new List<string> { _orders.Id, _licensing.Id, _shared.Id, _dedicated.Id };
+            if (_standby is not null)
+            {
+                ids.Add(_standby.Id);
+            }
+
+            if (_ordersStandby is not null)
+            {
+                ids.Add(_ordersStandby.Id);
+            }
+
+            return ids;
+        }
+    }
 
     /// <summary>Inserts the manual-operator placement binding on a precreated target.</summary>
     /// <param name="target">The placement target endpoint.</param>
@@ -195,38 +215,15 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
         SharedTarget = Endpoint(_shared, "commerce_fixture");
         DedicatedTarget = Endpoint(_dedicated, "dedicated_tenant");
 
-        var replicationAdmin = new NpgsqlConnection(DedicatedTarget.AdminConnectionString);
-        await using (replicationAdmin.ConfigureAwait(false))
-        {
-            await replicationAdmin.OpenAsync(deadline.Token).ConfigureAwait(false);
-            await CreateReplicationRoleAsync(replicationAdmin, "replicator", _replicationPassword, deadline.Token).ConfigureAwait(false);
-            var configCommand = replicationAdmin.CreateCommand();
-            await using var configCommandLifetime = configCommand.ConfigureAwait(false);
-            configCommand.CommandText = ReloadConfigSql;
-            _ = await configCommand.ExecuteNonQueryAsync(deadline.Token).ConfigureAwait(false);
-        }
-
-        var hba = await _dedicated.ExecAsync(EnableReplicationHostRule, deadline.Token).ConfigureAwait(false);
-        if (hba.ExitCode != 0)
-        {
-            throw new InvalidOperationException("The fixture could not enable the replication host rule: " + hba.Stderr);
-        }
-
-        var reloadConnection = new NpgsqlConnection(DedicatedTarget.AdminConnectionString);
-        await using (reloadConnection.ConfigureAwait(false))
-        {
-            await reloadConnection.OpenAsync(deadline.Token).ConfigureAwait(false);
-            var reloadCommand = reloadConnection.CreateCommand();
-            await using var reloadCommandLifetime = reloadCommand.ConfigureAwait(false);
-            reloadCommand.CommandText = ReloadConfigSql;
-            _ = await reloadCommand.ExecuteNonQueryAsync(deadline.Token).ConfigureAwait(false);
-        }
-
         await InitializeSharedAsync(deadline.Token).ConfigureAwait(false);
         await InitializeDedicatedAsync(deadline.Token).ConfigureAwait(false);
-        _standby = CreateStandby();
-        await _standby.StartAsync(deadline.Token).ConfigureAwait(false);
-        DedicatedStandby = Endpoint(_standby, "dedicated_tenant");
+        if (_provisionDedicatedStandby)
+        {
+            await EnableReplicationAsync(_dedicated, DedicatedTarget, deadline.Token).ConfigureAwait(false);
+            _standby = CreateStandby("commerce-dedicated-standby", DedicatedTarget.Database, "commerce-dedicated-target");
+            await _standby.StartAsync(deadline.Token).ConfigureAwait(false);
+            _dedicatedStandby = Endpoint(_standby, "dedicated_tenant");
+        }
     }
 
     /// <inheritdoc/>
@@ -234,7 +231,7 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
     {
         try
         {
-            await CommerceFixtureCleanup.DisposeAsync(_standby, _dedicated, _shared, _licensing, _orders, _network).ConfigureAwait(false);
+            await CommerceFixtureCleanup.DisposeAsync(_ordersStandby, _standby, _dedicated, _shared, _licensing, _orders, _network).ConfigureAwait(false);
         }
         finally
         {
@@ -249,8 +246,14 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
     /// <param name="binding">The expected binding.</param>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The bounded wait task.</returns>
+    /// <exception cref="InvalidOperationException">The fixture was created without the dedicated placement standby.</exception>
     public async Task WaitForStandbyBindingAsync(PlacementBinding binding, CancellationToken cancellationToken)
     {
+        if (_standby is null)
+        {
+            throw new InvalidOperationException("The dedicated placement standby was not provisioned for this fixture.");
+        }
+
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(60));
         while (true)
@@ -276,6 +279,40 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
 
             await Task.Delay(TimeSpan.FromMilliseconds(250), deadline.Token).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Starts a service standby after the owning migration has created the Orders schema on the primary.</summary>
+    /// <param name="cancellationToken">Provisioning cancellation.</param>
+    /// <returns>The standby and the same read-only login on the primary.</returns>
+    /// <exception cref="InvalidOperationException">The fixture already provisioned an Orders service standby.</exception>
+    internal async Task<(PostgresEndpoint Standby, string PrimaryReader)> StartOrdersStandbyAsync(CancellationToken cancellationToken)
+    {
+        if (_ordersStandby is not null)
+        {
+            throw new InvalidOperationException("The Orders service standby was already provisioned for this fixture.");
+        }
+
+        const string reader = "orders_fixture_reader";
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromMinutes(2));
+        var password = RandomNumberGenerator.GetHexString(48);
+        var admin = new NpgsqlConnection(Orders.AdminConnectionString);
+        await using (admin.ConfigureAwait(false))
+        {
+            await admin.OpenAsync(deadline.Token).ConfigureAwait(false);
+            await CreateLoginRoleAsync(admin, reader, password, deadline.Token).ConfigureAwait(false);
+            var grants = admin.CreateCommand();
+            await using var lifetime = grants.ConfigureAwait(false);
+            grants.CommandText = "GRANT USAGE ON SCHEMA orders TO orders_fixture_reader; " +
+                "GRANT SELECT ON ALL TABLES IN SCHEMA orders TO orders_fixture_reader;";
+            _ = await grants.ExecuteNonQueryAsync(deadline.Token).ConfigureAwait(false);
+        }
+
+        await EnableReplicationAsync(_orders, Orders, deadline.Token).ConfigureAwait(false);
+        _ordersStandby = CreateStandby("commerce-orders-standby", Orders.Database, "commerce-orders-db");
+        await _ordersStandby.StartAsync(deadline.Token).ConfigureAwait(false);
+        var standby = Endpoint(_ordersStandby, Orders.Database);
+        return (standby with { ConnectionString = Connection(standby, reader, password) }, Connection(Orders, reader, password));
     }
 
     private static string Connection(PostgresEndpoint endpoint, string user, string password) =>
@@ -335,7 +372,25 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
         _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private PostgreSqlContainer CreateContainer(string name, string database) =>
+    private async Task EnableReplicationAsync(PostgreSqlContainer primary, PostgresEndpoint endpoint, CancellationToken cancellationToken)
+    {
+        var admin = new NpgsqlConnection(endpoint.AdminConnectionString);
+        await using var lifetime = admin.ConfigureAwait(false);
+        await admin.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await CreateReplicationRoleAsync(admin, "replicator", _replicationPassword, cancellationToken).ConfigureAwait(false);
+        var hba = await primary.ExecAsync(EnableReplicationHostRule, cancellationToken).ConfigureAwait(false);
+        if (hba.ExitCode != 0)
+        {
+            throw new InvalidOperationException("The fixture could not enable the replication host rule: " + hba.Stderr);
+        }
+
+        var reload = admin.CreateCommand();
+        await using var reloadLifetime = reload.ConfigureAwait(false);
+        reload.CommandText = ReloadConfigSql;
+        _ = await reload.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private PostgreSqlContainer CreateContainer(string name, string database, string? script = null) =>
         new PostgreSqlBuilder("postgres:18-alpine")
             .WithNetwork(_network)
             .WithNetworkAliases(name)
@@ -343,21 +398,24 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
             .WithUsername(User)
             .WithPassword(_password)
             .WithResourceMapping(new DirectoryInfo(_tlsDirectory), "/tmp/commerce-tls")
-            .WithCommand(new OverwriteEnumerable<string>(["bash", "-c", StartScript]))
-            .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(5432))
+            .WithCommand(new OverwriteEnumerable<string>(["bash", "-c", script ?? StartScript]))
+
+            // A standby's outbound pg_basebackup socket also matches a generic port-5432 check.
+            .WithWaitStrategy(script is null
+                ? Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(5432)
+                : Wait.ForUnixContainer().UntilCommandIsCompleted("pg_isready", "-h", "127.0.0.1", "-d", database, "-U", User))
             .Build();
 
-    private PostgreSqlContainer CreateStandby() =>
-        new PostgreSqlBuilder("postgres:18-alpine")
-            .WithNetwork(_network)
-            .WithNetworkAliases("commerce-dedicated-standby")
-            .WithDatabase("dedicated_tenant")
-            .WithUsername(User)
-            .WithPassword(_password)
-            .WithResourceMapping(new DirectoryInfo(_tlsDirectory), "/tmp/commerce-tls")
-            .WithCommand(new OverwriteEnumerable<string>(["bash", "-c", StandbyScript]))
-            .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(5432))
-            .Build();
+    private PostgreSqlContainer CreateStandby(string name, string database, string primary) =>
+        CreateContainer(name, database, string.Join(
+            '\n',
+            "set -e",
+            $"until pg_isready -h {primary} -p 5432 -U replicator; do sleep 1; done",
+            "install -d -o postgres -g postgres \"$PGDATA\"",
+            "rm -rf \"$PGDATA\"/*",
+            $"PGPASSWORD={_replicationPassword} pg_basebackup -h {primary} -p 5432 -U replicator -D \"$PGDATA\" -Fp -Xs -R",
+            "chown -R postgres:postgres \"$PGDATA\"",
+            StartScript));
 
     private async Task InitializeSharedAsync(CancellationToken cancellationToken)
     {

@@ -213,10 +213,13 @@ public static class CommerceTestConfiguration
         args.Add(Argument("CommerceOrders:Placements:1:PlacementId", DedicatedPlacementId.ToString("D")));
         args.Add(Argument("CommerceOrders:Placements:1:Tier", "dedicated"));
         args.Add(Argument("CommerceOrders:Placements:1:PrimarySecretReference", DedicatedPlacementReference));
-        args.Add(Argument("CommerceOrders:Placements:1:ReplicaSecretReference", DedicatedReplicaReference));
         args.Add(Argument("CommerceOrders:Placements:1:DedicatedTenantId", keycloak.TenantOneId.ToString("D")));
         args.Add(Argument("ConnectionStrings:" + SharedPlacementReference, postgres.SharedMarkerConnection));
         args.Add(Argument("ConnectionStrings:" + DedicatedPlacementReference, postgres.DedicatedMarkerConnection));
-        args.Add(Argument("ConnectionStrings:" + DedicatedReplicaReference, postgres.DedicatedStandbyMarkerConnection));
+        if (postgres.HasDedicatedStandby)
+        {
+            args.Add(Argument("CommerceOrders:Placements:1:ReplicaSecretReference", DedicatedReplicaReference));
+            args.Add(Argument("ConnectionStrings:" + DedicatedReplicaReference, postgres.DedicatedStandbyMarkerConnection));
+        }
     }
 }

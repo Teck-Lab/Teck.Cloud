@@ -35,47 +35,46 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         var wrongIssuer = await keycloak.SecondRealmLicensingWorkloadTokenAsync(ct).ConfigureAwait(true);
         var initial = await SnapshotAsync(harness, checkout.OrderId, ct).ConfigureAwait(true);
         var count = harness.Licenses.Calls(checkout.OrderId).Count;
-        var request = new OrdersV2.CheckCurrentEntitlementRequest
-        {
-            TenantId = tenant.ToString("D"),
-            OrderId = checkout.OrderId.ToString("D"),
-            SubscriptionId = checkout.SubscriptionId.ToString("D"),
-            DesiredRevision = revision,
-        };
+        var request = EntitlementRequest(tenant, checkout, revision);
         using var channel = harness.Grpc();
         var client = new OrdersV2.Orders.OrdersClient(channel);
-        var window = harness.Store.Sequence;
-        var directory = harness.Store.DirectoryCalls;
-        var positive = await client.CheckCurrentEntitlementAsync(request, Bind(allowed, tenant), cancellationToken: ct).ConfigureAwait(true);
+        var (positive, work) = await harness.Store.ObserveAsync(scope => CallAsync(Bind(allowed, tenant), scope), ct).ConfigureAwait(true);
         positive.Eligible.ShouldBeTrue();
-        harness.Store.DirectoryCalls.ShouldBeGreaterThan(directory);
-        harness.Store.CorrelatedReads(window, checkout.OrderId).ShouldNotBeEmpty();
+        work.DirectoryCalls.ShouldBeGreaterThan(0);
+        work.Commands.ShouldContain(command => command.IsRead && command.ContainsParameter(checkout.OrderId));
+        work.Commands.ShouldAllBe(command => command.IsRead);
         await DeniedAsync(Bind(token: null, tenant), StatusCode.Unauthenticated, CommerceErrorCodes.Unauthenticated).ConfigureAwait(true);
         await DeniedAsync(Bind(wrongIssuer, tenant), StatusCode.Unauthenticated, CommerceErrorCodes.Unauthenticated).ConfigureAwait(true);
         await DeniedAsync(Bind(wrongAudience, tenant), StatusCode.Unauthenticated, CommerceErrorCodes.Unauthenticated).ConfigureAwait(true);
         await DeniedAsync(Bind(wrongParty, tenant), StatusCode.PermissionDenied, CommerceErrorCodes.Forbidden).ConfigureAwait(true);
         await DeniedAsync(Bind(wrongRole, tenant), StatusCode.PermissionDenied, CommerceErrorCodes.Forbidden).ConfigureAwait(true);
-        await DeniedAsync(Bind(allowed, keycloak.TenantTwoId), StatusCode.InvalidArgument, CommerceErrorCodes.InvalidRequest, expectedDirectoryCalls: 1).ConfigureAwait(true);
         await DeniedAsync(RemoveTenant(Bind(allowed, tenant)), StatusCode.InvalidArgument, CommerceErrorCodes.InvalidRequest).ConfigureAwait(true);
         await DeniedAsync(DuplicateTenant(Bind(allowed, tenant), tenant), StatusCode.InvalidArgument, CommerceErrorCodes.InvalidRequest).ConfigureAwait(true);
-        harness.Licenses.Calls(checkout.OrderId).Count.ShouldBe(count);
-        (await SnapshotAsync(harness, checkout.OrderId, ct).ConfigureAwait(true)).ShouldBe(initial);
+
+        // Valid, authorized metadata establishes a scope before the service compares the body tenant.
+        await DeniedAsync(Bind(allowed, keycloak.TenantTwoId), StatusCode.InvalidArgument, CommerceErrorCodes.InvalidRequest, expectedDirectoryCalls: 1).ConfigureAwait(true);
 
         Metadata Bind(string? token, Guid scope)
         {
             return OrdersFlow.BindingHeaders(token, scope, checkout.OrderId, checkout.SubscriptionId, revision);
         }
 
+        async Task<OrdersV2.CheckCurrentEntitlementResponse> CallAsync(Metadata headers, string scope)
+        {
+            headers.Add(OrdersStoreObserver.RequestHeader, scope);
+            return await client.CheckCurrentEntitlementAsync(request, headers, cancellationToken: ct).ConfigureAwait(true);
+        }
+
         async Task DeniedAsync(Metadata headers, StatusCode status, string code, int expectedDirectoryCalls = 0)
         {
-            var before = harness.Store.Sequence;
-            var directoryBefore = harness.Store.DirectoryCalls;
-            var denied = await Should.ThrowAsync<RpcException>(async () =>
-                await client.CheckCurrentEntitlementAsync(request, headers, cancellationToken: ct).ConfigureAwait(true)).ConfigureAwait(true);
-            denied.StatusCode.ShouldBe(status);
-            CommerceRpc.ErrorCode(denied).ShouldBe(code);
-            harness.Store.CorrelatedReads(before, checkout.OrderId).ShouldBeEmpty();
-            (harness.Store.DirectoryCalls - directoryBefore).ShouldBe(expectedDirectoryCalls);
+            var (error, observed) = await harness.Store.ObserveAsync(
+                scope => Should.ThrowAsync<RpcException>(() => CallAsync(headers, scope)), ct).ConfigureAwait(true);
+            error.StatusCode.ShouldBe(status);
+            CommerceRpc.ErrorCode(error).ShouldBe(code);
+            observed.Commands.ShouldBeEmpty();
+            harness.Licenses.Calls(checkout.OrderId).Count.ShouldBe(count);
+            (await SnapshotAsync(harness, checkout.OrderId, ct).ConfigureAwait(true)).ShouldBe(initial);
+            observed.DirectoryCalls.ShouldBe(expectedDirectoryCalls);
         }
     }
 
@@ -169,6 +168,55 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         await AssertForeignCredentialAsync(harness, checkout, roleless, ct).ConfigureAwait(true);
     }
 
+    /// <summary>Gateway grants alone cannot authorize any delegated staff operation, even before tenant binding.</summary>
+    /// <returns>The four denied operations and their authorized controls.</returns>
+    [Fact]
+    public async Task IngressOnlyStaffIsDeniedBeforeTenantBindingAtOrders()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = shared.Harness;
+        using var http = harness.Http();
+        var customer = await harness.CustomerTokenAsync(keycloak.CustomerA, ct).ConfigureAwait(true);
+        var checkout = await OrdersFlow.CreatePayableOrderAsync(harness, http, customer, CommerceTestConfiguration.SharedOfferId, [], ct).ConfigureAwait(true);
+        harness.Stripe.MarkPaid(checkout.OrderId, harness.Stripe.Now.AddMonths(1));
+        var paidEvent = "evt_ingress_only_" + checkout.OrderId.ToString("N");
+        await OrdersFlow.WebhookAsync(harness, paidEvent, "checkout.session.completed", checkout.OrderId, "checkout.session", ct).ConfigureAwait(true);
+        await OrdersFlow.WaitReceiptCompletedAsync(harness, paidEvent, ct).ConfigureAwait(true);
+        await OrdersFlow.WaitPaymentAsync(harness, checkout.OrderId, ct).ConfigureAwait(true);
+        var ingress = await keycloak.StaffTokenIngressOnlyAsync(ct).ConfigureAwait(true);
+        var delegated = await OrdersFlow.AdminOrdersTokenAsync(keycloak, ingress, ct).ConfigureAwait(true);
+        AssertIngressOnlyProfile(ingress, delegated);
+        var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
+        var detail = OrdersFlow.AdminPath(keycloak.TenantOneId, checkout.OrderId);
+        var list = detail[..detail.LastIndexOf('/')];
+        var target = new AdminTarget(harness, http, checkout.OrderId, delegated, staff);
+        const string malformed = "/v1/admin/commerce/tenants/not-a-uuid/orders";
+        await AssertDeniedBeforeBindingAsync(target, malformed, body: null, ct).ConfigureAwait(true);
+        (await http.GetAsync(malformed, staff, ct).ConfigureAwait(true)).Status.ShouldBe(HttpStatusCode.BadRequest);
+        var page = await AssertAdminOperationAsync(target, list, body: null, ct).ConfigureAwait(true);
+        page["items"]!.AsArray().ShouldContain(item => item!["orderId"]!.GetValue<Guid>() == checkout.OrderId);
+        var order = await AssertAdminOperationAsync(target, detail, body: null, ct).ConfigureAwait(true);
+        order["orderId"]!.GetValue<Guid>().ShouldBe(checkout.OrderId);
+        var decision = new JsonObject
+        {
+            ["decision"] = "approve",
+            ["reason"] = "staff-approval",
+            ["expectedRevision"] = order["revision"]!.GetValue<uint>(),
+        };
+        var approved = await AssertAdminOperationAsync(target, detail + "/decision", decision, ct).ConfigureAwait(true);
+        approved["approval"]!["status"]!.GetValue<string>().ShouldBe("approved");
+        var binding = new PlacementBinding(keycloak.TenantOneId, checkout.OrderId, checkout.SubscriptionId, CommerceTestConfiguration.SharedPlacementId);
+        await CommercePostgresFixture.BindPlacementAsync(harness.Postgres.SharedTarget, binding, ct).ConfigureAwait(true);
+        var evidence = new JsonObject
+        {
+            ["placementId"] = binding.PlacementId.ToString("D"),
+            ["evidenceReference"] = "staff-placement",
+            ["expectedRevision"] = approved["revision"]!.GetValue<uint>(),
+        };
+        var recorded = await AssertAdminOperationAsync(target, detail + "/placement-evidence", evidence, ct).ConfigureAwait(true);
+        recorded["fulfillment"]!["evidenceReference"]!.GetValue<string>().ShouldBe("staff-placement");
+    }
+
     /// <summary>Independently signed second-realm identities cannot access Orders HTTP or RPC.</summary>
     /// <returns>The foreign-issuer denial matrix.</returns>
     [Fact]
@@ -227,6 +275,14 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         }
     }
 
+    private static OrdersV2.CheckCurrentEntitlementRequest EntitlementRequest(Guid tenant, Checkout checkout, uint revision) => new()
+    {
+        TenantId = tenant.ToString("D"),
+        OrderId = checkout.OrderId.ToString("D"),
+        SubscriptionId = checkout.SubscriptionId.ToString("D"),
+        DesiredRevision = revision,
+    };
+
     private static Metadata RemoveTenant(Metadata metadata)
     {
         _ = metadata.Remove(metadata.Single(entry => string.Equals(entry.Key, CommerceAuth.TenantBindingMetadataKey, StringComparison.Ordinal)));
@@ -262,8 +318,74 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         return new NpgsqlConnectionStringBuilder(primary.ConnectionString) { Database = cloneName }.ConnectionString;
     }
 
-    private static Task<string?> SnapshotAsync(OrdersHarness harness, Guid orderId, CancellationToken ct) => Db.TextAsync(
-        harness.Postgres.Orders.ConnectionString, """SELECT to_jsonb(o)::text FROM orders."Orders" o WHERE o."Id" = $1""", ct, orderId);
+    private static async Task<string> SnapshotAsync(OrdersHarness harness, Guid orderId, CancellationToken ct)
+    {
+        const string sql = "SELECT jsonb_build_object('order', to_jsonb(o), " +
+            """'audit', (SELECT jsonb_agg(a ORDER BY a."Id") FROM orders."OrderAudit" a WHERE a."OrderId" = o."Id"), """ +
+            """'probes', (SELECT jsonb_agg(p ORDER BY p."Id") FROM orders."PlacementProbeWork" p WHERE p."OrderId" = o."Id"))::text """ +
+            """FROM orders."Orders" o WHERE o."Id" = $1""";
+        return (await Db.TextAsync(harness.Postgres.Orders.ConnectionString, sql, ct, orderId).ConfigureAwait(false)).ShouldNotBeNull();
+    }
+
+    private static async Task<JsonObject> AssertAdminOperationAsync(AdminTarget target, string path, JsonObject? body, CancellationToken ct)
+    {
+        await AssertDeniedBeforeBindingAsync(target, path, body, ct).ConfigureAwait(false);
+        var (response, work) = await target.Harness.Store.ObserveHttpAsync(target.Http, target.Staff, path, body, ct).ConfigureAwait(false);
+        response.Status.ShouldBe(HttpStatusCode.OK, response.Body);
+        work.DirectoryCalls.ShouldBeGreaterThan(0);
+        work.Commands.ShouldContain(command => command.IsRead && command.CommandText.Contains(OrdersStoreObserver.OrdersTable, StringComparison.Ordinal));
+        if (body is not null)
+        {
+            work.Commands.ShouldContain(command => command.CommandText.Contains("UPDATE orders.\"Orders\"", StringComparison.Ordinal));
+            work.Commands.ShouldContain(command => command.CommandText.Contains("INSERT INTO orders.\"OrderAudit\"", StringComparison.Ordinal));
+        }
+
+        return response.Json().AsObject();
+    }
+
+    private static async Task AssertDeniedBeforeBindingAsync(AdminTarget target, string path, JsonObject? body, CancellationToken ct)
+    {
+        var before = await SnapshotAsync(target.Harness, target.OrderId, ct).ConfigureAwait(false);
+        var calls = target.Harness.Licenses.Calls(target.OrderId).Count;
+        var (denied, work) = await target.Harness.Store.ObserveHttpAsync(target.Http, target.IngressOnly, path, body, ct).ConfigureAwait(false);
+        denied.Status.ShouldBe(HttpStatusCode.Forbidden, denied.Body);
+        denied.Body.ShouldNotContain(target.OrderId.ToString("D"));
+        work.Commands.ShouldBeEmpty();
+        work.DirectoryCalls.ShouldBe(0);
+        target.Harness.Licenses.Calls(target.OrderId).Count.ShouldBe(calls);
+        (await SnapshotAsync(target.Harness, target.OrderId, ct).ConfigureAwait(false)).ShouldBe(before);
+    }
+
+    private void AssertIngressOnlyProfile(string ingress, string delegated)
+    {
+        var original = new JsonWebToken(ingress);
+        original.Issuer.ShouldBe(keycloak.Issuer.AbsoluteUri);
+        original.Subject.ShouldBe(keycloak.StaffIngressOnly.SubjectId);
+        original.Azp.ShouldBe(CommerceAuth.AdminWebClientId);
+        original.Audiences.ShouldContain(CommerceAuth.CommerceAdminGatewayAudience, StringComparer.Ordinal);
+        var exchanged = new JsonWebToken(delegated);
+        exchanged.Issuer.ShouldBe(original.Issuer);
+        exchanged.Subject.ShouldBe(original.Subject);
+        exchanged.Azp.ShouldBe(CommerceAuth.AdminEdgeClientId);
+        exchanged.Audiences.ShouldContain(CommerceAuth.OrdersHttpAudience, StringComparer.Ordinal);
+        var resources = JsonNode.Parse(original.GetClaim("resource_access").Value)!;
+        var roles = resources[CommerceAuth.CommerceAdminGatewayAudience]!["roles"]!.AsArray();
+        var realm = JsonNode.Parse(exchanged.GetClaim("realm_access").Value)!["roles"]!.AsArray();
+        foreach (var role in new[] { CommerceAuth.OrdersReadPermission, CommerceAuth.OrdersDecidePermission, CommerceAuth.PlacementRecordPermission })
+        {
+            roles.ShouldContain(item => string.Equals((string?)item, role, StringComparison.Ordinal));
+            realm.ShouldContain(item => string.Equals((string?)item, role, StringComparison.Ordinal));
+        }
+
+        foreach (var token in new[] { original, exchanged })
+        {
+            if (token.TryGetClaim("resource_access", out var access))
+            {
+                var orders = JsonNode.Parse(access.Value)?[CommerceAuth.OrdersHttpAudience]?["roles"];
+                (orders?.AsArray().Count ?? 0).ShouldBe(0);
+            }
+        }
+    }
 
     private async Task<Checkout> ActivateAsync(OrdersHarness harness, CancellationToken ct)
     {
@@ -309,4 +431,6 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         CommerceRpc.ErrorCode(denied).ShouldBe(CommerceErrorCodes.Unauthenticated);
         harness.Store.CorrelatedReads(start, order.OrderId).ShouldBeEmpty();
     }
+
+    private sealed record AdminTarget(OrdersHarness Harness, CommerceHttp Http, Guid OrderId, string IngressOnly, string Staff);
 }

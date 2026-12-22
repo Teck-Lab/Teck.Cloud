@@ -107,14 +107,15 @@ public sealed class CustomerEdgeForwardingTests(CommerceKeycloakFixture keycloak
         string[] forgedHeaders = ["X-Tenant-Id", "teck-tenant-id", CommerceAuth.TenantBindingMetadataKey, "X-Organization-Id", "X-Organization-Alias"];
         foreach (var header in forgedHeaders.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            _ = request.Headers.TryAddWithoutValidation(header, spoofedTenant);
+            var value = string.Equals(header, "X-Organization-Alias", StringComparison.Ordinal) ? keycloak.TenantTwoAlias : spoofedTenant;
+            _ = request.Headers.TryAddWithoutValidation(header, value);
         }
 
         using var response = await edge.Client.SendAsync(request, cancellation);
 
         await AssertSuccessAsync(response, status, cancellation);
+        AssertExchange(edge);
         var forwarded = edge.Requests.ShouldHaveSingleItem();
-        edge.Exchanges.ShouldBe(1);
         forwarded.Method.ShouldBe(method);
         forwarded.Path.ShouldBe(path);
         edge.RawTargets.ShouldHaveSingleItem().ShouldBe(path + ExactQuery);
@@ -124,6 +125,15 @@ public sealed class CustomerEdgeForwardingTests(CommerceKeycloakFixture keycloak
         }
 
         AssertDelegation(forwarded, token);
+    }
+
+    private static void AssertExchange(CustomerEdgeHarness edge)
+    {
+        var exchange = edge.ExchangeRequests.ShouldHaveSingleItem();
+        exchange.GrantType.ShouldBe("urn:ietf:params:oauth:grant-type:token-exchange");
+        exchange.Audience.ShouldBe("commerce-orders-http");
+        exchange.Scope.ShouldBe("organization:commerce-tenant-one");
+        exchange.ClientId.ShouldBe("commerce-customer-gateway");
     }
 
     private static void AssertTraceParent(string forwardedTraceParent)
@@ -189,7 +199,7 @@ public sealed class CustomerEdgeForwardingTests(CommerceKeycloakFixture keycloak
         response.Headers.GetValues("X-Orders-Witness").ShouldHaveSingleItem().ShouldBe("upstream");
         response.Headers.CacheControl.ShouldNotBeNull().NoStore.ShouldBeTrue();
         response.Headers.Contains("Set-Cookie").ShouldBeFalse();
-        edge.Exchanges.ShouldBe(1);
+        AssertExchange(edge);
         var forwarded = edge.Requests.ShouldHaveSingleItem();
         forwarded.Method.ShouldBe(method);
         forwarded.Path.ShouldBe(path);

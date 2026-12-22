@@ -17,7 +17,7 @@ public sealed class CustomerEdgeAdmissionTests(CommerceKeycloakFixture keycloak)
     /// <returns>The admission assertion task.</returns>
     [Fact]
     public Task CustomerEdgeRejectsMissingTokenBeforeExchange() =>
-        AssertRejectedAsync(bearer: null, HttpStatusCode.Unauthorized, CommerceErrorCodes.Unauthenticated, TestContext.Current.CancellationToken);
+        AssertRejectedAsync(bearer: null, TestContext.Current.CancellationToken);
 
     /// <summary>A real storefront token from a different realm does not reach either dependency.</summary>
     /// <returns>The admission assertion task.</returns>
@@ -28,7 +28,7 @@ public sealed class CustomerEdgeAdmissionTests(CommerceKeycloakFixture keycloak)
         var token = await keycloak.SecondRealmStorefrontTokenAsync(cancellation);
         new JsonWebToken(token).Issuer.ShouldBe(keycloak.SecondRealmIssuer.AbsoluteUri);
 
-        await AssertRejectedAsync(token, HttpStatusCode.Unauthorized, CommerceErrorCodes.Unauthenticated, cancellation);
+        await AssertRejectedAsync(token, cancellation);
     }
 
     /// <summary>A real admin web token from the configured fixture issuer is not a customer ingress token.</summary>
@@ -43,7 +43,23 @@ public sealed class CustomerEdgeAdmissionTests(CommerceKeycloakFixture keycloak)
         jwt.Audiences.ShouldContain(audience => string.Equals(audience, CommerceAuth.CommerceAdminGatewayAudience, StringComparison.Ordinal));
         jwt.GetPayloadValue<string>("azp").ShouldBe("admin");
 
-        await AssertRejectedAsync(token, HttpStatusCode.Unauthorized, CommerceErrorCodes.Unauthenticated, cancellation);
+        await AssertRejectedAsync(token, cancellation);
+    }
+
+    /// <summary>Rejects a trusted local token when exactly one of its audience and authorized party is wrong.</summary>
+    /// <param name="audience">The single audience in the otherwise valid token.</param>
+    /// <param name="authorizedParty">The authorized party in the token.</param>
+    /// <returns>The admission assertion task.</returns>
+    [Theory]
+    [InlineData(CommerceAuth.CommerceAdminGatewayAudience, "storefront")]
+    [InlineData(CommerceAuth.CommerceCustomerGatewayAudience, "admin")]
+    public async Task CustomerEdgeRejectsWrongAudienceOrWrongPartyBeforeExchange(string audience, string authorizedParty)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        await using var identity = await CustomerEdgeIdentity.StartAsync(cancellation);
+        await using var edge = await CustomerEdgeHarness.StartAsync(identity.TenantId, identity.Settings, cancellation);
+
+        await AssertRejectedAsync(edge, identity.IngressToken(audience, authorizedParty), cancellation);
     }
 
     /// <summary>Rejects both malformed tokens and well-shaped tokens with a damaged signature.</summary>
@@ -64,7 +80,7 @@ public sealed class CustomerEdgeAdmissionTests(CommerceKeycloakFixture keycloak)
             bearer = encoded[..signatureStart] + (encoded[signatureStart] == 'A' ? 'B' : 'A') + encoded[(signatureStart + 1)..];
         }
 
-        await AssertRejectedAsync(bearer, HttpStatusCode.Unauthorized, CommerceErrorCodes.Unauthenticated, cancellation);
+        await AssertRejectedAsync(bearer, cancellation);
     }
 
     /// <summary>An authenticated principal missing commerce.customer is forbidden before delegation.</summary>
@@ -140,14 +156,19 @@ public sealed class CustomerEdgeAdmissionTests(CommerceKeycloakFixture keycloak)
         edge.Requests.ShouldBeEmpty();
     }
 
-    private async Task AssertRejectedAsync(string? bearer, HttpStatusCode status, string code, CancellationToken cancellation)
+    private static async Task AssertRejectedAsync(CustomerEdgeHarness edge, string? bearer, CancellationToken cancellation)
     {
-        await using var edge = await CustomerEdgeHarness.StartAsync(keycloak, cancellation);
         using var request = CustomerEdgeHarness.Request(HttpMethod.Get, CustomerEdgeHarness.DetailPath, bearer);
         using var response = await edge.Client.SendAsync(request, cancellation);
 
-        await CustomerEdgeHarness.AssertProblemAsync(response, status, code, cancellation);
+        await CustomerEdgeHarness.AssertProblemAsync(response, HttpStatusCode.Unauthorized, CommerceErrorCodes.Unauthenticated, cancellation);
         edge.Exchanges.ShouldBe(0);
         edge.Requests.ShouldBeEmpty();
+    }
+
+    private async Task AssertRejectedAsync(string? bearer, CancellationToken cancellation)
+    {
+        await using var edge = await CustomerEdgeHarness.StartAsync(keycloak, cancellation);
+        await AssertRejectedAsync(edge, bearer, cancellation);
     }
 }

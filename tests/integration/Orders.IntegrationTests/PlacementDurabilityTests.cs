@@ -12,6 +12,50 @@ namespace Orders.IntegrationTests;
 [Collection(OrdersSuite.Name)]
 public sealed class PlacementDurabilityTests(CommerceKeycloakFixture keycloak)
 {
+    /// <summary>Expired placement proof fails closed, then due work restores access without another approval.</summary>
+    /// <returns>The proof expiry and durable recovery witness.</returns>
+    [Fact]
+    public async Task ExpiredProofFailsClosedAndDueWorkRecoversWithoutReapproval_Orders()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await OrdersHarness.StartAsync(keycloak, ct).ConfigureAwait(true);
+        var account = keycloak.CustomerA;
+        var customer = await harness.CustomerTokenAsync(account, ct).ConfigureAwait(true);
+        var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
+        using var http = harness.Http();
+        var checkout = await OrdersFlow.ActivateAsync(harness, http, http, account, customer, staff, "shared", [], ct).ConfigureAwait(true);
+        var active = await OrdersFlow.CustomerOrderAsync(http, customer, checkout.OrderId, ct).ConfigureAwait(true);
+        var license = active["license"].ShouldNotBeNull();
+        var document = license["document"]!.GetValue<string>();
+        document.ShouldNotBeNullOrWhiteSpace();
+        var generation = await OrdersFlow.DesiredRevisionAsync(harness, checkout.OrderId, ct).ConfigureAwait(true);
+        (await ApprovalAuditCountAsync(harness, checkout.OrderId, ct).ConfigureAwait(true)).ShouldBe(1);
+
+        var connection = harness.Postgres.Orders.ConnectionString;
+        const string expireProof = """UPDATE orders."Orders" SET "ProofObservedAt" = now() - interval '20 minutes' WHERE "Id" = $1""";
+        (await Db.ExecuteAsync(connection, expireProof, ct, checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
+        var expired = await OrdersFlow.CustomerOrderAsync(http, customer, checkout.OrderId, ct).ConfigureAwait(true);
+        expired["license"].ShouldBeNull();
+        string.Equals((string?)expired["status"], "active", StringComparison.Ordinal).ShouldBeFalse();
+        var workload = await harness.LicensingWorkloadTokenAsync(ct).ConfigureAwait(true);
+        (await OrdersFlow.CheckEntitlementAsync(harness, workload, account.TenantId, checkout.OrderId, checkout.SubscriptionId, generation, ct)
+            .ConfigureAwait(true)).ShouldBeFalse();
+
+        // Make the persisted work due while the old worker is stopped so only the restarted host can recover it.
+        await harness.StopOrdersAsync(ct).ConfigureAwait(true);
+        const string resetWork = """UPDATE orders."PlacementProbeWork" SET "DueAt" = now() - interval '1 minute', "LeaseToken" = NULL, """ +
+            """ "LeaseUntil" = NULL, "Terminal" = false WHERE "OrderId" = $1""";
+        (await Db.ExecuteAsync(connection, resetWork, ct, checkout.OrderId).ConfigureAwait(true)).ShouldBe(1);
+        await harness.RestartOrdersAsync(ct).ConfigureAwait(true);
+        var outcome = await OrdersLicenseDelivery.ActivateAsync(harness, checkout, account.TenantId, generation, ct).ConfigureAwait(true);
+        var recovered = await OrdersFlow.WaitActiveAsync(harness, http, http, customer, staff, account.TenantId, checkout.OrderId, ct).ConfigureAwait(true);
+        recovered["license"]!["revision"]!.GetValue<uint>().ShouldBe(outcome.LicenseRevision!.Value);
+        (await ApprovalAuditCountAsync(harness, checkout.OrderId, ct).ConfigureAwait(true)).ShouldBe(1);
+        var dueAt = await Db.TimestampAsync(connection, """SELECT "DueAt" FROM orders."PlacementProbeWork" WHERE "OrderId" = $1""", ct, checkout.OrderId)
+            .ConfigureAwait(true);
+        _ = dueAt.ShouldNotBeNull();
+    }
+
     /// <summary>A conclusive marker mismatch is terminal and never retried into a grant.</summary>
     /// <returns>The terminal-probe assertion task.</returns>
     [Fact]
@@ -131,7 +175,8 @@ public sealed class PlacementDurabilityTests(CommerceKeycloakFixture keycloak)
 
     private static async Task AssertReplaysAsync(OrdersHarness harness, Checkout checkout, LicenseStateEvent outcome, uint generation, CancellationToken ct)
     {
-        var snapshot = await LicenseOutcomeAsync(harness, checkout.OrderId, ct).ConfigureAwait(false);
+        await WaitHandledAsync(harness, outcome.MessageId, ct).ConfigureAwait(false);
+        var snapshot = await ReadOrderSnapshotAsync(harness, checkout.OrderId, ct).ConfigureAwait(false);
         snapshot.ShouldNotBeNullOrWhiteSpace();
         var incomplete = outcome with { State = CommerceMessaging.InactiveState, LicenseRevision = null, KeyId = null, ExpiresAt = null };
         var missing = Guid.NewGuid();
@@ -140,28 +185,51 @@ public sealed class PlacementDurabilityTests(CommerceKeycloakFixture keycloak)
             incomplete with { MessageId = Guid.NewGuid(), OrderId = missing },
             incomplete with { MessageId = Guid.NewGuid(), SubscriptionId = Guid.NewGuid() },
             incomplete with { MessageId = Guid.NewGuid(), DesiredRevision = generation, Revision = generation },
-            outcome,
+            outcome with { MessageId = Guid.NewGuid() },
         })
         {
-            await OrdersLicenseDelivery.PublishAsync(harness, replay, ct).ConfigureAwait(true);
-            await BoundedWait.UntilAsync(
-                async probe => await Db.ScalarAsync(
-                    harness.Postgres.Orders.ConnectionString,
-                    "SELECT count(*) FROM orders_messaging.wolverine_incoming_envelopes WHERE id = $1 AND status = 'Handled'",
-                    probe,
-                    replay.MessageId).ConfigureAwait(false) == 1,
-                TimeSpan.FromSeconds(30),
-                "The replayed broker envelope did not reach the durable inbox.",
-                ct).ConfigureAwait(true);
-            (await LicenseOutcomeAsync(harness, checkout.OrderId, ct).ConfigureAwait(true)).ShouldBe(snapshot);
+            await OrdersLicenseDelivery.PublishAsync(harness, replay, ct).ConfigureAwait(false);
+            await WaitHandledAsync(harness, replay.MessageId, ct).ConfigureAwait(false);
+            (await ReadOrderSnapshotAsync(harness, checkout.OrderId, ct).ConfigureAwait(false)).ShouldBe(snapshot);
         }
 
-        (await LicenseOutcomeAsync(harness, missing, ct).ConfigureAwait(true)).ShouldBeNull();
+        (await ReadOrderSnapshotAsync(harness, missing, ct).ConfigureAwait(false)).ShouldBeNull();
+
+        var marker = "Discarding a duplicate delivery of envelope " + outcome.MessageId.ToString("D");
+        var duplicates = DuplicateCount();
+        await OrdersLicenseDelivery.PublishAsync(harness, outcome, ct).ConfigureAwait(false);
+        await BoundedWait.UntilAsync(
+            _ => Task.FromResult(DuplicateCount() > duplicates),
+            TimeSpan.FromSeconds(30),
+            "Wolverine did not discard the redelivered envelope.",
+            ct).ConfigureAwait(false);
+        (await ReadOrderSnapshotAsync(harness, checkout.OrderId, ct).ConfigureAwait(false)).ShouldBe(snapshot);
+
+        int DuplicateCount()
+        {
+            return harness.OrdersLogs.AllMessages().Count(message => message.Contains(marker, StringComparison.Ordinal));
+        }
     }
 
-    private static Task<string?> LicenseOutcomeAsync(OrdersHarness harness, Guid orderId, CancellationToken ct) => Db.TextAsync(
+    private static Task WaitHandledAsync(OrdersHarness harness, Guid messageId, CancellationToken ct) => BoundedWait.UntilAsync(
+        async probe => await Db.ScalarAsync(
+            harness.Postgres.Orders.ConnectionString,
+            "SELECT count(*) FROM orders_messaging.wolverine_incoming_envelopes WHERE id = $1 AND status = 'Handled'",
+            probe,
+            messageId).ConfigureAwait(false) == 1,
+        TimeSpan.FromSeconds(30),
+        "The broker envelope did not reach the durable inbox as Handled: " + messageId.ToString("D"),
+        ct);
+
+    private static Task<string?> ReadOrderSnapshotAsync(OrdersHarness harness, Guid orderId, CancellationToken ct) => Db.TextAsync(
         harness.Postgres.Orders.ConnectionString,
-        """SELECT jsonb_build_array("SubscriptionId", "DesiredRevision", "AppliedDesiredRevision", "LicenseState", "LicenseRevision", "LicenseKeyId", "LicenseExpiresAt")::text FROM orders."Orders" WHERE "Id" = $1""",
+        """SELECT to_jsonb(o)::text FROM orders."Orders" AS o WHERE o."Id" = $1""",
+        ct,
+        orderId);
+
+    private static Task<long> ApprovalAuditCountAsync(OrdersHarness harness, Guid orderId, CancellationToken ct) => Db.ScalarAsync(
+        harness.Postgres.Orders.ConnectionString,
+        """SELECT count(*) FROM orders."OrderAudit" WHERE "OrderId" = $1 AND "Action" = 1""",
         ct,
         orderId);
 }

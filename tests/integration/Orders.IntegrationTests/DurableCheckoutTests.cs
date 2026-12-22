@@ -101,18 +101,8 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             cancellationToken,
             checkout.OrderId).ConfigureAwait(true)).ShouldBe(paidThrough);
 
-        using var webhook = new CommerceHttp(stack.OrdersHttpAddress);
-        var replay = await webhook.PostRawAsync(
-            OrdersFlow.WebhookPath,
-            stack.Stripe.WebhookPayload(paidEvent, "checkout.session.completed", checkout.OrderId, "checkout.session"),
-            new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["Stripe-Signature"] = stack.Stripe.SignatureHeader(
-                    stack.Stripe.WebhookPayload(paidEvent, "checkout.session.completed", checkout.OrderId, "checkout.session"),
-                    DateTimeOffset.UtcNow),
-            },
-            cancellationToken).ConfigureAwait(true);
-        replay.Status.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.Accepted, HttpStatusCode.NoContent);
+        var replay = stack.Stripe.WebhookPayload(paidEvent, "checkout.session.completed", checkout.OrderId, "checkout.session");
+        await SendSignedWebhookAsync(stack, replay, cancellationToken).ConfigureAwait(true);
         (await Db.ScalarAsync(
             stack.Postgres.Orders.ConnectionString,
             "SELECT count(*) FROM orders.\"ProviderEventReceipts\" WHERE \"EventId\" = $1",
@@ -136,10 +126,24 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         var unpaidToken = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         var unpaid = await OrdersFlow.CreatePayableOrderAsync(stack, customer, unpaidToken, CommerceTestConfiguration.SharedOfferId, [], cancellationToken).ConfigureAwait(true);
         var unpaidEvent = "evt_unpaid_negative_" + unpaid.OrderId.ToString("N");
-        await OrdersFlow.WebhookAsync(stack, unpaidEvent, "checkout.session.completed", unpaid.OrderId, "checkout.session", cancellationToken).ConfigureAwait(true);
+        var paidClaim = stack.Stripe.PaidCheckoutSessionWebhookPayload(unpaidEvent, "checkout.session.completed", unpaid.OrderId);
+        await SendSignedWebhookAsync(stack, paidClaim, cancellationToken).ConfigureAwait(true);
         await OrdersFlow.WaitReceiptCompletedAsync(stack, unpaidEvent, cancellationToken).ConfigureAwait(true);
-        (await Db.TimestampAsync(stack.Postgres.Orders.ConnectionString, """SELECT "PaidThrough" FROM orders."Orders" WHERE "Id" = $1""", cancellationToken, unpaid.OrderId).ConfigureAwait(true)).ShouldBeNull();
+        const string paymentStatusSql = """SELECT "PaymentStatus" FROM orders."Orders" WHERE "Id" = $1""";
+        const string paidThroughSql = """SELECT "PaidThrough" FROM orders."Orders" WHERE "Id" = $1""";
+        var connection = stack.Postgres.Orders.ConnectionString;
+        (await Db.ScalarAsync(connection, paymentStatusSql, cancellationToken, unpaid.OrderId).ConfigureAwait(true)).ShouldBe(1);
+        (await Db.TimestampAsync(connection, paidThroughSql, cancellationToken, unpaid.OrderId).ConfigureAwait(true)).ShouldBeNull();
         await AssertNoLicenseAsync(stack, customer, admin, keycloak.StaffFull, unpaidToken, staffToken, keycloak.CustomerA.TenantId, unpaid.OrderId, "pendingPayment", cancellationToken).ConfigureAwait(true);
+
+        stack.Stripe.MarkPaid(unpaid.OrderId, stack.Stripe.Now.AddMonths(1));
+        var paidEvent = "evt_authoritative_paid_" + unpaid.OrderId.ToString("N");
+        await OrdersFlow.WebhookAsync(stack, paidEvent, "checkout.session.completed", unpaid.OrderId, "checkout.session", cancellationToken).ConfigureAwait(true);
+        await OrdersFlow.WaitReceiptCompletedAsync(stack, paidEvent, cancellationToken).ConfigureAwait(true);
+        await OrdersFlow.WaitPaymentAsync(stack, unpaid.OrderId, cancellationToken).ConfigureAwait(true);
+        (await Db.ScalarAsync(connection, paymentStatusSql, cancellationToken, unpaid.OrderId).ConfigureAwait(true)).ShouldBe(2);
+        _ = (await Db.TimestampAsync(connection, paidThroughSql, cancellationToken, unpaid.OrderId).ConfigureAwait(true)).ShouldNotBeNull();
+        await AssertNoLicenseAsync(stack, customer, admin, keycloak.StaffFull, unpaidToken, staffToken, keycloak.CustomerA.TenantId, unpaid.OrderId, "pendingApproval", cancellationToken).ConfigureAwait(true);
 
         var rejectedToken = await stack.CustomerTokenAsync(keycloak.CustomerB, cancellationToken).ConfigureAwait(true);
         var rejected = await OrdersFlow.CreatePayableOrderAsync(stack, customer, rejectedToken, CommerceTestConfiguration.SharedOfferId, [], cancellationToken).ConfigureAwait(true);
@@ -222,6 +226,20 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             """SELECT count(*) FROM orders."ReconciliationJobs" WHERE "OrderId" = $1 AND "Kind" = 1 AND "Status" = 1""",
             cancellationToken,
             checkout.OrderId).ConfigureAwait(true)).ShouldBe(0);
+    }
+
+    private static async Task SendSignedWebhookAsync(OrdersHarness stack, string payload, CancellationToken cancellationToken)
+    {
+        using var webhook = stack.Http();
+        var response = await webhook.PostRawAsync(
+            OrdersFlow.WebhookPath,
+            payload,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["Stripe-Signature"] = stack.Stripe.SignatureHeader(payload, DateTimeOffset.UtcNow),
+            },
+            cancellationToken).ConfigureAwait(true);
+        response.Status.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.Accepted, HttpStatusCode.NoContent);
     }
 
     private static async Task<Checkout> CreateOrderAsync(

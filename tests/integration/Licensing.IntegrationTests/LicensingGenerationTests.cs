@@ -18,7 +18,7 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
     private const string ActiveGrants = "SELECT count(*) FROM licensing.license_grants WHERE tenant_id = $1 AND order_id = $2 AND subscription_id = $3 AND state = 'active' AND NOT is_deleted";
     private const string GrantState = "SELECT state FROM licensing.license_grants WHERE tenant_id = $1 AND order_id = $2 AND subscription_id = $3 AND desired_revision = $4 AND NOT is_deleted";
 
-    /// <summary>A newer desired event supersedes the older document and leaves exactly one active grant.</summary>
+    /// <summary>A newer desired event supersedes the older document and leaves exactly one active grant through stale and duplicate broker deliveries.</summary>
     /// <returns>The wire and storage assertion task.</returns>
     [Fact]
     public async Task SupersededGenerationIsScopedMissAndOneActiveGrantRemains_Licensing()
@@ -27,8 +27,13 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
         await using var harness = await LicensingHarness.StartAsync(keycloak, ct);
         var binding = Binding.Create(keycloak.TenantOneId);
         var token = await harness.WorkloadTokenAsync(ct);
+        await harness.ObserveOutboxInsertsAsync(ct);
         var first = await IssueAndReadAsync(harness, binding, Initial, token, ct);
-        var second = await IssueAndReadAsync(harness, binding, Newer, token, ct);
+        var newer = harness.CreateDesired(binding, Guid.NewGuid(), Newer, enabled: true, harness.Clock.GetUtcNow().AddHours(1));
+        await harness.PublishDesiredAsync(newer, ct);
+        await harness.WaitForInboxHandledAsync(newer.MessageId, ct);
+        var second = (await harness.ReadAsync(binding, Newer, LicensingHarness.Headers(token, binding, Newer), ct)).License.ShouldNotBeNull();
+        second.Document.ShouldNotBeNullOrWhiteSpace();
         second.Document.ShouldNotBe(first.Document, StringComparer.Ordinal);
         second.Revision.ShouldBe(first.Revision + 1);
         var attempts = harness.Orders.CallCount;
@@ -41,6 +46,7 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
         (await Db.ScalarAsync(harness.Database, ActiveGrants, ct, tenant, binding.OrderId, binding.SubscriptionId)).ShouldBe(1);
         (await Db.TextAsync(harness.Database, GrantState, ct, tenant, binding.OrderId, binding.SubscriptionId, (long)Initial)).ShouldBe("superseded");
         (await Db.TextAsync(harness.Database, GrantState, ct, tenant, binding.OrderId, binding.SubscriptionId, (long)Newer)).ShouldBe("active");
+        await AssertFencedDeliveriesAsync(harness, binding, newer, ct);
     }
 
     /// <summary>Invalid proofs never expose effective claims and a valid proof expires at its signed instant.</summary>
@@ -119,7 +125,7 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
         harness.Orders.ReadAttempts().ShouldAllBe(attempt => attempt.Request.DesiredRevision == Newer);
     }
 
-    /// <summary>A real transport outage fails both calls closed even with a valid stored grant.</summary>
+    /// <summary>Both calls fail closed during an Orders outage and recover the same stored grant after restart.</summary>
     /// <returns>The wire and storage assertion task.</returns>
     [Fact]
     public async Task OrdersOutageFailsBothLicensingRpcsClosed_Licensing()
@@ -132,12 +138,24 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
         var headers = LicensingHarness.Headers(token, binding, Initial);
         AssertVerified(await harness.VerifyAsync(binding, license.Document, headers, ct), binding, license);
         AssertOrdersBinding(harness, binding);
+        var committed = (await harness.ReadCommittedSnapshotAsync(binding, ct)).ShouldNotBeNull();
         harness.Orders.Respond(new OrdersAuthority.Reply(Eligible: true, StatusCode.Unavailable, [CommerceErrorCodes.DependencyUnavailable]));
         await AssertUnavailableAsync(harness, binding, license, headers, ct);
         harness.Orders.CallCount.ShouldBe(4);
         await harness.StopOrdersAsync(ct);
         await AssertUnavailableAsync(harness, binding, license, headers, ct);
-        harness.Orders.CallCount.ShouldBe(4);
+        var outageCalls = harness.Orders.CallCount;
+        outageCalls.ShouldBe(4);
+        await AssertCommittedSnapshotAsync(harness, binding, committed, ct);
+
+        await harness.RestartOrdersAsync(ct);
+        var recovered = (await harness.ReadAsync(binding, Initial, headers, ct)).License.ShouldNotBeNull();
+        recovered.Equals(license).ShouldBeTrue("the recovered RPC must return the original license envelope, including its document");
+        harness.Orders.CallCount.ShouldBe(outageCalls + 1);
+        AssertVerified(await harness.VerifyAsync(binding, license.Document, headers, ct), binding, license);
+        harness.Orders.CallCount.ShouldBe(outageCalls + 2);
+        AssertOrdersBinding(harness, binding);
+        await AssertCommittedSnapshotAsync(harness, binding, committed, ct);
     }
 
     /// <summary>An eligible response with a contradictory or malformed trailer cannot authorize either RPC.</summary>
@@ -172,6 +190,56 @@ public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
         error.StatusCode.ShouldBe(expected);
         CommerceRpc.ReadErrorCode(error.StatusCode, error.Trailers).ShouldBe(code);
         error.Trailers.Where(trailer => string.Equals(trailer.Key, CommerceRpc.ErrorTrailer, StringComparison.Ordinal)).ShouldHaveSingleItem().Value.ShouldBe(code);
+    }
+
+    private static async Task AssertFencedDeliveriesAsync(LicensingHarness harness, Binding binding, LicenseDesiredEvent newer, CancellationToken ct)
+    {
+        var committed = (await harness.ReadCommittedSnapshotAsync(binding, ct)).ShouldNotBeNull();
+        await harness.WaitForStateOutboxDrainAsync(ct);
+        var stateEventInserts = await harness.CommittedStateEventInsertsAsync(ct);
+        stateEventInserts.ShouldBe(2);
+
+        LicenseDesiredEvent[] fenced =
+        [
+            newer with { MessageId = Guid.NewGuid(), Revision = Initial, Enabled = false, NotAfter = null },
+            newer with { MessageId = Guid.NewGuid(), Enabled = false, NotAfter = null },
+            newer with { MessageId = Guid.NewGuid() },
+        ];
+        foreach (var delivery in fenced)
+        {
+            (await harness.InboxRowCountAsync(delivery.MessageId, ct)).ShouldBe(0);
+            await harness.PublishDesiredAsync(delivery, ct);
+            await harness.WaitForInboxHandledAsync(delivery.MessageId, ct);
+            (await harness.InboxRowCountAsync(delivery.MessageId, ct)).ShouldBe(1);
+            await AssertFencedStateAsync(harness, binding, committed, stateEventInserts, ct);
+        }
+
+        var inboxRows = await harness.InboxRowCountAsync(ct);
+        var duplicateDiscards = harness.DuplicateDiscardCount(newer.MessageId);
+        await harness.PublishDesiredAsync(newer, ct);
+        await harness.WaitForDuplicateDiscardAsync(newer.MessageId, duplicateDiscards, ct);
+        (await harness.InboxRowCountAsync(ct)).ShouldBe(inboxRows);
+        (await harness.InboxRowCountAsync(newer.MessageId, ct)).ShouldBe(1);
+        await harness.WaitForInboxHandledAsync(newer.MessageId, ct);
+        await AssertFencedStateAsync(harness, binding, committed, stateEventInserts, ct);
+    }
+
+    private static async Task AssertFencedStateAsync(
+        LicensingHarness harness, Binding binding, string committed, long stateEventInserts, CancellationToken cancellationToken)
+    {
+        await AssertCommittedSnapshotAsync(harness, binding, committed, cancellationToken);
+        (await Db.ScalarAsync(harness.Database, ActiveGrants, cancellationToken, binding.TenantId.ToString("D"), binding.OrderId, binding.SubscriptionId)).ShouldBe(1);
+        (await harness.PendingStateEventsAsync(cancellationToken)).ShouldBe(0);
+        (await harness.CommittedStateEventInsertsAsync(cancellationToken)).ShouldBe(stateEventInserts);
+    }
+
+    private static async Task AssertCommittedSnapshotAsync(
+        LicensingHarness harness, Binding binding, string committed, CancellationToken cancellationToken)
+    {
+        var current = await harness.ReadCommittedSnapshotAsync(binding, cancellationToken);
+
+        // Report the comparison, not the signed documents contained in the rows.
+        string.Equals(current, committed, StringComparison.Ordinal).ShouldBeTrue("the committed generation and all grant rows must be unchanged");
     }
 
     private static async Task<LicenseEnvelope> IssueAndReadAsync(

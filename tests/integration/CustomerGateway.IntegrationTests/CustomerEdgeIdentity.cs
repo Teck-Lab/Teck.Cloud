@@ -9,7 +9,7 @@ using Teck.Cloud.Commerce.Contracts;
 
 namespace CustomerGateway.IntegrationTests;
 
-/// <summary>Local signing fixture for controls that Keycloak deliberately does not mint: bad signatures and wrong authorized parties.</summary>
+/// <summary>Local signing fixture for isolated ingress claim and delegated signature controls.</summary>
 internal sealed class CustomerEdgeIdentity : IAsyncDisposable
 {
     private const string Realm = "edge-signature-test";
@@ -35,7 +35,7 @@ internal sealed class CustomerEdgeIdentity : IAsyncDisposable
         _ = application.MapGet(KeysPath, Keys);
         _ = application.MapPost(TokenPath, () => Results.Json(new
         {
-            access_token = CreateToken(CommerceAuth.OrdersHttpAudience, CommerceAuth.CustomerEdgeClientId, validDelegatedSignature),
+            access_token = CreateToken(CommerceAuth.OrdersHttpAudience, CommerceAuth.CustomerEdgeClientId, CommerceAuth.OrdersHttpAudience, validDelegatedSignature),
             token_type = "Bearer",
             expires_in = 300,
         }));
@@ -93,8 +93,8 @@ internal sealed class CustomerEdgeIdentity : IAsyncDisposable
         "--Commerce:Identity:ClientSecret=" + RandomNumberGenerator.GetHexString(48),
     ];
 
-    internal string IngressToken(string authorizedParty = "storefront") =>
-        CreateToken(CommerceAuth.CommerceCustomerGatewayAudience, authorizedParty, trustedSignature: true);
+    internal string IngressToken(string audience = CommerceAuth.CommerceCustomerGatewayAudience, string authorizedParty = "storefront") =>
+        CreateToken(audience, authorizedParty, CommerceAuth.CommerceCustomerGatewayAudience, trustedSignature: true);
 
     private IResult Metadata() => Results.Json(new
     {
@@ -127,7 +127,7 @@ internal sealed class CustomerEdgeIdentity : IAsyncDisposable
         });
     }
 
-    private string CreateToken(string audience, string authorizedParty, bool trustedSignature) => Tokens.CreateToken(new SecurityTokenDescriptor
+    private string CreateToken(string audience, string authorizedParty, string roleAudience, bool trustedSignature) => Tokens.CreateToken(new SecurityTokenDescriptor
     {
         Issuer = Issuer.AbsoluteUri,
         Audience = audience,
@@ -149,7 +149,7 @@ internal sealed class CustomerEdgeIdentity : IAsyncDisposable
             },
             ["resource_access"] = new Dictionary<string, object>(StringComparer.Ordinal)
             {
-                [audience] = new Dictionary<string, object>(StringComparer.Ordinal)
+                [roleAudience] = new Dictionary<string, object>(StringComparer.Ordinal)
                 {
                     ["roles"] = new[] { CommerceAuth.CustomerPermission },
                 },

@@ -80,7 +80,10 @@ public sealed class CustomerEdgeSignatureTests
         var cancellation = TestContext.Current.CancellationToken;
         await using var identity = await CustomerEdgeIdentity.StartAsync(cancellation);
         await using var edge = await CustomerEdgeHarness.StartAsync(identity.TenantId, identity.Settings, cancellation);
-        using var request = CustomerEdgeHarness.Request(HttpMethod.Get, CustomerEdgeHarness.DetailPath, identity.IngressToken("admin"));
+        using var request = CustomerEdgeHarness.Request(
+            HttpMethod.Get,
+            CustomerEdgeHarness.DetailPath,
+            identity.IngressToken(authorizedParty: "admin"));
 
         using var response = await edge.Client.SendAsync(request, cancellation);
 

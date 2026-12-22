@@ -14,6 +14,10 @@ public sealed class OrdersHandlerGenerationTests(CommerceKeycloakFixture keycloa
 {
     private const string HostProject = "src/services/commerce/orders/Orders.Host/Orders.Host.csproj";
 
+    private const string HostGeneratedDirectory = "src/services/commerce/orders/Orders.Host/Internal/Generated/";
+
+    private const string HostReleaseWitnessDirectory = "src/services/commerce/orders/Orders.Host/obj/Release/";
+
     /// <summary>Regenerates Orders through the locked opt-in CLI while proving the ordinary Release build survived in the same tree.</summary>
     /// <returns>The generation assertion task.</returns>
     [Fact]
@@ -21,7 +25,7 @@ public sealed class OrdersHandlerGenerationTests(CommerceKeycloakFixture keycloa
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var root = CommerceSourceGeneration.ResolveRoot();
-        var postgres = new CommercePostgresFixture();
+        var postgres = new CommercePostgresFixture(provisionDedicatedStandby: false);
         var rabbit = new CommerceRabbitMqFixture();
         var redis = new CommerceRedisFixture();
         var stripe = new StripeProviderFixture();
@@ -54,9 +58,14 @@ public sealed class OrdersHandlerGenerationTests(CommerceKeycloakFixture keycloa
                     new Uri("http://127.0.0.1:15082"),
                     new Uri("http://127.0.0.1:15083")));
             await new CommerceSourceGeneration(root, [host]).RunAsync(cancellationToken).ConfigureAwait(true);
-            var evidence = Path.Combine(root, ".artifacts", "commerce-handler-generation", "evidence.json");
-            File.Exists(evidence).ShouldBeTrue();
-            new FileInfo(evidence).Length.ShouldBeGreaterThan(0);
+            var evidence = CommerceSourceGeneration.ReadValidatedEvidence(root, [host.Name]);
+            var generated = evidence.Generated.ShouldHaveSingleItem();
+            generated.Host.ShouldBe("Orders");
+            generated.RegistryFile.ShouldStartWith(HostGeneratedDirectory);
+            generated.Files.ShouldAllBe(file => file.Path.StartsWith(HostGeneratedDirectory, StringComparison.Ordinal));
+            var witness = evidence.NormalWitnesses.ShouldHaveSingleItem();
+            witness.Host.ShouldBe("Orders");
+            witness.RelativePath.ShouldStartWith(HostReleaseWitnessDirectory);
         }
         finally
         {
