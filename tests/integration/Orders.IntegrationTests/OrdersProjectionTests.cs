@@ -406,6 +406,13 @@ public sealed class OrdersProjectionTests(OrdersProjectionFixture fixture) : ICl
         license["revision"]!.GetValue<uint>().ShouldBe(envelope.Revision);
         DateTimeOffset.Parse(license["expiresAt"]!.GetValue<string>(), CultureInfo.InvariantCulture).ShouldBe(envelope.ExpiresAt.ToDateTimeOffset());
         order.AsObject().ContainsKey("desiredRevision").ShouldBeFalse();
+        if (string.Equals(surface, "List", StringComparison.Ordinal))
+        {
+            var sibling = response.Json()["items"]!.AsArray().Single(item =>
+                string.Equals(item?["orderId"]?.GetValue<string>(), fixture.SiblingCheckout.OrderId.ToString("D"), StringComparison.Ordinal));
+            sibling!["status"]!.GetValue<string>().ShouldBe("active");
+            sibling["subscriptionId"]!.GetValue<string>().ShouldBe(fixture.SiblingCheckout.SubscriptionId.ToString("D"));
+        }
     }
 
     private JsonNode Projection(ApiResponse response, string surface)
@@ -428,6 +435,8 @@ public sealed class OrdersProjectionTests(OrdersProjectionFixture fixture) : ICl
         response.IsProblem().ShouldBeTrue();
         response.Body.ShouldNotContain(fixture.Checkout.OrderId.ToString("D"));
         response.Body.ShouldNotContain(fixture.Checkout.SubscriptionId.ToString("D"));
+        response.Body.ShouldNotContain(fixture.SiblingCheckout.OrderId.ToString("D"));
+        response.Body.ShouldNotContain(fixture.SiblingCheckout.SubscriptionId.ToString("D"));
         response.Json()["order"].ShouldBeNull();
         response.Json()["items"].ShouldBeNull();
         response.Json()["license"].ShouldBeNull();

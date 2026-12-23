@@ -2,7 +2,7 @@ using Xunit;
 
 namespace Orders.IntegrationTests;
 
-/// <summary>Shares a settled Orders checkout across the serial projection matrix; each case restores the sampled row.</summary>
+/// <summary>Shares two settled active Orders checkouts across the serial projection matrix; each case restores the sampled row.</summary>
 /// <param name="keycloak">Collection-owned identity provider.</param>
 public sealed class OrdersProjectionFixture(CommerceKeycloakFixture keycloak) : IAsyncLifetime
 {
@@ -11,6 +11,8 @@ public sealed class OrdersProjectionFixture(CommerceKeycloakFixture keycloak) : 
     internal OrdersHarness Harness => _harness ?? throw new InvalidOperationException("Projection fixture is not initialized.");
 
     internal Checkout Checkout { get; private set; } = null!;
+
+    internal Checkout SiblingCheckout { get; private set; } = null!;
 
     internal Guid TenantId => keycloak.TenantOneId;
 
@@ -25,6 +27,7 @@ public sealed class OrdersProjectionFixture(CommerceKeycloakFixture keycloak) : 
             var customer = await TokenAsync(ct).ConfigureAwait(false);
             var staff = await Harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(false);
             Checkout = await OrdersFlow.ActivateAsync(Harness, http, http, keycloak.CustomerA, customer, staff, "shared", [], ct).ConfigureAwait(false);
+            SiblingCheckout = await OrdersFlow.ActivateAsync(Harness, http, http, keycloak.CustomerA, customer, staff, "shared", [], ct).ConfigureAwait(false);
         }
         catch (Exception failure)
         {
