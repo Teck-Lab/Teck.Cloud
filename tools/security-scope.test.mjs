@@ -157,6 +157,12 @@ test("weekly runs stay independent from pushes and each scanner is required", ()
   );
   assert.deepEqual(security.on.push.branches, ["main"]);
   assert.deepEqual(security.on.merge_group, { types: ["checks_requested"] });
+  assert.equal(
+    security.jobs.scorecard.if,
+    "github.event_name == 'push' || github.event_name == 'schedule'",
+  );
+  assert.equal(security.jobs.scorecard["continue-on-error"], true);
+  assert(!security.jobs.gate.needs.includes("scorecard"));
   assert.equal(security.jobs.codeql.if, undefined);
   assert.equal(security.jobs["dependency-review"].if, "github.event_name == 'pull_request'");
   assert.equal(security.jobs.dependencies.needs, "scope");
