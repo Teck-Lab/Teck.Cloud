@@ -34,8 +34,13 @@ async function projectsUnder(root) {
   return projects.sort();
 }
 
+const projectLimitsMinutes = new Map([
+  ["Commerce.IntegrationTests.csproj", 25],
+  ["Orders.IntegrationTests.csproj", 20],
+]);
+
 export function projectTimeoutMs(project) {
-  return (path.basename(project) === "Commerce.IntegrationTests.csproj" ? 20 : 10) * 60_000;
+  return (projectLimitsMinutes.get(path.basename(project)) ?? 10) * 60_000;
 }
 
 function capture(stream, project, failures) {

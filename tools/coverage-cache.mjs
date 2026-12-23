@@ -11,6 +11,10 @@ const cacheRoot = () =>
 const normalized = (value) => value.replaceAll("\\", "/");
 const keycloakProjects = new Set([
   "tests/integration/Commerce.IntegrationTests/Commerce.IntegrationTests.csproj",
+  "tests/integration/Orders.IntegrationTests/Orders.IntegrationTests.csproj",
+  "tests/integration/Licensing.IntegrationTests/Licensing.IntegrationTests.csproj",
+  "tests/integration/CustomerGateway.IntegrationTests/CustomerGateway.IntegrationTests.csproj",
+  "tests/integration/AdminGateway.IntegrationTests/AdminGateway.IntegrationTests.csproj",
   "tests/integration/SharedKernel.Infrastructure.IntegrationTests/SharedKernel.Infrastructure.IntegrationTests.csproj",
 ]);
 
