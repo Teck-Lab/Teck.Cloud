@@ -1,6 +1,6 @@
 {
-  "image": "localhost/teck/keycloak:26.8.2-theme-local",
-  "baseImage": "quay.io/keycloak/keycloak:26.8.4-1@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17",
+  "image": "localhost/teck/keycloak:26.8.4-dhi-theme-local",
+  "baseImage": "dhi.io/keycloak:26.8.4-debian13@sha256:4e7d8d8faa03d2bde0b555e057f11b6e80f3d936bf7d8d05ce3f1dba45967e22",
   "optimized": true,
   "buildTarget": "keycloak-theme:container:build",
   "dockerfile": "src/apps/keycloak-theme/image/Dockerfile"
