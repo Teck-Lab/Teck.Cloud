@@ -82,5 +82,37 @@ public sealed class OrdersProjectionFixture(CommerceKeycloakFixture keycloak) : 
         Checkout.OrderId,
         updatedAt);
 
+    internal async Task<(long Revision, DateTimeOffset UpdatedOn, bool DesiredEnabled)> ReadProjectionSnapshotAsync(CancellationToken ct)
+    {
+        var connection = Harness.Postgres.Orders.ConnectionString;
+        var revision = await Db.ScalarAsync(
+            connection,
+            """SELECT "Revision" FROM orders."Orders" WHERE "Id" = $1""",
+            ct,
+            Checkout.OrderId).ConfigureAwait(false);
+        var updatedOn = await Db.TimestampAsync(
+            connection,
+            """SELECT "UpdatedOn" FROM orders."Orders" WHERE "Id" = $1""",
+            ct,
+            Checkout.OrderId).ConfigureAwait(false) ?? throw new InvalidOperationException("Orders.UpdatedOn was null.");
+        var desiredEnabled = await Db.ScalarAsync(
+            connection,
+            """SELECT "DesiredEnabled"::int FROM orders."Orders" WHERE "Id" = $1""",
+            ct,
+            Checkout.OrderId).ConfigureAwait(false) == 1;
+        return (revision, updatedOn, desiredEnabled);
+    }
+
+    internal Task<int> RestoreProjectionSnapshotAsync(
+        (long Revision, DateTimeOffset UpdatedOn, bool DesiredEnabled) snapshot,
+        CancellationToken ct) => Db.ExecuteAsync(
+        Harness.Postgres.Orders.ConnectionString,
+        """UPDATE orders."Orders" SET "DesiredEnabled" = $2, "Revision" = $3, "UpdatedOn" = $4 WHERE "Id" = $1""",
+        ct,
+        Checkout.OrderId,
+        snapshot.DesiredEnabled,
+        snapshot.Revision,
+        snapshot.UpdatedOn);
+
     internal Task<int> RestoreSubjectAsync(CancellationToken ct) => SetSubjectAsync(keycloak.CustomerA.SubjectId, ct);
 }

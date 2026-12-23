@@ -256,8 +256,9 @@ public sealed class OrdersProjectionTests(OrdersProjectionFixture fixture) : ICl
     public async Task NonactiveRereadReturnsLatestProjectionWithoutConfirmation_Orders(string surface)
     {
         var ct = TestContext.Current.CancellationToken;
-        var beforeRevision = await fixture.ReadRevisionAsync(ct).ConfigureAwait(true);
-        var refreshedAt = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()).AddSeconds(2);
+        var snapshot = await fixture.ReadProjectionSnapshotAsync(ct).ConfigureAwait(true);
+        var refreshedAt = snapshot.UpdatedOn.AddSeconds(2);
+        refreshedAt.ShouldNotBe(snapshot.UpdatedOn);
         try
         {
             await ExerciseAsync(surface, async (_, context) =>
@@ -272,7 +273,7 @@ public sealed class OrdersProjectionTests(OrdersProjectionFixture fixture) : ICl
                 order["status"]!.GetValue<string>().ShouldBe("pendingReadiness");
                 order.AsObject().ContainsKey("license").ShouldBeTrue();
                 order["license"].ShouldBeNull();
-                order["revision"]!.GetValue<uint>().ShouldBe(checked((uint)beforeRevision + 1u));
+                order["revision"]!.GetValue<uint>().ShouldBe(checked((uint)snapshot.Revision + 1u));
                 DateTimeOffset.Parse(
                     order["updatedAt"]!.GetValue<string>(),
                     CultureInfo.InvariantCulture,
@@ -287,7 +288,7 @@ public sealed class OrdersProjectionTests(OrdersProjectionFixture fixture) : ICl
         }
         finally
         {
-            (await fixture.SetDesiredEnabledAsync(enabled: true, CancellationToken.None).ConfigureAwait(true)).ShouldBe(1);
+            (await fixture.RestoreProjectionSnapshotAsync(snapshot, CancellationToken.None).ConfigureAwait(true)).ShouldBe(1);
         }
     }
 
