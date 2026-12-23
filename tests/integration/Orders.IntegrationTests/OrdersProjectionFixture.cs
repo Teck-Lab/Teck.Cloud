@@ -75,5 +75,12 @@ public sealed class OrdersProjectionFixture(CommerceKeycloakFixture keycloak) : 
         Checkout.OrderId,
         enabled);
 
+    internal Task<int> RefreshNonactiveProjectionAsync(DateTimeOffset updatedAt, CancellationToken ct) => Db.ExecuteAsync(
+        Harness.Postgres.Orders.ConnectionString,
+        """UPDATE orders."Orders" SET "DesiredEnabled" = FALSE, "Revision" = "Revision" + 1, "UpdatedOn" = $2 WHERE "Id" = $1""",
+        ct,
+        Checkout.OrderId,
+        updatedAt);
+
     internal Task<int> RestoreSubjectAsync(CancellationToken ct) => SetSubjectAsync(keycloak.CustomerA.SubjectId, ct);
 }

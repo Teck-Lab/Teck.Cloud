@@ -252,6 +252,81 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         verified.Rejection.ShouldBe(Teck.Cloud.Commerce.Licensing.V2.RejectionCode.Revoked);
     }
 
+    /// <summary>A settled future renewal cannot mask loss of the invoice that funds today.</summary>
+    /// <returns>The combined reversal assertion task.</returns>
+    [Fact]
+    public async Task SettledFutureRenewalCannotMaskLostFundingReversal()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var customerToken = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffFull, cancellationToken).ConfigureAwait(true);
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        using var admin = new CommerceHttp(stack.AdminGatewayAddress);
+        var checkout = await CommerceFlow.ActivateAsync(
+            stack,
+            customer,
+            admin,
+            keycloak.CustomerA,
+            customerToken,
+            staffToken,
+            "shared",
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var generation = await CommerceFlow.DesiredRevisionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        generation.ShouldBeGreaterThan(0u);
+        var active = await CommerceFlow.CustomerOrderAsync(customer, customerToken, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        var document = active["license"]!["document"]!.GetValue<string>();
+
+        var futureStart = DateTimeOffset.UtcNow.AddDays(2);
+        var futureEnd = DateTimeOffset.UtcNow.AddMonths(1);
+        stack.Stripe.OpenLatestRenewal(checkout.OrderId, futureStart, futureEnd, futureStart, futureEnd);
+        stack.Stripe.MarkLatestRenewalPaid(checkout.OrderId);
+        stack.Stripe.SetDisputeStatus(checkout.OrderId, "lost");
+        var lostEvent = "evt_future_renewal_lost_" + checkout.OrderId.ToString("N");
+        await CommerceFlow.WebhookAsync(
+            stack,
+            lostEvent,
+            "charge.dispute.closed",
+            checkout.OrderId,
+            "dispute",
+            cancellationToken).ConfigureAwait(true);
+        await CommerceFlow.WaitReceiptCompletedAsync(stack, lostEvent, cancellationToken).ConfigureAwait(true);
+
+        var connectionString = stack.Postgres.Orders.ConnectionString;
+        await BoundedWait.UntilAsync(
+            async probe => await Db.ScalarAsync(
+                connectionString,
+                """SELECT "PaymentStatus" FROM orders."Orders" WHERE "Id" = $1""",
+                probe,
+                checkout.OrderId).ConfigureAwait(true) == 1
+                && await Db.TimestampAsync(
+                    connectionString,
+                    """SELECT "PaidThrough" FROM orders."Orders" WHERE "Id" = $1""",
+                    probe,
+                    checkout.OrderId).ConfigureAwait(true) is null,
+            TimeSpan.FromSeconds(90),
+            "The future renewal masked the stored funding reversal.",
+            cancellationToken).ConfigureAwait(true);
+
+        var miss = await CommerceFlow.GetCurrentLicenseMissAsync(
+            stack,
+            keycloak.CustomerA.TenantId,
+            checkout.OrderId,
+            checkout.SubscriptionId,
+            generation,
+            cancellationToken).ConfigureAwait(true);
+        miss.StatusCode.ShouldBe(StatusCode.NotFound);
+        var verified = await CommerceFlow.VerifyAsync(
+            stack,
+            document,
+            keycloak.CustomerA.TenantId,
+            checkout.SubscriptionId,
+            cancellationToken).ConfigureAwait(true);
+        verified.Valid.ShouldBeFalse();
+        verified.Rejection.ShouldBe(Teck.Cloud.Commerce.Licensing.V2.RejectionCode.Revoked);
+    }
+
 #pragma warning restore MA0051
 
     /// <summary>Replacing ready evidence immediately invalidates the previous online license.</summary>
