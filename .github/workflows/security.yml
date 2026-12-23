@@ -155,10 +155,22 @@ jobs:
       - *bun
       - *dotnet
       - run: bun install --frozen-lockfile
-      - name: Select and scan local candidate images
+      - name: Select local candidate images
+        id: selection
+        run: |
+          node tools/security-scope.mjs images > "$RUNNER_TEMP/images.txt"
+          if grep -q '^keycloak-theme ' "$RUNNER_TEMP/images.txt"; then
+            echo 'keycloak=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build the Keycloak scan candidate
+        if: steps.selection.outputs.keycloak == 'true'
+        env:
+          DHI_USERNAME: ${{ secrets.DHI_USERNAME }}
+          DHI_PASSWORD: ${{ secrets.DHI_PASSWORD }}
+        run: bash tools/build-keycloak-ci.sh
+      - name: Build remaining candidates and scan all selected images
         run: |
           mkdir -p .artifacts/security/images
-          node tools/security-scope.mjs images > "$RUNNER_TEMP/images.txt"
           if [[ ! -s "$RUNNER_TEMP/images.txt" ]]; then
             echo 'No affected image builds.'
             exit 0
@@ -169,7 +181,7 @@ jobs:
           failed=0
           while read -r name script image; do
             echo "Scanning $name"
-            if ! node "$script" </dev/null; then
+            if [[ "$name" != keycloak-theme ]] && ! node "$script" </dev/null; then
               failed=1
               continue
             fi

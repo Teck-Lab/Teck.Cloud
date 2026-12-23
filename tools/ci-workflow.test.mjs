@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
@@ -155,6 +157,70 @@ test("every selected mode runs fresh with verified tools and propagates failure"
   assert.equal(diagnostics.with["retention-days"], 7);
   assert.equal(diagnostics.with["if-no-files-found"], "ignore");
   assert(diagnostics.with.path.split("\n").includes(`\${{ runner.temp }}/kind-results/`));
+});
+
+test("only fresh Keycloak builds receive DHI secrets in both required workflows", () => {
+  const security = parse(
+    fs.readFileSync(new URL("../.github/workflows/security.yml", import.meta.url), "utf8"),
+  );
+  for (const [file, job, condition] of [
+    [workflow, "identity", "steps.candidate.outputs.kind == 'build'"],
+    [security, "images", "steps.selection.outputs.keycloak == 'true'"],
+  ]) {
+    const steps = file.jobs[job].steps;
+    const build = steps.find((step) => step.run === "bash tools/build-keycloak-ci.sh");
+    assert.ok(build, job);
+    assert.equal(build.if, condition);
+    assert.deepEqual(build.env, {
+      DHI_USERNAME: `\${{ secrets.DHI_USERNAME }}`,
+      DHI_PASSWORD: `\${{ secrets.DHI_PASSWORD }}`,
+    });
+    assert.equal(JSON.stringify(file).match(/secrets\.DHI_/g)?.length, 2);
+    assert(!build["continue-on-error"]);
+    assert(steps.indexOf(build) < steps.findIndex((s) => /docker save|trivy" image/.test(s.run)));
+  }
+});
+
+test("DHI credentials are required, isolated from the builder and cleaned up on failure", () => {
+  const probe = `
+    docker() {
+      [[ "$*" == "login dhi.io --username ci-reader --password-stdin" ]] || return 42
+      [[ $(cat) == "dummy token" ]] || return 43
+      touch "$DOCKER_CONFIG/config.json"
+      return "$LOGIN_STATUS"
+    }
+    node() {
+      [[ "$*" == "src/apps/keycloak-theme/image/build.mjs" ]] || return 44
+      [[ -f "$DOCKER_CONFIG/config.json" && -z \${DHI_USERNAME+x} && -z \${DHI_PASSWORD+x} ]] || return 45
+      echo build
+      return "$BUILD_STATUS"
+    }
+    source tools/build-keycloak-ci.sh
+  `;
+  for (const [username, password, login, build, expected] of [
+    ["", "dummy token", 0, 0, 1],
+    ["ci-reader", "", 0, 0, 1],
+    ["ci-reader", "dummy token", 7, 0, 7],
+    ["ci-reader", "dummy token", 0, 8, 8],
+    ["ci-reader", "dummy token", 0, 0, 0],
+  ]) {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), "dhi-test-"));
+    const result = spawnSync("bash", ["-c", probe], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        RUNNER_TEMP: temp.replaceAll("\\", "/"),
+        DHI_USERNAME: username,
+        DHI_PASSWORD: password,
+        LOGIN_STATUS: String(login),
+        BUILD_STATUS: String(build),
+      },
+    });
+    fs.rmdirSync(temp);
+    assert.equal(result.status, expected, result.stderr);
+    assert.equal(result.stdout.includes("build"), Boolean(username && password && !login));
+    assert.doesNotMatch(result.stdout + result.stderr, /dummy token/);
+  }
 });
 
 test("KIND runs fresh without reuse authority or receipts", () => {

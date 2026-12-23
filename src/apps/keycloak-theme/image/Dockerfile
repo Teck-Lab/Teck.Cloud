@@ -18,14 +18,16 @@ WORKDIR /source/src/apps/keycloak-theme
 RUN bun run typecheck && bun run build
 RUN sh ./image/resolve-theme-artifacts.sh
 
-FROM quay.io/keycloak/keycloak:26.8.4-1@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17 AS keycloak-build
-COPY --from=theme --chown=keycloak:keycloak /source/guava-33.7.2-jre.jar /opt/keycloak/lib/lib/main/com.google.guava.guava-33.6.0-jre.jar
-COPY --from=theme --chown=keycloak:keycloak /source/src/apps/keycloak-theme/dist_keycloak/teck-keycloak-theme.jar /opt/keycloak/providers/teck-keycloak-theme.jar
-COPY --from=theme --chown=keycloak:keycloak /source/src/apps/keycloak-theme/LICENSE /opt/keycloak/providers/teck-keycloak-theme.LICENSE
-USER 1000
-RUN /opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true --metrics-enabled=true --features=opentelemetry
-FROM quay.io/keycloak/keycloak:26.8.4-1@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17
-COPY --from=keycloak-build /opt/keycloak/ /opt/keycloak/
-USER 1000
+FROM dhi.io/keycloak:26.8.4-debian13@sha256:4e7d8d8faa03d2bde0b555e057f11b6e80f3d936bf7d8d05ce3f1dba45967e22 AS keycloak-build
+COPY --from=theme --chown=65532:65532 /source/src/apps/keycloak-theme/dist_keycloak/teck-keycloak-theme.jar /usr/share/keycloak/providers/teck-keycloak-theme.jar
+COPY --from=theme --chown=65532:65532 /source/src/apps/keycloak-theme/LICENSE /usr/share/keycloak/providers/teck-keycloak-theme.LICENSE
+USER 65532:65532
+RUN /opt/keycloak/bin/kc.sh build --db=postgres --health-enabled=true --metrics-enabled=true --features=opentelemetry \
+    --http-relative-path=/ --http-management-relative-path=/
+FROM dhi.io/keycloak:26.8.4-debian13@sha256:4e7d8d8faa03d2bde0b555e057f11b6e80f3d936bf7d8d05ce3f1dba45967e22
+# /opt/keycloak is a symlink in DHI. Preserve it and the original runtime filesystem.
+COPY --from=keycloak-build /usr/share/keycloak/providers/ /usr/share/keycloak/providers/
+COPY --from=keycloak-build /usr/share/keycloak/lib/quarkus/ /usr/share/keycloak/lib/quarkus/
+USER 65532:65532
 ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]
 CMD ["start", "--optimized"]
