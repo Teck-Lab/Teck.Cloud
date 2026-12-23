@@ -31,7 +31,7 @@ test("required check preserves its name and includes every parallel lane", () =>
   for (const name of requiredJobs.filter((name) => name !== "scope")) {
     assert.deepEqual(
       workflow.jobs[name].needs,
-      ["fast", "identity", "images"].includes(name) ? "scope" : ["scope", "identity"],
+      ["fast", "unit", "identity", "images"].includes(name) ? "scope" : ["scope", "identity"],
     );
     if (name === "identity") continue;
     assert.equal(workflow.jobs[name].env.NX_BASE, `\${{ needs.scope.outputs.base }}`);
@@ -238,22 +238,36 @@ test("KIND runs fresh without reuse authority or receipts", () => {
   for (const step of identity.steps) assert.doesNotMatch(step.run ?? "", /image_id/);
 });
 
-test("backend tests run both suites without a coverage gate", () => {
-  const { backend } = workflow.jobs;
-  assert.equal(backend.if, "needs.scope.outputs.backend == 'true'");
-  const commands = backend.steps.map((step) => step.run).join("\n");
-  assert.match(commands, /dotnet restore Teck.Cloud.slnx --locked-mode/);
-  assert.match(commands, /dotnet build Teck.Cloud.slnx -c Release --no-restore/);
-  assert.deepEqual(
-    backend.steps.find((step) => step.name === "Run unit and integration tests"),
-    { name: "Run unit and integration tests", run: "exec node tools/backend-tests.mjs" },
+test("unit tests start immediately and every integration project gets an independent runner", () => {
+  const { unit, backend, scope } = workflow.jobs;
+  assert.equal(unit.needs, "scope");
+  assert.equal(unit.if, "needs.scope.outputs.backend == 'true'");
+  assert.equal(backend.if, unit.if);
+  assert.equal(scope.outputs.unit, scope.outputs.backend);
+  assert.equal(backend.strategy["fail-fast"], false);
+  assert.equal(
+    backend.strategy.matrix.project,
+    `\${{ fromJSON(needs.scope.outputs.integration_projects) }}`,
   );
+  assert.equal(backend.env.PROJECT, `\${{ matrix.project }}`);
+  assert.match(scope.steps.find((s) => s.id === "inventory").run, /backend-tests.mjs --matrix/);
+  const commands = (job) => job.steps.map((step) => step.run).join("\n");
+  assert.match(commands(unit), /dotnet restore Teck.Cloud.slnx --locked-mode/);
+  assert.match(commands(unit), /dotnet build Teck.Cloud.slnx -c Release --no-restore/);
+  assert.match(commands(unit), /exec node tools\/backend-tests.mjs --unit/);
+  assert.match(commands(backend), /dotnet restore "\$PROJECT" --locked-mode/);
+  assert.match(commands(backend), /dotnet build "\$PROJECT" -c Release --no-restore/);
+  assert.match(commands(backend), /exec node tools\/backend-tests.mjs "\$PROJECT"/);
   assert.doesNotMatch(
     JSON.stringify(workflow.jobs),
     /coverage:incremental|coverage-ui|merged-coverage|--coverlet|coverage\.mjs/,
   );
+  assert.match(
+    backend.steps.find((s) => s.name === "Install Chromium for Keycloak integration").if,
+    /SharedKernel.Infrastructure/,
+  );
   for (const name of ["Download the shared Keycloak image", "Load the shared Keycloak image"]) {
-    assert.equal(backend.steps.find((step) => step.name === name).if, undefined);
+    assert.match(backend.steps.find((step) => step.name === name).if, /SharedKernel.Persistence/);
   }
 });
 

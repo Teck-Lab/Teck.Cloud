@@ -9,7 +9,6 @@ namespace Orders.IntegrationTests;
 
 /// <summary>Exercises JSON mutation validation at the owning Orders HTTP boundary.</summary>
 /// <param name="fixture">The real Orders host and its isolated dependencies.</param>
-[Collection(OrdersSuite.Name)]
 public sealed class OrdersMutationValidationTests(OrdersHarnessFixture fixture) : IClassFixture<OrdersHarnessFixture>
 {
     /// <summary>Malformed JSON and wrong member types fail before any mutation.</summary>

@@ -10,7 +10,8 @@ namespace Orders.IntegrationTests;
 
 /// <summary>Runs only the real Orders host with disposable dependencies and a typed Licensing boundary.</summary>
 /// <param name="keycloak">The shared disposable identity provider.</param>
-internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak) : IAsyncDisposable
+/// <param name="template">Optional migrated and seeded servers for private per-test database copies.</param>
+internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, CommercePostgresFixture? template) : IAsyncDisposable
 {
     private OwnedLoopbackListener? _grpc;
     private OwnedLoopbackListener? _http;
@@ -20,7 +21,7 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak) : IAsyncDi
 
     internal CommerceKeycloakFixture Keycloak { get; } = keycloak;
 
-    internal CommercePostgresFixture Postgres { get; } = new(provisionDedicatedStandby: false);
+    internal CommercePostgresFixture Postgres { get; } = template is null ? new(provisionDedicatedStandby: false, ordersOnly: true) : new(template);
 
     internal CommerceRabbitMqFixture Rabbit { get; } = new();
 
@@ -60,9 +61,9 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak) : IAsyncDi
         return CommerceFixtureCleanup.DisposeAsync(_orders, _licensing, _http, _grpc, Stripe, Redis, Rabbit, Postgres);
     }
 
-    internal static async Task<OrdersHarness> StartAsync(CommerceKeycloakFixture keycloak, CancellationToken cancellationToken)
+    internal static async Task<OrdersHarness> StartAsync(CommerceKeycloakFixture keycloak, CancellationToken cancellationToken, CommercePostgresFixture? template = null)
     {
-        var harness = new OrdersHarness(keycloak);
+        var harness = new OrdersHarness(keycloak, template);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -71,7 +72,11 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak) : IAsyncDi
                 harness.Redis.InitializeAsync().AsTask(),
                 harness.Rabbit.InitializeAsync().AsTask(),
                 harness.Stripe.InitializeAsync().AsTask()).ConfigureAwait(false);
-            await harness.MigrateOrdersAsync(cancellationToken).ConfigureAwait(false);
+            if (template is null)
+            {
+                await harness.MigrateOrdersAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             harness._grpc = await OwnedLoopbackListener.AllocateAsync(cancellationToken).ConfigureAwait(false);
             harness._http = await OwnedLoopbackListener.AllocateAsync(cancellationToken).ConfigureAwait(false);
             harness._licensing = await OrdersLicensingServer.StartAsync(harness.Licenses, cancellationToken).ConfigureAwait(false);
@@ -91,13 +96,15 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak) : IAsyncDi
         }
     }
 
-    internal Task MigrateOrdersAsync(CancellationToken cancellationToken) => OrdersHostApi.MigrateAsync(
+    internal static Task MigrateAsync(CommercePostgresFixture postgres, CancellationToken cancellationToken) => OrdersHostApi.MigrateAsync(
         [
             "--migrate",
-            CommerceTestConfiguration.Argument("ConnectionStrings:orders", Postgres.Orders.ConnectionString),
+            CommerceTestConfiguration.Argument("ConnectionStrings:orders", postgres.Orders.ConnectionString),
             CommerceTestConfiguration.Argument("CommerceOrders:MessagingSchema", CommerceTestConfiguration.OrdersMessagingSchema),
         ],
         cancellationToken);
+
+    internal Task MigrateOrdersAsync(CancellationToken cancellationToken) => MigrateAsync(Postgres, cancellationToken);
 
     internal string[] Arguments(string? ordersReadConnection = null) =>
     [

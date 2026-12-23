@@ -7,7 +7,6 @@ namespace Orders.IntegrationTests;
 
 /// <summary>A late provider result cannot clear or overwrite a reclaimed reconciliation lease.</summary>
 /// <param name="keycloak">The shared disposable identity provider.</param>
-[Collection(OrdersSuite.Name)]
 public sealed class ProviderReconciliationLeaseTests(CommerceKeycloakFixture keycloak)
 {
     /// <summary>Prevents a stale provider observation from mutating state after a reclaimed lease completes.</summary>

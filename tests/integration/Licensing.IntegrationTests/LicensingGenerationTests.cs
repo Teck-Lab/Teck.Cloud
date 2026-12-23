@@ -10,7 +10,6 @@ namespace Licensing.IntegrationTests;
 
 /// <summary>Proves the durable and cryptographic behavior of the two Licensing v2 operations.</summary>
 /// <param name="keycloak">Disposable production-profile identity provider.</param>
-[Collection(LicensingSuite.Name)]
 public sealed class LicensingGenerationTests(CommerceKeycloakFixture keycloak)
 {
     private const uint Initial = 5;

@@ -9,7 +9,6 @@ namespace Orders.IntegrationTests;
 
 /// <summary>Placement work leases, terminal probes, proof expiry and stalled durable delivery.</summary>
 /// <param name="keycloak">The shared disposable identity provider.</param>
-[Collection(OrdersSuite.Name)]
 public sealed class PlacementDurabilityTests(CommerceKeycloakFixture keycloak)
 {
     /// <summary>Expired placement proof fails closed, then due work restores access without another approval.</summary>

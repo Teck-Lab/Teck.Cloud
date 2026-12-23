@@ -40,6 +40,8 @@ jobs:
       head: ${{ github.event.merge_group.head_sha || steps.shas.outputs.head }}
       child: ${{ steps.plan.outputs.child }}
       backend: ${{ steps.plan.outputs.backend }}
+      unit: ${{ steps.plan.outputs.backend }}
+      integration_projects: ${{ steps.inventory.outputs.projects }}
       static: ${{ steps.plan.outputs.static }}
       aspire: ${{ steps.plan.outputs.aspire }}
       kubernetes: ${{ steps.plan.outputs.kubernetes }}
@@ -80,6 +82,11 @@ jobs:
       - &install
         name: Install pinned workspace dependencies
         run: bun install --frozen-lockfile
+      - name: Discover integration projects
+        id: inventory
+        run: |
+          projects=$(node tools/backend-tests.mjs --matrix)
+          echo "projects=$projects" >> "$GITHUB_OUTPUT"
       - name: Select affected verification jobs
         id: plan
         env:
@@ -129,7 +136,7 @@ jobs:
           BACKEND: ${{ needs.scope.outputs.backend }}
         run: |
           bun run nx affected -t build lint typecheck --parallel=2
-          # The backend job runs every .NET unit and integration suite.
+          # The unit job runs every .NET unit suite.
           exclude=()
           if [[ "$BACKEND" == true ]]; then exclude+=('tests/unit/**'); fi
           if [[ "$CHILD" != true && "$BACKEND" == true ]]; then
@@ -181,8 +188,7 @@ jobs:
         run: docker load -i "$RUNNER_TEMP/identity/keycloak.tar"
       - name: Materialize the first-run empty-tree baseline
         run: git hash-object -w -t tree --stdin < /dev/null
-      - &integration-browser
-        name: Install Chromium for Keycloak integration
+      - name: Install Chromium for Keycloak integration
         run: |
           dotnet build tests/integration/SharedKernel.Infrastructure.IntegrationTests/SharedKernel.Infrastructure.IntegrationTests.csproj -c Release --no-restore
           # Use the hosted runner's system libraries without refreshing unrelated APT feeds.
@@ -201,10 +207,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  backend:
-    name: Unit and integration tests
+  unit:
+    name: Unit tests and solution build
     if: needs.scope.outputs.backend == 'true'
-    needs: [scope, identity]
+    needs: scope
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -218,18 +224,49 @@ jobs:
       - *install
       - name: Restore .NET projects
         run: dotnet restore Teck.Cloud.slnx --locked-mode
+      - name: Build solution
+        run: dotnet build Teck.Cloud.slnx -c Release --no-restore
+      - name: Run unit tests
+        run: exec node tools/backend-tests.mjs --unit
+
+  backend:
+    name: Integration (${{ matrix.project }})
+    if: needs.scope.outputs.backend == 'true'
+    needs: [scope, identity]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.scope.outputs.integration_projects) }}
+    env:
+      NX_BASE: ${{ needs.scope.outputs.base }}
+      NX_HEAD: ${{ needs.scope.outputs.head }}
+      PROJECT: ${{ matrix.project }}
+    steps:
+      - *checkout
+      - *node
+      - *bun
+      - *dotnet
+      - *install
+      - name: Restore integration dependencies
+        run: dotnet restore "$PROJECT" --locked-mode
+      - name: Build integration project
+        run: dotnet build "$PROJECT" -c Release --no-restore
       - name: Download the shared Keycloak image
+        if: "!endsWith(matrix.project, '/SharedKernel.Persistence.IntegrationTests.csproj')"
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.identity.outputs.archive }}
           path: ${{ runner.temp }}/identity
       - name: Load the shared Keycloak image
+        if: "!endsWith(matrix.project, '/SharedKernel.Persistence.IntegrationTests.csproj')"
         run: docker load -i "$RUNNER_TEMP/identity/keycloak.tar"
-      - *integration-browser
-      - name: Build test projects
-        run: dotnet build Teck.Cloud.slnx -c Release --no-restore
-      - name: Run unit and integration tests
-        run: exec node tools/backend-tests.mjs
+      - name: Install Chromium for Keycloak integration
+        if: endsWith(matrix.project, '/SharedKernel.Infrastructure.IntegrationTests.csproj')
+        run: pwsh tests/integration/SharedKernel.Infrastructure.IntegrationTests/bin/Release/net10.0/playwright.ps1 install chromium
+      - name: Run integration tests
+        run: exec node tools/backend-tests.mjs "$PROJECT"
 
   aspire:
     name: Application E2E
@@ -456,7 +493,7 @@ jobs:
   check:
     name: Affected checks
     if: always()
-    needs: [scope, fast, static, backend, aspire, kubernetes, identity, images]
+    needs: [scope, fast, static, unit, backend, aspire, kubernetes, identity, images]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

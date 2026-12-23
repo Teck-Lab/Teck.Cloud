@@ -18,7 +18,6 @@ namespace Orders.IntegrationTests;
 /// <summary>Stripe Billing request and settlement conformance over the real adapter and signed fixture.</summary>
 /// <param name="keycloak">The shared disposable identity provider.</param>
 /// <param name="shared">The shared Orders app fixture.</param>
-[Collection(OrdersSuite.Name)]
 public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keycloak, OrdersHarnessFixture shared) : IClassFixture<OrdersHarnessFixture>
 {
     /// <summary>The provider rejects options Stripe forbids in subscription mode.</summary>

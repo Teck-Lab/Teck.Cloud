@@ -27,7 +27,6 @@ using AdminGatewayHostApi = Teck.Cloud.Commerce.AdminGateway.Host.AdminGatewayHo
 namespace AdminGateway.IntegrationTests;
 
 /// <summary>Verifies the isolated Admin catalogue surface, its Basic challenge and its allowlist-only fetch.</summary>
-[Collection(AdminGatewaySuite.Name)]
 public sealed class ApiCatalogueTests
 {
     private const string CataloguePassword = "fixture-catalogue-password";

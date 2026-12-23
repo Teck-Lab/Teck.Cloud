@@ -201,16 +201,27 @@ async function runProject(project, signal, timeoutMs, graceMs, cancellation) {
   return status;
 }
 
-export async function runQueue({
-  signal = new AbortController().signal,
-  timeoutFor = projectTimeoutMs,
-  graceMs = 15_000,
-} = {}) {
+async function selectedProjects(selection) {
+  if (selection === "--unit") return projectsUnder("tests/unit");
+  if (selection !== undefined) {
+    const available = await projectsUnder("tests/integration");
+    if (!available.includes(selection)) throw Error("Unknown integration test project");
+    return [selection];
+  }
   const [unit, integration] = await Promise.all([
     projectsUnder("tests/unit"),
     projectsUnder("tests/integration"),
   ]);
-  const projects = [...unit, ...integration];
+  return [...unit, ...integration];
+}
+
+export async function runQueue({
+  selection,
+  signal = new AbortController().signal,
+  timeoutFor = projectTimeoutMs,
+  graceMs = 15_000,
+} = {}) {
+  const projects = await selectedProjects(selection);
   const statuses = projects.map(() => "NOT RUN");
   const cancellation = { abortedAt: signal.aborted ? performance.now() : null };
   const markAborted = () => {
@@ -250,7 +261,13 @@ if (import.meta.main) {
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", terminate);
   try {
-    process.exitCode = await runQueue({ signal: controller.signal });
+    const [selection, ...extra] = process.argv.slice(2);
+    if (extra.length) throw Error("Expected one backend test selection");
+    if (selection === "--matrix") {
+      console.log(JSON.stringify(await projectsUnder("tests/integration")));
+    } else {
+      process.exitCode = await runQueue({ selection, signal: controller.signal });
+    }
   } catch (error) {
     console.error(`Backend tests: ${error.message}`);
     process.exitCode = cancellationCodes[controller.signal.reason] ?? 1;

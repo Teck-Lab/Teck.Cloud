@@ -7,7 +7,6 @@ namespace Orders.IntegrationTests;
 
 /// <summary>Asserts the running private hosts expose only the three retained v2 RPCs and no reflection surface.</summary>
 /// <param name="keycloak">The shared disposable identity provider that owns the real commerce stack.</param>
-[Collection(OrdersSuite.Name)]
 public sealed class CommercePrivateRpcInventoryTests(CommerceKeycloakFixture keycloak)
 {
     private static readonly string[] OrdersRpc =

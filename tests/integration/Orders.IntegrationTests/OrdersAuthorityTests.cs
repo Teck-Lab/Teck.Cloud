@@ -15,7 +15,7 @@ namespace Orders.IntegrationTests;
 /// <summary>Exercises the real Orders listener, Keycloak validation, operation policies and tenant scopes.</summary>
 /// <param name="keycloak">Shared disposable Keycloak server.</param>
 /// <param name="shared">The shared Orders app fixture.</param>
-[Collection(OrdersSuite.Name)]
+[Collection<OrdersSuite>]
 public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, OrdersHarnessFixture shared) : IClassFixture<OrdersHarnessFixture>
 {
     /// <summary>Missing permissions and malformed RPC bindings must precede protected Orders data access.</summary>

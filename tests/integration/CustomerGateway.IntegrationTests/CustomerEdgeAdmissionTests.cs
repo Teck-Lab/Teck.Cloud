@@ -10,7 +10,6 @@ namespace CustomerGateway.IntegrationTests;
 
 /// <summary>Proves the real customer principal is admitted before exchange and forwarding.</summary>
 /// <param name="keycloak">The shared disposable Keycloak realm.</param>
-[Collection(CustomerGatewaySuite.Name)]
 public sealed class CustomerEdgeAdmissionTests(CommerceKeycloakFixture keycloak)
 {
     /// <summary>A missing bearer does not reach either dependency.</summary>

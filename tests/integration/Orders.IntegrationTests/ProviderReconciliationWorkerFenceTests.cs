@@ -17,7 +17,6 @@ namespace Orders.IntegrationTests;
 
 /// <summary>Runs the production payment worker over both payment job kinds under one order fence.</summary>
 /// <param name="keycloak">The shared disposable identity provider.</param>
-[Collection(OrdersSuite.Name)]
 public sealed class ProviderReconciliationWorkerFenceTests(CommerceKeycloakFixture keycloak)
 {
     /// <summary>A contender worker must defer without a provider call or receipt settlement.</summary>

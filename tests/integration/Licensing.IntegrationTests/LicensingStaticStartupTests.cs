@@ -30,7 +30,6 @@ namespace Licensing.IntegrationTests;
 /// plus the absolute <c language="csharp">TECK_COMMERCE_STATIC_ROOT</c> and untouched same-revision <c language="csharp">TECK_COMMERCE_STATIC_PRISTINE_ROOT</c> copies.
 /// Unset means the positive startup run.
 /// </remarks>
-[Collection(LicensingSuite.Name)]
 public sealed class LicensingStaticStartupTests(CommerceKeycloakFixture keycloak)
 {
     private const uint Revision = 1;

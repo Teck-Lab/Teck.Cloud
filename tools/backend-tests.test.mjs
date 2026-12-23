@@ -120,6 +120,23 @@ function fixture(inventory, { mode = "pass", installDotnet = true } = {}) {
   };
 }
 
+test("matrix discovery covers each project and selection cannot run an arbitrary path", async (t) => {
+  for (const [args, expected] of [
+    [["--unit"], [A, B]],
+    [[C], [C]],
+    [[D], [D]],
+    [["--matrix"], []],
+    [["tests/integration/../bad.csproj"], []],
+  ]) {
+    const checkout = fixture(projects, { mode: "pass" });
+    const run = start(t, checkout, { nodeArgs: [fileURLToPath(runner), ...args] });
+    const { code, output } = await run.result;
+    assert.equal(code, args[0].includes("..") ? 1 : 0, output);
+    if (args[0] === "--matrix") assert.deepEqual(JSON.parse(output), [C, D]);
+    checkArgs(checkout.events(), expected);
+  }
+});
+
 // Minimal Linux containers may not reap orphaned grandchildren. A supervisor
 // reaps them while Node verifies that the process group is gone before it exits.
 const subreaper = `
@@ -359,10 +376,8 @@ test("external SIGINT completes before the hosted SIGINT/SIGTERM cutoff in the a
   const workflow = parseYaml(
     fs.readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"),
   );
-  const step = workflow.jobs.backend.steps.find(
-    ({ name }) => name === "Run unit and integration tests",
-  );
-  assert.equal(step.run, "exec node tools/backend-tests.mjs");
+  const step = workflow.jobs.unit.steps.find(({ name }) => name === "Run unit tests");
+  assert.equal(step.run, "exec node tools/backend-tests.mjs --unit");
   const checkout = fixture(projects, { mode: "cancel" });
   fs.mkdirSync(path.join(checkout.cwd, "tools"));
   fs.copyFileSync(fileURLToPath(runner), path.join(checkout.cwd, "tools/backend-tests.mjs"));
@@ -410,7 +425,7 @@ test("external SIGINT completes before the hosted SIGINT/SIGTERM cutoff in the a
   assert(output.includes(`${A}: descendant received TERM`), output);
   assert(output.includes(`${B}: descendant received TERM`), output);
   assert.doesNotMatch(output, /Rerun:|: FAIL|cleanup failed/);
-  checkSummary(output, [`${A}: CANCELLED`, `${B}: CANCELLED`, `${C}: NOT RUN`, `${D}: NOT RUN`]);
+  checkSummary(output, [`${A}: CANCELLED`, `${B}: CANCELLED`]);
 });
 
 test("external cancellation shortens a per-project timeout cleanup already underway", {

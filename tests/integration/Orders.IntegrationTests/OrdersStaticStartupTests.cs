@@ -28,7 +28,6 @@ namespace Orders.IntegrationTests;
 /// plus the absolute <c language="csharp">TECK_COMMERCE_STATIC_ROOT</c> and untouched same-revision <c language="csharp">TECK_COMMERCE_STATIC_PRISTINE_ROOT</c> copies.
 /// Unset means the positive startup run.
 /// </remarks>
-[Collection(OrdersSuite.Name)]
 public sealed class OrdersStaticStartupTests(CommerceKeycloakFixture keycloak)
 {
     /// <summary>The Orders host attaches its pre-generated registry without an assembly scan or dynamic code.</summary>

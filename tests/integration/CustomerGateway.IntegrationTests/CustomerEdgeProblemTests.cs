@@ -11,7 +11,6 @@ namespace CustomerGateway.IntegrationTests;
 
 /// <summary>Proves the edge preserves declared problem responses and does not retry or follow redirects.</summary>
 /// <param name="keycloak">The shared disposable Keycloak realm.</param>
-[Collection(CustomerGatewaySuite.Name)]
 public sealed class CustomerEdgeProblemTests(CommerceKeycloakFixture keycloak)
 {
     private const string Query = "?limit=17&cursor=next%2Fpage%3D";

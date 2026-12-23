@@ -15,7 +15,6 @@ namespace Orders.IntegrationTests;
 
 /// <summary>Exercises the real resolver and scoped PostgreSQL reread through every Orders customer HTTP surface.</summary>
 /// <param name="fixture">The seeded active Orders checkout and real host.</param>
-[Collection(OrdersSuite.Name)]
 public sealed class OrdersProjectionTests(OrdersProjectionFixture fixture) : IClassFixture<OrdersProjectionFixture>
 {
     /// <summary>A scoped miss rereads generation seven and confirms generation eight, not the signed revision.</summary>

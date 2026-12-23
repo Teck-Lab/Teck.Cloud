@@ -7,9 +7,8 @@ using Xunit;
 namespace Orders.IntegrationTests;
 
 /// <summary>Proves the basket read path follows Orders WAL replay, independently of placement.</summary>
-/// <param name="keycloak">The collection-owned identity provider.</param>
+/// <param name="keycloak">The assembly-owned identity provider.</param>
 /// <param name="shared">One explicitly migrated primary for both read configurations.</param>
-[Collection(OrdersSuite.Name)]
 public sealed class OrdersServiceReplicaTests(CommerceKeycloakFixture keycloak, OrdersHarnessFixture shared) : IClassFixture<OrdersHarnessFixture>
 {
     private const string HistorySql = """SELECT jsonb_agg(h ORDER BY h."MigrationId")::text FROM public."__EFMigrationsHistory" h""";

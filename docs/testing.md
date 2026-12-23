@@ -114,11 +114,24 @@ Assert the old entitlement is rejected, not merely that the projection is stale.
 Existing `CommerceAuthorityTests` in `tests/integration/Commerce.IntegrationTests`
 covers the primary-authority stale-projection rejection when run through
 `bun run nx run commerce-backend-integration:test:integration` (or
-`bun run test:integration` for all integration projects). The physical placement
-standby fixture is placement data only; no current suite proves a service read
-path. The planned app integration suites must supply the separate
-pause/write/stale/resume proof before a service-replica read claim; do not cite
-their targets as existing coverage.
+`bun run test:integration` for all integration projects). The Orders service replica test
+pauses WAL replay on its own standby. The placement standby remains a separate proof.
+
+## Integration test lifetimes
+
+Orders and Licensing run up to two collections at once. Each gateway permits four.
+Each assembly provisions its own Keycloak realm and users once. Independent classes
+can overlap. The Orders authority collection runs alone because its stale-read test
+clears process-wide pools. Keep the assembled Commerce suite serial while its tests
+share application state.
+
+Persistence runs up to two individual tests concurrently and creates its EF schema once. Durable checkout tests migrate the Orders
+write database and seed shared and dedicated placement targets once per class.
+Each test receives private PostgreSQL copies named `test_<guid>`. Keep the template
+idle and connect to the maintenance database to create and drop copies. Roles
+are server-wide, so avoid changing shared role definitions. Use fresh services
+for replication and failures that affect a server. Retain per-case queues and
+caches where a test can leave work running after an assertion.
 
 ## Identity acceptance
 

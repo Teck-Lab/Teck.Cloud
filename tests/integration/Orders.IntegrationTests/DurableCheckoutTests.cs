@@ -19,8 +19,8 @@ namespace Orders.IntegrationTests;
 
 /// <summary>Durable checkout, replay, reordering and generation fences over real infrastructure.</summary>
 /// <param name="keycloak">The shared disposable identity provider.</param>
-[Collection(OrdersSuite.Name)]
-public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
+/// <param name="databases">Migrated databases cloned for each checkout.</param>
+public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak, OrdersDatabaseFixture databases) : IClassFixture<OrdersDatabaseFixture>
 {
     /// <summary>One intent survives concurrency, restart and basket replacement.</summary>
     /// <returns>The durability assertion task.</returns>
@@ -28,7 +28,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task ConcurrentRestartAndBasketReplacementKeepOneIntent_Orders()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var basket = await OrdersFlow.PutBasketAsync(
@@ -75,7 +75,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task PaidAndUnpaidNotificationsNeverRegressCurrentState()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await OrdersFlow.CreatePayableOrderAsync(
@@ -128,7 +128,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task UnpaidRejectedAndUnreadyOrdersNeverActivate_Orders()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var staffToken = await stack.AdminTokenAsync(keycloak.StaffFull, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         using var admin = stack.Http();
@@ -192,7 +192,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task ExpiredBoundCheckoutUrlIsWithheldWithoutSecondCreate_Orders()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -244,7 +244,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task BasketConflictsPreserveTheWinningRevision()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, ct).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, ct, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, ct).ConfigureAwait(true);
         using var customer = stack.Http();
         const string path = "/v1/commerce/basket";
@@ -285,7 +285,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task BoundCheckoutVerifiesPaidSessionWithoutWebhook()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -341,7 +341,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task OverlappingPaymentObservationsNeverRegressCommittedState()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         await using var dataSource = NpgsqlDataSource.Create(stack.Postgres.Orders.ConnectionString);
         var order = await ProviderReconciliationLeaseTestHelpers.SettleOrderAsync(keycloak, stack, cancellationToken).ConfigureAwait(true);
         await BoundedWait.UntilAsync(
@@ -378,7 +378,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task RenewalJobReschedulesWhenFundingRefundLeavesOpenRenewal()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var order = await ProviderReconciliationLeaseTestHelpers.SettleOrderAsync(keycloak, stack, cancellationToken).ConfigureAwait(true);
         await OrdersFlow.AwaitNoPendingVerificationAsync(stack, order.OrderId, cancellationToken).ConfigureAwait(true);
         var connectionString = stack.Postgres.Orders.ConnectionString;
@@ -445,7 +445,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task StalePaymentObservationLeavesVerificationJobAndReceiptsActionable()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var connectionString = stack.Postgres.Orders.ConnectionString;
         await using var dataSource = NpgsqlDataSource.Create(connectionString);
         var order = await ProviderReconciliationLeaseTestHelpers.SettleOrderAsync(keycloak, stack, cancellationToken).ConfigureAwait(true);
@@ -520,7 +520,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task FenceRequiredCommandRejectsSupersededPaymentFence()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var connectionString = stack.Postgres.Orders.ConnectionString;
         await using var dataSource = NpgsqlDataSource.Create(connectionString);
         var order = await ProviderReconciliationLeaseTestHelpers.SettleOrderAsync(keycloak, stack, cancellationToken).ConfigureAwait(true);
@@ -592,7 +592,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task MismatchedProviderAccountOrModeNeverMutatesPaymentState()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var connectionString = stack.Postgres.Orders.ConnectionString;
         await using var dataSource = NpgsqlDataSource.Create(connectionString);
         var order = await ProviderReconciliationLeaseTestHelpers.SettleOrderAsync(keycloak, stack, cancellationToken).ConfigureAwait(true);
@@ -660,7 +660,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task LegacyBoundSessionsWithoutExpiryRefreshAfterMigrationBackfill()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var connectionString = stack.Postgres.Orders.ConnectionString;
@@ -778,7 +778,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task ExpiredLegacyBoundSessionClearsStaleUrlAfterBackfill()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var connectionString = stack.Postgres.Orders.ConnectionString;
@@ -876,7 +876,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task InconclusiveCheckoutRecoveryResumesAcrossRestartAndBindsOnce()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -1011,7 +1011,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task CheckoutRecoveryResumesBeyondTenPageScanBudgetAcrossRestart()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -1137,7 +1137,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task IncompleteFilteredSessionListKeepsRecoveryIncompleteAndActionable()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -1212,7 +1212,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task SearchAndFilteredDiscoveryResumePersistedProviderPagesAcrossRestart()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -1283,7 +1283,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task StalledSessionScanCursorReturnsBoundedIncompleteAndResumes()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -1362,7 +1362,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task KnownProviderSessionOutsideAttemptWindowIsNotRefreshed()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -1400,7 +1400,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task AmbiguousCheckoutRecoversBoundProviderSessionWithoutSecondCreate()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -1430,7 +1430,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task CreateSelectionLookupCheckpointPersistsAndResumesWithoutCreate()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -1515,7 +1515,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task EffectiveAccountMismatchKeepsLookupJobRetryableAndRecoversWithoutCreate()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -1561,7 +1561,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task AttemptWindowSubscriptionMismatchClearsRecoveryAndFreshScanAdoptsSession()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -1636,7 +1636,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task ProviderNoRetryGuidanceForbidsCreateOnLaterClaims()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -1680,7 +1680,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task ExpiredCheckoutLeaseForcesLookupOnlyWithoutAnotherCreate()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -1746,7 +1746,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task PersistedCreateDeadlineBlocksLongerAmbiguitySetting()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -1811,7 +1811,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task PreDispatchLeaseExpiryReleasesUndispatchedCheckout()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -1891,7 +1891,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task StaleUndispatchedReleaseCannotOverwriteSuccessorCheckoutLease()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -1993,7 +1993,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task GracefulShutdownPersistsUndispatchedCheckoutRelease()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -2077,7 +2077,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task UncertainDispatchLeaseExpiryForcesLookupOnly()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -2144,7 +2144,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task PredecessorSchemaBackfillPreservesLookupOnlyRecovery()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -2262,7 +2262,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task EarlierRevisionMigrationIsCorrectedForward()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -2379,7 +2379,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task AlreadyAppliedMigrationRestoresProvableNoDispatchCreate()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -2526,7 +2526,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task RecoveryWindowOnlyStateStaysLookupOnly()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -2668,7 +2668,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task FullPredecessorSequenceRestoresProvableNoDispatchCreate()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
@@ -2832,7 +2832,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task ShortConfiguredCutoffSurvivesLongerRestart()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var token = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();
         var connectionString = stack.Postgres.Orders.ConnectionString;
@@ -2945,7 +2945,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
     public async Task SettledFutureRenewalCannotMaskLostFundingReversal()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken).ConfigureAwait(true);
+        await using var stack = await OrdersHarness.StartAsync(keycloak, cancellationToken, databases.Template).ConfigureAwait(true);
         var customerToken = await stack.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
         var staffToken = await stack.AdminTokenAsync(keycloak.StaffFull, cancellationToken).ConfigureAwait(true);
         using var customer = stack.Http();

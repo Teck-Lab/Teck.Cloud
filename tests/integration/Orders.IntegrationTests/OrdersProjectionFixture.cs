@@ -3,7 +3,7 @@ using Xunit;
 namespace Orders.IntegrationTests;
 
 /// <summary>Shares two settled active Orders checkouts across the serial projection matrix; each case restores the sampled row.</summary>
-/// <param name="keycloak">Collection-owned identity provider.</param>
+/// <param name="keycloak">Assembly-owned identity provider.</param>
 public sealed class OrdersProjectionFixture(CommerceKeycloakFixture keycloak) : IAsyncLifetime
 {
     private OrdersHarness? _harness;

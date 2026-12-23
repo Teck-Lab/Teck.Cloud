@@ -41,6 +41,14 @@ public static class Db
             : null;
     }
 
+    internal static void Release(string connectionString)
+    {
+        if (DataSources.TryRemove(connectionString, out var source))
+        {
+            source.Dispose();
+        }
+    }
+
     /// <summary>Disposes cached pools after an administrative termination so the next assertion reconnects.</summary>
     internal static void Reset()
     {

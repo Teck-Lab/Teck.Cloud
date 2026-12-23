@@ -11,7 +11,6 @@ namespace Licensing.IntegrationTests;
 
 /// <summary>Checks Licensing's owning document, private listener, and live RPC inventory.</summary>
 /// <param name="keycloak">The disposable identity provider.</param>
-[Collection(LicensingSuite.Name)]
 public sealed class LicensingHostTests(CommerceKeycloakFixture keycloak)
 {
     private const string DocumentPath = "/openapi/licensing-v1.json";

@@ -9,7 +9,6 @@ namespace Orders.IntegrationTests;
 
 /// <summary>Regenerates the committed Wolverine handler sources for the Orders host in one disposable candidate copy.</summary>
 /// <param name="keycloak">The shared disposable identity provider.</param>
-[Collection(OrdersSuite.Name)]
 public sealed class OrdersHandlerGenerationTests(CommerceKeycloakFixture keycloak)
 {
     private const string HostProject = "src/services/commerce/orders/Orders.Host/Orders.Host.csproj";

@@ -13,7 +13,6 @@ namespace Orders.IntegrationTests;
 /// <summary>Proves the real owning Commerce hosts publish their own versioned API documents directly.</summary>
 /// <param name="keycloak">The shared disposable identity provider that owns the real commerce stack.</param>
 /// <param name="shared">The shared Orders app fixture.</param>
-[Collection(OrdersSuite.Name)]
 public sealed class CommerceOwningHostDocumentTests(CommerceKeycloakFixture keycloak, OrdersHarnessFixture shared) : IClassFixture<OrdersHarnessFixture>
 {
     private const string OrdersDocumentPath = "/openapi/orders-v1.json";

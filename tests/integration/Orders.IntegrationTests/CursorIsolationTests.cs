@@ -8,7 +8,6 @@ namespace Orders.IntegrationTests;
 
 /// <summary>Exercises opaque cursor isolation with real Keycloak principals, Orders HTTP and committed PostgreSQL orders.</summary>
 /// <param name="keycloak">Shared disposable Keycloak server.</param>
-[Collection(OrdersSuite.Name)]
 public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
 {
     private const string CustomerOrders = "/v1/commerce/orders";

@@ -14,7 +14,6 @@ namespace CustomerGateway.IntegrationTests;
 
 /// <summary>Proves the six customer operations use the Orders HTTP wire and the real realm exchange.</summary>
 /// <param name="keycloak">The shared disposable Keycloak realm.</param>
-[Collection(CustomerGatewaySuite.Name)]
 public sealed class CustomerEdgeForwardingTests(CommerceKeycloakFixture keycloak)
 {
     private const string CorrelationHeader = "X-Correlation-ID";

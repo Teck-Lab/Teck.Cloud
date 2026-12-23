@@ -10,7 +10,6 @@ namespace Licensing.IntegrationTests;
 
 /// <summary>Regenerates the committed Wolverine handler sources for the Licensing host in one disposable candidate copy.</summary>
 /// <param name="keycloak">The shared disposable identity provider.</param>
-[Collection(LicensingSuite.Name)]
 public sealed class LicensingHandlerGenerationTests(CommerceKeycloakFixture keycloak)
 {
     private const string HostProject = "src/services/commerce/licensing/Licensing.Host/Licensing.Host.csproj";

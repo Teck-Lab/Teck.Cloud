@@ -12,7 +12,6 @@ namespace Licensing.IntegrationTests;
 /// <summary>Observes the real Licensing listener's authorization, directory, and binding boundaries.</summary>
 /// <param name="keycloak">Disposable identity provider for both fixture realms.</param>
 /// <param name="fixture">The Licensing deployment shared by these sequential denial witnesses.</param>
-[Collection(LicensingSuite.Name)]
 public sealed class LicensingDenialTests(CommerceKeycloakFixture keycloak, LicensingDenialTests.Dependencies fixture)
     : IClassFixture<LicensingDenialTests.Dependencies>
 {

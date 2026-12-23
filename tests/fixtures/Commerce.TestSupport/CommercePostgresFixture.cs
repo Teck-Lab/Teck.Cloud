@@ -6,6 +6,7 @@ using DotNet.Testcontainers.Configurations;
 using DotNet.Testcontainers.Networks;
 using Npgsql;
 using Testcontainers.PostgreSql;
+using TestSupport;
 using Xunit;
 
 namespace Commerce.TestSupport;
@@ -98,6 +99,10 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
     private readonly string _tlsDirectory = Path.Combine(Path.GetTempPath(), "commerce-tls-" + RandomNumberGenerator.GetHexString(12));
     private readonly INetwork _network = new NetworkBuilder().Build();
     private readonly bool _provisionDedicatedStandby;
+    private readonly bool _ordersOnly;
+    private readonly PostgresTestDatabase? _ordersCopy;
+    private readonly PostgresTestDatabase? _sharedCopy;
+    private readonly PostgresTestDatabase? _dedicatedCopy;
     private PostgreSqlContainer _orders = null!;
     private PostgreSqlContainer _licensing = null!;
     private PostgreSqlContainer _shared = null!;
@@ -114,9 +119,27 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
 
     /// <summary>Initializes a new instance of the <see cref="CommercePostgresFixture"/> class, optionally omitting the dedicated placement standby.</summary>
     /// <param name="provisionDedicatedStandby">Whether to provision the dedicated placement physical standby.</param>
-    internal CommercePostgresFixture(bool provisionDedicatedStandby)
+    /// <param name="ordersOnly">Omit the Licensing primary when Licensing is a test double.</param>
+    internal CommercePostgresFixture(bool provisionDedicatedStandby, bool ordersOnly = false)
     {
         _provisionDedicatedStandby = provisionDedicatedStandby;
+        _ordersOnly = ordersOnly;
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="CommercePostgresFixture"/> class with private databases on the template servers.</summary>
+    /// <param name="template">Owns the servers, logins and TLS files.</param>
+    internal CommercePostgresFixture(CommercePostgresFixture template)
+    {
+        _ordersOnly = true;
+        _password = template._password;
+        _tenantOnePassword = template._tenantOnePassword;
+        _tenantTwoPassword = template._tenantTwoPassword;
+        _ordersCopy = new PostgresTestDatabase(template.Orders.ConnectionString);
+        _sharedCopy = new PostgresTestDatabase(template.SharedTarget.ConnectionString);
+        _dedicatedCopy = new PostgresTestDatabase(template.DedicatedTarget.ConnectionString);
+        Orders = CopyEndpoint(template.Orders, _ordersCopy);
+        SharedTarget = CopyEndpoint(template.SharedTarget, _sharedCopy);
+        DedicatedTarget = CopyEndpoint(template.DedicatedTarget, _dedicatedCopy);
     }
 
     /// <summary>Gets the Orders service database endpoint.</summary>
@@ -159,7 +182,12 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
     {
         get
         {
-            var ids = new List<string> { _orders.Id, _licensing.Id, _shared.Id, _dedicated.Id };
+            var ids = new List<string> { _orders.Id, _shared.Id, _dedicated.Id };
+            if (!_ordersOnly)
+            {
+                ids.Add(_licensing.Id);
+            }
+
             if (_standby is not null)
             {
                 ids.Add(_standby.Id);
@@ -199,19 +227,33 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         deadline.CancelAfter(TimeSpan.FromMinutes(6));
+        if (_ordersCopy is not null && _sharedCopy is not null && _dedicatedCopy is not null)
+        {
+            await Task.WhenAll(_ordersCopy.CreateAsync(deadline.Token), _sharedCopy.CreateAsync(deadline.Token), _dedicatedCopy.CreateAsync(deadline.Token)).ConfigureAwait(false);
+            return;
+        }
+
         CreateTlsFiles();
         await _network.CreateAsync(deadline.Token).ConfigureAwait(false);
         _orders = CreateContainer("commerce-orders-db", "orders");
-        _licensing = CreateContainer("commerce-licensing-db", "licensing");
+        if (!_ordersOnly)
+        {
+            _licensing = CreateContainer("commerce-licensing-db", "licensing");
+        }
+
         _shared = CreateContainer("commerce-shared-target", "commerce_fixture");
         _dedicated = CreateContainer("commerce-dedicated-target", "dedicated_tenant");
         await Task.WhenAll(
             _orders.StartAsync(deadline.Token),
-            _licensing.StartAsync(deadline.Token),
+            _ordersOnly ? Task.CompletedTask : _licensing.StartAsync(deadline.Token),
             _shared.StartAsync(deadline.Token),
             _dedicated.StartAsync(deadline.Token)).ConfigureAwait(false);
         Orders = Endpoint(_orders, "orders");
-        Licensing = Endpoint(_licensing, "licensing");
+        if (!_ordersOnly)
+        {
+            Licensing = Endpoint(_licensing, "licensing");
+        }
+
         SharedTarget = Endpoint(_shared, "commerce_fixture");
         DedicatedTarget = Endpoint(_dedicated, "dedicated_tenant");
 
@@ -229,6 +271,15 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
+        if (_ordersCopy is not null && _sharedCopy is not null && _dedicatedCopy is not null)
+        {
+            Db.Release(_ordersCopy.ConnectionString);
+            Db.Release(_sharedCopy.ConnectionString);
+            Db.Release(_dedicatedCopy.ConnectionString);
+            await CommerceFixtureCleanup.DisposeAsync(_ordersCopy, _sharedCopy, _dedicatedCopy).ConfigureAwait(false);
+            return;
+        }
+
         try
         {
             await CommerceFixtureCleanup.DisposeAsync(_ordersStandby, _standby, _dedicated, _shared, _licensing, _orders, _network).ConfigureAwait(false);
@@ -314,6 +365,9 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
         var standby = Endpoint(_ordersStandby, Orders.Database);
         return (standby with { ConnectionString = Connection(standby, reader, password) }, Connection(Orders, reader, password));
     }
+
+    private static PostgresEndpoint CopyEndpoint(PostgresEndpoint source, PostgresTestDatabase copy) =>
+        source with { Database = copy.Name, ConnectionString = copy.ConnectionString, AdminConnectionString = copy.ConnectionString };
 
     private static string Connection(PostgresEndpoint endpoint, string user, string password) =>
         new NpgsqlConnectionStringBuilder(endpoint.ConnectionString)

@@ -11,7 +11,6 @@ namespace CustomerGateway.IntegrationTests;
 
 /// <summary>Proves the customer edge exposes only the documented Orders proxy surface.</summary>
 /// <param name="keycloak">The shared disposable Keycloak realm.</param>
-[Collection(CustomerGatewaySuite.Name)]
 public sealed class CustomerEdgeSurfaceTests(CommerceKeycloakFixture keycloak)
 {
     /// <summary>Checks the effective YARP inventory and authenticated probes for forbidden aliases and routes.</summary>

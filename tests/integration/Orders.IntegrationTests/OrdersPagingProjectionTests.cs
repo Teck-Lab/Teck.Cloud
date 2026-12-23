@@ -12,7 +12,6 @@ namespace Orders.IntegrationTests;
 
 /// <summary>Proves the real Orders listing freezes page membership and its opaque cursor before entitlement resolution.</summary>
 /// <param name="keycloak">Shared disposable Keycloak server.</param>
-[Collection(OrdersSuite.Name)]
 public sealed class OrdersPagingProjectionTests(CommerceKeycloakFixture keycloak)
 {
     /// <summary>A refreshed item can move within its fixed page without changing the original cursor.</summary>

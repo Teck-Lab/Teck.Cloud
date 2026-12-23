@@ -47,13 +47,19 @@ all selected image builds. Static handler verification exercises generated paths
 | Documentation only                                    | Workspace checks and affected targets                                   | Same                                                          |
 
 Use the target branch, never the source branch, to select child behavior. Mixed
-changes retain the applicable backend checks. The backend job builds Release and runs every .NET
-unit and integration project. Two projects run in parallel. Commerce integration
-has a 25-minute limit, Orders integration has a 20-minute limit and each other
-project has 10 minutes. Commerce starts near the beginning and Orders starts
-after the fast suites, keeping both limits and the remaining suites within the
-30-minute job budget. A failed, empty or timed-out suite fails the job. No
-coverage report is needed.
+changes retain the applicable backend checks. The unit job starts after scope selection, builds the full solution in Release
+and runs all .NET unit projects. The integration matrix discovers every project
+under `tests/integration` and runs each on a separate runner. Each runner restores
+its project in locked mode and builds its dependencies. Only the Infrastructure
+integration job installs Chromium. Persistence skips the Keycloak download.
+A failed project leaves its siblings running so the PR shows all failures.
+
+Commerce has a 25-minute test limit, Orders has 20 minutes and each other project
+has 10 minutes. A failed, empty or timed-out suite fails Affected checks. Coverage
+reports remain optional. To reproduce a lane from a Release build, run
+`node tools/backend-tests.mjs --unit` or pass one project path from
+`node tools/backend-tests.mjs --matrix`. With no argument, the local runner
+still runs both suites with two project slots.
 The fast job still runs affected component tests. UI-only changes skip Redis
 failover but can affect the deployed Keycloak image. Outside integration-target
 PRs, KIND selection includes platform paths, identity fixtures, shared build

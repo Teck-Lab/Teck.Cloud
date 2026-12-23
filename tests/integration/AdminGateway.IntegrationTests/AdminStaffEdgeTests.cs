@@ -17,7 +17,6 @@ namespace AdminGateway.IntegrationTests;
 
 /// <summary>Exercises the four Admin operations with real Keycloak staff credentials and controlled Orders HTTP.</summary>
 /// <param name="keycloak">The shared disposable Keycloak realms.</param>
-[Collection(AdminGatewaySuite.Name)]
 public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak)
 {
     private const string CorrelationHeader = "X-Correlation-ID";
