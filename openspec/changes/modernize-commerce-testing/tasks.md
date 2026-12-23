@@ -2,6 +2,8 @@
 
 Canonical outcome: [Teck.Cloud #76](https://github.com/Teck-Lab/Teck.Cloud/issues/76). This reconciliation carries forward accepted scope on the #105 main base; it does not recreate children or reopen unchanged approvals. TECCL-46 (01 readiness) and TECCL-49 (04) are Done. Native stages: TECCL-46=1, TECCL-47=2, TECCL-48=3, TECCL-50=4; TECCL-49 and TECCL-51 are unstaged. See [design.md](design.md) for updated fixture, publication and proof gates.
 
+All seven child outcomes are Done. For parent delivery only, follow the [final PR source exception](design.md#final-pr-source-exception). The existing briefs and required assembled acceptance, including 01.2 and 01.3, are unchanged.
+
 ## 1. Testing boundaries and comparable baseline
 
 - [x] 01.1 Brunel (Local), stage 1, Maintenance / Platform / S / Medium, Sol implementer. TECCL-46 delivered the approved assertion ledger and recipe: attachment comment `01a2801d-2b17-7967-be5c-49e6c935732c`, SHA-256 `ea597cddc9aa300750c52362057768bf4bb377464cde1ed3ed29142665a05669`, frozen `5671023cb69a64302834317f3b56edac5fddfa9c` / `ecdfe86eee9fe5f02384b180977728da68a277b0`, 327 default and one opt-in case reconciled. Preserve it unchanged. Before extracting tests, supplement it from exact #105 xUnit/MTP `--list-tests json` and source/test-helper comparison: carry all landed extra and changed cases (including listener, replay and browser witnesses), explicit identity/argument mappings, distinct negative assertions, destination and owning proof. 360 passed on #105 is historical execution evidence, not this discovery or a per-case mapping. Require runnable equivalents before deletion; no ledger reopening or benchmark dependency for unrelated work.
