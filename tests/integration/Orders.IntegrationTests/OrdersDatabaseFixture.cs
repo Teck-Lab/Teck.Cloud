@@ -3,15 +3,19 @@ using Xunit;
 
 namespace Orders.IntegrationTests;
 
-/// <summary>Starts three PostgreSQL servers and migrates the Orders write database once per checkout suite.</summary>
+/// <summary>Owns the isolated checkout suite's servers and prepares its database templates once.</summary>
 public sealed class OrdersDatabaseFixture : IAsyncLifetime
 {
     internal CommercePostgresFixture Template { get; } = new(provisionDedicatedStandby: false, ordersOnly: true);
 
+    internal CommerceRabbitMqFixture Rabbit { get; } = new();
+
+    internal CommerceRedisFixture Redis { get; } = new();
+
     /// <inheritdoc/>
     public async ValueTask InitializeAsync()
     {
-        await Template.InitializeAsync().ConfigureAwait(false);
+        await Task.WhenAll(Template.InitializeAsync().AsTask(), Rabbit.InitializeAsync().AsTask(), Redis.InitializeAsync().AsTask()).ConfigureAwait(false);
         await OrdersHarness.MigrateAsync(Template, TestContext.Current.CancellationToken).ConfigureAwait(false);
         foreach (var endpoint in new[] { Template.Orders, Template.SharedTarget, Template.DedicatedTarget })
         {
@@ -22,5 +26,5 @@ public sealed class OrdersDatabaseFixture : IAsyncLifetime
     }
 
     /// <inheritdoc/>
-    public ValueTask DisposeAsync() => Template.DisposeAsync();
+    public ValueTask DisposeAsync() => CommerceFixtureCleanup.DisposeAsync(Redis, Rabbit, Template);
 }

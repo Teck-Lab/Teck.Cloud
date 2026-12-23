@@ -10,8 +10,8 @@ namespace Orders.IntegrationTests;
 
 /// <summary>Runs only the real Orders host with disposable dependencies and a typed Licensing boundary.</summary>
 /// <param name="keycloak">The shared disposable identity provider.</param>
-/// <param name="template">Optional migrated and seeded servers for private per-test database copies.</param>
-internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, CommercePostgresFixture? template) : IAsyncDisposable
+/// <param name="suite">Optional servers for private per-test databases, cache and queues.</param>
+internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, OrdersDatabaseFixture? suite) : IAsyncDisposable
 {
     private OwnedLoopbackListener? _grpc;
     private OwnedLoopbackListener? _http;
@@ -21,11 +21,11 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, CommercePo
 
     internal CommerceKeycloakFixture Keycloak { get; } = keycloak;
 
-    internal CommercePostgresFixture Postgres { get; } = template is null ? new(provisionDedicatedStandby: false, ordersOnly: true) : new(template);
+    internal CommercePostgresFixture Postgres { get; } = suite is null ? new(provisionDedicatedStandby: false, ordersOnly: true) : new(suite.Template);
 
-    internal CommerceRabbitMqFixture Rabbit { get; } = new();
+    internal CommerceRabbitMqFixture Rabbit { get; } = suite?.Rabbit.CreateVirtualHost() ?? new();
 
-    internal CommerceRedisFixture Redis { get; } = new();
+    internal CommerceRedisFixture Redis { get; } = suite?.Redis.CreateDatabase() ?? new();
 
     internal StripeProviderFixture Stripe { get; } = new();
 
@@ -61,9 +61,9 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, CommercePo
         return CommerceFixtureCleanup.DisposeAsync(_orders, _licensing, _http, _grpc, Stripe, Redis, Rabbit, Postgres);
     }
 
-    internal static async Task<OrdersHarness> StartAsync(CommerceKeycloakFixture keycloak, CancellationToken cancellationToken, CommercePostgresFixture? template = null)
+    internal static async Task<OrdersHarness> StartAsync(CommerceKeycloakFixture keycloak, CancellationToken cancellationToken, OrdersDatabaseFixture? suite = null)
     {
-        var harness = new OrdersHarness(keycloak, template);
+        var harness = new OrdersHarness(keycloak, suite);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -72,7 +72,7 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, CommercePo
                 harness.Redis.InitializeAsync().AsTask(),
                 harness.Rabbit.InitializeAsync().AsTask(),
                 harness.Stripe.InitializeAsync().AsTask()).ConfigureAwait(false);
-            if (template is null)
+            if (suite is null)
             {
                 await harness.MigrateOrdersAsync(cancellationToken).ConfigureAwait(false);
             }

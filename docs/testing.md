@@ -126,13 +126,19 @@ Commerce runs two collections at a time so isolated schema migration tests can
 overlap with the assembled stack. Cases that share that stack still run serially.
 Snapshot tests invalidate only the connection pools for their own database.
 
-Persistence runs up to two individual tests concurrently and creates its EF schema once. Durable checkout tests migrate the Orders
-write database and seed shared and dedicated placement targets once per class.
+Persistence runs up to two individual tests concurrently and creates
+its EF schema once. Durable checkout tests migrate the Orders write database
+and seed shared and dedicated placement targets once per class.
 Each test receives private PostgreSQL copies named `test_<guid>`. Keep the template
 idle and connect to the maintenance database to create and drop copies. Roles
 are server-wide, so avoid changing shared role definitions. Use fresh services
-for replication and failures that affect a server. Retain per-case queues and
-caches where a test can leave work running after an assertion.
+for replication and failures that affect a server.
+
+Durable checkout cases each get a private RabbitMQ virtual host and a separate
+Redis logical database and pub/sub prefix. Dispose the application before deleting
+the virtual host. Never reassign a Redis database during the class lifetime.
+The suite disposes both containers at teardown. Tests that stop the broker
+or exercise replication keep their own containers.
 
 ## Identity acceptance
 

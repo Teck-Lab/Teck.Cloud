@@ -13,18 +13,31 @@ public sealed class CommerceRabbitMqFixture : IAsyncLifetime
     private const int AmqpPort = RabbitMqBuilder.RabbitMqPort;
 
     private readonly string _password = RandomNumberGenerator.GetHexString(32);
+    private CommerceRabbitMqFixture? _broker;
+    private string? _virtualHost;
     private RabbitMqContainer _container = null!;
 
     /// <summary>Gets the broker URI handed to every commerce host.</summary>
     public Uri Uri { get; private set; } = null!;
 
-    internal string ContainerId => _container.Id;
+    internal string ContainerId => (_broker ?? this)._container.Id;
 
     /// <inheritdoc/>
     public async ValueTask InitializeAsync()
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         deadline.CancelAfter(TimeSpan.FromMinutes(3));
+        if (_broker is not null)
+        {
+            var name = "test_" + Guid.NewGuid().ToString("N");
+            await _broker.RunBrokerCommandAsync("add_vhost", deadline.Token, name).ConfigureAwait(false);
+            _virtualHost = name;
+            await _broker.RunBrokerCommandAsync("set_permissions", deadline.Token, "-p", name, "commerce", ".*", ".*", ".*").ConfigureAwait(false);
+            Uri = new UriBuilder(_broker.Uri) { Path = name }.Uri;
+            await DeclareCommerceTopologyAsync(deadline.Token).ConfigureAwait(false);
+            return;
+        }
+
         _container = new RabbitMqBuilder("rabbitmq:4-alpine")
             .WithUsername("commerce")
             .WithPassword(_password)
@@ -47,6 +60,13 @@ public sealed class CommerceRabbitMqFixture : IAsyncLifetime
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
+        if (_broker is not null && _virtualHost is not null)
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await _broker.RunBrokerCommandAsync("delete_vhost", deadline.Token, _virtualHost).ConfigureAwait(false);
+            _virtualHost = null;
+        }
+
         if (_container is not null)
         {
             var container = _container;
@@ -54,6 +74,8 @@ public sealed class CommerceRabbitMqFixture : IAsyncLifetime
             await container.DisposeAsync().ConfigureAwait(false);
         }
     }
+
+    internal CommerceRabbitMqFixture CreateVirtualHost() => new() { _broker = this };
 
     /// <summary>Stops the broker to withhold durable delivery.</summary>
     /// <param name="cancellationToken">Operation cancellation.</param>
@@ -80,9 +102,9 @@ public sealed class CommerceRabbitMqFixture : IAsyncLifetime
             : new Uri($"amqp://commerce:{_password}@{_container.Hostname}:{mappedPort.ToString(CultureInfo.InvariantCulture)}");
     }
 
-    private async Task RunBrokerCommandAsync(string command, CancellationToken cancellationToken)
+    private async Task RunBrokerCommandAsync(string command, CancellationToken cancellationToken, params string[] arguments)
     {
-        var result = await _container.ExecAsync(["rabbitmqctl", command], cancellationToken).ConfigureAwait(false);
+        var result = await _container.ExecAsync(["rabbitmqctl", command, .. arguments], cancellationToken).ConfigureAwait(false);
         if (result.ExitCode != 0)
         {
             throw new InvalidOperationException(

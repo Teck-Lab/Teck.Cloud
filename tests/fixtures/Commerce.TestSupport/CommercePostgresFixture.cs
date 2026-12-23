@@ -182,6 +182,11 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
     {
         get
         {
+            if (_ordersCopy is not null)
+            {
+                return [];
+            }
+
             var ids = new List<string> { _orders.Id, _shared.Id, _dedicated.Id };
             if (!_ordersOnly)
             {
