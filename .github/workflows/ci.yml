@@ -229,20 +229,7 @@ jobs:
       - name: Build test projects
         run: dotnet build Teck.Cloud.slnx -c Release --no-restore
       - name: Run unit and integration tests
-        shell: bash
-        run: |
-          shopt -s globstar nullglob
-          unit=(tests/unit/**/*.csproj)
-          integration=(tests/integration/**/*.csproj)
-          (( ${#unit[@]} > 0 && ${#integration[@]} > 0 ))
-          run_suite() {
-            local limit=10m
-            if [[ "$1" == */Commerce.IntegrationTests.csproj ]]; then limit=20m; fi
-            echo "Testing $1"
-            timeout --kill-after=15s "$limit" dotnet run --no-build -c Release --project "$1" -- --minimum-expected-tests 1
-          }
-          export -f run_suite
-          printf '%s\0' "${unit[@]}" "${integration[@]}" | xargs -0 -n1 -P2 bash -ec "run_suite \"\$1\"" _
+        run: exec node tools/backend-tests.mjs
 
   aspire:
     name: Application E2E

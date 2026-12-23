@@ -1,7 +1,7 @@
 # Licensing Host
 
 - `LicensingHost.Build(string[] args)` returns the composed `WebApplication`; the
-  separate `Program` process only runs it. Build opens no database and starts no
+  separate `Program` process runs it unless `--migrate` is selected. Build opens no database and starts no
   broker. `Build(string[], Action<IServiceCollection>)` exists only for test clock
   overrides.
 - Transports: internal gRPC `GetCurrentLicense`/`VerifyLicense` only, plus shared
@@ -26,13 +26,12 @@
   `CommerceLicensing:Redis:Standalone=true`),
   `CommerceLicensing:ActiveKeyId`, `CommerceLicensing:KeyRing:<i>:{KeyId,PublicKey,
   PrivateKey,PassPhrase}`, optional `CommerceLicensing:Grpc:ListenUrl`,
-  `CommerceLicensing:Grpc:CleartextHttp2`, `CommerceLicensing:Messaging:AutoCreate`,
-  `CommerceLicensing:Database:AutoMigrate`. Credentials come only from the host's
-  secret source.
-- Migrations are a deployment choice: default startup does not migrate; isolated
-  tests may set `Database:AutoMigrate=true` or call `MigrateAsync` on
-  `LicensingWriteDbContext`. Messaging tables need the explicit auto-create flag in
-  isolated environments. A malformed key ring stops startup.
+  `CommerceLicensing:Grpc:CleartextHttp2`. Credentials come only from the host's
+  secret source. A malformed key ring stops ordinary startup.
+- Before startup run the same Release host with `--migrate` and only
+  `ConnectionStrings:LicensingWrite` against the pre-created primary. This applies
+  the write-context migrations and validates the `licensing_messages` schema.
+  Normal startup and restart never migrate or repair storage.
 - Wolverine consumes `commerce.license-desired.v1` and publishes
   `commerce.license-state.v1`; durable inbox/outbox and generation fencing carry
   restart/replay behavior. Health/OTEL/Serilog come from the shared foundation.

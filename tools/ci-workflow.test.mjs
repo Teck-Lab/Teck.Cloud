@@ -244,10 +244,10 @@ test("backend tests run both suites without a coverage gate", () => {
   const commands = backend.steps.map((step) => step.run).join("\n");
   assert.match(commands, /dotnet restore Teck.Cloud.slnx --locked-mode/);
   assert.match(commands, /dotnet build Teck.Cloud.slnx -c Release --no-restore/);
-  assert.match(commands, /tests\/unit/);
-  assert.match(commands, /tests\/integration/);
-  assert.match(commands, /Commerce\.IntegrationTests\.csproj.*20m/);
-  assert.match(commands, /dotnet run --no-build -c Release --project/);
+  assert.deepEqual(
+    backend.steps.find((step) => step.name === "Run unit and integration tests"),
+    { name: "Run unit and integration tests", run: "exec node tools/backend-tests.mjs" },
+  );
   assert.doesNotMatch(
     JSON.stringify(workflow.jobs),
     /coverage:incremental|coverage-ui|merged-coverage|--coverlet|coverage\.mjs/,

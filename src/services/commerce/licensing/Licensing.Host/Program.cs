@@ -63,6 +63,12 @@ public static class Program
             return await codegenApp.RunJasperFxCommands(args).ConfigureAwait(false);
         }
 #else
+        if (Array.Exists(args, argument => string.Equals(argument, "--migrate", StringComparison.Ordinal)))
+        {
+            await LicensingHost.MigrateAsync(args).ConfigureAwait(false);
+            return 0;
+        }
+
         var app = LicensingHost.Build(args);
         await using (app.ConfigureAwait(false))
         {

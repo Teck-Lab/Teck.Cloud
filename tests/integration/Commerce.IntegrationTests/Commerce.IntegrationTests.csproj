@@ -6,14 +6,10 @@
     <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
     <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
     <RootNamespace>Commerce.IntegrationTests</RootNamespace>
-    <GenerateCommerceHandlers Condition="'$(GenerateCommerceHandlers)' == ''">false</GenerateCommerceHandlers>
   </PropertyGroup>
-  <ItemGroup Condition="'$(GenerateCommerceHandlers)' != 'true'">
-    <Compile Remove="Infrastructure/CommerceHandlerGeneration.cs" />
-    <Compile Remove="Tests/CommerceHandlerGenerationTests.cs" />
-  </ItemGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Commerce.TestSupport" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
@@ -31,6 +27,7 @@
     <PackageReference Include="Standard.Licensing" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../../fixtures/Commerce.TestSupport/Commerce.TestSupport.csproj" />
     <ProjectReference Include="../../../src/shared/Commerce.Contracts/Commerce.Contracts.csproj" />
     <ProjectReference Include="../../../src/shared/SharedKernel.Infrastructure/SharedKernel.Infrastructure.csproj" />
     <ProjectReference Include="../../../src/services/commerce/orders/Orders.Host/Orders.Host.csproj" />
@@ -39,7 +36,6 @@
     <ProjectReference Include="../../../src/services/gateway/admin-gateway/AdminGateway.Host/AdminGateway.Host.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="../../fixtures/Identity.Protocol/KeycloakFixtureImage.cs" Link="KeycloakFixtureImage.cs" />
     <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="testconfig.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../src/aspire/Teck.Cloud.AppHost/Identity/**/*" Link="Identity/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
