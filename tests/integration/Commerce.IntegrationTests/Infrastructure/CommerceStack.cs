@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -173,34 +172,8 @@ internal sealed class CommerceStack : IAsyncDisposable
                     ordersReadConnection),
                 cancellationToken);
 
-    /// <summary>Restarts Orders with an explicit provider work lease and ambiguity cutoff.</summary>
-    /// <param name="leaseSeconds">The provider work lease duration in seconds.</param>
-    /// <param name="ambiguityHours">The configured create ambiguity window in hours.</param>
-    /// <param name="cancellationToken">Operation cancellation.</param>
-    /// <returns>The restart task.</returns>
-    /// <exception cref="InvalidOperationException">Orders is not running.</exception>
-    internal Task RestartOrdersWithProviderWorkAsync(
-        int leaseSeconds,
-        int ambiguityHours,
-        CancellationToken cancellationToken)
-    {
-        var orders = _orders ?? throw new InvalidOperationException("Orders is not running.");
-        return orders.RestartAsync(
-            [
-                .. CommerceTestConfiguration.Orders(
-                    Keycloak,
-                    Postgres,
-                    Rabbit,
-                    Redis,
-                    Stripe,
-                    OrdersAddress,
-                    OrdersHttpAddress,
-                    LicensingAddress),
-                "--CommerceOrders:ProviderWork:LeaseSeconds=" + leaseSeconds.ToString(CultureInfo.InvariantCulture),
-                "--CommerceOrders:ProviderWork:AmbiguityHours=" + ambiguityHours.ToString(CultureInfo.InvariantCulture),
-            ],
-            cancellationToken);
-    }
+    internal Task RestartOrdersForCheckoutRetryAsync(CancellationToken cancellationToken) =>
+        Orders.RestartAsync(CheckoutRetryArguments(OrdersAddress, OrdersHttpAddress), cancellationToken);
 
     /// <summary>Restarts Orders with the standard provider work settings after a test override.</summary>
     /// <param name="cancellationToken">Operation cancellation.</param>
@@ -245,24 +218,8 @@ internal sealed class CommerceStack : IAsyncDisposable
     internal Task RemoveK1VerificationKeyAsync(CancellationToken cancellationToken) =>
         RestartLicensingWithKeyRingAsync("K2", KeyRing.K2Only(), cancellationToken);
 
-    /// <summary>Starts an auxiliary Orders host whose built-in worker is effectively paused.</summary>
-    /// <param name="cancellationToken">Operation cancellation.</param>
-    /// <param name="providerScanSeconds">Provider reconciliation scan interval.</param>
-    /// <param name="providerRetrySeconds">Provider reconciliation retry interval.</param>
-    /// <returns>The auxiliary host.</returns>
-    internal Task<CommerceHost> StartAuxiliaryOrdersHostAsync(
-        CancellationToken cancellationToken,
-        int providerScanSeconds = 3600,
-        int providerRetrySeconds = 300) =>
-        CommerceHost.StartAuxiliaryOrdersAsync(
-            BuildOrdersHost,
-            (grpc, http) =>
-            [
-                .. CommerceTestConfiguration.Orders(Keycloak, Postgres, Rabbit, Redis, Stripe, grpc, http, LicensingAddress),
-                "--CommerceOrders:ProviderWork:ScanIntervalSeconds=" + providerScanSeconds.ToString(CultureInfo.InvariantCulture),
-                "--CommerceOrders:ProviderWork:RetrySeconds=" + providerRetrySeconds.ToString(CultureInfo.InvariantCulture),
-            ],
-            cancellationToken);
+    internal Task<CommerceHost> StartAuxiliaryOrdersHostAsync(CancellationToken cancellationToken) =>
+        CommerceHost.StartAuxiliaryOrdersAsync(BuildOrdersHost, CheckoutRetryArguments, cancellationToken);
 
     /// <summary>Starts the real Orders host with the same arguments as the full stack.</summary>
     /// <param name="cancellationToken">Operation cancellation.</param>
@@ -437,6 +394,15 @@ internal sealed class CommerceStack : IAsyncDisposable
             }
         });
     }
+
+    private string[] CheckoutRetryArguments(Uri grpc, Uri http) =>
+        [
+            .. CommerceTestConfiguration.Orders(Keycloak, Postgres, Rabbit, Redis, Stripe, grpc, http, LicensingAddress),
+
+            // Either worker can claim the job and persist its next due time.
+            "--CommerceOrders:ProviderWork:ScanIntervalSeconds=1",
+            "--CommerceOrders:ProviderWork:RetrySeconds=1",
+        ];
 
     private string[] LicensingArgs(string activeKeyId, IReadOnlyList<(string Key, string Value)> keyRing, string? runtimeConnection = null) =>
         CommerceTestConfiguration.Licensing(Keycloak, Postgres, Rabbit, Redis, LicensingAddress, OrdersAddress, activeKeyId, keyRing, runtimeConnection);

@@ -889,10 +889,6 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         var checkout = await CreateOrderAsync(customer, token, cancellationToken).ConfigureAwait(true);
         var connectionString = stack.Postgres.Orders.ConnectionString;
         var boundSession = await AwaitBoundProviderSessionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
-        await using var auxiliary = await stack.StartAuxiliaryOrdersHostAsync(
-            cancellationToken,
-            providerScanSeconds: 1,
-            providerRetrySeconds: 1).ConfigureAwait(true);
 
         // Page one carries the alias and most noise; page two carries the original
         // session. A retry that resumes after the alias must not skip it and bind
@@ -905,6 +901,8 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
         stack.Stripe.AddBoundSessionAlias(checkout.OrderId);
         try
         {
+            await stack.RestartOrdersForCheckoutRetryAsync(cancellationToken).ConfigureAwait(true);
+            await using var auxiliary = await stack.StartAuxiliaryOrdersHostAsync(cancellationToken).ConfigureAwait(true);
             await ExpireCheckoutAndRequeueCreateAsync(
                 stack,
                 checkout.OrderId,
@@ -947,6 +945,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak)
             stack.Stripe.ShowSession(checkout.OrderId);
             stack.Stripe.ClearSeededSessions(checkout.OrderId);
             stack.Stripe.SetSubscriptionSearchHidden(checkout.OrderId, hidden: false);
+            await stack.RestartOrdersWithStandardWorkAsync(cancellationToken).ConfigureAwait(true);
         }
     }
 
