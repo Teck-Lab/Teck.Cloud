@@ -163,7 +163,6 @@ internal sealed class PlacementNpgsqlProbe : IPlacementProbe
             }
 
             builder.Pooling = false;
-            builder.Multiplexing = false;
             builder.ApplicationName = "teck-cloud-commerce-placement-probe";
             if (builder.Timeout <= 0 || builder.Timeout > CommandBudget.Seconds)
             {
