@@ -33,8 +33,11 @@ all selected image builds. Static handler verification exercises generated paths
 Use the target branch, never the source branch, to select child behavior. Mixed
 changes retain the applicable backend checks. The backend job builds Release and runs every .NET
 unit and integration project. Two projects run in parallel. Commerce integration
-has a 20-minute limit and each other project has 10 minutes. A failed, empty or
-timed-out suite fails the job. No coverage report is needed.
+has a 25-minute limit, Orders integration has a 20-minute limit and each other
+project has 10 minutes. Commerce starts near the beginning and Orders starts
+after the fast suites, keeping both limits and the remaining suites within the
+30-minute job budget. A failed, empty or timed-out suite fails the job. No
+coverage report is needed.
 The fast job still runs affected component tests. UI-only changes skip Redis
 failover but can affect the deployed Keycloak image. Outside integration-target
 PRs, KIND selection includes platform paths, identity fixtures, shared build
