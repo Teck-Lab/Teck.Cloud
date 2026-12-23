@@ -455,9 +455,13 @@ test("external cancellation shortens a per-project timeout cleanup already under
   checkSummary(output, [`${A}: CANCELLED`, `${B}: CANCELLED`, `${C}: NOT RUN`, `${D}: NOT RUN`]);
 });
 
-test("Commerce integration has 20 minutes and other suites have 10 minutes", () => {
+test("Commerce and Orders have evidence-backed limits and other suites have 10 minutes", () => {
   assert.equal(
     projectTimeoutMs("tests/integration/Commerce/Commerce.IntegrationTests.csproj"),
+    25 * 60_000,
+  );
+  assert.equal(
+    projectTimeoutMs("tests/integration/Orders/Orders.IntegrationTests.csproj"),
     20 * 60_000,
   );
   assert.equal(
