@@ -49,15 +49,14 @@ public static class Db
         }
     }
 
-    /// <summary>Disposes cached pools after an administrative termination so the next assertion reconnects.</summary>
-    internal static void Reset()
+    /// <summary>Only invalidate the pools for the database whose snapshot disconnected its readers.</summary>
+    /// <param name="connectionString">The primary used as the snapshot source.</param>
+    internal static async Task ResetAsync(string connectionString)
     {
-        foreach (var source in DataSources.Values)
-        {
-            source.Dispose();
-        }
-
-        DataSources.Clear();
+        Release(connectionString);
+        var pool = new NpgsqlConnection(connectionString);
+        await using var lifetime = pool.ConfigureAwait(false);
+        NpgsqlConnection.ClearPool(pool);
     }
 
     private static async Task<object?> ExecuteScalarAsync(

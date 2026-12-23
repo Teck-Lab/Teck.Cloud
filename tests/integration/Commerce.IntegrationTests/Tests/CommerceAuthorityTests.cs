@@ -517,8 +517,7 @@ public sealed class CommerceAuthorityTests(CommerceKeycloakFixture keycloak)
             TimeSpan.FromSeconds(30),
             "The orders-read snapshot database could not be cloned while the template was in use.",
             cancellationToken).ConfigureAwait(false);
-        NpgsqlConnection.ClearAllPools();
-        Db.Reset();
+        await Db.ResetAsync(postgres.Orders.ConnectionString).ConfigureAwait(false);
 
         return new NpgsqlConnectionStringBuilder(postgres.Orders.ConnectionString) { Database = database }.ConnectionString;
     }

@@ -5,6 +5,6 @@ using Xunit;
 
 namespace Orders.IntegrationTests;
 
-/// <summary>Authority tests invalidate process-wide connection pools during their stale-read proof.</summary>
+/// <summary>Keep the authority snapshot and forced reader disconnects isolated.</summary>
 [CollectionDefinition(DisableParallelization = true)]
 public sealed class OrdersSuite;

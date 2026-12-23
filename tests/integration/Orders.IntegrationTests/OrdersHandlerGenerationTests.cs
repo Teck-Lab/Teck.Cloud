@@ -24,7 +24,7 @@ public sealed class OrdersHandlerGenerationTests(CommerceKeycloakFixture keycloa
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var root = CommerceSourceGeneration.ResolveRoot();
-        var postgres = new CommercePostgresFixture(provisionDedicatedStandby: false);
+        var postgres = new CommercePostgresFixture(provisionDedicatedStandby: false, ordersOnly: true);
         var rabbit = new CommerceRabbitMqFixture();
         var redis = new CommerceRedisFixture();
         var stripe = new StripeProviderFixture();

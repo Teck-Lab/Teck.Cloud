@@ -313,8 +313,7 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         command.CommandText = "CREATE DATABASE " + identifier.QuoteIdentifier(cloneName) + " TEMPLATE " + identifier.QuoteIdentifier(primary.Database);
 #pragma warning restore CA2100
         _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        NpgsqlConnection.ClearAllPools();
-        Db.Reset();
+        await Db.ResetAsync(primary.ConnectionString).ConfigureAwait(false);
         return new NpgsqlConnectionStringBuilder(primary.ConnectionString) { Database = cloneName }.ConnectionString;
     }
 
