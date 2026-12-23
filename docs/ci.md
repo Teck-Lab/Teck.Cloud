@@ -313,9 +313,9 @@ requires the GitHub code-scanning ruleset described above.
 
 Dependabot checks Bun, central NuGet packages and Actions weekly. Nx updates stay
 together. Version updates wait seven days; security updates do not. Updates still
-need all applicable checks and review. OpenSSF Scorecard runs as an advisory job
-in Security and quality on main, weekly and manual runs. It retains an Actions
-artifact and publishes results to the Scorecard service for the README badge.
+need all applicable checks and review. The advisory OpenSSF Scorecard job runs
+only on pushes to `main` and the weekly schedule. It retains an Actions artifact
+and publishes results to the Scorecard service for the README badge.
 Only that job has OIDC token permission. Its score does not block the security gate.
 
 See [supply-chain.md](supply-chain.md) for the Keycloak provenance boundary.
