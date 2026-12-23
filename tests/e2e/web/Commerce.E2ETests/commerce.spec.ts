@@ -233,10 +233,23 @@ async function verifyLicense(page: Page, tier: Tier, order: string, subscription
   const file = await received;
   const documentText = readFileSync(await file.path(), "utf8");
   await file.delete();
-  const claims = await page.evaluate((xml) => {
+  const {
+    revision,
+    expires_at: expiry,
+    ...claims
+  } = await page.evaluate((xml) => {
     const document = new DOMParser().parseFromString(xml, "application/xml");
     return Object.fromEntries(
-      ["tenant_id", "order_id", "subscription_id", "tier", "add_on_codes"].map((key) => {
+      [
+        "tenant_id",
+        "order_id",
+        "subscription_id",
+        "tier",
+        "add_on_codes",
+        "revision",
+        "key_id",
+        "expires_at",
+      ].map((key) => {
         const nodes = document.querySelectorAll(`Attribute[name="${key}"]`);
         return [key, nodes.length === 1 ? nodes[0].textContent : null];
       }),
@@ -248,7 +261,12 @@ async function verifyLicense(page: Page, tier: Tier, order: string, subscription
     subscription_id: subscription,
     tier,
     add_on_codes: tier === "dedicated" ? "replicaReadAccess" : "",
+    key_id: "K1",
   });
+  expect(revision).toMatch(/^[1-9][0-9]*$/);
+  const expiresAt = Date.parse(expiry ?? "");
+  expect(Number.isFinite(expiresAt)).toBe(true);
+  expect(expiresAt).toBeGreaterThan(Date.now());
 }
 
 for (const tier of ["shared", "dedicated"] as const) {
@@ -262,7 +280,8 @@ for (const tier of ["shared", "dedicated"] as const) {
         if (tier === "dedicated")
           await page.getByRole("checkbox", { name: "Read replica access" }).check();
         await button(page, "Save selection").click();
-        await expect(page.getByText(/Basket saved/)).toBeVisible();
+        const total = tier === "shared" ? "$10.00" : "$35.00";
+        await expect(status(page, `Basket saved. Current total ${total}.`)).toBeVisible();
         await noOperatorActions(page);
         await page.getByRole("link", { name: "Go to basket" }).click();
         await button(page, "Proceed to checkout").click();

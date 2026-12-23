@@ -145,16 +145,19 @@ public sealed class OrdersProjectionTests(OrdersProjectionFixture fixture) : ICl
     [InlineData("Detail", "Missing")]
     [InlineData("Detail", "Duplicate")]
     [InlineData("Detail", "StatusMismatch")]
+    [InlineData("Detail", "StatusMismatchNotFound")]
     [InlineData("Detail", "UnknownCode")]
     [InlineData("Detail", "Malformed")]
     [InlineData("List", "Missing")]
     [InlineData("List", "Duplicate")]
     [InlineData("List", "StatusMismatch")]
+    [InlineData("List", "StatusMismatchNotFound")]
     [InlineData("List", "UnknownCode")]
     [InlineData("List", "Malformed")]
     [InlineData("Replay", "Missing")]
     [InlineData("Replay", "Duplicate")]
     [InlineData("Replay", "StatusMismatch")]
+    [InlineData("Replay", "StatusMismatchNotFound")]
     [InlineData("Replay", "UnknownCode")]
     [InlineData("Replay", "Malformed")]
     public Task InvalidInitialLicensingTrailersFailClosedWithoutReread_Orders(string surface, string defect) =>
@@ -163,6 +166,7 @@ public sealed class OrdersProjectionTests(OrdersProjectionFixture fixture) : ICl
             "Missing" => OrdersLicenseScript.Failure(StatusCode.NotFound),
             "Duplicate" => OrdersLicenseScript.Failure(StatusCode.NotFound, CommerceErrorCodes.NotFound, CommerceErrorCodes.NotFound),
             "StatusMismatch" => OrdersLicenseScript.Failure(StatusCode.NotFound, CommerceErrorCodes.Forbidden),
+            "StatusMismatchNotFound" => OrdersLicenseScript.Failure(StatusCode.InvalidArgument, CommerceErrorCodes.NotFound),
             "UnknownCode" => OrdersLicenseScript.Failure(StatusCode.NotFound, "some_unknown_code"),
             "Malformed" => OrdersLicenseScript.Failure(StatusCode.NotFound, " Not_Found "),
             _ => new InvalidOperationException("Unknown trailer defect: " + defect),
@@ -251,24 +255,40 @@ public sealed class OrdersProjectionTests(OrdersProjectionFixture fixture) : ICl
     [InlineData("Replay")]
     public async Task NonactiveRereadReturnsLatestProjectionWithoutConfirmation_Orders(string surface)
     {
+        var ct = TestContext.Current.CancellationToken;
+        var snapshot = await fixture.ReadProjectionSnapshotAsync(ct).ConfigureAwait(true);
+        var refreshedAt = snapshot.UpdatedOn.AddSeconds(2);
+        refreshedAt.ShouldNotBe(snapshot.UpdatedOn);
         try
         {
             await ExerciseAsync(surface, async (_, context) =>
             {
                 // Flip desired enablement after the initial read, independently of any worker timing.
-                (await fixture.SetDesiredEnabledAsync(enabled: false, context.CancellationToken).ConfigureAwait(false)).ShouldBe(1);
+                (await fixture.RefreshNonactiveProjectionAsync(refreshedAt, context.CancellationToken).ConfigureAwait(false)).ShouldBe(1);
                 throw Miss();
             }, (response, reads) =>
             {
                 reads.ShouldBe(1);
                 var order = Projection(response, surface);
                 order["status"]!.GetValue<string>().ShouldBe("pendingReadiness");
+                order.AsObject().ContainsKey("license").ShouldBeTrue();
                 order["license"].ShouldBeNull();
+                order["revision"]!.GetValue<uint>().ShouldBe(checked((uint)snapshot.Revision + 1u));
+                DateTimeOffset.Parse(
+                    order["updatedAt"]!.GetValue<string>(),
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.RoundtripKind).ShouldBe(refreshedAt);
+                if (string.Equals(surface, "Replay", StringComparison.Ordinal))
+                {
+                    var json = response.Json().AsObject();
+                    json.ContainsKey("checkoutUrl").ShouldBeTrue();
+                    json["checkoutUrl"].ShouldBeNull();
+                }
             }, [7u]).ConfigureAwait(true);
         }
         finally
         {
-            (await fixture.SetDesiredEnabledAsync(enabled: true, CancellationToken.None).ConfigureAwait(true)).ShouldBe(1);
+            (await fixture.RestoreProjectionSnapshotAsync(snapshot, CancellationToken.None).ConfigureAwait(true)).ShouldBe(1);
         }
     }
 
