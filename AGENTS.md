@@ -68,9 +68,11 @@ Before designing tests, read the relevant tests guidance below.
   grants no permission.
 - **Human developers** use their own Git and GitHub accounts as usual.
 
-Within approved scope, routine corrections, target sync and branch updates do
-not require another plan approval. Preserve explicit holds and repeat review
-and required checks on each new head.
+Within approved scope, routine corrections and target sync do not require
+another plan approval. A newer `main` alone does not invalidate review.
+Preserve explicit pins and holds. Renew review and required checks for a new
+PR head or a different target branch. Follow the [merge queue](docs/ci.md#merge-queue)
+for final PRs to `main`.
 
 Everyone follows Conventional Commits, [local checks](docs/ci.md#local-commit-checks),
 branch protections and required CI. Link each PR to its owning issue. Before

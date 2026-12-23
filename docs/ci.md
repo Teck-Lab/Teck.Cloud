@@ -4,16 +4,32 @@ GitHub Actions uses Nx's dependency graph, full Git history and nrwl/nx-set-shas
 PRs compare against their base; main compares against the last successful CI run
 so failed changes are not skipped. Without a successful baseline, select everything.
 
-For a GitHub merge queue, both required workflows also run on
-`merge_group.checks_requested`. They test the synthetic commit GitHub proposes
-to merge. Nx compares the entire group from `base_sha` to `head_sha` and uses the
-same lanes as a PR into `main`. Queued runs cannot publish releases.
+## Merge queue
 
-Enable **Require merge queue** for `main` only after both workflows and their
-scope tools are on the default branch. Keep **Affected checks** and
-**Security and quality gate** required. Start with squash, one PR at a time
-and all checks green. Verify both checks on the first queued SHA. If either is
-missing, investigate the workflow event before resubmitting the PR.
+The `main` ruleset requires GitHub's merge queue, configured for one PR at a
+time with squash and all checks green. Check the live rules on the actual
+target. Child PRs into `integration/*` keep their reviewed squash flow.
+
+Bind approval to the repository, PR number, target branch and full PR head SHA.
+If only the tip of `main` advances, keep working. Let the queue combine the
+reviewed head with the latest base. Sync only for a conflict, an affected
+contract or an actual branch requirement. Preserve explicit acceptance pins
+and holds. A new PR head or retargeted PR needs fresh review and checks.
+
+After acceptance, review and required PR checks pass, request queue entry for
+the approved head through the authorized publisher. An auto-merge request can
+remain pending. Wait for GitHub's queue or merge result before claiming either.
+If a PR is removed, diagnose the reported check or conflict before resubmitting.
+Do not bypass the queue or push a correction while auto-merge or queue entry
+is active.
+
+Both required workflows run on `merge_group.checks_requested`. **Affected checks**
+and **Security and quality gate** run against GitHub's synthetic commit. A new
+group SHA alone does not change the reviewed PR head. Nx compares `base_sha` to
+`head_sha` for the whole group using the lanes for a PR into `main`. Queued runs
+cannot publish releases. Investigate missing checks on the group SHA itself.
+
+## CI scope
 
 The scope job resolves NX_BASE and NX_HEAD and uses the Nx graph and changed files
 to select jobs in `tools/ci-scope.mjs`. Fast checks start alongside image builds.
