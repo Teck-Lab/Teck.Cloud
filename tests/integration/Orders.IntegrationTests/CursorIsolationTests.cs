@@ -28,6 +28,45 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
     [Fact]
     public Task AdminCursorCannotCrossTenant() => AssertIsolatedAsync(keycloak.CustomerC, admin: true);
 
+    /// <summary>Customer and admin cursors advance and terminate with either an update or a creation timestamp.</summary>
+    /// <returns>The continuation assertion task.</returns>
+    [Fact]
+    public async Task CustomerAndAdminContinueAcrossTwoIndependentOrders()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = await OrdersHarness.StartAsync(keycloak, ct).ConfigureAwait(true);
+        await using var lifetime = harness.ConfigureAwait(true);
+        using var http = harness.Http();
+        var customer = await harness.CustomerTokenAsync(keycloak.CustomerC, ct).ConfigureAwait(true);
+        var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
+        const string offer = CommerceTestConfiguration.SharedOfferId;
+        var leading = await OrdersFlow.CreatePayableOrderAsync(harness, http, customer, offer, [], ct).ConfigureAwait(true);
+        var other = await OrdersFlow.CreatePayableOrderAsync(harness, http, customer, offer, [], ct).ConfigureAwait(true);
+        leading.OrderId.ShouldNotBe(other.OrderId);
+        var connectionString = harness.Postgres.Orders.ConnectionString;
+
+        // A late checkout binding save could overwrite the timestamps this test sets.
+        await WaitForCommittedCheckoutBindingsAsync(connectionString, leading.OrderId, other.OrderId, ct).ConfigureAwait(true);
+
+        var adminRoute = AdminOrders(keycloak.TenantTwoId);
+        var leadingUpdatedOn = new DateTimeOffset(2030, 1, 2, 0, 0, 0, TimeSpan.Zero);
+        (await SetUpdatedOnAsync(connectionString, leading.OrderId, leadingUpdatedOn, ct).ConfigureAwait(true)).ShouldBe(1);
+        (await SetUpdatedOnAsync(connectionString, other.OrderId, leadingUpdatedOn.AddDays(-1), ct).ConfigureAwait(true)).ShouldBe(1);
+        await AssertTwoPageContinuationAsync(http, CustomerOrders, customer, leading.OrderId, other.OrderId, ct).ConfigureAwait(true);
+        await AssertTwoPageContinuationAsync(http, adminRoute, staff, leading.OrderId, other.OrderId, ct).ConfigureAwait(true);
+
+        var leadingCreatedAt = await Db.TimestampAsync(
+            connectionString,
+            """SELECT "CreatedAt" FROM orders."Orders" WHERE "Id" = $1""",
+            ct,
+            leading.OrderId).ConfigureAwait(true);
+        _ = leadingCreatedAt.ShouldNotBeNull();
+        (await SetUpdatedOnAsync(connectionString, leading.OrderId, updatedOn: null, ct).ConfigureAwait(true)).ShouldBe(1);
+        (await SetUpdatedOnAsync(connectionString, other.OrderId, leadingCreatedAt.Value.AddHours(-1), ct).ConfigureAwait(true)).ShouldBe(1);
+        await AssertTwoPageContinuationAsync(http, CustomerOrders, customer, leading.OrderId, other.OrderId, ct).ConfigureAwait(true);
+        await AssertTwoPageContinuationAsync(http, adminRoute, staff, leading.OrderId, other.OrderId, ct).ConfigureAwait(true);
+    }
+
     private static string AdminOrders(Guid tenant) => "/v1/admin/commerce/tenants/" + tenant.ToString("D") + "/orders";
 
     private static Guid GetId(JsonNode? item, string key) => Guid.Parse(item![key]!.GetValue<string>());
@@ -37,6 +76,52 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
         var response = await http.GetAsync(path, token, ct).ConfigureAwait(false);
         response.Status.ShouldBe(HttpStatusCode.OK, response.Body);
         return response.Json().AsObject();
+    }
+
+    private static Task WaitForCommittedCheckoutBindingsAsync(
+        string connectionString,
+        Guid leadingOrderId,
+        Guid otherOrderId,
+        CancellationToken ct) =>
+        BoundedWait.UntilAsync(
+            async probe => await Db.ScalarAsync(
+                connectionString,
+                """SELECT count(*) FROM orders."Orders" WHERE "Id" IN ($1, $2) AND "CheckoutUrl" IS NOT NULL AND btrim("CheckoutUrl") <> ''""",
+                probe,
+                leadingOrderId,
+                otherOrderId).ConfigureAwait(false) == 2,
+            TimeSpan.FromSeconds(30),
+            $"Nonblank checkout URLs were not committed for both orders ({leadingOrderId:D}, {otherOrderId:D}).",
+            ct);
+
+    private static Task<int> SetUpdatedOnAsync(
+        string connectionString,
+        Guid orderId,
+        DateTimeOffset? updatedOn,
+        CancellationToken ct) =>
+        Db.ExecuteAsync(
+            connectionString,
+            """UPDATE orders."Orders" SET "UpdatedOn" = $1 WHERE "Id" = $2""",
+            ct,
+            updatedOn,
+            orderId);
+
+    private static async Task AssertTwoPageContinuationAsync(
+        CommerceHttp http,
+        string route,
+        string token,
+        Guid leadingOrderId,
+        Guid otherOrderId,
+        CancellationToken ct)
+    {
+        var first = await GetPageAsync(http, route + "?limit=1", token, ct).ConfigureAwait(false);
+        GetId(first["items"]!.AsArray().ShouldHaveSingleItem(), "orderId").ShouldBe(leadingOrderId);
+        var cursor = first["nextCursor"].ShouldNotBeNull().GetValue<string>();
+        cursor.ShouldNotBeNullOrWhiteSpace();
+
+        var second = await GetPageAsync(http, route + "?limit=1&cursor=" + Uri.EscapeDataString(cursor), token, ct).ConfigureAwait(false);
+        GetId(second["items"]!.AsArray().ShouldHaveSingleItem(), "orderId").ShouldBe(otherOrderId);
+        second["nextCursor"].ShouldBeNull();
     }
 
     private async Task AssertIsolatedAsync(CustomerAccount sourceAccount, bool admin)

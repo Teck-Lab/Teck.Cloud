@@ -191,6 +191,8 @@ internal sealed class CustomerEdgeHarness : IAsyncDisposable
         problem.RootElement.GetProperty("code").GetString().ShouldBe(expectedCode);
     }
 
+    internal void StopOrders() => _orders.Stop();
+
     internal void Respond(string method, string path, int status, string body, string mediaType = "application/json", params (string Name, string Value)[] headers)
     {
         var response = Response.Create().WithStatusCode(status).WithHeader("Content-Type", mediaType).WithBody(body);
@@ -218,6 +220,8 @@ internal sealed class CustomerEdgeHarness : IAsyncDisposable
 
     private sealed class OrdersLifetime(WireMockServer server, ConcurrentQueue<string> rawTargets) : IAsyncDisposable
     {
+        private int _stopped;
+
         internal WireMockServer Server { get; } = server;
 
         internal IEnumerable<string> RawTargets { get; } = rawTargets;
@@ -227,7 +231,15 @@ internal sealed class CustomerEdgeHarness : IAsyncDisposable
         {
             using (Server)
             {
-                await Task.Run(Server.Stop, CancellationToken.None).WaitAsync(ShutdownTimeout, CancellationToken.None).ConfigureAwait(false);
+                await Task.Run(Stop, CancellationToken.None).WaitAsync(ShutdownTimeout, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+
+        internal void Stop()
+        {
+            if (Interlocked.Exchange(ref _stopped, 1) == 0)
+            {
+                Server.Stop();
             }
         }
     }

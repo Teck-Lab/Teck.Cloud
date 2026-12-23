@@ -28,6 +28,41 @@ public sealed class CustomerEdgeProblemTests(CommerceKeycloakFixture keycloak)
     public Task InitialOrdersProblemFailsClosed_CustomerGateway(string method, string path) =>
         AssertDeclaredProblemAsync(method, path, HttpStatusCode.ServiceUnavailable, CommerceErrorCodes.DependencyUnavailable, "dependency-unavailable");
 
+    /// <summary>A refused Orders connection fails the route without a fallback request on any customer surface.</summary>
+    /// <param name="surface">The customer operation surface.</param>
+    /// <returns>The transport failure assertions.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="surface"/> is not a defined customer surface.</exception>
+    [Theory]
+    [InlineData("Detail")]
+    [InlineData("List")]
+    [InlineData("Replay")]
+    public async Task InitialOrdersTransportFailureFailsClosed_CustomerGateway(string surface)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var token = await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellation);
+        await using var edge = await CustomerEdgeHarness.StartAsync(keycloak, cancellation);
+        edge.StopOrders();
+        var (method, path, body) = surface switch
+        {
+            "Detail" => (HttpMethod.Get, CustomerEdgeHarness.DetailPath, null),
+            "List" => (HttpMethod.Get, CustomerEdgeHarness.OrdersPath, null),
+            "Replay" => (HttpMethod.Post, CustomerEdgeHarness.OrdersPath, "{\"basketRevision\":7}"),
+            _ => throw new ArgumentOutOfRangeException(nameof(surface)),
+        };
+        using var request = CustomerEdgeHarness.Request(method, path + Query, token.AccessToken, body);
+        if (string.Equals(surface, "Replay", StringComparison.Ordinal))
+        {
+            _ = request.Headers.TryAddWithoutValidation("Idempotency-Key", Guid.NewGuid().ToString("D"));
+        }
+
+        using var response = await edge.Client.SendAsync(request, cancellation);
+
+        await CustomerEdgeHarness.AssertProblemAsync(response, HttpStatusCode.ServiceUnavailable, CommerceErrorCodes.DependencyUnavailable, cancellation);
+        (await response.Content.ReadAsStringAsync(cancellation)).ShouldNotContain("\"order\"");
+        edge.Exchanges.ShouldBe(1);
+        edge.Requests.ShouldBeEmpty();
+    }
+
     /// <summary>Preserves the safe Orders not-found reason without looking up another order or license.</summary>
     /// <returns>The scoped not-found assertions.</returns>
     [Fact]

@@ -47,6 +47,24 @@ public sealed class LicensingTransportTests
         error.Message.ShouldContain("CommerceOrders:GrpcAddress");
     }
 
+    /// <summary>An explicitly configured private socket cannot be combined with alternate endpoints.</summary>
+    /// <param name="argument">The competing Kestrel setting.</param>
+    [Theory]
+    [InlineData("--Kestrel:Endpoints:Alternate:Url=https://127.0.0.1:15082")]
+    [InlineData("--preferHostingUrls=true")]
+    public void LicensingRejectsCompetingPrivateListenerConfiguration(string argument)
+    {
+        var keys = new CommerceKeyRing();
+        var failure = Should.Throw<InvalidOperationException>(() => LicensingHostApi.Build(
+        [
+            .. Arguments(),
+            LicensingHarness.Arg("CommerceLicensing:ActiveKeyId", keys.K1.KeyId),
+            .. keys.Initial().Select(entry => LicensingHarness.Arg(entry.Key, entry.Value)),
+            argument,
+        ]));
+        failure.Message.ShouldContain("CommerceLicensing:Grpc:ListenUrl", Case.Sensitive);
+    }
+
     private static string[] Arguments(
         string environment = "Testing",
         string transport = "IsolatedDevelopment",
