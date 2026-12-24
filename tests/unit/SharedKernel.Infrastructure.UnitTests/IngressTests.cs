@@ -76,6 +76,7 @@ public sealed partial class IngressTests
     public void ResultsKeepSuccessAndMapErrorsWithoutCustomEndpoints()
     {
         ErrorOr<Response> success = new Response("ok");
+        _ = Should.Throw<InvalidOperationException>(() => success.ToProblemResult());
         var json = success.ToHttpResult(ApiJson.Default.Response).ShouldBeOfType<JsonHttpResult<Response>>();
         (json.Value?.Value).ShouldBe("ok");
         ErrorOr<Response> invalid = new List<Error> { Error.Validation("name", "Required"), Error.Validation("age", "Out of range") };

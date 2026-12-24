@@ -8,6 +8,9 @@ and exceptions in its [layer instructions](../development/agent-instructions.md#
 
 ## Layout
 
+Use the [service and slice generators](../development/service-templates.md) to
+create the projects, register them in the solution and check the layout.
+
 A business service has four projects under
 src/services/<domain>/<service>/:
 

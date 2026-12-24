@@ -119,6 +119,14 @@ jobs:
         run: dotnet restore Teck.Cloud.slnx --locked-mode
       - name: Materialize the first-run empty-tree baseline
         run: git hash-object -w -t tree --stdin < /dev/null
+      - name: Build and test a generated service when template inputs change
+        run: |
+          if ! git diff --quiet "$NX_BASE" "$NX_HEAD" -- templates/ tools/generate-service.mjs \
+            tools/verify-templates.mjs tools/verify-service-layout.mjs src/shared/SharedKernel.*/ \
+            tests/architecture/Teck.Cloud.ArchitectureRules/ Directory.*.props .editorconfig \
+            global.json nuget.config stylecop.json .github/workflows/ci.yml; then
+            bun run verify:templates
+          fi
       - name: Verify .NET analyzer policy and package compatibility
         run: bun run verify:dotnet-policy
       - name: Verify project references are synchronized

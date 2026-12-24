@@ -10,6 +10,9 @@ context: |
   docs/testing/strategy.md for real test layers, and docs/delivery/ci.md for CI and publication.
   For frontend work, follow docs/architecture/frontend-structure.md. Check
   contracts/README.md for versioned APIs, messages and fixtures.
+  Use the generators in docs/development/service-templates.md when introducing a
+  stateful service, HTTP slice, command or query that fits those templates.
+  Specify real behavior, permissions, tenant boundaries and evidence beyond generation.
   For .NET services, follow docs/architecture/service-structure.md for layout and transport,
   docs/development/dotnet-quality.md and Directory.Packages.props for dependencies, and
   docs/development/validation.md and docs/identity/keycloak-authservices.md for request boundaries.

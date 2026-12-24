@@ -1,5 +1,11 @@
 # .NET business services and gateways
 
+Start new stateful services and supported slices with the
+[service generators](../../docs/development/service-templates.md). Check the
+generated handler, model, route, Keycloak grants, tenant and actor ownership.
+Replace starter logic before publication. Keep the existing service's code
+generation and messaging configuration when adding a slice.
+
 Before changing a service, read the [canonical layout](../../docs/architecture/service-structure.md#layout)
 and the relevant layer instructions. Check [architecture](../../docs/architecture/overview.md#service-conventions)
 for boundaries and [package selection](../../docs/development/dotnet-quality.md#packages-and-source-generators)

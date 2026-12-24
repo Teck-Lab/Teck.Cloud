@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { instantiate } from "./generate-service.mjs";
+import { validateServiceLayout } from "./verify-service-layout.mjs";
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "teck-gen-"));
+const repo = path.resolve(import.meta.dirname, "..");
+const dotnet = (...args) => execFileSync("dotnet", args, { cwd: root, stdio: "inherit" });
+try {
+  for (const entry of [
+    "Directory.Build.props",
+    "Directory.Packages.props",
+    ".editorconfig",
+    "stylecop.json",
+    "global.json",
+    "nuget.config",
+    "src/shared/SharedKernel.Core",
+    "src/shared/SharedKernel.Infrastructure",
+    "src/shared/SharedKernel.Persistence",
+    "tests/architecture/Teck.Cloud.ArchitectureRules",
+  ]) {
+    fs.cpSync(path.join(repo, entry), path.join(root, entry), {
+      recursive: true,
+      filter: (f) => !["obj", "bin", "TestResults"].includes(path.basename(f)),
+    });
+  }
+  fs.mkdirSync(path.join(root, "src/services"), { recursive: true });
+  const args = ["service", "--name", "Inventory", "--domain", "warehouse"];
+  const { suites, host } = instantiate(args, root);
+  assert.throws(() => instantiate(args, root), /already exists/);
+  const projects = suites.map((s) => `${s}/${path.basename(s)}.csproj`);
+  fs.writeFileSync(path.join(root, "Teck.Cloud.slnx"), "<Solution />\n");
+  dotnet("sln", "Teck.Cloud.slnx", "add", ...projects);
+  // Only the disposable solution and code generator may create their initial locks.
+  dotnet("restore", "Teck.Cloud.slnx", "-p:RestoreLockedMode=false");
+  dotnet("build", "Teck.Cloud.slnx", "--no-restore");
+  const owner = ["--service", "Inventory", "--capability", "Products"];
+  const create = [
+    "endpoint",
+    "--name",
+    "CreateProduct",
+    ...owner,
+    "--method",
+    "POST",
+    "--resource",
+    "products",
+    "--scope",
+    "create",
+  ];
+  instantiate(create, root);
+  assert.throws(() => instantiate(create, root), /Refusing existing directory/);
+  instantiate(
+    [
+      "endpoint",
+      "--name",
+      "GetProduct",
+      ...owner,
+      "--method",
+      "GET",
+      "--resource",
+      "products",
+      "--scope",
+      "read",
+    ],
+    root,
+  );
+  instantiate(["command", "--name", "ArchiveProduct", ...owner], root);
+  instantiate(["query", "--name", "FindProduct", ...owner], root);
+  assert.deepEqual(validateServiceLayout(root), []);
+  const read = (file) => fs.readFileSync(path.join(root, host, file), "utf8");
+  assert.match(
+    read("Http/CreateProduct/Endpoint.cs"),
+    /RequireProtectedResource\("products", "create"\)/,
+  );
+  assert.match(read("Http/GetProduct/Mapper.cs"), /GetProductQuery/);
+  // Generate without a live broker, database, Keycloak installation or production secrets.
+  execFileSync(
+    "dotnet",
+    [
+      "run",
+      "--project",
+      host,
+      "-p:GenerateHandlers=true",
+      "-p:RestoreLockedMode=false",
+      "--",
+      "codegen",
+      "write",
+    ],
+    {
+      cwd: root,
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        ConnectionStrings__InventoryWrite: "Host=localhost;Database=inventory",
+        ConnectionStrings__redis: "localhost,serviceName=primary",
+        ConnectionStrings__rabbitmq: "amqp://localhost",
+        Identity__ServerUrl: "https://identity.invalid/",
+        Identity__Realm: "fixture",
+        Identity__Audience: "inventory",
+        Identity__TenantReaderSecret: "fixture",
+      },
+    },
+  );
+  const registry = read("Internal/Generated/WolverineHandlers/GeneratedHandlerRegistry.cs");
+  for (const type of [
+    "CreateProductCommand",
+    "GetProductQuery",
+    "ArchiveProductCommand",
+    "FindProductQuery",
+  ])
+    assert.ok(registry.includes(`${type}Handler`), type);
+  dotnet("restore", "Teck.Cloud.slnx", "--locked-mode");
+  dotnet("build", "Teck.Cloud.slnx", "--no-restore", "-c", "Release");
+  for (const project of projects)
+    dotnet(
+      "test",
+      "--project",
+      project,
+      "--no-build",
+      "-c",
+      "Release",
+      "--",
+      "--minimum-expected-tests",
+      "1",
+    );
+} finally {
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+}

@@ -89,6 +89,9 @@ contents into more instruction files:
 
 ## New service layers
 
+Start with the [repository generators](service-templates.md) and adapt the
+generated layer guidance to the real service responsibilities.
+
 Follow the [canonical service layout](../architecture/service-structure.md#layout) for Orders, Licensing
 and future stateful services. Link it from each layer. Business services use
 Domain, Application, Infrastructure and Host. Add AGENTS.md in each real project

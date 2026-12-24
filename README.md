@@ -14,18 +14,19 @@ from the gateways to Orders. Licensing communicates privately with Orders.
 See [local Aspire and KIND setup](docs/development/local-development.md) for development
 dependencies and [testing](docs/testing/strategy.md) for verification.
 
-| Directory    | Responsibility                                                    |
-| ------------ | ----------------------------------------------------------------- |
-| src/apps     | Storefront, Admin and the Keycloak theme                          |
-| src/services | Backend services grouped by domain, including gateways            |
-| src/packages | Reusable TypeScript workspace packages                            |
-| src/shared   | Focused shared .NET libraries                                     |
-| src/aspire   | AppHost composition and service defaults                          |
-| tests        | Unit/integration/architecture and assembled E2E projects          |
-| deployment   | Application base manifests and environment overlays               |
-| docs         | [Documentation by topic](docs/README.md)                          |
-| contracts    | [Versioned APIs, messages and test fixtures](contracts/README.md) |
-| tools        | Repository tooling added when needed                              |
+| Directory    | Responsibility                                                                     |
+| ------------ | ---------------------------------------------------------------------------------- |
+| src/apps     | Storefront, Admin and the Keycloak theme                                           |
+| src/services | Backend services grouped by domain, including gateways                             |
+| src/packages | Reusable TypeScript workspace packages                                             |
+| src/shared   | Focused shared .NET libraries                                                      |
+| src/aspire   | AppHost composition and service defaults                                           |
+| tests        | Unit/integration/architecture and assembled E2E projects                           |
+| deployment   | Application base manifests and environment overlays                                |
+| docs         | [Documentation by topic](docs/README.md)                                           |
+| contracts    | [Versioned APIs, messages and test fixtures](contracts/README.md)                  |
+| templates    | [Generate a .NET service or vertical slice](docs/development/service-templates.md) |
+| tools        | Repository tooling added when needed                                               |
 
 See [architecture](docs/architecture/overview.md), [service structure](docs/architecture/service-structure.md),
 [shared foundation](docs/shared-kernel/foundation.md), [multi-tenancy](docs/architecture/multi-tenancy.md), [events and communication](docs/architecture/messaging.md), [testing](docs/testing/strategy.md), [.NET build quality](docs/development/dotnet-quality.md), and

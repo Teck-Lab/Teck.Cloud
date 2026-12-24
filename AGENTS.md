@@ -28,6 +28,10 @@ Before designing tests, read the relevant tests guidance below.
 
 ## Repository-wide rules
 
+- For a new stateful service, HTTP slice, command or query, use the
+  [repository templates](docs/development/service-templates.md) where applicable.
+  Adapt the result to the approved contract and test the behavior before delivery.
+
 - Keep the src/apps, services, packages, shared and aspire boundaries. For layout
   or project-graph changes, read [architecture](docs/architecture/overview.md). Do not
   create empty business projects or copy old service inventories.

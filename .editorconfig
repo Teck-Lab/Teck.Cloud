@@ -61,6 +61,6 @@ generated_code = true
 dotnet_diagnostic.EPC29.severity = none
 
 # HTTP slices use role filenames and globally distinctive DTO and endpoint type names.
-[src/services/commerce/orders/Orders.Host/Http/*/{Endpoint,Request,Response,Mapper,Validator}.cs]
+[src/services/*/*/*.Host/Http/*/{Endpoint,Request,Response,Mapper,Validator}.cs]
 dotnet_diagnostic.MA0048.severity = none
 dotnet_diagnostic.SA1649.severity = none

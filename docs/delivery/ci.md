@@ -4,6 +4,9 @@ GitHub Actions uses Nx's dependency graph, full Git history and nrwl/nx-set-shas
 PRs compare against their base; main compares against the last successful CI run
 so failed changes are not skipped. Without a successful baseline, select everything.
 
+The fast job runs [the template smoke test](../development/service-templates.md#verification)
+when the generators, shared kernel, architecture rules, CI workflow or build inputs change.
+
 ## Merge queue
 
 The `main` ruleset requires GitHub's merge queue, configured for one PR at a
