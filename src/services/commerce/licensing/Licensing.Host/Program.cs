@@ -6,7 +6,7 @@ using SharedKernel.Core.Database;
 using SharedKernel.Core.MultiTenancy;
 using Teck.Cloud.Commerce.Licensing.Infrastructure.Database;
 using Wolverine;
-using OrdersV2 = Teck.Cloud.Commerce.Orders.V2;
+using OrdersRpc = Teck.Cloud.Commerce.Orders.V2;
 #endif
 
 namespace Teck.Cloud.Commerce.Licensing.Host;
@@ -19,7 +19,7 @@ public static class Program
     [
         typeof(OperationContext),
         typeof(ITenantDirectory),
-        typeof(OrdersV2.Orders.OrdersClient),
+        typeof(OrdersRpc.Orders.OrdersClient),
         typeof(LicensingReadDbContext),
         typeof(LicensingWriteDbContext),
         typeof(IUnitOfWork),
@@ -63,6 +63,12 @@ public static class Program
             return await codegenApp.RunJasperFxCommands(args).ConfigureAwait(false);
         }
 #else
+        if (Array.Exists(args, argument => string.Equals(argument, "--migrate", StringComparison.Ordinal)))
+        {
+            await LicensingHost.MigrateAsync(args).ConfigureAwait(false);
+            return 0;
+        }
+
         var app = LicensingHost.Build(args);
         await using (app.ConfigureAwait(false))
         {

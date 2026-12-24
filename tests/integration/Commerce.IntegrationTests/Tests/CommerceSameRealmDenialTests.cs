@@ -2,28 +2,16 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
-using System.Net.Sockets;
-using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Commerce.IntegrationTests.Infrastructure;
 using Grpc.Core;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
-using SharedKernel.Infrastructure.Auth;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
 using Xunit;
-using AdminGatewayHostApi = Teck.Cloud.Commerce.AdminGateway.Host.AdminGatewayHost;
 
 namespace Commerce.IntegrationTests.Tests;
 
@@ -222,156 +210,6 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, ingressOnlyOrdersToken, evidenceCall, cancellationToken).ConfigureAwait(true);
     }
 #pragma warning restore MA0051
-
-    /// <summary>The Admin ingress uses the exact edge audience, one subject and an access token.</summary>
-    /// <returns>The ingress claim-profile assertion task.</returns>
-    [Fact]
-    public async Task AdminIngressRequiresExactAudienceSubjectAndAccessTokenType()
-    {
-        var services = new ServiceCollection();
-        _ = services.AddLogging();
-        _ = services.AddCommerceAdminGatewayAuth(AdminGatewayAuthOptions(), "Staging");
-        await using var provider = services.BuildServiceProvider();
-        var options = provider.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>()
-            .Get(CommerceAuth.OrdersHttpAuthenticationScheme);
-        var parameters = options.TokenValidationParameters;
-        var validator = parameters.AudienceValidator.ShouldNotBeNull();
-
-        validator([CommerceAuth.CommerceAdminGatewayAudience], securityToken: null, parameters).ShouldBeTrue();
-        validator([CommerceAuth.CommerceAdminGatewayAudience, "account"], securityToken: null, parameters).ShouldBeTrue();
-        validator([CommerceAuth.CommerceAdminGatewayAudience, CommerceAuth.OrdersHttpAudience], securityToken: null, parameters).ShouldBeFalse();
-        validator([CommerceAuth.CommerceAdminGatewayAudience, CommerceAuth.OrdersGrpcAudience], securityToken: null, parameters).ShouldBeFalse();
-        validator([CommerceAuth.CommerceAdminGatewayAudience, CommerceAuth.LicensingGrpcAudience], securityToken: null, parameters).ShouldBeFalse();
-        validator([CommerceAuth.OrdersHttpAudience], securityToken: null, parameters).ShouldBeFalse();
-
-        (await IngressValidatedAsync(options, IngressPrincipal()).ConfigureAwait(true)).ShouldBeTrue();
-        (await IngressValidatedAsync(options, IngressPrincipal(subject: null)).ConfigureAwait(true)).ShouldBeFalse();
-        (await IngressValidatedAsync(options, IngressPrincipal(subject: "  ")).ConfigureAwait(true)).ShouldBeFalse();
-        (await IngressValidatedAsync(options, IngressPrincipal(duplicateSubject: true)).ConfigureAwait(true)).ShouldBeFalse();
-        (await IngressValidatedAsync(options, IngressPrincipal(authorizedParty: CommerceAuth.CustomerEdgeClientId)).ConfigureAwait(true)).ShouldBeFalse();
-        (await IngressValidatedAsync(options, IngressPrincipal(authorizedParty: null)).ConfigureAwait(true)).ShouldBeFalse();
-
-        // The disposable real-Keycloak fixture's realm roles scope resolves the Orders HTTP resource
-        // audience onto direct-grant staff tokens. Testing admits that one exchange-target audience but
-        // still rejects every other protected Commerce audience, including the private gRPC audiences.
-        var fixtureServices = new ServiceCollection();
-        _ = fixtureServices.AddLogging();
-        _ = fixtureServices.AddCommerceAdminGatewayAuth(AdminGatewayAuthOptions(), "Testing");
-        await using var fixtureProvider = fixtureServices.BuildServiceProvider();
-        var fixtureParameters = fixtureProvider.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>()
-            .Get(CommerceAuth.OrdersHttpAuthenticationScheme).TokenValidationParameters;
-        var fixtureValidator = fixtureParameters.AudienceValidator.ShouldNotBeNull();
-        fixtureValidator(
-            [CommerceAuth.CommerceAdminGatewayAudience, CommerceAuth.OrdersHttpAudience],
-            securityToken: null,
-            fixtureParameters).ShouldBeTrue();
-        fixtureValidator(
-            [CommerceAuth.CommerceAdminGatewayAudience, CommerceAuth.OrdersGrpcAudience],
-            securityToken: null,
-            fixtureParameters).ShouldBeFalse();
-    }
-
-    /// <summary>Administrative route policies require native ACR 2 and original authentication freshness.</summary>
-    /// <returns>The assurance policy assertion task.</returns>
-    [Fact]
-    public async Task AdminStaffPoliciesRequireFreshMfaAssuranceOutsideFixtureProfile()
-    {
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var services = new ServiceCollection();
-        _ = services.AddLogging();
-        _ = services.AddCommerceAdminGatewayAuth(AdminGatewayAuthOptions(), "Staging");
-        await using (var provider = services.BuildServiceProvider())
-        {
-            var policy = await provider.GetRequiredService<IAuthorizationPolicyProvider>()
-                .GetPolicyAsync(CommerceAuth.OrdersReadPolicy)
-                .ConfigureAwait(true);
-            var authorization = provider.GetRequiredService<IAuthorizationService>();
-
-            (await authorization.AuthorizeAsync(StaffPrincipal(now), policy.ShouldNotBeNull()).ConfigureAwait(true))
-                .Succeeded.ShouldBeTrue();
-            await AssertAssuranceDeniedAsync(authorization, policy, StaffPrincipal(now, acr: "1")).ConfigureAwait(true);
-            await AssertAssuranceDeniedAsync(authorization, policy, StaffPrincipal(authenticatedAt: null)).ConfigureAwait(true);
-            await AssertAssuranceDeniedAsync(authorization, policy, StaffPrincipal(now - 301)).ConfigureAwait(true);
-            await AssertAssuranceDeniedAsync(authorization, policy, StaffPrincipal(now + 60)).ConfigureAwait(true);
-            await AssertAssuranceDeniedAsync(authorization, policy, StaffPrincipal(now, duplicateAcr: true)).ConfigureAwait(true);
-        }
-
-        // The real Keycloak fixture's direct-grant staff profile cannot carry browser ACR 2. Its
-        // Testing-only exception is covered by the assembled positive controls above; every other
-        // environment enforces the assurance requirement.
-        var fixtureServices = new ServiceCollection();
-        _ = fixtureServices.AddLogging();
-        _ = fixtureServices.AddCommerceAdminGatewayAuth(AdminGatewayAuthOptions(), "Testing");
-        await using var fixtureProvider = fixtureServices.BuildServiceProvider();
-        var fixturePolicy = await fixtureProvider.GetRequiredService<IAuthorizationPolicyProvider>()
-            .GetPolicyAsync(CommerceAuth.OrdersReadPolicy)
-            .ConfigureAwait(true);
-        (await fixtureProvider.GetRequiredService<IAuthorizationService>()
-            .AuthorizeAsync(StaffPrincipal(now, acr: "1"), fixturePolicy.ShouldNotBeNull())
-            .ConfigureAwait(true)).Succeeded.ShouldBeTrue();
-    }
-
-    /// <summary>An invalid or changed edge configuration reload closes admission before authentication.</summary>
-    /// <returns>The fail-closed admission assertion task.</returns>
-    [Fact]
-    public async Task InvalidEdgeConfigurationReloadClosesAdmissionBeforeAuthentication()
-    {
-        var cancellationToken = TestContext.Current.CancellationToken;
-        using var ordersProbe = new TcpListener(IPAddress.Loopback, 0);
-        using var identityProbe = new TcpListener(IPAddress.Loopback, 0);
-        ordersProbe.Start();
-        identityProbe.Start();
-        var ordersOrigin = $"http://{ordersProbe.LocalEndpoint}";
-        var identityOrigin = $"http://{identityProbe.LocalEndpoint}";
-        var arguments = new[]
-        {
-            "--environment=Testing",
-            "--urls=https://127.0.0.1:0",
-            "--Commerce:Transport=IsolatedDevelopment",
-            "--Commerce:Orders:HttpAddress=" + ordersOrigin,
-            "--Commerce:Identity:ServerUrl=" + identityOrigin,
-            "--Commerce:Identity:Realm=teck-local",
-            "--Commerce:Identity:PublicIssuer=" + identityOrigin + "/realms/teck-local",
-            "--Commerce:Identity:Transport=IsolatedDevelopment",
-            "--Commerce:Identity:TokenEndpoint=" + identityOrigin + "/realms/teck-local/protocol/openid-connect/token",
-            "--Commerce:Identity:ClientId=" + CommerceAuth.AdminGatewayClientId,
-            "--Commerce:Identity:ClientSecret=focused-admission-test-secret",
-        };
-        var reloadable = new ReloadableConfigurationProvider();
-        IConfigurationRoot configuration = null!;
-        var application = AdminGatewayHostApi.Build(arguments, builder =>
-        {
-            CommerceEdgeTls.Configure(builder);
-            _ = ((IConfigurationBuilder)builder.Configuration).Add(new ReloadableConfigurationSource(reloadable));
-            configuration = builder.Configuration;
-        });
-        try
-        {
-            await application.StartAsync(cancellationToken).ConfigureAwait(true);
-            using var handler = CommerceEdgeTls.CreateHandler();
-            using var client = new HttpClient(handler, disposeHandler: false) { BaseAddress = BoundAddress(application) };
-            var path = new Uri(
-                "/v1/admin/commerce/tenants/" + Guid.NewGuid().ToString("D") + "/orders",
-                UriKind.Relative);
-            using var open = await client.GetAsync(path, cancellationToken).ConfigureAwait(true);
-            open.StatusCode.ShouldBe(HttpStatusCode.Unauthorized, "the startup snapshot is admitted before reload");
-
-            reloadable.Assign("Commerce:Orders:HttpAddress", "not-an-origin");
-            configuration.Reload();
-            using var invalid = await SendBearerAsync(client, path, cancellationToken).ConfigureAwait(true);
-            await AssertAdmissionClosedAsync(invalid, ordersProbe, identityProbe, cancellationToken).ConfigureAwait(true);
-
-            reloadable.Assign("Commerce:Orders:HttpAddress", identityOrigin);
-            configuration.Reload();
-            using var changed = await SendBearerAsync(client, path, cancellationToken).ConfigureAwait(true);
-            await AssertAdmissionClosedAsync(changed, ordersProbe, identityProbe, cancellationToken).ConfigureAwait(true);
-        }
-        finally
-        {
-            await application.StopAsync(CancellationToken.None).ConfigureAwait(true);
-            await application.DisposeAsync().ConfigureAwait(true);
-        }
-    }
 
 #pragma warning disable SA1202, SA1204 // Public scenarios and static helpers sit beside the private scenarios that use them.
     private static async Task<DenialScenario> PrepareScenarioAsync(
@@ -631,7 +469,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         var listed = await scenario.Admin.GetAsync(tenantOrdersPath, staffToken, cancellationToken).ConfigureAwait(true);
         listed.Status.ShouldBe(HttpStatusCode.OK, listed.Body);
         var edgeRoots = await observed.WaitForServerRootsAsync(stack.AdminGatewayAddress.Port, tenantOrdersPath, edgeStarted, cancellationToken).ConfigureAwait(true);
-        (observed.TokenExchangeCount() - tokenExchangesBefore).ShouldBeGreaterThan(0, "The token-exchange observer was not live.");
+        (observed.TokenExchangeCount() - tokenExchangesBefore).ShouldBe(1, "Only the gateway should exchange a token. Orders requests a UMA decision.");
         (observed.ServerCount(stack.OrdersHttpAddress.Port, tenantOrdersPath) - ordersServerBefore).ShouldBeGreaterThan(0, "The Orders-forward observer was not live.");
         observed.HasServiceSideDescendant(edgeRoots, IsTokenExchange).ShouldBeTrue("The authorized admin request did not exchange its ingress token.");
         observed.HasServiceSideDescendant(edgeRoots, observation => IsHttpTo(observation, stack.OrdersHttpAddress)).ShouldBeTrue("The authorized admin request did not reach the Orders HTTP listener.");
@@ -1114,136 +952,6 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         }
     }
 
-    private static async Task AssertAssuranceDeniedAsync(
-        IAuthorizationService authorization,
-        AuthorizationPolicy policy,
-        ClaimsPrincipal principal)
-    {
-        var result = await authorization.AuthorizeAsync(principal, policy).ConfigureAwait(true);
-        result.Succeeded.ShouldBeFalse();
-    }
-
-    private static async Task<bool> IngressValidatedAsync(JwtBearerOptions options, ClaimsPrincipal principal)
-    {
-        var context = new TokenValidatedContext(
-            new DefaultHttpContext(),
-            new AuthenticationScheme(
-                JwtBearerDefaults.AuthenticationScheme,
-                displayName: null,
-                handlerType: typeof(JwtBearerHandler)),
-            options)
-        {
-            Principal = principal,
-        };
-        await options.Events.TokenValidated(context).ConfigureAwait(true);
-        return context.Result?.Failure is null;
-    }
-
-    private static ClaimsPrincipal IngressPrincipal(
-        string? subject = "staff-ingress-subject",
-        string? authorizedParty = CommerceAuth.AdminWebClientId,
-        bool duplicateSubject = false)
-    {
-        var claims = new List<Claim>();
-        if (subject is not null)
-        {
-            claims.Add(new Claim("sub", subject));
-        }
-
-        if (duplicateSubject)
-        {
-            claims.Add(new Claim("sub", "staff-ingress-duplicate"));
-        }
-
-        if (authorizedParty is not null)
-        {
-            claims.Add(new Claim("azp", authorizedParty));
-        }
-
-        return new ClaimsPrincipal(new ClaimsIdentity(claims, authenticationType: "ingress-test"));
-    }
-
-    private static ClaimsPrincipal StaffPrincipal(long? authenticatedAt, string acr = "2", bool duplicateAcr = false)
-    {
-        var claims = new List<Claim>
-        {
-            new("sub", "staff-policy-subject"),
-            new("azp", CommerceAuth.AdminWebClientId),
-            new("resource_access", AdminResourceClaims()),
-            new("acr", acr),
-        };
-        if (duplicateAcr)
-        {
-            claims.Add(new Claim("acr", acr));
-        }
-
-        if (authenticatedAt is { } value)
-        {
-            claims.Add(new Claim("auth_time", value.ToString(CultureInfo.InvariantCulture)));
-        }
-
-        return new ClaimsPrincipal(new ClaimsIdentity(claims, authenticationType: "staff-policy-test"));
-    }
-
-    private static string AdminResourceClaims()
-    {
-        var roles = new JsonArray();
-        foreach (var role in StaffRoles)
-        {
-            roles.Add(role);
-        }
-
-        return new JsonObject
-        {
-            [CommerceAuth.CommerceAdminGatewayAudience] = new JsonObject { ["roles"] = roles },
-        }.ToJsonString();
-    }
-
-    private static CommerceAuthOptions AdminGatewayAuthOptions() => new()
-    {
-        ServerUrl = new Uri("https://identity.same-realm.test"),
-        Realm = "commerce-admin",
-        PublicIssuer = new Uri("https://identity.same-realm.test/realms/commerce-admin"),
-        Transport = IdentityTransport.Https,
-        TokenEndpoint = new Uri("https://identity.same-realm.test/realms/commerce-admin/protocol/openid-connect/token"),
-        ClientId = CommerceAuth.AdminEdgeClientId,
-        ClientSecret = "same-realm-focused-secret",
-    };
-
-    private static async Task<HttpResponseMessage> SendBearerAsync(
-        HttpClient client,
-        Uri path,
-        CancellationToken cancellationToken)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, path);
-        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
-            "Bearer",
-            "focused.admission.token");
-        return await client.SendAsync(request, cancellationToken).ConfigureAwait(true);
-    }
-
-    private static async Task AssertAdmissionClosedAsync(
-        HttpResponseMessage response,
-        TcpListener ordersProbe,
-        TcpListener identityProbe,
-        CancellationToken cancellationToken)
-    {
-        response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
-        var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(true);
-        body.ShouldContain(CommerceErrorCodes.DependencyUnavailable, Case.Sensitive);
-        ordersProbe.Pending().ShouldBeFalse("a closed admission must not forward to Orders");
-        identityProbe.Pending().ShouldBeFalse("a closed admission must reject before credential metadata is fetched");
-    }
-
-    private static Uri BoundAddress(Microsoft.AspNetCore.Builder.WebApplication application)
-    {
-        var address = application.Services.GetRequiredService<IServer>().Features
-            .Get<IServerAddressesFeature>()?.Addresses.SingleOrDefault();
-        return Uri.TryCreate(address, UriKind.Absolute, out var bound)
-            ? bound
-            : throw new InvalidOperationException("The admin edge did not bind a listener.");
-    }
-
     private static void AssertResourceRoles(string token, string resource, bool expectStaffRoles)
     {
         var granted = ResourceRoles(token, resource);
@@ -1330,9 +1038,8 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             stack.Stripe.PaymentIntentReadCount(orderId));
 
     private static bool IsTokenExchange(CommerceBoundaryObserver.Observation observation) =>
-        string.Equals(observation.Source, "System.Net.Http", StringComparison.Ordinal)
-        && TryUri(observation.Url, out var uri)
-        && uri.AbsolutePath.EndsWith("/protocol/openid-connect/token", StringComparison.Ordinal);
+        string.Equals(observation.Source, "Teck.Cloud.OAuth", StringComparison.Ordinal)
+        && string.Equals(observation.Operation, "oauth.token_exchange", StringComparison.Ordinal);
 
     private static bool IsHttpTo(CommerceBoundaryObserver.Observation observation, Uri origin) =>
         string.Equals(observation.Source, "System.Net.Http", StringComparison.Ordinal)
@@ -1400,20 +1107,6 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         int GrpcOrders,
         int GrpcLicensing);
 
-    private sealed class ReloadableConfigurationProvider : ConfigurationProvider
-    {
-        internal void Assign(string key, string value) => Data[key] = value;
-    }
-
-    private sealed class ReloadableConfigurationSource(ReloadableConfigurationProvider provider) : IConfigurationSource
-    {
-        public IConfigurationProvider Build(IConfigurationBuilder builder)
-        {
-            _ = builder;
-            return provider;
-        }
-    }
-
     private sealed class CommerceBoundaryObserver : IDisposable
     {
         private readonly ConcurrentQueue<Observation> _observations = new();
@@ -1426,6 +1119,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
                 ShouldListenTo = source => string.Equals(source.Name, "Wolverine", StringComparison.Ordinal)
                     || string.Equals(source.Name, "Microsoft.AspNetCore", StringComparison.Ordinal)
                     || string.Equals(source.Name, "Grpc.AspNetCore.Server", StringComparison.Ordinal)
+                    || string.Equals(source.Name, "Teck.Cloud.OAuth", StringComparison.Ordinal)
                     || string.Equals(source.Name, "System.Net.Http", StringComparison.Ordinal)
                     || string.Equals(source.Name, "Grpc.Net.Client", StringComparison.Ordinal),
                 Sample = AlwaysSample,
@@ -1453,10 +1147,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         internal int ProviderRequestCount(Uri origin) =>
             _observations.Count(observation => IsHttpToOrigin(observation, origin));
 
-        internal int TokenExchangeCount() =>
-            _observations.Count(observation => IsHttpObservation(
-                observation,
-                pathSuffix: "/protocol/openid-connect/token"));
+        internal int TokenExchangeCount() => _observations.Count(IsTokenExchange);
 
         internal int OrdersServiceCallCount(CommerceStack stack) =>
             ServerCount(stack.OrdersAddress.Port, OrdersEntitlementPath) + ClientCallCount(stack.OrdersAddress.Port);

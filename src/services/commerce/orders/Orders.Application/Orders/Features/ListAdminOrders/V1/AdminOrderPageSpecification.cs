@@ -1,5 +1,5 @@
 using Ardalis.Specification;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Cursor;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Application.Orders.ReadModels;
 
 namespace Teck.Cloud.Commerce.Orders.Application.Orders.Features.ListAdminOrders.V1;

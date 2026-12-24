@@ -12,17 +12,24 @@ public static class ErrorOrHttp
     /// <param name="result">The handler result.</param>
     /// <param name="json">Generated response metadata.</param>
     /// <returns>A result usable with FastEndpoints Send.ResultAsync.</returns>
-    public static IResult ToHttpResult<T>(this ErrorOr<T> result, JsonTypeInfo<T> json)
+    public static IResult ToHttpResult<T>(this ErrorOr<T> result, JsonTypeInfo<T> json) =>
+        result.IsError ? result.ToProblemResult() : TypedResults.Json(result.Value, json);
+
+    /// <summary>Maps errors while allowing an endpoint to choose its own success response.</summary>
+    /// <typeparam name="T">The application result type.</typeparam>
+    /// <param name="result">The failed handler result.</param>
+    /// <returns>Problem Details using the shared validation contract.</returns>
+    /// <exception cref="InvalidOperationException">The handler succeeded.</exception>
+    public static IResult ToProblemResult<T>(this ErrorOr<T> result)
     {
         if (!result.IsError)
         {
-            return TypedResults.Json(result.Value, json);
+            throw new InvalidOperationException("A successful result cannot be mapped to a problem.");
         }
 
         if (result.Errors.TrueForAll(error => error.Type == ErrorType.Validation))
         {
-            return TypedResults.ValidationProblem(result.Errors.GroupBy(error => error.Code, StringComparer.Ordinal)
-                .ToDictionary(group => group.Key, group => group.Select(error => error.Description).ToArray(), StringComparer.Ordinal));
+            return ValidationProblems.FromErrors(result.Errors);
         }
 
         var status = result.FirstError.Type switch

@@ -56,6 +56,7 @@
   </Folder>
   <Folder Name="/tests/fixtures/">
     <Project Path="tests/fixtures/Commerce.AppHost/Commerce.AppHost.csproj" />
+    <Project Path="tests/fixtures/Commerce.TestSupport/Commerce.TestSupport.csproj" />
     <Project Path="tests/fixtures/Commerce.Lifecycle/Commerce.Lifecycle.csproj" />
     <Project Path="tests/fixtures/Identity.AppHost/Identity.AppHost.csproj" />
     <Project Path="tests/fixtures/Identity.ClusterProbe/Identity.ClusterProbe.csproj" />
@@ -63,7 +64,11 @@
     <Project Path="tests/fixtures/SharedKernel.Api.TestHost/SharedKernel.Api.TestHost.csproj" />
   </Folder>
   <Folder Name="/tests/integration/">
+    <Project Path="tests/integration/AdminGateway.IntegrationTests/AdminGateway.IntegrationTests.csproj" />
     <Project Path="tests/integration/Commerce.IntegrationTests/Commerce.IntegrationTests.csproj" />
+    <Project Path="tests/integration/CustomerGateway.IntegrationTests/CustomerGateway.IntegrationTests.csproj" />
+    <Project Path="tests/integration/Licensing.IntegrationTests/Licensing.IntegrationTests.csproj" />
+    <Project Path="tests/integration/Orders.IntegrationTests/Orders.IntegrationTests.csproj" />
     <Project Path="tests/integration/SharedKernel.Infrastructure.IntegrationTests/SharedKernel.Infrastructure.IntegrationTests.csproj" />
     <Project Path="tests/integration/SharedKernel.Persistence.IntegrationTests/SharedKernel.Persistence.IntegrationTests.csproj" />
   </Folder>

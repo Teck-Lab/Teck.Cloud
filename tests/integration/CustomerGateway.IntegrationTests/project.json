@@ -1,0 +1,9 @@
+{
+  "name": "CustomerGateway.IntegrationTests",
+  "targets": {
+    "test:integration": {
+      "dependsOn": ["build"]
+    }
+  },
+  "implicitDependencies": ["keycloak-theme"]
+}

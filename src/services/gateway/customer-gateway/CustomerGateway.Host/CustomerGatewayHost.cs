@@ -28,6 +28,7 @@ public static class CustomerGatewayHost
         _ = builder.Services.AddCustomerCommerceEdge(gateway);
         configure?.Invoke(builder);
 
+        builder.Services.AddCommerceEdgeHealth();
         var app = builder.Build();
         _ = app.UseRouting();
         _ = app.UseCommerceProblemStatusPages();

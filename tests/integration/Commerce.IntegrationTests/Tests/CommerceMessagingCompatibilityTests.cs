@@ -106,12 +106,8 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
                 desiredRevision,
                 desired.Broker.EnvelopeId,
                 cancellationToken).ConfigureAwait(true);
-            var customerDelegated = await CommerceFlow.CustomerOrdersTokenAsync(
-                keycloak,
-                customerToken,
-                keycloak.TenantOneAlias,
-                cancellationToken).ConfigureAwait(true);
-            var staffDelegated = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(true);
+            var customerDelegated = new HttpBearer(ct => CommerceFlow.CustomerOrdersTokenAsync(keycloak, customerToken, keycloak.TenantOneAlias, ct));
+            var staffDelegated = new HttpBearer(ct => CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, ct));
             var run = new OriginalRun(
                 checkout,
                 tenantId,
@@ -320,12 +316,8 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
         string staffToken,
         CancellationToken cancellationToken)
     {
-        var customerDelegated = await CommerceFlow.CustomerOrdersTokenAsync(
-            keycloak,
-            customerToken,
-            keycloak.TenantOneAlias,
-            cancellationToken).ConfigureAwait(false);
-        var staffDelegated = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(false);
+        var customerDelegated = new HttpBearer(ct => CommerceFlow.CustomerOrdersTokenAsync(keycloak, customerToken, keycloak.TenantOneAlias, ct));
+        var staffDelegated = new HttpBearer(ct => CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, ct));
         var checkout = await CommerceFlow.CreatePayableOrderAsync(
             stack,
             orders,
@@ -667,8 +659,8 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
         Guid DesiredMessageId,
         ObservedEvent Desired,
         ObservedEvent State,
-        string CustomerDelegated,
-        string StaffDelegated);
+        HttpBearer CustomerDelegated,
+        HttpBearer StaffDelegated);
 
     private sealed record ObservedEvent(CapturedBrokerMessage Broker, PersistedOutboxEnvelope Outbox);
 }

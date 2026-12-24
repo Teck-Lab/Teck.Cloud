@@ -20,12 +20,6 @@ public sealed class CommerceEdgeRoute
     /// <summary>Gets the named authorization policy required before the request is proxied.</summary>
     public required string AuthorizationPolicy { get; init; }
 
-    /// <summary>Gets the single declared success status of the operation.</summary>
-    public required int SuccessStatus { get; init; }
-
-    /// <summary>Gets the Problem status and code pairs the operation declares in the frozen contract.</summary>
-    public required IReadOnlyList<CommerceProblemRule> AllowedProblems { get; init; }
-
     /// <summary>Gets a value indicating whether the operation requires a canonical UUID <c lang="text">Idempotency-Key</c>.</summary>
     public bool RequiresIdempotencyKey { get; init; }
 
@@ -37,24 +31,6 @@ public sealed class CommerceEdgeRoute
         ArgumentNullException.ThrowIfNull(context);
         return string.Equals(context.Request.Method, Method, StringComparison.Ordinal)
             && MatchesPath(context.Request.Path);
-    }
-
-    /// <summary>Checks whether the operation declares one Problem status and code pair.</summary>
-    /// <param name="status">The actual upstream HTTP status.</param>
-    /// <param name="code">The frozen problem code.</param>
-    /// <returns>True only when the pair is declared for this operation.</returns>
-    public bool Allows(int status, string code)
-    {
-        ArgumentNullException.ThrowIfNull(code);
-        foreach (var rule in AllowedProblems)
-        {
-            if (rule.Status == status && string.Equals(rule.Code, code, StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private bool MatchesPath(string path)

@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Net.Http.Headers;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Net.Http.Headers;
@@ -19,9 +20,6 @@ internal static partial class CommerceEdgeProxyTransforms
     internal const string CorrelationHeader = "X-Correlation-ID";
 
     private const string IdempotencyHeader = "Idempotency-Key";
-    private const string JsonMediaType = "application/json";
-    private const string ProblemMediaType = "application/problem+json";
-    private const int MaximumProblemBytes = 64 * 1024;
 
     private static readonly FrozenSet<string> BodyOperations = new HashSet<string>(StringComparer.Ordinal)
     {
@@ -46,7 +44,7 @@ internal static partial class CommerceEdgeProxyTransforms
         var route = CurrentRoute(http);
         if (route is null)
         {
-            await CommerceEdgeProblems.WriteAsync(http, CommerceProblemFactory.FromCode(CommerceErrorCodes.NotFound)).ConfigureAwait(false);
+            await CommerceHttpResults.WriteProblemAsync(http, CommerceProblemFactory.FromCode(CommerceErrorCodes.NotFound)).ConfigureAwait(false);
             return;
         }
 
@@ -58,7 +56,7 @@ internal static partial class CommerceEdgeProxyTransforms
         {
             if (!TryIdempotencyKey(http.Request, out var idempotencyKey))
             {
-                await CommerceEdgeProblems.WriteAsync(http, CommerceProblemFactory.FromCode(CommerceErrorCodes.InvalidRequest)).ConfigureAwait(false);
+                await CommerceHttpResults.WriteProblemAsync(http, CommerceProblemFactory.FromCode(CommerceErrorCodes.InvalidRequest)).ConfigureAwait(false);
                 return;
             }
 
@@ -76,70 +74,40 @@ internal static partial class CommerceEdgeProxyTransforms
             return;
         }
 
-        await CommerceEdgeProblems.WriteAsync(http, result.Problem).ConfigureAwait(false);
+        await CommerceHttpResults.WriteProblemAsync(http, result.Problem).ConfigureAwait(false);
     }
 
-    /// <summary>Rejects undeclared successes and redirects and projects only allowlisted Problem fields.</summary>
+    /// <summary>Leaves downstream bodies to YARP and applies only edge response policy.</summary>
     /// <param name="context">The YARP response transform context.</param>
     /// <returns>The transform task.</returns>
     internal static async ValueTask ApplyResponseAsync(ResponseTransformContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        if (context.ProxyResponse is not { } upstream)
+        {
+            return;
+        }
+
         var http = context.HttpContext;
-        var response = http.Response;
-        _ = response.Headers.Remove(HeaderNames.SetCookie);
-        response.Headers.CacheControl = "no-store";
-
-        var proxyResponse = context.ProxyResponse;
-        if (proxyResponse is null)
+        if ((int)upstream.StatusCode is StatusCodes.Status301MovedPermanently or StatusCodes.Status302Found
+            or StatusCodes.Status303SeeOther or StatusCodes.Status307TemporaryRedirect or StatusCodes.Status308PermanentRedirect)
         {
-            // The edge middleware maps the YARP forwarder failure status to the frozen Problem.
+            context.SuppressResponseBody = true;
+            http.Response.Clear();
+            await CommerceHttpResults.WriteProblemAsync(http, CommerceProblemFactory.DependencyUnavailable()).ConfigureAwait(false);
             return;
         }
 
-        var route = CurrentRoute(http);
-        if (route is null)
+        // Even an empty error response belongs to the service.
+        if (http.Features.Get<IStatusCodePagesFeature>() is { } pages)
         {
-            await FailClosedAsync(http, context).ConfigureAwait(false);
-            return;
+            pages.Enabled = false;
         }
 
-        var status = (int)proxyResponse.StatusCode;
-        var mediaType = proxyResponse.Content.Headers.ContentType?.MediaType;
-        if (status is >= 200 and < 300)
-        {
-            if (status == route.SuccessStatus && string.Equals(mediaType, JsonMediaType, StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
-
-            await FailClosedAsync(http, context).ConfigureAwait(false);
-            return;
-        }
-
-        if (status is (< 200) or (>= 300 and < 400)
-            || !string.Equals(mediaType, ProblemMediaType, StringComparison.OrdinalIgnoreCase)
-            || proxyResponse.Content.Headers.ContentEncoding.Count != 0)
-        {
-            await FailClosedAsync(http, context).ConfigureAwait(false);
-            return;
-        }
-
-        var body = await ReadBoundedAsync(proxyResponse.Content, context.CancellationToken).ConfigureAwait(false);
-        if (body is null || !CommerceProblemProjection.TryProject(body, status, route, out var problem) || problem is null)
-        {
-            await FailClosedAsync(http, context).ConfigureAwait(false);
-            return;
-        }
-
-        context.SuppressResponseBody = true;
-        await CommerceEdgeProblems.WriteAsync(http, problem).ConfigureAwait(false);
-    }
-
-    private static Task FailClosedAsync(HttpContext http, ResponseTransformContext context)
-    {
-        context.SuppressResponseBody = true;
-        return CommerceEdgeProblems.WriteAsync(http, CommerceProblemFactory.DependencyUnavailable());
+        _ = http.Response.Headers.Remove(HeaderNames.SetCookie);
+        _ = http.Response.Headers.Remove(HeaderNames.Authorization);
+        _ = http.Response.Headers.Remove(HeaderNames.ProxyAuthorization);
+        http.Response.Headers.CacheControl = "no-store";
     }
 
     private static CommerceEdgeRoute? CurrentRoute(HttpContext context) =>
@@ -191,36 +159,5 @@ internal static partial class CommerceEdgeProxyTransforms
         return values.Count == 1 && values[0] is { } candidate && CorrelationPattern.IsMatch(candidate)
             ? candidate
             : Guid.NewGuid().ToString("D");
-    }
-
-    private static async Task<byte[]?> ReadBoundedAsync(HttpContent content, CancellationToken cancellationToken)
-    {
-        if (content.Headers.ContentLength is > MaximumProblemBytes)
-        {
-            return null;
-        }
-
-        var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            var buffer = new byte[MaximumProblemBytes + 1];
-            var total = 0;
-            while (total < buffer.Length)
-            {
-                var read = await stream.ReadAsync(buffer.AsMemory(total), cancellationToken).ConfigureAwait(false);
-                if (read == 0)
-                {
-                    break;
-                }
-
-                total += read;
-            }
-
-            return total <= MaximumProblemBytes ? buffer[..total] : null;
-        }
-        finally
-        {
-            await stream.DisposeAsync().ConfigureAwait(false);
-        }
     }
 }

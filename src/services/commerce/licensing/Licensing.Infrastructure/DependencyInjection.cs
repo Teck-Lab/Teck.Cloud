@@ -1,9 +1,10 @@
 using Microsoft.Extensions.DependencyInjection;
 using SharedKernel.Persistence.Database;
 using Teck.Cloud.Commerce.Licensing.Application.Entitlements.Ports;
+using Teck.Cloud.Commerce.Licensing.Application.Entitlements.ReadModels;
 using Teck.Cloud.Commerce.Licensing.Domain.Aggregates.LicenseGenerations;
 using Teck.Cloud.Commerce.Licensing.Domain.Aggregates.LicenseGrants;
-using Teck.Cloud.Commerce.Licensing.Infrastructure.Clients;
+using Teck.Cloud.Commerce.Licensing.Infrastructure.Clients.Orders;
 using Teck.Cloud.Commerce.Licensing.Infrastructure.Database;
 using Teck.Cloud.Commerce.Licensing.Infrastructure.Security;
 
@@ -23,8 +24,10 @@ public static class DependencyInjection
         _ = services.AddSingleton(keyRing);
         _ = services.AddSingleton<ILicenseDocumentService, StandardLicenseDocumentService>();
         _ = services.AddScoped<IOrdersEntitlementClient, OrdersEntitlementClient>();
-        _ = services.AddRepositories<LicenseGrant, Guid, LicensingReadDbContext, LicensingWriteDbContext>();
-        _ = services.AddRepositories<LicenseGeneration, Guid, LicensingReadDbContext, LicensingWriteDbContext>();
+        _ = services.AddReadRepository<LicenseGrantReadModel, Guid, LicensingReadDbContext>();
+        _ = services.AddWriteRepository<LicenseGrant, Guid, LicensingWriteDbContext>();
+        _ = services.AddReadRepository<LicenseGenerationReadModel, Guid, LicensingReadDbContext>();
+        _ = services.AddWriteRepository<LicenseGeneration, Guid, LicensingWriteDbContext>();
         return services;
     }
 }

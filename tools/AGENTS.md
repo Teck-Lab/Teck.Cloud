@@ -1,7 +1,7 @@
 # Repository tooling
 
-Read [CI](../docs/ci.md) for workflow contracts, [coverage](../docs/coverage.md)
-for coverage tools and [quality](../docs/dotnet-quality.md) for .NET policy validation.
+Read [CI](../docs/delivery/ci.md) for workflow contracts, [coverage](../docs/testing/coverage.md)
+for coverage tools and [quality](../docs/development/dotnet-quality.md) for .NET policy validation.
 
 - Prefer native Nx/language tooling over another build system. Keep commands
   compatible with Windows development and Linux CI; handle paths/quoting explicitly.

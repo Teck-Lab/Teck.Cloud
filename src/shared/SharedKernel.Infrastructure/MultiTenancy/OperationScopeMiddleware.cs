@@ -42,9 +42,11 @@ public sealed class OperationScopeMiddleware(RequestDelegate next)
 
             if (!Guid.TryParseExact(tenantId, "D", out var id))
             {
-                http.Response.StatusCode = StatusCodes.Status400BadRequest;
-                http.Response.ContentType = "application/problem+json";
-                await http.Response.WriteAsync("{\"type\":\"https://api.teck.cloud/problems/invalid-request\",\"title\":\"Invalid request\",\"status\":400,\"code\":\"invalid_request\"}", http.RequestAborted).ConfigureAwait(false);
+                await TypedResults.Problem(
+                    statusCode: StatusCodes.Status400BadRequest,
+                    title: "Invalid request",
+                    extensions: new Dictionary<string, object?>(StringComparer.Ordinal) { ["code"] = "invalid_request" })
+                    .ExecuteAsync(http).ConfigureAwait(false);
                 return;
             }
 

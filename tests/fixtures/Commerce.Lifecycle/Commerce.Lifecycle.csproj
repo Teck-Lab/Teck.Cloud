@@ -8,6 +8,7 @@
     <PackageReference Include="Aspire.Hosting.RabbitMQ" />
     <PackageReference Include="Standard.Licensing" />
     <ProjectReference Include="../Commerce.AppHost/Commerce.AppHost.csproj" />
+    <ProjectReference Include="../../../src/services/commerce/licensing/Licensing.Host/Licensing.Host.csproj" />
     <ProjectReference Include="../../../src/services/commerce/orders/Orders.Host/Orders.Host.csproj" />
   </ItemGroup>
 </Project>

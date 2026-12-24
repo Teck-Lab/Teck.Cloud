@@ -74,9 +74,9 @@ test("only same-target integration PRs suppress KIND, not other affected lanes",
 
 test("prose never selects KIND; machine contracts reach backend and only deployed consumers", () => {
   for (const file of [
-    "docs/testing.md",
+    "docs/testing/strategy.md",
     "docs/other.json",
-    "docs/contracts/commerce/v1/routes.md",
+    "contracts/commerce/http/v1/edge-and-service-http.md",
     "deployment/README.md",
   ]) {
     const plan = selectLanes([file], empty, "main", pr);
@@ -86,8 +86,13 @@ test("prose never selects KIND; machine contracts reach backend and only deploye
     );
     assert.deepEqual(selectLanes([file], targets, "main", pr).modes, []);
   }
-  for (const ext of ["proto", "json", "yaml"]) {
-    const files = [`docs/contracts/commerce/v2/api.${ext}`];
+  for (const file of [
+    "contracts/commerce/grpc/v2/orders.proto",
+    "contracts/commerce/http/v1/edge-topology.json",
+    "contracts/commerce/http/v1/admin.openapi.yaml",
+    "contracts/dedicated-postgresql/events/v1/signalr-events.schema.json",
+  ]) {
+    const files = [file];
     const plan = selectLanes(files, { ...targets, images: ["Orders"] }, "main", pr);
     assert.equal(plan.backend && plan.static && plan.aspire, true);
     assert.deepEqual(plan.modes, []);

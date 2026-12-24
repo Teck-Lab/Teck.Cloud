@@ -13,6 +13,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 using Teck.Cloud.Commerce.Gateway.Composition;
 using Teck.Cloud.Commerce.Gateway.Errors;
+using Teck.Cloud.Commerce.Gateway.Http;
 using Yarp.ReverseProxy.Configuration;
 using Yarp.ReverseProxy.Transforms;
 
@@ -343,8 +344,7 @@ public static partial class CommerceEdgeProxyExtensions
 
             if (!admission.IsOpen)
             {
-                await CommerceEdgeProblems
-                    .WriteAsync(context, CommerceProblemFactory.DependencyUnavailable())
+                await CommerceHttpResults.WriteProblemAsync(context, CommerceProblemFactory.DependencyUnavailable())
                     .ConfigureAwait(false);
                 return;
             }

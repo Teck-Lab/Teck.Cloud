@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Http;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Gateway.Errors;
 using Teck.Cloud.Commerce.Gateway.Http;
+using Yarp.ReverseProxy.Forwarder;
 using Yarp.ReverseProxy.Model;
 
 namespace Teck.Cloud.Commerce.Gateway.Proxy;
@@ -20,35 +21,22 @@ internal static class CommerceEdgeProxyMiddleware
         if (context.GetEndpoint()?.Metadata.GetMetadata<RouteModel>() is { } proxyRoute
             && CommerceEdgeRouteTable.Find(proxyRoute.Config.RouteId)?.MatchesRequest(context) != true)
         {
-            await CommerceEdgeProblems.WriteAsync(context, CommerceProblemFactory.FromCode(CommerceErrorCodes.NotFound)).ConfigureAwait(false);
+            await CommerceHttpResults.WriteProblemAsync(context, CommerceProblemFactory.FromCode(CommerceErrorCodes.NotFound)).ConfigureAwait(false);
             return;
         }
 
         await next(context).ConfigureAwait(false);
-        await MapForwarderFailureAsync(context).ConfigureAwait(false);
-    }
 
-    private static async Task MapForwarderFailureAsync(HttpContext context)
-    {
         if (context.RequestAborted.IsCancellationRequested
-            || context.Items.ContainsKey(CommerceHttpResults.ProblemItemKey)
+            || context.Features.Get<IForwarderErrorFeature>() is null
             || context.Response.HasStarted)
         {
             return;
         }
 
-        var problem = context.Response.StatusCode switch
-        {
-            StatusCodes.Status400BadRequest => CommerceProblemFactory.FromCode(CommerceErrorCodes.InvalidRequest),
-            StatusCodes.Status408RequestTimeout
-                or StatusCodes.Status502BadGateway
-                or StatusCodes.Status503ServiceUnavailable
-                or StatusCodes.Status504GatewayTimeout => CommerceProblemFactory.DependencyUnavailable(),
-            _ => null,
-        };
-        if (problem is not null)
-        {
-            await CommerceEdgeProblems.WriteAsync(context, problem).ConfigureAwait(false);
-        }
+        var problem = context.Response.StatusCode == StatusCodes.Status400BadRequest
+            ? CommerceProblemFactory.FromCode(CommerceErrorCodes.InvalidRequest)
+            : CommerceProblemFactory.DependencyUnavailable();
+        await CommerceHttpResults.WriteProblemAsync(context, problem).ConfigureAwait(false);
     }
 }

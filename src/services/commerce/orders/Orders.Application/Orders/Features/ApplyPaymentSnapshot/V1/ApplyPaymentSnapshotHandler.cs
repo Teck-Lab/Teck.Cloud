@@ -2,7 +2,7 @@ using ErrorOr;
 using Microsoft.EntityFrameworkCore;
 using SharedKernel.Core.Database;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Entitlements;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Domain.Aggregates.Orders;
 using Teck.Cloud.Commerce.Orders.Domain.Aggregates.PlacementProbe;
 using Teck.Cloud.Commerce.Orders.Domain.Aggregates.ProviderEvent;

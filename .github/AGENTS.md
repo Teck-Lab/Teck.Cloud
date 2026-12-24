@@ -1,7 +1,7 @@
 # GitHub automation
 
-Read [CI](../docs/ci.md) before workflow changes. For artifact/release work read
-[supply chain](../docs/supply-chain.md); deferred work is in [CI roadmap](../docs/ci-roadmap.md).
+Read [CI](../docs/delivery/ci.md) before workflow changes. For artifact/release work read
+[supply chain](../docs/delivery/supply-chain.md); deferred work is in [CI roadmap](../docs/delivery/ci-roadmap.md).
 
 - Keep PR code on read-only permissions without publication credentials. Pin
   external actions to full SHAs, verify binary downloads and pass untrusted values

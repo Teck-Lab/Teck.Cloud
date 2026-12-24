@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="coverlet.MTP" PrivateAssets="all" />
+    <PackageReference Include="TngTech.ArchUnitNET" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Teck.Cloud.ArchitectureRules/Teck.Cloud.ArchitectureRules.csproj" />
+    <ProjectReference Include="../../../src/shared/SharedKernel.Core/SharedKernel.Core.csproj" />
+    <ProjectReference Include="../../../src/services/domainSlug/serviceSlug/SampleService.Domain/SampleService.Domain.csproj" />
+    <ProjectReference Include="../../../src/services/domainSlug/serviceSlug/SampleService.Application/SampleService.Application.csproj" />
+    <ProjectReference Include="../../../src/services/domainSlug/serviceSlug/SampleService.Infrastructure/SampleService.Infrastructure.csproj" />
+    <ProjectReference Include="../../../src/services/domainSlug/serviceSlug/SampleService.Host/SampleService.Host.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,6 +1,7 @@
 using SharedKernel.Infrastructure.Hosting;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Gateway.Composition;
+using Teck.Cloud.Commerce.Gateway.Errors;
 using Teck.Cloud.Commerce.Gateway.Http;
 using Teck.Cloud.Commerce.Gateway.Proxy;
 using Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
@@ -30,6 +31,7 @@ public static class AdminGatewayHost
         _ = builder.Services.AddCommerceApiCatalogue(builder.Configuration, builder.Environment);
         configure?.Invoke(builder);
 
+        builder.Services.AddCommerceEdgeHealth();
         var app = builder.Build();
         _ = app.UseRouting();
         _ = app.UseCommerceProblemStatusPages();
@@ -50,7 +52,8 @@ public static class AdminGatewayHost
             && context.Request.RouteValues.TryGetValue("tenantId", out var value)
             && !CommerceRequestValidation.TryUuid(value as string, out _))
         {
-            await CommerceHttpResults.InvalidRequest(context).ExecuteAsync(context).ConfigureAwait(false);
+            await CommerceHttpResults.WriteProblemAsync(context, CommerceProblemFactory.FromCode(CommerceErrorCodes.InvalidRequest))
+                .ConfigureAwait(false);
             return;
         }
 

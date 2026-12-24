@@ -46,4 +46,4 @@ recovery confirmation and server error handling are part of the authentication
 contract, not optional presentation details.
 
 The shared realm's built-in MFA policy and test boundaries are documented in
-[identity MFA](../../../docs/identity-mfa.md).
+[identity MFA](../../../docs/identity/mfa.md).

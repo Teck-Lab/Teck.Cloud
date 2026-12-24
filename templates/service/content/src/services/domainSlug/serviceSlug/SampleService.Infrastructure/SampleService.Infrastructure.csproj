@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Teck.Cloud.SampleDomain.SampleService.Infrastructure</AssemblyName>
+    <RootNamespace>Teck.Cloud.SampleDomain.SampleService.Infrastructure</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="WolverineFx.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+    <ProjectReference Include="../SampleService.Domain/SampleService.Domain.csproj" />
+    <ProjectReference Include="../SampleService.Application/SampleService.Application.csproj" />
+    <ProjectReference Include="../../../../shared/SharedKernel.Persistence/SharedKernel.Persistence.csproj" />
+  </ItemGroup>
+</Project>

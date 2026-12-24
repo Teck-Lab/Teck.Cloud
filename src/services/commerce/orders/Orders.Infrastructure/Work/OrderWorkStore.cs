@@ -1,6 +1,6 @@
 using Npgsql;
 using NpgsqlTypes;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 
 namespace Teck.Cloud.Commerce.Orders.Infrastructure.Work;
 

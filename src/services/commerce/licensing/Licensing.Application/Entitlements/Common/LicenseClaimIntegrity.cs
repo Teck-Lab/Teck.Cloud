@@ -1,6 +1,6 @@
 using SharedKernel.Core.Database;
 using Teck.Cloud.Commerce.Licensing.Application.Entitlements.Ports;
-using Teck.Cloud.Commerce.Licensing.Domain.Aggregates.LicenseGenerations;
+using Teck.Cloud.Commerce.Licensing.Application.Entitlements.ReadModels;
 using Teck.Cloud.Commerce.Licensing.Domain.Aggregates.LicenseGrants;
 
 namespace Teck.Cloud.Commerce.Licensing.Application.Entitlements.Common;
@@ -12,7 +12,7 @@ internal static class LicenseClaimIntegrity
     /// <param name="claims">The verified signed document claims.</param>
     /// <param name="grant">The durable grant row the document must match.</param>
     /// <returns>True when every claimed field matches the stored grant.</returns>
-    internal static bool Matches(LicenseDocumentClaims claims, LicenseGrant grant) =>
+    internal static bool Matches(LicenseDocumentClaims claims, LicenseGrantReadModel grant) =>
         claims is not null
         && grant.Document is not null
         && string.Equals(claims.TenantId, grant.TenantId, StringComparison.Ordinal)
@@ -36,20 +36,24 @@ internal static class LicenseClaimIntegrity
     /// <param name="utcNow">The application UTC instant that must precede expiry.</param>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The usable active grant, or null when absent, superseded or expired.</returns>
-    internal static async Task<LicenseGrant?> CurrentActiveAsync(
-        IGenericReadRepository<LicenseGrant, Guid> grants,
-        LicenseGeneration generation,
+    internal static Task<LicenseGrantReadModel?> CurrentActiveAsync(
+        IGenericReadRepository<LicenseGrantReadModel, Guid> grants,
+        LicenseGenerationReadModel generation,
         DateTimeOffset utcNow,
         CancellationToken cancellationToken)
     {
-        var grant = await grants.FindOneAsync(
+        var now = utcNow.ToUniversalTime();
+        return grants.FindOneAsync(
             candidate => candidate.TenantId == generation.TenantId
                 && candidate.OrderId == generation.OrderId
                 && candidate.SubscriptionId == generation.SubscriptionId
                 && candidate.DesiredRevision == generation.DesiredRevision
                 && candidate.LicenseRevision == generation.LicenseRevision
-                && candidate.State == LicenseGrantState.Active,
-            cancellationToken).ConfigureAwait(false);
-        return grant?.IsUsable(generation.DesiredRevision, utcNow) is true ? grant : null;
+                && candidate.State == LicenseGrantState.Active
+                && candidate.LicenseRevision > 0
+                && candidate.KeyId != null
+                && candidate.Document != null
+                && candidate.ExpiresAt > now,
+            cancellationToken);
     }
 }

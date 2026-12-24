@@ -6,9 +6,21 @@ context: |
   AGENTS.md and the scoped instructions for each affected area. Verify existing
   contracts, callers, registrations, tests, and CI targets before choosing a design.
 
-  Use docs/architecture.md for ownership and dependency boundaries,
-  docs/testing.md for real test layers, and docs/ci.md for CI and publication.
-  docs/specifications.md describes Ardalis query specifications, not OpenSpec.
+  Use docs/architecture/overview.md for ownership and dependency boundaries,
+  docs/testing/strategy.md for real test layers, and docs/delivery/ci.md for CI and publication.
+  For frontend work, follow docs/architecture/frontend-structure.md. Check
+  contracts/README.md for versioned APIs, messages and fixtures.
+  Use the generators in docs/development/service-templates.md when introducing a
+  stateful service, HTTP slice, command or query that fits those templates.
+  Specify real behavior, permissions, tenant boundaries and evidence beyond generation.
+  For .NET services, follow docs/architecture/service-structure.md for layout and transport,
+  docs/development/dotnet-quality.md and Directory.Packages.props for dependencies, and
+  docs/development/validation.md and docs/identity/keycloak-authservices.md for request boundaries.
+  Distinguish transparent YARP routes from FastEndpoints BFF operations.
+  Keep public errors in the service that produces them. Verify response
+  forwarding in integration tests and layer boundaries in architecture tests.
+  Check the selected framework before proposing a custom abstraction.
+  docs/architecture/specifications.md describes Ardalis query specifications, not OpenSpec.
 
   Separate source checks, CI-runner checks, and post-deployment checks. The current
   CI container lane builds candidate images on its runner but does not publish
@@ -28,14 +40,14 @@ rules:
     - Reuse existing capability paths and contracts; distinguish behavior changes from implementation details. State consumer and provider expectations for shared interfaces.
 
   design:
-    - For each acceptance criterion, identify existing evidence, the smallest useful test at the smallest real boundary, and the defect it catches. Reuse existing framework fixtures. Distinguish component, contract, integration, assembled app and deployed behavior; justify E2E by what narrower layers cannot prove. Use the actual target branch policy in docs/ci.md and name the tests that prove the behavior.
+    - For each acceptance criterion, identify existing evidence, the smallest useful test at the smallest real boundary, and the defect it catches. Reuse existing framework fixtures. Distinguish component, contract, integration, assembled app and deployed behavior; justify E2E by what narrower layers cannot prove. Use the actual target branch policy in docs/delivery/ci.md and name the tests that prove the behavior.
     - Explain the current boundary, chosen approach, alternatives rejected, dependencies, migration, rollback, and material risks. Trace each acceptance criterion to the proposed implementation and proof.
     - For cross-service boundaries, authorization, tenant scope, persistence, concurrency, migrations, or public contracts, record the governing repository paths and the architecture decision before implementation. Resolve contradictions with existing instructions and contracts in this design.
     - Add a Verification plan section. For each acceptance criterion, name the check, execution surface (local, CI runner, deployed environment, or GitHub), candidate revision or artifact to test and how to identify it when available, prerequisites and access, expected evidence, and when the check runs. Do not silently substitute weaker evidence for an unmet requirement.
     - Verify on the selected execution surface that each proposed command, target, service, artifact, and environment exists and that the assigned owner and tools can access the proof. If evidence will be produced later, verify its producer and the path to retrieve the result; do not treat producer availability as evidence that the later gate passed. Distinguish tests of source, tests using locally built candidate images, CI checks, GitHub-native evidence, and checks against a real deployment.
     - CI-built images are runner-local unless a workflow actually publishes them. Do not prescribe pulling them from a registry or another machine without a published digest and working credentials. Use the existing CI result and artifacts for CI evidence; use a local build or an existing E2E lane for runtime proof where applicable.
     - >-
-      Follow docs/ci.md and live rules for the target branch. Record the planning base as context.
+      Follow docs/delivery/ci.md and live rules for the target branch. Record the planning base as context.
       Pin immutable inputs only where the work requires them, such as a benchmark baseline.
       Bind review to repository, PR number, target branch and full PR head SHA. Renew review and
       required checks if the head or target branch changes. Routine main advancement alone does
@@ -61,7 +73,7 @@ rules:
     - Give each child a focused local check and name any assembled proof reserved for the parent PR. Reuse required CI results for the same revision. A job skipped by scope is not evidence that a behavior passed.
     - Group implementation, tests, and documentation with the behavior they support. Each tracked task must name a feasible verification method at the smallest real boundary that can expose its defect.
     - For each independently assigned implementation slice, name its file or component boundary, dependencies, and technical risk. Mark a slice for senior implementation only when those risks require it; give a short reason. The execution owner chooses the named runtime helper in the Multica child brief.
-    - Include negative and recovery checks at the actual security, tenancy, persistence and messaging boundaries. For denied access, prove no protected data access, not just status. Preserve assertions and affected-project selection. Run applicable unit and integration tests. Coverage reports, percentages, baselines and receipts are optional and must not gate publication, review or merging.
+    - Include negative and recovery checks at the actual security, tenancy, persistence and messaging boundaries. For denied access, prove no protected data access, not just status. Distinguish current authority from stale projections and prove independent replica reads separately from placement standby behavior. Preserve assertions and affected-project selection. Run applicable unit and integration tests. Coverage reports, percentages, baselines and receipts are optional and must not gate publication, review or merging.
     - Keep routine fixes, target sync, rechecks and updates to an existing PR inside the approved scope. Do not impose one-write limits or require a plan revision per commit. Respect explicit holds. Obtain fresh checks and independent review for each new head.
     - Use the verification surfaces and prerequisites established in design. Do not add a registry pull, deployment, or broad test run merely because a CI image build completed.
 

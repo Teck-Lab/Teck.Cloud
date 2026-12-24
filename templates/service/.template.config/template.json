@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "TeckLab",
+  "identity": "Teck.Cloud.service",
+  "name": "Teck.Cloud service",
+  "shortName": "teck-service",
+  "sourceName": "SampleService",
+  "preferNameDirectory": false,
+  "tags": {
+    "language": "C#",
+    "type": "solution"
+  },
+  "forms": {
+    "lowerCase": {
+      "identifier": "lowerCase"
+    },
+    "firstUpperCase": {
+      "identifier": "firstUpperCase"
+    }
+  },
+  "symbols": {
+    "domain": {
+      "type": "parameter",
+      "datatype": "text",
+      "replaces": "domainSlug",
+      "fileRename": "domainSlug",
+      "isRequired": true
+    },
+    "domainName": {
+      "type": "derived",
+      "valueSource": "domain",
+      "valueTransform": "firstUpperCase",
+      "replaces": "SampleDomain",
+      "fileRename": "SampleDomain"
+    },
+    "serviceDir": {
+      "type": "derived",
+      "valueSource": "name",
+      "valueTransform": "lowerCase",
+      "replaces": "serviceSlug",
+      "fileRename": "serviceSlug"
+    }
+  },
+  "sources": [
+    {
+      "source": "./content"
+    }
+  ]
+}

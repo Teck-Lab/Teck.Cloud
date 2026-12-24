@@ -47,7 +47,7 @@ internal static class KindIdentityHostingExtensions
             await RunAsync("kubectl", ["--kubeconfig", kubeconfig, "apply", "-f", Path.Combine(overlay, "namespace.yaml")], root, input: null, deadline.Token).ConfigureAwait(false);
             await KindImageLoader.EnsureIdentityImageAsync(image, cluster.Resource.Name, kubeconfig, runtime, deadline.Token).ConfigureAwait(false);
 
-            var realm = await File.ReadAllBytesAsync(Path.Combine(builder.AppHostDirectory, "Identity", "Realms", "teck-local-realm.json"), deadline.Token).ConfigureAwait(false);
+            var realm = Encoding.UTF8.GetBytes(LocalIdentityRealm.Create(Path.Combine(builder.AppHostDirectory, "Identity")));
             var bootstrap = await CreateBootstrapAsync(
                 realm,
                 adminPassword.Resource,
@@ -133,7 +133,7 @@ internal static class KindIdentityHostingExtensions
         _ = output.Append("---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: keycloak-admin\n  namespace: identity\ntype: Opaque\ndata:\n");
         AddData(output, "username", "admin");
         AddData(output, "password", password);
-        _ = output.Append("---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: identity-realm\n  namespace: identity\nbinaryData:\n  teck-local-realm.json: ").Append(Convert.ToBase64String(realm)).Append('\n');
+        _ = output.Append("---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: identity-realm\n  namespace: identity\nbinaryData:\n  ").Append(LocalIdentityRealm.FileName).Append(": ").Append(Convert.ToBase64String(realm)).Append('\n');
         return output.ToString();
     }
 

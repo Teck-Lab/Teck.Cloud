@@ -1,15 +1,16 @@
 using System.Net;
 using System.Security.Cryptography.X509Certificates;
+using FastEndpoints;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Scalar.AspNetCore;
+using SharedKernel.Infrastructure.Hosting;
 
 namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 
@@ -180,15 +181,17 @@ internal sealed class ApiCatalogueListener : IHostedService, IAsyncDisposable
             _store,
             _runtime,
             new ApiCatalogueBasicAuthentication(options.Password!));
+        _ = builder.Services.AddSingleton(guard);
+        _ = builder.Services.AddAuthorization();
+        List<Type>[] endpoints = [[typeof(GetCatalogueDocumentEndpoint)]];
+        _ = builder.Services.AddFastEndpoints(endpoints);
         var application = builder.Build();
         _ = application.Use(guard.InvokeAsync);
 
         // The document route is registered only on this private loopback application.
         // The public Admin listener owns no catalogue endpoint, so document access is
         // confined by the actual listener rather than by a host or path check.
-        _ = application.MapGet(
-            ApiCatalogueContracts.OpenApiRoutePattern,
-            (HttpContext context, string documentName) => guard.HandleDocumentAsync(context, documentName));
+        application.UseServiceApi();
         _ = application.MapScalarApiReference(
             ApiCatalogueContracts.ScalarPath,
             (scalar, _) =>

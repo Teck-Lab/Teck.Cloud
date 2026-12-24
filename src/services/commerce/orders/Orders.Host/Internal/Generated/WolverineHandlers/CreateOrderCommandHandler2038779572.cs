@@ -3,7 +3,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using System;
 using System.Collections.Generic;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Catalog;
+using Teck.Cloud.Commerce.Orders.Application.Catalog;
 
 namespace Internal.Generated.WolverineHandlers
 {
@@ -14,9 +14,9 @@ namespace Internal.Generated.WolverineHandlers
         private readonly Microsoft.Extensions.DependencyInjection.IServiceScopeFactory _serviceScopeFactory;
         private readonly System.Collections.Generic.IEnumerable<Wolverine.EntityFrameworkCore.IDomainEventScraper> _domainEventScraperIEnumerable;
         private readonly System.TimeProvider _timeProvider;
-        private readonly Teck.Cloud.Commerce.Orders.Application.Orders.Catalog.CatalogService _catalogService;
+        private readonly Teck.Cloud.Commerce.Orders.Application.Catalog.CatalogService _catalogService;
 
-        public CreateOrderCommandHandler2038779572(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory serviceScopeFactory, System.Collections.Generic.IEnumerable<Wolverine.EntityFrameworkCore.IDomainEventScraper> domainEventScraperIEnumerable, System.TimeProvider timeProvider, Teck.Cloud.Commerce.Orders.Application.Orders.Catalog.CatalogService catalogService)
+        public CreateOrderCommandHandler2038779572(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory serviceScopeFactory, System.Collections.Generic.IEnumerable<Wolverine.EntityFrameworkCore.IDomainEventScraper> domainEventScraperIEnumerable, System.TimeProvider timeProvider, Teck.Cloud.Commerce.Orders.Application.Catalog.CatalogService catalogService)
         {
             _serviceScopeFactory = serviceScopeFactory;
             _domainEventScraperIEnumerable = domainEventScraperIEnumerable;
