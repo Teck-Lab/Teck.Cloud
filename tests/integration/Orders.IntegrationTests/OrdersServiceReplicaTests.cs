@@ -119,7 +119,7 @@ public sealed class OrdersServiceReplicaTests(CommerceKeycloakFixture keycloak, 
             customer.TenantId.ToString("D"),
             customer.SubjectId);
 
-    private sealed class BasketReader(OrdersHarness harness, CommerceHttp http, CustomerAccount customer, string token, PostgresEndpoint endpoint)
+    private sealed class BasketReader(OrdersHarness harness, CommerceHttp http, CustomerAccount customer, HttpBearer token, PostgresEndpoint endpoint)
     {
         private readonly string? _user = new NpgsqlConnectionStringBuilder(endpoint.ConnectionString).Username;
 

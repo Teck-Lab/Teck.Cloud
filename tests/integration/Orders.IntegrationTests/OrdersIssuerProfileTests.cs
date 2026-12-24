@@ -1,5 +1,9 @@
 using System.Security.Cryptography;
+using Keycloak.AuthServices.Authorization.AuthorizationServer;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
@@ -34,7 +38,7 @@ public sealed class OrdersIssuerProfileTests
     {
         var services = new ServiceCollection();
         _ = services.AddLogging();
-        _ = services.AddCommerceOrdersServiceAuthV2(OrdersAuthOptions());
+        _ = services.AddCommerceOrdersServiceAuth(OrdersAuthOptions());
         await using var provider = services.BuildServiceProvider();
         var monitor = provider.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>();
 
@@ -47,6 +51,42 @@ public sealed class OrdersIssuerProfileTests
         await AssertAudienceProfileAsync(
             monitor.Get(CommerceAuth.OrdersGrpcAuthenticationScheme),
             CommerceAuth.OrdersGrpcAudience).ConfigureAwait(true);
+    }
+
+    /// <summary>The saved bearer token and Keycloak permissions client must select the same trusted realm.</summary>
+    /// <param name="policy">The business endpoint's declared policy.</param>
+    /// <param name="scheme">The expected JWT handler.</param>
+    /// <param name="realm">The expected Keycloak realm.</param>
+    /// <returns>The routing assertions.</returns>
+    [Theory]
+    [InlineData(CommerceAuth.CustomerPolicy, CommerceAuth.CommerceCustomerHttpAuthenticationScheme, "commerce-customer")]
+    [InlineData(CommerceAuth.OrdersReadPolicy, CommerceAuth.CommerceAdminHttpAuthenticationScheme, "commerce-admin")]
+    [InlineData(CommerceAuth.OrdersDecidePolicy, CommerceAuth.CommerceAdminHttpAuthenticationScheme, "commerce-admin")]
+    [InlineData(CommerceAuth.PlacementRecordPolicy, CommerceAuth.CommerceAdminHttpAuthenticationScheme, "commerce-admin")]
+    public async Task KeycloakDecisionsUseTheEndpointRealm(string policy, string scheme, string realm)
+    {
+        var services = new ServiceCollection();
+        _ = services.AddLogging();
+        _ = services.AddCommerceOrdersServiceAuth(OrdersAuthOptions());
+        Uri? address = null;
+        _ = services.AddHttpClient(nameof(IAuthorizationServerClient)).ConfigureHttpClient(client => address = client.BaseAddress);
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        context.SetEndpoint(new Endpoint(requestDelegate: null, new EndpointMetadataCollection(new AuthorizeAttribute(policy)), policy));
+        var accessor = provider.GetRequiredService<IHttpContextAccessor>();
+        accessor.HttpContext = context;
+        try
+        {
+            var options = provider.GetRequiredService<IOptionsMonitor<PolicySchemeOptions>>().Get(CommerceAuth.OrdersHttpAuthenticationScheme);
+            options.ForwardDefaultSelector!(context).ShouldBe(scheme);
+            _ = scope.ServiceProvider.GetRequiredService<IAuthorizationServerClient>();
+            address.ShouldBe(new Uri($"https://identity.edge.test/realms/{realm}/"));
+        }
+        finally
+        {
+            accessor.HttpContext = null;
+        }
     }
 
     private static CommerceAuthOptions OrdersAuthOptions() => new()

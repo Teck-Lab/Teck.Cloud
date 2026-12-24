@@ -117,16 +117,16 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, OrdersData
 
     internal GrpcChannel Grpc() => GrpcChannel.ForAddress(OrdersAddress);
 
-    internal async Task<string> CustomerTokenAsync(CustomerAccount account, CancellationToken cancellationToken)
+    internal async Task<HttpBearer> CustomerTokenAsync(CustomerAccount account, CancellationToken cancellationToken)
     {
         var login = await Keycloak.CustomerTokenAsync(account, cancellationToken).ConfigureAwait(false);
-        return await CustomerOrdersTokenAsync(login.AccessToken, account, cancellationToken).ConfigureAwait(false);
+        return new HttpBearer(ct => CustomerOrdersTokenAsync(login.AccessToken, account, ct));
     }
 
-    internal async Task<string> AdminTokenAsync(StaffAccount account, CancellationToken cancellationToken)
+    internal async Task<HttpBearer> AdminTokenAsync(StaffAccount account, CancellationToken cancellationToken)
     {
         var login = await Keycloak.StaffTokenAsync(account, cancellationToken).ConfigureAwait(false);
-        return await AdminOrdersTokenAsync(login, cancellationToken).ConfigureAwait(false);
+        return new HttpBearer(ct => AdminOrdersTokenAsync(login, ct));
     }
 
     internal Task<string> CustomerOrdersTokenAsync(string token, CustomerAccount account, CancellationToken cancellationToken) =>

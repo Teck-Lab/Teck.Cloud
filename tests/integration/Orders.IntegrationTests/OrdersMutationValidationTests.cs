@@ -85,7 +85,8 @@ public sealed class OrdersMutationValidationTests(OrdersHarnessFixture fixture) 
 
         var before = await ReadMutationStateAsync(harness, account, ct).ConfigureAwait(true);
         using var request = new HttpRequestMessage(method, path) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var accessToken = await token.IssueAsync(ct).ConfigureAwait(true);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         if (idempotencyKey.Length > 0)
         {
             request.Headers.Add("Idempotency-Key", idempotencyKey);
@@ -93,7 +94,7 @@ public sealed class OrdersMutationValidationTests(OrdersHarnessFixture fixture) 
 
         using var response = await http.Client.SendAsync(request, ct).ConfigureAwait(true);
         var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(true);
-        (text.Contains(token, StringComparison.Ordinal) || text.Contains(harness.Stripe.ApiKey, StringComparison.Ordinal)
+        (text.Contains(accessToken, StringComparison.Ordinal) || text.Contains(harness.Stripe.ApiKey, StringComparison.Ordinal)
             || text.Contains(harness.Stripe.WebhookSecret, StringComparison.Ordinal)
             || (idempotencyKey.Length > 0 && text.Contains(idempotencyKey, StringComparison.Ordinal)))
             .ShouldBeFalse("The validation response must not expose credentials or the checkout idempotency key.");

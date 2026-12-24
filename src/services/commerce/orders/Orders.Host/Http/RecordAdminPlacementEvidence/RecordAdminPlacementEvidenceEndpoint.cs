@@ -1,5 +1,6 @@
 using ErrorOr;
 using FastEndpoints;
+using Keycloak.AuthServices.Authorization;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.Hosting;
 using SharedKernel.Infrastructure.MultiTenancy;
@@ -22,6 +23,7 @@ public sealed class RecordAdminPlacementEvidenceEndpoint(IMessageBus bus, Operat
         Post("/{version}/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}/placement-evidence");
         Policies(CommerceAuth.PlacementRecordPolicy);
         Options(builder => builder
+            .RequireProtectedResource("placement-evidence", "record")
             .WithName("recordAdminPlacementEvidence")
             .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.PlacementRecordPolicy)));
     }

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text.Json.Serialization;
 
@@ -8,6 +9,8 @@ namespace SharedKernel.Infrastructure.Auth;
 /// <param name="options">Trusted endpoint and client credentials.</param>
 public sealed partial class OAuthTokenClient(HttpClient http, OAuthClientOptions options)
 {
+    private static readonly ActivitySource Activities = new("Teck.Cloud.OAuth");
+
     /// <summary>Obtains a service token for background operations.</summary>
     /// <param name="audience">The explicit service audience.</param>
     /// <param name="cancellationToken">Operation cancellation.</param>
@@ -76,6 +79,8 @@ public sealed partial class OAuthTokenClient(HttpClient http, OAuthClientOptions
 
     private async Task<TokenResponse> SendAsync(Dictionary<string, string> fields, CancellationToken cancellationToken)
     {
+        // Token exchange and Keycloak UMA decisions share a URL. Never trace the credentials or form.
+        using var exchange = fields.ContainsKey("subject_token") ? Activities.StartActivity("oauth.token_exchange") : null;
         using var request = new HttpRequestMessage(HttpMethod.Post, options.TokenEndpoint) { Content = new FormUrlEncodedContent(fields) };
         using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
         _ = response.EnsureSuccessStatusCode();

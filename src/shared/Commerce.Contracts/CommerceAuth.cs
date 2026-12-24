@@ -268,7 +268,7 @@ public static class CommerceAuth
         return services;
     }
 
-    /// <summary>Adds the v2 Orders service authentication, private workload policies and gRPC scope resolution.</summary>
+    /// <summary>Adds Orders service authentication, private workload policies and gRPC scope resolution.</summary>
     /// <param name="services">Host registrations.</param>
     /// <param name="options">Trusted identity settings.</param>
     /// <returns>The service collection.</returns>
@@ -279,12 +279,12 @@ public static class CommerceAuth
     /// <c lang="text">CheckCurrentEntitlement</c>, callable by the
     /// <c lang="text">commerce-licensing-workload</c> client with <c lang="text">CommerceEntitlementCheck</c>.
     /// </remarks>
-    public static IServiceCollection AddCommerceOrdersServiceAuthV2(this IServiceCollection services, CommerceAuthOptions options)
+    public static IServiceCollection AddCommerceOrdersServiceAuth(this IServiceCollection services, CommerceAuthOptions options)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(options);
         services.TryAddScoped<OperationContext>();
-        _ = services.AddAuthentication(CommerceCustomerHttpAuthenticationScheme);
+        AddOrdersAuthorizationServer(services, options);
         AddIssuerBoundJwtScheme(services, CommerceCustomerHttpAuthenticationScheme, options.CustomerBoundary, OrdersHttpAudience, options.Transport);
         AddIssuerBoundJwtScheme(services, CommerceAdminHttpAuthenticationScheme, options.AdminBoundary, OrdersHttpAudience, options.Transport);
         AddIssuerBoundJwtScheme(services, OrdersGrpcAuthenticationScheme, options.AdminBoundary, OrdersGrpcAudience, options.Transport);
@@ -308,14 +308,7 @@ public static class CommerceAuth
         return services;
     }
 
-    /// <summary>Adds Orders service authentication using the v2 private workload composition.</summary>
-    /// <param name="services">Host registrations.</param>
-    /// <param name="options">Trusted identity settings.</param>
-    /// <returns>The service collection.</returns>
-    public static IServiceCollection AddCommerceOrdersServiceAuth(this IServiceCollection services, CommerceAuthOptions options) =>
-        services.AddCommerceOrdersServiceAuthV2(options);
-
-    /// <summary>Adds the v2 Licensing service authentication, the two Orders-workload policies, gRPC scope resolution and Orders credentials.</summary>
+    /// <summary>Adds Licensing service authentication, the two Orders-workload policies, gRPC scope resolution and Orders credentials.</summary>
     /// <param name="services">Host registrations.</param>
     /// <param name="options">Trusted identity and this service's OAuth client.</param>
     /// <returns>The service collection.</returns>
@@ -325,7 +318,7 @@ public static class CommerceAuth
     /// <c lang="text">CommerceLicenseRead</c>; <c lang="text">VerifyLicense</c> requires
     /// <c lang="text">CommerceLicenseVerify</c>.
     /// </remarks>
-    public static IServiceCollection AddCommerceLicensingServiceAuthV2(this IServiceCollection services, CommerceAuthOptions options)
+    public static IServiceCollection AddCommerceLicensingServiceAuth(this IServiceCollection services, CommerceAuthOptions options)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(options);
@@ -350,13 +343,6 @@ public static class CommerceAuth
         _ = services.AddScoped<IAccessTokenProvider, LicensingTokenProvider>();
         return services;
     }
-
-    /// <summary>Adds Licensing service authentication using the v2 private workload composition.</summary>
-    /// <param name="services">Host registrations.</param>
-    /// <param name="options">Trusted identity and this service's OAuth client.</param>
-    /// <returns>The service collection.</returns>
-    public static IServiceCollection AddCommerceLicensingServiceAuth(this IServiceCollection services, CommerceAuthOptions options) =>
-        services.AddCommerceLicensingServiceAuthV2(options);
 
     /// <summary>Adds the Orders service's Licensing workload client credentials for the internal entitlement calls.</summary>
     /// <param name="services">Host registrations.</param>
@@ -751,6 +737,35 @@ public static class CommerceAuth
         {
             _ = policy.RequireKeycloakAssurance("2", TimeSpan.FromMinutes(5));
         }
+    }
+
+    private static void AddOrdersAuthorizationServer(IServiceCollection services, CommerceAuthOptions options)
+    {
+        // Select both the saved token and UMA server from the endpoint's policy, never a request header.
+        static bool IsAdmin(HttpContext? context)
+        {
+            return context?.GetEndpoint()?.Metadata.GetOrderedMetadata<IAuthorizeData>()
+                .Any(static data => string.Equals(data.Policy, OrdersReadPolicy, StringComparison.Ordinal)
+                    || string.Equals(data.Policy, OrdersDecidePolicy, StringComparison.Ordinal)
+                    || string.Equals(data.Policy, PlacementRecordPolicy, StringComparison.Ordinal)) == true;
+        }
+
+        _ = services.AddHttpContextAccessor();
+        _ = services.AddAuthentication(CommerceCustomerHttpAuthenticationScheme)
+            .AddPolicyScheme(OrdersHttpAuthenticationScheme, displayName: null, scheme =>
+                scheme.ForwardDefaultSelector = context => IsAdmin(context)
+                    ? CommerceAdminHttpAuthenticationScheme
+                    : CommerceCustomerHttpAuthenticationScheme);
+        var admin = options.AdminBoundary;
+        var adminRealm = CommerceIdentityBoundary.DeriveIssuer(admin.ServerUrl, admin.Realm).AbsoluteUri.TrimEnd('/') + "/";
+        _ = services.AddFoundationKeycloakAuthorization(Keycloak(options, OrdersHttpAudience, options.CustomerBoundary))
+            .ConfigureHttpClient((provider, client) =>
+            {
+                if (IsAdmin(provider.GetRequiredService<IHttpContextAccessor>().HttpContext))
+                {
+                    client.BaseAddress = new Uri(adminRealm);
+                }
+            });
     }
 
     private static void AddOrdersStaffPolicies(AuthorizationBuilder authorization)

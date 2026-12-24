@@ -134,7 +134,7 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         var ct = TestContext.Current.CancellationToken;
         var harness = shared.Harness;
         var login = await keycloak.CustomerTokenAsync(keycloak.CustomerA, ct).ConfigureAwait(true);
-        var delegated = await harness.CustomerOrdersTokenAsync(login.AccessToken, keycloak.CustomerA, ct).ConfigureAwait(true);
+        var delegated = new HttpBearer(token => harness.CustomerOrdersTokenAsync(login.AccessToken, keycloak.CustomerA, token));
         var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
         using var http = harness.Http();
         var checkout = await OrdersFlow.CreatePayableOrderAsync(harness, http, delegated, CommerceTestConfiguration.SharedOfferId, [], ct).ConfigureAwait(true);
@@ -394,7 +394,7 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         return await OrdersFlow.ActivateAsync(harness, http, http, keycloak.CustomerA, customer, staff, "shared", [], ct).ConfigureAwait(false);
     }
 
-    private async Task AssertAdminDeniedAsync(OrdersHarness harness, CommerceHttp http, string token, Guid orderId, HttpStatusCode expected, CancellationToken ct)
+    private async Task AssertAdminDeniedAsync(OrdersHarness harness, CommerceHttp http, HttpBearer token, Guid orderId, HttpStatusCode expected, CancellationToken ct)
     {
         var snapshot = await SnapshotAsync(harness, orderId, ct).ConfigureAwait(false);
         var start = harness.Store.Sequence;
@@ -431,5 +431,5 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         harness.Store.CorrelatedReads(start, order.OrderId).ShouldBeEmpty();
     }
 
-    private sealed record AdminTarget(OrdersHarness Harness, CommerceHttp Http, Guid OrderId, string IngressOnly, string Staff);
+    private sealed record AdminTarget(OrdersHarness Harness, CommerceHttp Http, Guid OrderId, string IngressOnly, HttpBearer Staff);
 }

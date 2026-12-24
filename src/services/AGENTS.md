@@ -28,6 +28,10 @@ Do not create empty projects just to host instructions.
   Use `Version(...)` and generated OpenAPI. Do not map Minimal API handlers or
   maintain document JSON by hand. Keep framework-owned gRPC, YARP, Scalar and
   health-check registrations on their native middleware.
+- For protected business HTTP endpoints, declare the Keycloak resource and scope
+  directly with `Options(ep => ep.RequireProtectedResource(resource, scope))`.
+  Keep the issuer, audience, tenant and ownership checks. Provision the matching
+  Authorization Services permissions and test both grant and denial.
 - For events/transports read [messaging](../../docs/messaging.md): local domain
   events, explicit RabbitMQ integration routes, gRPC synchronous service calls.
 - For tenant-owned features read [multi-tenancy](../../docs/multi-tenancy.md).

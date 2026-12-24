@@ -174,6 +174,9 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     /// <summary>Gets a tenant-one customer without the commerce permission.</summary>
     public CustomerAccount CustomerWithoutCommercePermission { get; private set; } = new(Guid.Empty, string.Empty);
 
+    /// <summary>Gets a tenant member with both client roles but no Keycloak resource policy grant.</summary>
+    public CustomerAccount CustomerResourceDenied { get; private set; } = new(Guid.Empty, string.Empty);
+
     /// <summary>Gets the full staff principal allowed to read, decide and record evidence.</summary>
     public StaffAccount StaffFull { get; private set; } = new(string.Empty, string.Empty);
 
@@ -739,6 +742,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         var customerB = await CreateUserAsync("commerce-customer-b", ["commerce.customer"], cancellationToken).ConfigureAwait(false);
         var customerC = await CreateUserAsync("commerce-customer-c", ["commerce.customer"], cancellationToken).ConfigureAwait(false);
         var customerD = await CreateUserAsync("commerce-customer-denied", [], cancellationToken).ConfigureAwait(false);
+        var resourceDenied = await CreateUserAsync("commerce-customer-resource-denied", [], cancellationToken).ConfigureAwait(false);
         var staffFull = await CreateUserAsync("commerce-staff-full", CommerceRoles, cancellationToken).ConfigureAwait(false);
         var staffReadOnly = await CreateUserAsync("commerce-staff-read", ["CommerceOrdersRead"], cancellationToken).ConfigureAwait(false);
         var staffDecideOnly = await CreateUserAsync("commerce-staff-decide", ["CommerceOrdersDecide"], cancellationToken).ConfigureAwait(false);
@@ -750,6 +754,9 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         await AddMemberAsync(tenantOne, customerA, cancellationToken).ConfigureAwait(false);
         await AddMemberAsync(tenantOne, customerB, cancellationToken).ConfigureAwait(false);
         await AddMemberAsync(tenantOne, customerD, cancellationToken).ConfigureAwait(false);
+        await AddMemberAsync(tenantOne, resourceDenied, cancellationToken).ConfigureAwait(false);
+        await AssignClientRoleAsync(clients.CustomerGateway, resourceDenied, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
+        await AssignClientRoleAsync(clients.OrdersHttp, resourceDenied, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
         await AddMemberAsync(tenantTwo, customerC, cancellationToken).ConfigureAwait(false);
 
         await AssignClientRoleAsync(clients.CustomerGateway, customerA, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
@@ -780,6 +787,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         CustomerB = new CustomerAccount(TenantOneId, customerB);
         CustomerC = new CustomerAccount(TenantTwoId, customerC);
         CustomerWithoutCommercePermission = new CustomerAccount(TenantOneId, customerD);
+        CustomerResourceDenied = new CustomerAccount(TenantOneId, resourceDenied);
         StaffFull = new StaffAccount(_usernames[staffFull], staffFull);
         StaffReadOnly = new StaffAccount(_usernames[staffReadOnly], staffReadOnly);
         StaffDecideOnly = new StaffAccount(_usernames[staffDecideOnly], staffDecideOnly);
@@ -875,14 +883,40 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
 
     private async Task CreateClientAsync(string clientId, bool publicClient, bool directGrants, string? audience, CancellationToken cancellationToken, bool serviceAccounts = false, string? secret = null, bool organizationScope = false)
     {
-        using var created = await PostAsync(
-            "clients",
-            ClientDefinition(clientId, publicClient, directGrants, audience, serviceAccounts, secret, organizationScope),
-            cancellationToken).ConfigureAwait(false);
+        var definition = ClientDefinition(clientId, publicClient, directGrants, audience, serviceAccounts, secret, organizationScope);
+        if (string.Equals(clientId, CommerceAuth.OrdersHttpAudience, StringComparison.Ordinal))
+        {
+            definition["serviceAccountsEnabled"] = true;
+            definition["authorizationServicesEnabled"] = true;
+            definition["authorizationSettings"] = await OrdersAuthorizationAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        using var created = await PostAsync("clients", definition, cancellationToken).ConfigureAwait(false);
         _ = created;
     }
 
 #pragma warning disable SA1204 // The pure client-definition helper stays beside client creation for readability.
+    private static async Task<JsonObject> OrdersAuthorizationAsync(CancellationToken cancellationToken)
+    {
+        // The integration fixture hosts both edges in one realm. Import each named scope only once.
+        var directory = Path.Combine(AppContext.BaseDirectory, "Identity", "Authorization");
+        var customer = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "orders-customer.json"), cancellationToken).ConfigureAwait(false))!.AsObject();
+        var admin = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "orders-admin.json"), cancellationToken).ConfigureAwait(false))!.AsObject();
+        foreach (var section in new[] { "resources", "scopes", "policies" })
+        {
+            var entries = customer[section]!.AsArray();
+            foreach (var entry in admin[section]!.AsArray())
+            {
+                if (!entries.Any(existing => JsonNode.DeepEquals(existing, entry)))
+                {
+                    entries.Add(entry!.DeepClone());
+                }
+            }
+        }
+
+        return customer;
+    }
+
     private static JsonObject ClientDefinition(
         string clientId,
         bool publicClient,

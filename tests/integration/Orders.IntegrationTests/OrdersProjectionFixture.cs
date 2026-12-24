@@ -40,7 +40,7 @@ public sealed class OrdersProjectionFixture(CommerceKeycloakFixture keycloak) : 
     /// <inheritdoc/>
     public ValueTask DisposeAsync() => CommerceFixtureCleanup.DisposeAsync(_harness);
 
-    internal Task<string> TokenAsync(CancellationToken ct) => Harness.CustomerTokenAsync(keycloak.CustomerA, ct);
+    internal Task<HttpBearer> TokenAsync(CancellationToken ct) => Harness.CustomerTokenAsync(keycloak.CustomerA, ct);
 
     internal Task<int> SetGenerationAsync(int generation, CancellationToken ct) => Db.ExecuteAsync(
         Harness.Postgres.Orders.ConnectionString,

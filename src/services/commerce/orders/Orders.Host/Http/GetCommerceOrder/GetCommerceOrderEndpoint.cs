@@ -1,5 +1,6 @@
 using ErrorOr;
 using FastEndpoints;
+using Keycloak.AuthServices.Authorization;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.Hosting;
 using SharedKernel.Infrastructure.MultiTenancy;
@@ -25,7 +26,9 @@ public sealed class GetCommerceOrderEndpoint(
         _ = Version(ServiceApi.V1);
         Get("/{version}/commerce/orders/{orderId:guid}");
         Policies(CommerceAuth.CustomerPolicy);
-        Options(builder => builder.WithName("getCommerceOrder").WithMetadata(OperationScope.Tenant));
+        Options(builder => builder
+            .RequireProtectedResource("orders", "read")
+            .WithName("getCommerceOrder").WithMetadata(OperationScope.Tenant));
     }
 
     /// <inheritdoc/>

@@ -3015,7 +3015,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak, Order
 
     private static async Task<Checkout> CreateOrderAsync(
         CommerceHttp customer,
-        string token,
+        HttpBearer token,
         CancellationToken cancellationToken)
     {
         var basket = await OrdersFlow.PutBasketAsync(
@@ -3053,7 +3053,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak, Order
 
     private static async Task<Guid> CreateConcurrentIntentAsync(
         CommerceHttp customer,
-        string token,
+        HttpBearer token,
         JsonObject body,
         Dictionary<string, string> headers,
         CancellationToken cancellationToken)
@@ -3076,7 +3076,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak, Order
 
     private static async Task AssertIdempotencyConflictsAsync(
         CommerceHttp customer,
-        string token,
+        HttpBearer token,
         JsonObject body,
         Dictionary<string, string> headers,
         uint changedRevision,
@@ -3101,7 +3101,7 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak, Order
         stale.Code().ShouldBe("stale_revision");
     }
 
-    private static async Task AssertEmptyBasketRejectsOrderAsync(CommerceHttp customer, string token, CancellationToken cancellationToken)
+    private static async Task AssertEmptyBasketRejectsOrderAsync(CommerceHttp customer, HttpBearer token, CancellationToken cancellationToken)
     {
         var current = await customer.GetAsync("/v1/commerce/basket", token, cancellationToken).ConfigureAwait(true);
         current.Status.ShouldBe(HttpStatusCode.OK);
@@ -3129,8 +3129,8 @@ public sealed class DurableCheckoutTests(CommerceKeycloakFixture keycloak, Order
         CommerceHttp customer,
         CommerceHttp admin,
         StaffAccount staffAccount,
-        string customerToken,
-        string staffToken,
+        HttpBearer customerToken,
+        HttpBearer staffToken,
         Guid tenantId,
         Guid orderId,
         string expectedStatus,

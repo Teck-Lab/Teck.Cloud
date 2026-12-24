@@ -497,6 +497,27 @@ into staff role principals; a customer-issued token, and a role for any other
 audience, never populates a staff role even when the role name matches. Private
 workload operation permissions are separate from staff roles.
 
+Every Orders business HTTP endpoint also declares its Keycloak resource and
+scope directly through FastEndpoints `Options(ep => ep.RequireProtectedResource(...))`.
+Orders sends the delegated bearer token to the configured realm's Authorization
+Services for a decision. A matching client role alone cannot grant access.
+
+| Realm    | Resource             | Scopes           | Realm role required by Keycloak |
+| -------- | -------------------- | ---------------- | ------------------------------- |
+| Customer | `catalog`            | `read`           | `commerce.customer`             |
+| Customer | `basket`             | `read`, `update` | `commerce.customer`             |
+| Customer | `orders`             | `read`, `create` | `commerce.customer`             |
+| Admin    | `admin-orders`       | `read`           | `CommerceOrdersRead`            |
+| Admin    | `admin-orders`       | `decide`         | `CommerceOrdersDecide`          |
+| Admin    | `placement-evidence` | `record`         | `CommercePlacementRecord`       |
+
+Before enabling these endpoints, provision the listed realm roles and the
+confidential `commerce-orders-http` client in each realm. Enable service accounts
+and Authorization Services on that client. Import the [customer settings](../../../../src/aspire/Teck.Cloud.AppHost/Identity/Authorization/orders-customer.json)
+in the customer realm and the [admin settings](../../../../src/aspire/Teck.Cloud.AppHost/Identity/Authorization/orders-admin.json)
+in the admin realm. Use enforcing mode and remove any default grant-all policy.
+The signed Stripe webhook and private workload RPCs retain their own authentication.
+
 ### 5.3 Customer authorization and tenant scope
 
 For a customer route, Orders must:

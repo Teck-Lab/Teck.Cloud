@@ -99,7 +99,7 @@ public sealed class CustomerEdgeSignatureTests
     {
         var services = new ServiceCollection();
         _ = services.AddLogging();
-        _ = services.AddCommerceOrdersServiceAuthV2(OrdersAuthOptions());
+        _ = services.AddCommerceOrdersServiceAuth(OrdersAuthOptions());
         await using var provider = services.BuildServiceProvider();
         var monitor = provider.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>();
 

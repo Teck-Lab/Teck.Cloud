@@ -7,7 +7,7 @@
 - Transports: internal gRPC `GetCurrentLicense`/`VerifyLicense` only, plus shared
   health endpoints. There is no browser HTTP surface and no provisioning/delete or
   force-active operation.
-- Auth/tenant: `CommerceAuth.AddCommerceLicensingServiceAuthV2` validates the
+- Auth/tenant: `CommerceAuth.AddCommerceLicensingServiceAuth` validates the
   private `commerce-licensing-grpc` audience; only `commerce-orders-workload` is
   accepted, with `CommerceLicenseRead` for `GetCurrentLicense` and
   `CommerceLicenseVerify` for `VerifyLicense`. The shared interceptor requires

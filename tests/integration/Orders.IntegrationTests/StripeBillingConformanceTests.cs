@@ -1115,7 +1115,7 @@ public sealed class StripeBillingConformanceTests(CommerceKeycloakFixture keyclo
     private static async Task<Checkout> CreatePaidPaymentIntentCheckoutAsync(
         OrdersHarness stack,
         CommerceHttp customer,
-        string token,
+        HttpBearer token,
         CancellationToken cancellationToken)
     {
         var checkout = await OrdersFlow.CreatePayableOrderAsync(

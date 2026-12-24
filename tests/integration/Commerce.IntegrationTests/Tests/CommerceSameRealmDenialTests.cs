@@ -469,7 +469,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         var listed = await scenario.Admin.GetAsync(tenantOrdersPath, staffToken, cancellationToken).ConfigureAwait(true);
         listed.Status.ShouldBe(HttpStatusCode.OK, listed.Body);
         var edgeRoots = await observed.WaitForServerRootsAsync(stack.AdminGatewayAddress.Port, tenantOrdersPath, edgeStarted, cancellationToken).ConfigureAwait(true);
-        (observed.TokenExchangeCount() - tokenExchangesBefore).ShouldBeGreaterThan(0, "The token-exchange observer was not live.");
+        (observed.TokenExchangeCount() - tokenExchangesBefore).ShouldBe(1, "Only the gateway should exchange a token. Orders requests a UMA decision.");
         (observed.ServerCount(stack.OrdersHttpAddress.Port, tenantOrdersPath) - ordersServerBefore).ShouldBeGreaterThan(0, "The Orders-forward observer was not live.");
         observed.HasServiceSideDescendant(edgeRoots, IsTokenExchange).ShouldBeTrue("The authorized admin request did not exchange its ingress token.");
         observed.HasServiceSideDescendant(edgeRoots, observation => IsHttpTo(observation, stack.OrdersHttpAddress)).ShouldBeTrue("The authorized admin request did not reach the Orders HTTP listener.");
@@ -1038,9 +1038,8 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             stack.Stripe.PaymentIntentReadCount(orderId));
 
     private static bool IsTokenExchange(CommerceBoundaryObserver.Observation observation) =>
-        string.Equals(observation.Source, "System.Net.Http", StringComparison.Ordinal)
-        && TryUri(observation.Url, out var uri)
-        && uri.AbsolutePath.EndsWith("/protocol/openid-connect/token", StringComparison.Ordinal);
+        string.Equals(observation.Source, "Teck.Cloud.OAuth", StringComparison.Ordinal)
+        && string.Equals(observation.Operation, "oauth.token_exchange", StringComparison.Ordinal);
 
     private static bool IsHttpTo(CommerceBoundaryObserver.Observation observation, Uri origin) =>
         string.Equals(observation.Source, "System.Net.Http", StringComparison.Ordinal)
@@ -1120,6 +1119,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
                 ShouldListenTo = source => string.Equals(source.Name, "Wolverine", StringComparison.Ordinal)
                     || string.Equals(source.Name, "Microsoft.AspNetCore", StringComparison.Ordinal)
                     || string.Equals(source.Name, "Grpc.AspNetCore.Server", StringComparison.Ordinal)
+                    || string.Equals(source.Name, "Teck.Cloud.OAuth", StringComparison.Ordinal)
                     || string.Equals(source.Name, "System.Net.Http", StringComparison.Ordinal)
                     || string.Equals(source.Name, "Grpc.Net.Client", StringComparison.Ordinal),
                 Sample = AlwaysSample,
@@ -1147,10 +1147,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         internal int ProviderRequestCount(Uri origin) =>
             _observations.Count(observation => IsHttpToOrigin(observation, origin));
 
-        internal int TokenExchangeCount() =>
-            _observations.Count(observation => IsHttpObservation(
-                observation,
-                pathSuffix: "/protocol/openid-connect/token"));
+        internal int TokenExchangeCount() => _observations.Count(IsTokenExchange);
 
         internal int OrdersServiceCallCount(CommerceStack stack) =>
             ServerCount(stack.OrdersAddress.Port, OrdersEntitlementPath) + ClientCallCount(stack.OrdersAddress.Port);

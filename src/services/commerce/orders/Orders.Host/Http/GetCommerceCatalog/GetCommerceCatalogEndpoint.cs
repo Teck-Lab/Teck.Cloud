@@ -1,5 +1,6 @@
 using ErrorOr;
 using FastEndpoints;
+using Keycloak.AuthServices.Authorization;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.Hosting;
 using SharedKernel.Infrastructure.MultiTenancy;
@@ -21,7 +22,9 @@ public sealed class GetCommerceCatalogEndpoint(IMessageBus bus, OperationContext
         _ = Version(ServiceApi.V1);
         Get("/{version}/commerce/catalog");
         Policies(CommerceAuth.CustomerPolicy);
-        Options(builder => builder.WithName("getCommerceCatalog").WithMetadata(OperationScope.Tenant));
+        Options(builder => builder
+            .RequireProtectedResource("catalog", "read")
+            .WithName("getCommerceCatalog").WithMetadata(OperationScope.Tenant));
     }
 
     /// <inheritdoc/>

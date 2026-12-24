@@ -70,7 +70,7 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
 
     private static Guid GetId(JsonNode? item, string key) => Guid.Parse(item![key]!.GetValue<string>());
 
-    private static async Task<JsonObject> GetPageAsync(CommerceHttp http, string path, string token, CancellationToken ct)
+    private static async Task<JsonObject> GetPageAsync(CommerceHttp http, string path, HttpBearer token, CancellationToken ct)
     {
         var response = await http.GetAsync(path, token, ct).ConfigureAwait(false);
         response.Status.ShouldBe(HttpStatusCode.OK, response.Body);
@@ -108,7 +108,7 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
     private static async Task AssertTwoPageContinuationAsync(
         CommerceHttp http,
         string route,
-        string token,
+        HttpBearer token,
         Guid leadingOrderId,
         Guid otherOrderId,
         CancellationToken ct)

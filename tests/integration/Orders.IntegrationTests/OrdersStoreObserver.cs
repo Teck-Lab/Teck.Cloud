@@ -50,7 +50,7 @@ internal sealed class OrdersStoreObserver
 
     internal Task<(ApiResponse Response, RequestWork Work)> ObserveHttpAsync(
         CommerceHttp http,
-        string token,
+        HttpBearer token,
         string path,
         JsonObject? body,
         CancellationToken cancellationToken) => ObserveAsync(

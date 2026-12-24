@@ -1,5 +1,6 @@
 using ErrorOr;
 using FastEndpoints;
+using Keycloak.AuthServices.Authorization;
 using SharedKernel.Infrastructure.Hosting;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
@@ -20,6 +21,7 @@ public sealed class GetAdminCommerceOrderEndpoint(IMessageBus bus) : EndpointWit
         Get("/{version}/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}");
         Policies(CommerceAuth.OrdersReadPolicy);
         Options(builder => builder
+            .RequireProtectedResource("admin-orders", "read")
             .WithName("getAdminCommerceOrder")
             .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.OrdersReadPolicy)));
     }

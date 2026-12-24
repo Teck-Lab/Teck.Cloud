@@ -21,7 +21,7 @@ internal static class CommerceFlow
 {
     internal const string WebhookPath = "/internal/billing/stripe/v1/webhook";
 
-    internal static async Task<JsonObject> OfferAsync(CommerceHttp customer, string token, string offerId, CancellationToken cancellationToken)
+    internal static async Task<JsonObject> OfferAsync(CommerceHttp customer, HttpBearer token, string offerId, CancellationToken cancellationToken)
     {
         var response = await customer.GetAsync("/v1/commerce/catalog", token, cancellationToken).ConfigureAwait(false);
         response.Status.ShouldBe(HttpStatusCode.OK);
@@ -32,7 +32,7 @@ internal static class CommerceFlow
 
     internal static async Task<BasketState> PutBasketAsync(
         CommerceHttp customer,
-        string token,
+        HttpBearer token,
         string offerId,
         IReadOnlyList<string> addOns,
         CancellationToken cancellationToken)
@@ -62,7 +62,7 @@ internal static class CommerceFlow
     internal static async Task<Checkout> CreatePayableOrderAsync(
         CommerceStack stack,
         CommerceHttp customer,
-        string token,
+        HttpBearer token,
         string offerId,
         IReadOnlyList<string> addOns,
         CancellationToken cancellationToken)
@@ -111,14 +111,14 @@ internal static class CommerceFlow
             basket.Revision);
     }
 
-    internal static async Task<JsonObject> AdminOrderAsync(CommerceHttp admin, string staffToken, Guid tenantId, Guid orderId, CancellationToken cancellationToken)
+    internal static async Task<JsonObject> AdminOrderAsync(CommerceHttp admin, HttpBearer staffToken, Guid tenantId, Guid orderId, CancellationToken cancellationToken)
     {
         var response = await admin.GetAsync(AdminPath(tenantId, orderId), staffToken, cancellationToken).ConfigureAwait(false);
         response.Status.ShouldBe(HttpStatusCode.OK, response.Body);
         return response.Json().AsObject();
     }
 
-    internal static async Task<JsonObject> CustomerOrderAsync(CommerceHttp customer, string token, Guid orderId, CancellationToken cancellationToken)
+    internal static async Task<JsonObject> CustomerOrderAsync(CommerceHttp customer, HttpBearer token, Guid orderId, CancellationToken cancellationToken)
     {
         var response = await customer.GetAsync("/v1/commerce/orders/" + orderId.ToString("D"), token, cancellationToken).ConfigureAwait(false);
         response.Status.ShouldBe(HttpStatusCode.OK, response.Body);
@@ -127,7 +127,7 @@ internal static class CommerceFlow
 
     internal static Task<ApiResponse> AdminDecisionAsync(
         CommerceHttp admin,
-        string staffToken,
+        HttpBearer staffToken,
         Guid tenantId,
         Guid orderId,
         string decision,
@@ -147,7 +147,7 @@ internal static class CommerceFlow
 
     internal static Task<ApiResponse> AdminEvidenceAsync(
         CommerceHttp admin,
-        string staffToken,
+        HttpBearer staffToken,
         Guid tenantId,
         Guid orderId,
         Guid placementId,
@@ -204,7 +204,7 @@ internal static class CommerceFlow
     internal static async Task<JsonObject> ApproveAsync(
         CommerceStack stack,
         CommerceHttp admin,
-        string staffToken,
+        HttpBearer staffToken,
         Guid tenantId,
         Guid orderId,
         string reason,
@@ -231,7 +231,7 @@ internal static class CommerceFlow
     internal static async Task<JsonObject> RecordEvidenceAsync(
         CommerceStack stack,
         CommerceHttp admin,
-        string staffToken,
+        HttpBearer staffToken,
         Guid tenantId,
         Guid orderId,
         Guid subscriptionId,
@@ -271,8 +271,8 @@ internal static class CommerceFlow
         CommerceStack stack,
         CommerceHttp customer,
         CommerceHttp admin,
-        string customerToken,
-        string staffToken,
+        HttpBearer customerToken,
+        HttpBearer staffToken,
         Guid tenantId,
         Guid orderId,
         CancellationToken cancellationToken)
@@ -631,8 +631,8 @@ internal static class CommerceFlow
         CommerceHttp customer,
         CommerceHttp admin,
         CustomerAccount account,
-        string customerToken,
-        string staffToken,
+        HttpBearer customerToken,
+        HttpBearer staffToken,
         string tier,
         IReadOnlyList<string> addOns,
         CancellationToken cancellationToken)

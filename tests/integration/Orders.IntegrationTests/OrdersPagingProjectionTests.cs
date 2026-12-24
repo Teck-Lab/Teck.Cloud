@@ -36,7 +36,7 @@ public sealed class OrdersPagingProjectionTests(CommerceKeycloakFixture keycloak
         id,
         updated);
 
-    private static async Task<JsonObject> PageAsync(CommerceHttp http, string token, string query, CancellationToken ct)
+    private static async Task<JsonObject> PageAsync(CommerceHttp http, HttpBearer token, string query, CancellationToken ct)
     {
         var response = await http.GetAsync("/v1/commerce/orders?" + query, token, ct).ConfigureAwait(false);
         response.Status.ShouldBe(HttpStatusCode.OK, response.Body);
@@ -58,7 +58,7 @@ public sealed class OrdersPagingProjectionTests(CommerceKeycloakFixture keycloak
         _ = items[1]!["license"].ShouldNotBeNull();
     }
 
-    private static async Task AssertContinuationAsync(OrdersHarness harness, CommerceHttp http, string customer, string cursor, Checkout excluded, CancellationToken ct)
+    private static async Task AssertContinuationAsync(OrdersHarness harness, CommerceHttp http, HttpBearer customer, string cursor, Checkout excluded, CancellationToken ct)
     {
         var next = await PageAsync(http, customer, "limit=2&cursor=" + Uri.EscapeDataString(cursor), ct).ConfigureAwait(false);
         OrderIds(next).ShouldBe([excluded.OrderId.ToString("D")]);

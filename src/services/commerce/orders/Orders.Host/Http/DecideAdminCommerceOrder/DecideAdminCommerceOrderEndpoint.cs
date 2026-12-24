@@ -1,5 +1,6 @@
 using ErrorOr;
 using FastEndpoints;
+using Keycloak.AuthServices.Authorization;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.Hosting;
 using SharedKernel.Infrastructure.MultiTenancy;
@@ -23,6 +24,7 @@ public sealed class DecideAdminCommerceOrderEndpoint(IMessageBus bus, OperationC
         Post("/{version}/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}/decision");
         Policies(CommerceAuth.OrdersDecidePolicy);
         Options(builder => builder
+            .RequireProtectedResource("admin-orders", "decide")
             .WithName("decideAdminCommerceOrder")
             .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.OrdersDecidePolicy)));
     }

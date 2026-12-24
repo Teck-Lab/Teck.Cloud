@@ -315,7 +315,7 @@ public static class LicensingHost
         _ = builder.Services.AddDbContextWithWolverineIntegration<LicensingWriteDbContext>(
             options => options.UseNpgsql(connections.Write, provider => provider.MigrationsAssembly(typeof(LicensingWriteDbContext).Assembly.GetName().Name)),
             LicensingMigrationRunner.MessagingSchema);
-        _ = builder.Services.AddCommerceLicensingServiceAuthV2(runtime.Auth);
+        _ = builder.Services.AddCommerceLicensingServiceAuth(runtime.Auth);
         _ = builder.Services.AddGrpcClient<OrdersRpc.Orders.OrdersClient>(options => options.Address = runtime.OrdersAddress)
             .AddCommerceOperationCredentials(CommerceAuth.OrdersGrpcAudience, runtime.CommerceTransport);
     }

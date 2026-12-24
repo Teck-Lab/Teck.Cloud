@@ -1,6 +1,7 @@
 using System.Text.Json;
 using ErrorOr;
 using FastEndpoints;
+using Keycloak.AuthServices.Authorization;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.Hosting;
 using SharedKernel.Infrastructure.MultiTenancy;
@@ -22,7 +23,9 @@ public sealed class PutCommerceBasketEndpoint(IMessageBus bus, OperationContext 
         _ = Version(ServiceApi.V1);
         Put("/{version}/commerce/basket");
         Policies(CommerceAuth.CustomerPolicy);
-        Options(builder => builder.WithName("putCommerceBasket").WithMetadata(OperationScope.Tenant));
+        Options(builder => builder
+            .RequireProtectedResource("basket", "update")
+            .WithName("putCommerceBasket").WithMetadata(OperationScope.Tenant));
     }
 
     /// <inheritdoc/>

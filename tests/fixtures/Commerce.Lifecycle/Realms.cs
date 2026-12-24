@@ -48,7 +48,7 @@ internal static class Realms
             model["roles"] = new JsonObject { ["realm"] = RoleList(roles), ["client"] = new JsonObject() };
             var edge = admin ? AdminEdge : CustomerEdge;
             var name = admin ? "admin" : "storefront";
-            _ = AddClient(model, run, OrdersHttp);
+            AddOrdersResourceServer(model, run, admin);
             var exchange = AddClient(model, run, edge, OrdersHttp);
             exchange["attributes"]!["standard.token.exchange.enabled"] = "true";
             if (!admin)
@@ -143,6 +143,15 @@ internal static class Realms
         {
             throw new InvalidOperationException("Password-only staff assurance did not produce the required denial.");
         }
+    }
+
+    private static void AddOrdersResourceServer(JsonObject model, RunSettings run, bool admin)
+    {
+        var orders = AddClient(model, run, OrdersHttp);
+        orders["serviceAccountsEnabled"] = true;
+        orders["authorizationServicesEnabled"] = true;
+        orders["authorizationSettings"] = JsonNode.Parse(File.ReadAllText(Path.Combine(
+            AppContext.BaseDirectory, "Identity", "Authorization", admin ? "orders-admin.json" : "orders-customer.json")));
     }
 
     private static JsonObject AddClient(JsonObject model, RunSettings run, string id, string? audience = null, bool browser = false)
