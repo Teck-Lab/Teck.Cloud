@@ -213,6 +213,11 @@ endpoints. Licensing exposes only private RPCs for business operations. Both use
 `ServiceListener` to check the socket and `GeneratedHandlerRegistry` to validate
 static Wolverine handlers at startup.
 
+For typed HTTP endpoints, `UseServiceApi` sets strict JSON options before the
+host registers its [build-generated serializer context](service-structure.md#registration-and-source-generation).
+Use exact camelCase names and JSON numbers. Reject duplicate or unknown fields
+and respect nullable annotations. Raw signed webhook bodies stay outside DTO binding.
+
 AddFoundationApi accepts FastEndpoints.Generator's DiscoveredTypes.All lists.
 `UseFoundationApi` runs discovered `FastEndpoints.Validator<T>` rules in the HTTP
 pipeline and maps failures to RFC-compatible Problem Details. See [validation](validation.md).

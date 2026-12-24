@@ -19,7 +19,6 @@ public sealed class GetCommerceBasketEndpoint(IMessageBus bus, OperationContext 
     /// <inheritdoc/>
     public override void Configure()
     {
-        SerializerContext(OrdersJsonContext.Default);
         _ = Version(ServiceApi.V1);
         Get("/{version}/commerce/basket");
         Policies(CommerceAuth.CustomerPolicy);

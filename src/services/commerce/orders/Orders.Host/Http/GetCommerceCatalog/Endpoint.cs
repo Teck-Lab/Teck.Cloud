@@ -19,7 +19,6 @@ public sealed class GetCommerceCatalogEndpoint(IMessageBus bus, OperationContext
     /// <inheritdoc/>
     public override void Configure()
     {
-        SerializerContext(OrdersJsonContext.Default);
         _ = Version(ServiceApi.V1);
         Get("/{version}/commerce/catalog");
         Policies(CommerceAuth.CustomerPolicy);

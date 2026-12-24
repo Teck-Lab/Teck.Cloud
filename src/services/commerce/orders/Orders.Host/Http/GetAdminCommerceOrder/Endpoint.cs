@@ -17,7 +17,6 @@ public sealed class GetAdminCommerceOrderEndpoint(IMessageBus bus) : EndpointWit
     /// <inheritdoc/>
     public override void Configure()
     {
-        SerializerContext(OrdersJsonContext.Default);
         _ = Version(ServiceApi.V1);
         Get("/{version}/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}");
         Policies(CommerceAuth.OrdersReadPolicy);

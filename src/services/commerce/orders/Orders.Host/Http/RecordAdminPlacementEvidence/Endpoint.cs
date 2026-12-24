@@ -20,7 +20,6 @@ public sealed class RecordAdminPlacementEvidenceEndpoint(IMessageBus bus, Operat
     /// <inheritdoc/>
     public override void Configure()
     {
-        SerializerContext(OrdersJsonContext.Default);
         RequestBinder(new RequestBinder<RecordAdminPlacementEvidenceRequest>(BindingSource.JsonBody));
         _ = Version(ServiceApi.V1);
         Post("/{version}/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}/placement-evidence");

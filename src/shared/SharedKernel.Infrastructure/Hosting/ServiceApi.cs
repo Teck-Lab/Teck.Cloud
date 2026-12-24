@@ -1,5 +1,7 @@
 using System.Collections.Frozen;
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using FastEndpoints;
 using FastEndpoints.Swagger;
 using Microsoft.AspNetCore.Builder;
@@ -59,13 +61,29 @@ public static class ServiceApi
     /// <summary>Maps endpoints with the same versioning policy on every listener.</summary>
     /// <param name="app">The service application.</param>
     /// <param name="configureErrors">Optional service-specific validation response contract.</param>
-    public static void UseServiceApi(this WebApplication app, Action<ErrorOptions>? configureErrors = null)
+    /// <param name="addSerializerContexts">Registers generated HTTP serializers from the host assembly.</param>
+    public static void UseServiceApi(
+        this WebApplication app,
+        Action<ErrorOptions>? configureErrors = null,
+        Action<JsonSerializerOptions>? addSerializerContexts = null)
     {
         // FastEndpoints initializes configuration once per process, even when tests host multiple apps.
         _ = app.UseFastEndpoints(config =>
         {
             config.Versioning.Prefix = "v";
             config.Versioning.RouteTemplate = "{version}";
+            if (addSerializerContexts is not null)
+            {
+                var json = config.Serializer.Options;
+                json.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+                json.PropertyNameCaseInsensitive = false;
+                json.NumberHandling = JsonNumberHandling.Strict;
+                json.AllowDuplicateProperties = false;
+                json.UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow;
+                json.RespectNullableAnnotations = true;
+                addSerializerContexts(json);
+            }
+
             config.Errors.UseProblemDetails();
             configureErrors?.Invoke(config.Errors);
         });

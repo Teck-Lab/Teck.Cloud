@@ -35,6 +35,8 @@ public sealed class OrdersMutationValidationTests(OrdersHarnessFixture fixture) 
     [InlineData("checkout", "null")]
     [InlineData("basket", """{"expectedRevision":null,"selection":null}""")]
     [InlineData("basket", """{"expectedRevision":0}""")]
+    [InlineData("basket", """{"ExpectedRevision":0,"selection":null}""")]
+    [InlineData("basket", """{"expectedRevision":"0","selection":null}""")]
     [InlineData("basket", """{"expectedRevision":0,"selection":{"offerId":" ","addOnCodes":[]}}""")]
     [InlineData("basket", """{"expectedRevision":0,"expectedRevision":0,"selection":null}""")]
     [InlineData("basket", """{"expectedRevision":0,"selection":{"offerId":"offer","offerId":"offer","addOnCodes":[]}}""")]

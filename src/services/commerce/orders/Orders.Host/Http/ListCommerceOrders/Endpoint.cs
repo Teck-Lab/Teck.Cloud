@@ -25,7 +25,6 @@ public sealed class ListCommerceOrdersEndpoint(
     /// <inheritdoc/>
     public override void Configure()
     {
-        SerializerContext(OrdersJsonContext.Default);
         _ = Version(ServiceApi.V1);
         Get("/{version}/commerce/orders");
         Policies(CommerceAuth.CustomerPolicy);

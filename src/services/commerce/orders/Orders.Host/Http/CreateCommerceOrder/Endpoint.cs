@@ -25,7 +25,6 @@ public sealed class CreateCommerceOrderEndpoint(
     /// <inheritdoc/>
     public override void Configure()
     {
-        SerializerContext(OrdersJsonContext.Default);
         RequestBinder(new RequestBinder<CreateCommerceOrderRequest>(BindingSource.JsonBody));
         _ = Version(ServiceApi.V1);
         Post("/{version}/commerce/orders");

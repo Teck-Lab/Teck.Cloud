@@ -18,7 +18,6 @@ public sealed class ListAdminCommerceOrdersEndpoint(IMessageBus bus) : EndpointW
     /// <inheritdoc/>
     public override void Configure()
     {
-        SerializerContext(OrdersJsonContext.Default);
         _ = Version(ServiceApi.V1);
         Get("/{version}/admin/commerce/tenants/{tenantId}/orders");
         Policies(CommerceAuth.OrdersReadPolicy);

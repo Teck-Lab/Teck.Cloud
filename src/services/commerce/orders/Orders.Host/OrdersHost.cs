@@ -8,6 +8,7 @@ using SharedKernel.Infrastructure.Hosting;
 using SharedKernel.Infrastructure.MultiTenancy;
 using SharedKernel.Persistence.Caching;
 using SharedKernel.Persistence.Database;
+using Teck_Cloud_Commerce_Orders_Host;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Entitlements;
@@ -249,7 +250,9 @@ public static class OrdersHost
         _ = app.UseAuthentication();
         _ = app.UseAuthorization();
         _ = app.UseMiddleware<OperationScopeMiddleware>();
-        app.UseServiceApi(errors => errors.ResponseBuilder = static (_, _, _) => OrderProblems.InvalidRequest().ProblemDetails);
+        app.UseServiceApi(
+            errors => errors.ResponseBuilder = static (_, _, _) => OrderProblems.InvalidRequest().ProblemDetails,
+            static options => options.AddSerializerContextsFromTeck_Cloud_Commerce_Orders_Host());
         app.MapFoundationHealth();
         _ = app.MapGrpcService<OrdersGrpcService>();
     }

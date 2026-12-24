@@ -236,8 +236,17 @@ examples are not the supported pattern. Central version declarations alone do no
 install or activate the generator. Verify generated registrations and scoped
 context/unit-of-work ownership with the first consuming service.
 
-FastEndpoints.Generator owns endpoint/type discovery and the supported generated
-serialization/binding setup. ServiceScan must not register endpoints a second time.
+For FastEndpoints HTTP services, enable `GenerateSerializerContexts` in the Host
+project. Follow [Orders.Host](../src/services/commerce/orders/Orders.Host/Orders.Host.csproj).
+Pin the generator CLI to the FastEndpoints.Generator version in the project
+and its local tool manifest. A clean build needs access to the matching NuGet
+tool. Compile the generated sources from the intermediate output directory and
+keep the CLI and its manifest out of the published service.
+
+Declare the request and response types on each endpoint. Register the generated
+assembly extension once through `UseServiceApi` so it receives the shared JSON
+settings. Avoid hand-maintained DTO lists and per-endpoint serializer registration.
+ServiceScan must not register endpoints a second time.
 Wolverine owns its handler discovery/code generation. Prefer generated or explicit
 registration over new runtime assembly scanning; do not globally scan every class.
 

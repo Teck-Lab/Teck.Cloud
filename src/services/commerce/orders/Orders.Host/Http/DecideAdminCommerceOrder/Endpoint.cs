@@ -21,7 +21,6 @@ public sealed class DecideAdminCommerceOrderEndpoint(IMessageBus bus, OperationC
     /// <inheritdoc/>
     public override void Configure()
     {
-        SerializerContext(OrdersJsonContext.Default);
         RequestBinder(new RequestBinder<DecideAdminCommerceOrderRequest>(BindingSource.JsonBody));
         _ = Version(ServiceApi.V1);
         Post("/{version}/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}/decision");

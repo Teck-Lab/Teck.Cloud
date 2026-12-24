@@ -19,7 +19,6 @@ public sealed class PutCommerceBasketEndpoint(IMessageBus bus, OperationContext 
     /// <inheritdoc/>
     public override void Configure()
     {
-        SerializerContext(OrdersJsonContext.Default);
         RequestBinder(new RequestBinder<PutCommerceBasketRequest>(BindingSource.JsonBody));
         _ = Version(ServiceApi.V1);
         Put("/{version}/commerce/basket");

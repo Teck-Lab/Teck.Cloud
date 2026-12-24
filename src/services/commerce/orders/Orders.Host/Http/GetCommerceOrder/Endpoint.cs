@@ -25,7 +25,6 @@ public sealed class GetCommerceOrderEndpoint(
     public override void Configure()
     {
         RequestBinder(new RequestBinder<GetCommerceOrderRequest>(BindingSource.RouteValues));
-        SerializerContext(OrdersJsonContext.Default);
         _ = Version(ServiceApi.V1);
         Get("/{version}/commerce/orders/{orderId:guid}");
         Policies(CommerceAuth.CustomerPolicy);
