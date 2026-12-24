@@ -243,7 +243,11 @@ privileged triggers.
 
 Trivy scans locally built candidate images and blocks on fixable high or critical
 vulnerabilities. The `security-images` artifact contains per-image reports.
-Every new Nx `container:build` target needs an entry in `tools/security-scope.mjs`.
+The scan inventory discovers [service images](../development/service-templates.md#container-images)
+from `src/services/*/*/*.Host/Dockerfile` and the matching Host projects.
+Keep service directory names unique because they determine local tags.
+Register other Nx `container:build` targets explicitly in `tools/security-scope.mjs`.
+Full scans require the inventory and the Nx targets to agree.
 
 CodeQL scans C#, JavaScript/TypeScript and Actions with the extended
 security suite and uploads findings. C# is built under tracing, including generated

@@ -22,6 +22,45 @@ ownership and separate EF mappings. Replace the example with the approved model,
 update the generated instructions and tests, and create migrations from the
 write context only. Use separate designs for gateways, Keycloak and stateless workers.
 
+## Container images
+
+The generated Host includes its own `Dockerfile`, `Dockerfile.dockerignore` and
+`project.json`. Build from the repository root so the SDK can restore the locked
+project graph and compile shared code. Sign into `dhi.io` with pull access first.
+
+```sh
+bun run nx run Inventory.Host:container:build
+bun run nx run Orders.Host:container:build
+```
+
+Nx and security scans always build the `prod` target. Docker is the default.
+Set `ASPIRE_CONTAINER_RUNTIME=podman` to use Podman. The local image tag uses the
+service directory name, for example `localhost/teck/orders:local`.
+
+For direct Docker builds, omitting `--target` selects production. Use a separate
+tag for the optional development runtime.
+
+```sh
+docker build -f src/services/commerce/orders/Orders.Host/Dockerfile -t localhost/teck/orders:local .
+docker build -f src/services/commerce/orders/Orders.Host/Dockerfile --target dev -t localhost/teck/orders:dev .
+```
+
+Both stages run the same Release publish as UID/GID 65532. Each pins its own
+ASP.NET Core image digest. The dev target adds runtime troubleshooting tools.
+It does not change ASP.NET Core's environment or enable development settings.
+Keep configuration and secrets outside the image.
+
+The SDK runs on the builder's platform. The publish contains portable IL and
+uses the target image's `dotnet` host. Both pinned runtimes use Debian 13
+(glibc). Docker selects the target architecture. A musl runtime would require
+a different base image and validation of native dependencies. The committed
+NuGet locks are platform-neutral, so keep restore and publish RID-independent.
+
+Project files and lockfiles are copied before source files so source edits
+can reuse the restore layer. When adding a project reference, include its
+project file and lockfile in that layer. Keep the source copies and context
+allowlist in sync. Building a local candidate does not publish or deploy it.
+
 ## Vertical slices
 
 ```sh

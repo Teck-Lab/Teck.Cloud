@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
+import { serviceImages } from "./build-service-image.mjs";
 import { addedPackages, checkAdvisories, scope, selectImages } from "./security-scope.mjs";
 
 const base = "a".repeat(40);
@@ -83,6 +84,31 @@ test("manifest inputs and deletions select all checks for the deployment", () =>
   assert.deepEqual(selectImages(["Identity.TestHost"]), ["Identity.TestHost"]);
   assert.throws(() => selectImages(["unknown"]));
   assert.throws(() => selectImages([], true));
+});
+
+test("service image scans cover the four hosts and default to pinned non-dev runtimes", () => {
+  const images = serviceImages();
+  const hosts = ["Orders.Host", "Licensing.Host", "AdminGateway.Host", "CustomerGateway.Host"];
+  assert.deepEqual(selectImages(hosts), hosts);
+  for (const [name, { dockerfile }] of images) {
+    const text = readFileSync(dockerfile, "utf8");
+    const stages = text.match(/^FROM .+$/gm);
+    assert.match(
+      stages.at(-2),
+      /^FROM dhi\.io\/aspnetcore:[\w.-]+-dev@sha256:[a-f0-9]{64} AS dev$/,
+    );
+    assert.match(
+      stages.at(-1),
+      /^FROM dhi\.io\/aspnetcore:\d+\.\d+\.\d+@sha256:[a-f0-9]{64} AS prod$/,
+    );
+    const [build, dev, prod] = text.split(/^FROM /m).slice(1);
+    assert.match(build, /dotnet restore .* --locked-mode/);
+    assert.match(build, /dotnet publish .* --no-restore/);
+    for (const runtime of [dev, prod]) {
+      assert.match(runtime, /^USER 65532:65532\r?$/m);
+      assert.ok(runtime.includes(`${name}.dll"`), name);
+    }
+  }
 });
 
 test("configuration checks match container filenames and final extensions only", () => {

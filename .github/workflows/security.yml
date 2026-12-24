@@ -171,7 +171,7 @@ jobs:
           bash tools/with-dhi.sh bash -euo pipefail -c '
             while read -r name script image; do
               echo "Building $name for $image"
-              node "$script" </dev/null
+              TECK_IMAGE_PROJECT="$name" node "$script" </dev/null
             done < "$RUNNER_TEMP/images.txt"
           '
       - name: Scan all selected images

@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { serviceImages } from "./build-service-image.mjs";
 
 const sha = /^[a-f0-9]{40}$/;
 const git = (...args) =>
@@ -140,6 +141,12 @@ async function auditDelta(base) {
 }
 
 const builds = {
+  ...Object.fromEntries(
+    [...serviceImages()].map(([name, { image }]) => [
+      name,
+      ["tools/build-service-image.mjs", image],
+    ]),
+  ),
   "keycloak-theme": [
     "src/apps/keycloak-theme/image/build.mjs",
     "src/aspire/Teck.Cloud.AppHost/Identity/runtime.json",

@@ -122,7 +122,7 @@ jobs:
       - name: Build and test a generated service when template inputs change
         run: |
           if ! git diff --quiet "$NX_BASE" "$NX_HEAD" -- templates/ tools/generate-service.mjs \
-            tools/verify-templates.mjs tools/verify-service-layout.mjs src/shared/SharedKernel.*/ \
+            tools/build-service-image.mjs tools/verify-templates.mjs tools/verify-service-layout.mjs src/shared/SharedKernel.*/ \
             tests/architecture/Teck.Cloud.ArchitectureRules/ Directory.*.props .editorconfig \
             global.json nuget.config stylecop.json .github/workflows/ci.yml; then
             bun run verify:templates

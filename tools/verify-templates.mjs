@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { serviceImages } from "./build-service-image.mjs";
 import { instantiate } from "./generate-service.mjs";
 import { validateServiceLayout } from "./verify-service-layout.mjs";
 
@@ -30,6 +31,21 @@ try {
   fs.mkdirSync(path.join(root, "src/services"), { recursive: true });
   const args = ["service", "--name", "Inventory", "--domain", "warehouse"];
   const { suites, host } = instantiate(args, root);
+  const image = serviceImages(root).get("Inventory.Host");
+  assert.equal(image?.image, "localhost/teck/inventory:local");
+  const dockerfile = fs.readFileSync(path.join(root, image.dockerfile), "utf8");
+  assert.ok(dockerfile.includes(`dotnet restore ${host}/Inventory.Host.csproj --locked-mode`));
+  assert.ok(dockerfile.trimEnd().endsWith('ENTRYPOINT ["dotnet", "Inventory.Host.dll"]'));
+  const project = JSON.parse(fs.readFileSync(path.join(root, host, "project.json"), "utf8"));
+  assert.equal(
+    project.targets["container:build"].options.command,
+    "node tools/build-service-image.mjs Inventory.Host",
+  );
+  assert.ok(
+    fs
+      .readFileSync(path.join(root, host, "Dockerfile.dockerignore"), "utf8")
+      .includes("!src/services/warehouse/inventory/**"),
+  );
   assert.throws(() => instantiate(args, root), /already exists/);
   const projects = suites.map((s) => `${s}/${path.basename(s)}.csproj`);
   fs.writeFileSync(path.join(root, "Teck.Cloud.slnx"), "<Solution />\n");

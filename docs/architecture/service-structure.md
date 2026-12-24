@@ -54,6 +54,9 @@ src/services/<domain>/<service>/:
   Messaging/                      # Only when service-specific
   <Service>.Infrastructure.csproj
 <Service>.Host/
+  Dockerfile                      # Final stage is the production runtime
+  Dockerfile.dockerignore
+  project.json                    # Nx container:build
   Http/<UseCase>/
     Endpoint.cs                   # FastEndpoints route and authorization
     Request.cs
@@ -534,6 +537,8 @@ Application ports and references Domain. These projects make one service, not se
 service deployments. The deployable Host/image owns container:build and its release
 identity. Shared-code changes must select affected Host consumers. Include shared
 build configuration, external image inputs and deployment manifests where relevant.
+Keep the [image definition](../development/service-templates.md#container-images)
+inside the Host for both business services and gateways. Libraries have no image.
 
 The service normally adds:
 
