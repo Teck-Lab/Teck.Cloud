@@ -1,6 +1,6 @@
 # Licensing Application
 
-Follow the [service layout](../../../../../docs/service-structure.md#layout).
+Follow the [service layout](../../../../../docs/architecture/service-structure.md#layout).
 
 - Keep each query/handler together under `Entitlements/Features/<UseCase>/V1`; ports,
   read models, specifications and integration handlers stay capability-scoped.
@@ -21,6 +21,6 @@ Follow the [service layout](../../../../../docs/service-structure.md#layout).
 - Handlers return `ErrorOr` and stable `CommerceErrorCodes`; Host maps to gRPC. Query
   handlers use read repositories and must not take a write repository or unit of work.
 - Use the shared `ITenantMessage` envelope scope; never trust request fields for
-  tenant authority. See [messaging](../../../../../docs/messaging.md),
-  [validation](../../../../../docs/validation.md) and
-  [specifications](../../../../../docs/specifications.md).
+  tenant authority. See [messaging](../../../../../docs/architecture/messaging.md),
+  [validation](../../../../../docs/development/validation.md) and
+  [specifications](../../../../../docs/architecture/specifications.md).

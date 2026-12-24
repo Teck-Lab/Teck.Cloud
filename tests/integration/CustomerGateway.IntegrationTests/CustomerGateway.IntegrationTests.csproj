@@ -33,7 +33,7 @@
   <ItemGroup>
     <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="testconfig.json" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../../../docs/contracts/commerce/v1/*.openapi.yaml" Link="Contracts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../../../docs/contracts/commerce/v1/edge-topology.json" Link="Contracts/edge-topology.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../contracts/commerce/http/v1/*.openapi.yaml" Link="Contracts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../contracts/commerce/http/v1/edge-topology.json" Link="Contracts/edge-topology.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

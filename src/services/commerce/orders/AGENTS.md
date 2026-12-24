@@ -1,7 +1,7 @@
 # Commerce Orders
 
-Follow the [service layout](../../../../docs/service-structure.md#layout) and
-[commerce contract](../../../../docs/contracts/commerce/v1/README.md).
+Follow the [service layout](../../../../docs/architecture/service-structure.md#layout) and
+[commerce contract](../../../../contracts/commerce/README.md).
 Orders owns baskets, catalog offers, checkout, payment, placement and entitlement
 eligibility. Licensing owns signed license documents.
 

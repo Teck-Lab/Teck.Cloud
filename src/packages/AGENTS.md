@@ -1,6 +1,6 @@
 # Shared TypeScript packages
 
-Read [shared frontend packages](../../docs/architecture.md#shared-frontend-packages)
+Read [shared frontend packages](../../docs/architecture/frontend-structure.md)
 for the boundaries between design tokens, styles, web UI and React Native UI.
 
 - Give each real package its own package.json and explicit workspace:* dependencies.
@@ -12,7 +12,7 @@ for the boundaries between design tokens, styles, web UI and React Native UI.
 - Generated clients depend on their contract producer through explicit Nx edges.
   Do not edit generated output instead of the owning schema/generator.
 - Test shared behavior and affected consumers. Wire new packages into the
-  applicable [test lanes](../../docs/testing.md). Do not install
+  applicable [test lanes](../../docs/testing/strategy.md). Do not install
   a mobile runner implicitly.
 - Run Nx sync after dependency changes and verify affected selection in both
   directions. Keep Bun's lockfile and Nx plugin versions aligned.

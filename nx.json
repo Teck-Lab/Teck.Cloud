@@ -82,8 +82,8 @@
   "namedInputs": {
     "default": ["{projectRoot}/**/*", "sharedGlobals"],
     "commerceContract": [
-      "{workspaceRoot}/docs/contracts/commerce/v1/customer.openapi.yaml",
-      "{workspaceRoot}/docs/contracts/commerce/v1/admin.openapi.yaml"
+      "{workspaceRoot}/contracts/commerce/http/v1/customer.openapi.yaml",
+      "{workspaceRoot}/contracts/commerce/http/v1/admin.openapi.yaml"
     ],
     "designTokensSource": [
       "{workspaceRoot}/src/packages/design-tokens/tokens.json",

@@ -5,8 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const documentation = /^(?:docs\/|openspec\/|\.github\/(?!workflows\/ci\.yml$))|\.mdx?$/;
-const contract = /^docs\/contracts\/commerce\/.*\.(?:proto|json|yaml)$/;
-const nonDoc = (file) => contract.test(file) || !documentation.test(file);
+const contract = /^contracts\/.*\.(?:proto|json|yaml)$/;
+const nonDoc = (file) => !documentation.test(file);
 const web =
   /^src\/(?:apps\/keycloak-theme\/(?:src\/|public\/|tailwind\.)|packages\/(?:ui|styles|design-tokens)\/)/;
 const deployed = new Set(["keycloak-theme", "Identity.TestHost", "Identity.ClusterProbe"]);

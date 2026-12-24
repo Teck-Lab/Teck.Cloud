@@ -1515,26 +1515,29 @@ function parseTopologyJson(text) {
 
 export function verifyCommerceContract({
   root,
-  internalRoot = path.resolve(root, "../internal/v2"),
+  internalRoot = path.resolve(root, "grpc/v2"),
   structureDigests = FROZEN_OPENAPI_STRUCTURE_DIGESTS,
 } = {}) {
-  const customer = parse(fs.readFileSync(path.join(root, "customer.openapi.yaml"), "utf8"));
-  const admin = parse(fs.readFileSync(path.join(root, "admin.openapi.yaml"), "utf8"));
+  const http = path.join(root, "http/v1");
+  const grpc = path.join(root, "grpc/v1");
+  const examples = path.join(root, "examples/v1");
+  const customer = parse(fs.readFileSync(path.join(http, "customer.openapi.yaml"), "utf8"));
+  const admin = parse(fs.readFileSync(path.join(http, "admin.openapi.yaml"), "utf8"));
   const licenseDesired = JSON.parse(
-    fs.readFileSync(path.join(root, "license-desired-event.schema.json"), "utf8"),
+    fs.readFileSync(path.join(root, "events/v1/license-desired.schema.json"), "utf8"),
   );
   const licenseState = JSON.parse(
-    fs.readFileSync(path.join(root, "license-state-event.schema.json"), "utf8"),
+    fs.readFileSync(path.join(root, "events/v1/license-state.schema.json"), "utf8"),
   );
 
   function readJson(file) {
-    return JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
+    return JSON.parse(fs.readFileSync(path.join(examples, file), "utf8"));
   }
 
   // Edge topology is read up front so the frozen operation inventory can be
   // checked independently of the documents under test.
   const topology = parseTopologyJson(
-    fs.readFileSync(path.join(root, "edge-topology.json"), "utf8"),
+    fs.readFileSync(path.join(http, "edge-topology.json"), "utf8"),
   );
 
   // The allowlist inventory is fixed before any document is inspected, so a
@@ -2196,7 +2199,7 @@ export function verifyCommerceContract({
     ["example-admin-placement-evidence.json", [admin, "RecordPlacementEvidence"]],
   ]);
   const fixtureFiles = fs
-    .readdirSync(root)
+    .readdirSync(examples)
     .filter((file) => file.endsWith(".json") && file.startsWith("example-"));
   assert.deepEqual(
     new Set(fixtureExample.keys()).size,
@@ -3528,7 +3531,7 @@ export function verifyCommerceContract({
   assert.equal(topology.catalogue.auth, "basic", "catalogue.auth must be basic");
 
   // Protobuf structure.
-  function parseProto(file, base = root, { requireTimestampImport = true } = {}) {
+  function parseProto(file, base = grpc, { requireTimestampImport = true } = {}) {
     const text = fs.readFileSync(path.join(base, file), "utf8");
     assert.match(text, /^syntax = "proto3";/m, `${file} uses proto3`);
     if (requireTimestampImport)
@@ -3970,7 +3973,7 @@ export function verifyCommerceContract({
     );
 
   // Schema-only harness project.
-  const projectPath = path.join(root, "Commerce.Contract.Protos.csproj");
+  const projectPath = path.join(grpc, "Commerce.Contract.Protos.csproj");
   const project = fs.readFileSync(projectPath, "utf8");
   assert.match(project, /<PackageReference Include="Grpc\.Tools" PrivateAssets="all" \/>/);
   assert.match(project, /<PackageReference Include="Google\.Protobuf" \/>/);
@@ -3986,7 +3989,7 @@ export function verifyCommerceContract({
       `${proto} compiles without server/client generation`,
     );
   const protobufEntries = [...project.matchAll(/<Protobuf\b([^>]*)\/>/g)].map((match) => match[1]);
-  for (const proto of ["../internal/v2/orders.proto", "../internal/v2/licensing.proto"]) {
+  for (const proto of ["../v2/orders.proto", "../v2/licensing.proto"]) {
     const attributes = protobufEntries.find(
       (entry) => entry.match(/\bInclude="([^"]+)"/)?.[1] === proto,
     );
@@ -3998,7 +4001,7 @@ export function verifyCommerceContract({
     );
   }
   assert.ok(
-    fs.existsSync(path.join(root, "packages.lock.json")),
+    fs.existsSync(path.join(grpc, "packages.lock.json")),
     "protobuf harness has a checked-in package lock",
   );
   assert.ok(fs.existsSync(path.join(root, "README.md")), "contract README exists");
@@ -4025,9 +4028,8 @@ function main() {
   }
   const root =
     process.env.TECK_COMMERCE_CONTRACT_ROOT ??
-    path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../docs/contracts/commerce/v1");
-  const internalRoot =
-    process.env.TECK_COMMERCE_INTERNAL_V2_ROOT ?? path.resolve(root, "../internal/v2");
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../contracts/commerce");
+  const internalRoot = process.env.TECK_COMMERCE_INTERNAL_V2_ROOT ?? path.resolve(root, "grpc/v2");
   const summary = verifyCommerceContract({ root, internalRoot });
   console.log(
     `Validated ${summary.operations} operations, ${summary.edgeRoutes} edge routes, ${summary.serviceDocuments} service documents, ${summary.transportProfiles} transport profiles, ${summary.fixtures} fixtures, ${summary.eventSchemas} event schemas, ${summary.protobufMessages} protobuf messages and the license verification matrix.`,

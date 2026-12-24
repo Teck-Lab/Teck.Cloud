@@ -1,7 +1,7 @@
 # Architecture tests
 
-Read [architecture](../../docs/architecture.md) and, for service boundaries,
-[service structure](../../docs/service-structure.md).
+Read [architecture](../../docs/architecture/overview.md) and, for service boundaries,
+[service structure](../../docs/architecture/service-structure.md).
 
 - Use the existing ArchUnitNET/xUnit setup against actual compiled projects.
   Reuse Teck.Cloud.ArchitectureRules and call SharedArchitectureRules.AssertAll

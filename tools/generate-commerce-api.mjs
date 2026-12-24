@@ -8,13 +8,13 @@ const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url))
 const applications = {
   storefront: {
     directory: "src/apps/storefront",
-    contract: "docs/contracts/commerce/v1/customer.openapi.yaml",
+    contract: "contracts/commerce/http/v1/customer.openapi.yaml",
     output: "src/apps/storefront/src/server/commerce/api.generated.ts",
     title: "customer",
   },
   admin: {
     directory: "src/apps/admin",
-    contract: "docs/contracts/commerce/v1/admin.openapi.yaml",
+    contract: "contracts/commerce/http/v1/admin.openapi.yaml",
     output: "src/apps/admin/src/server/commerce/api.generated.ts",
     title: "admin",
   },

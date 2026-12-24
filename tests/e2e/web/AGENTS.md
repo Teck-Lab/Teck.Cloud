@@ -1,6 +1,6 @@
 # Application E2E
 
-Read [testing](../../../docs/testing.md) and [local development](../../../docs/local-development.md).
+Read [testing](../../../docs/testing/strategy.md) and [local development](../../../docs/development/local-development.md).
 
 - Use Aspire to start the actual application stack. Next.js user journeys use
   TypeScript Playwright via Nx/Bun; .NET may own API-only/foundation journeys.
@@ -9,7 +9,7 @@ Read [testing](../../../docs/testing.md) and [local development](../../../docs/l
 - Validate real login/PKCE and trace continuity when those are acceptance criteria.
   OIDC discovery alone does not prove login, and collector export alone does not
   prove trace/log correlation.
-- For Sentinel failover read [Redis Sentinel](../../../docs/redis-sentinel.md).
+- For Sentinel failover read [Redis Sentinel](../../../docs/platform/redis-sentinel.md).
   Configure a reachable advertised address, bound recovery, and verify the
   Sentinel-selected primary rather than a fixed old endpoint.
 - Keep test data and resources isolated; capture diagnostics and clean up on failure.

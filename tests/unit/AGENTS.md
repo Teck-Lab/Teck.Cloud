@@ -1,6 +1,6 @@
 # Unit tests
 
-Read [test tooling](../../docs/test-tooling.md) for assertion/mock/data conventions.
+Read [test tooling](../../docs/testing/tooling.md) for assertion/mock/data conventions.
 
 - Test domain invariants, handler decisions and pure policies without infrastructure.
   Keep tests fast, independent and deterministic.

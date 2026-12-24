@@ -1,6 +1,6 @@
 # Assembled and deployed E2E
 
-Read [testing](../../docs/testing.md) and [local development](../../docs/local-development.md),
+Read [testing](../../docs/testing/strategy.md) and [local development](../../docs/development/local-development.md),
 then the web or kubernetes child instructions.
 
 - Aspire owns one bounded test lifecycle. Use actual participating services and

@@ -1,9 +1,9 @@
 # Web and mobile applications
 
-For a new app or project-graph change, read [architecture](../../docs/architecture.md).
-For Storefront and Admin, read [web authentication](../../docs/commerce-web.md)
-and the [gateway contract](../../docs/contracts/commerce/v1/edge-and-service-http.md).
-For test design read [testing](../../docs/testing.md).
+For a new app or project-graph change, read [frontend structure](../../docs/architecture/frontend-structure.md).
+For Storefront and Admin, read [web authentication](../../docs/services/commerce/web.md)
+and the [gateway contract](../../contracts/commerce/http/v1/edge-and-service-http.md).
+For test design read [testing](../../docs/testing/strategy.md).
 
 - Each app owns its package.json, framework dependencies and Nx targets. Bun owns
   installation/lockfile; use workspace:* for internal packages.

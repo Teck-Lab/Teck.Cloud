@@ -1,6 +1,6 @@
 # Licensing Infrastructure
 
-Follow the [service layout](../../../../../docs/service-structure.md#layout).
+Follow the [service layout](../../../../../docs/architecture/service-structure.md#layout).
 
 - `LicensingWriteDbContext` is the Wolverine EF transaction/outbox owner;
   `LicensingReadDbContext` is untracked and save-guarded. Both apply the shared
@@ -22,6 +22,6 @@ Follow the [service layout](../../../../../docs/service-structure.md#layout).
 - `Clients/Orders/OrdersEntitlementClient` uses the managed Orders gRPC client and shared workload
   credentials/tenant metadata. Every non-OK result is unavailable, never an implied
   eligibility.
-- See [shared runtime](../../../../../docs/shared-runtime.md),
-  [persistence](../../../../../docs/specifications.md) and
-  [multi-tenancy](../../../../../docs/multi-tenancy.md).
+- See [shared runtime](../../../../../docs/shared-kernel/runtime.md),
+  [persistence](../../../../../docs/architecture/specifications.md) and
+  [multi-tenancy](../../../../../docs/architecture/multi-tenancy.md).

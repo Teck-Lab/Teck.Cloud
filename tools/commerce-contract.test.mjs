@@ -15,8 +15,7 @@ import {
 } from "./verify-commerce-contract.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const commerceRoot = path.join(repoRoot, "docs/contracts/commerce");
-const contractRoot = path.join(commerceRoot, "v1");
+const contractRoot = path.join(repoRoot, "contracts/commerce");
 const verifier = path.join(repoRoot, "tools/verify-commerce-contract.mjs");
 const SHARED_ACTIVE_ID = "0f0e0d0c-0b0a-4999-8877-665544332211";
 const DEDICATED_APPROVED_ID = "2b3c4d5e-6f70-4a1b-9c2d-3e4f50617283";
@@ -27,19 +26,19 @@ const ADMIN_PAGE = ["example-admin-orders-page.json", "admin.openapi.yaml", "Adm
 function copyContract() {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-contract-"));
   const copied = path.join(parent, "commerce");
-  fs.cpSync(commerceRoot, copied, {
+  fs.cpSync(contractRoot, copied, {
     recursive: true,
     filter: (source) => !/[\\/](bin|obj)([\\/]|$)/u.test(source),
   });
   return {
-    root: path.join(copied, "v1"),
-    internalRoot: path.join(copied, "internal", "v2"),
+    root: copied,
+    internalRoot: path.join(copied, "grpc", "v2"),
     parent,
     cleanup: () => fs.rmSync(parent, { recursive: true, force: true }),
   };
 }
 
-function runVerifier(root, internalRoot = path.resolve(root, "../internal/v2"), args = []) {
+function runVerifier(root, internalRoot = path.resolve(root, "grpc/v2"), args = []) {
   return spawnSync(process.execPath, [verifier, ...args], {
     encoding: "utf8",
     env: {
@@ -70,7 +69,10 @@ const PUBLISHED_STRUCTURE_DIGESTS = {
 // semantic assertion is still exercised while the CLI keeps the published pins
 // strict.
 function structureDigestOf(root, file) {
-  return commerceStructureDigest(parse(fs.readFileSync(path.join(root, file), "utf8")), file);
+  return commerceStructureDigest(
+    parse(fs.readFileSync(path.join(root, "http/v1", file), "utf8")),
+    file,
+  );
 }
 
 function structureDigestsForFixture(root) {
@@ -117,12 +119,16 @@ function expectRejected(mutate, label, expectedDiagnostic) {
   assert.equal(
     fs.existsSync(contract.parent),
     false,
-    `${label} removes the whole temporary contract tree, including internal/v2`,
+    `${label} removes the whole temporary contract tree, including grpc/v2`,
   );
 }
 
 function mutateJson(directory, file, mutate) {
-  const target = path.join(directory, file);
+  const target = path.join(
+    directory,
+    file === "edge-topology.json" ? "http/v1" : "examples/v1",
+    file,
+  );
   const value = JSON.parse(fs.readFileSync(target, "utf8"));
   mutate(value);
   fs.writeFileSync(target, `${JSON.stringify(value, null, 2)}\n`);
@@ -140,7 +146,7 @@ function mutateText(directory, file, from, to) {
 }
 
 function mutateOpenApi(directory, file, mutate) {
-  const target = path.join(directory, file);
+  const target = path.join(directory, "http/v1", file);
   const document = parse(fs.readFileSync(target, "utf8"));
   mutate(document);
   fs.writeFileSync(target, stringify(document));
@@ -171,7 +177,7 @@ function mutatePaidReplay(directory, mutate) {
 }
 
 function readFixture(directory, file) {
-  return JSON.parse(fs.readFileSync(path.join(directory, file), "utf8"));
+  return JSON.parse(fs.readFileSync(path.join(directory, "examples/v1", file), "utf8"));
 }
 
 function setPendingReadinessReplay(directory) {
@@ -289,7 +295,7 @@ test("checker rejects desiredRevision in either public order schema", () => {
   ])
     expectRejected(
       (directory) => {
-        const target = path.join(directory, filename);
+        const target = path.join(directory, "http/v1", filename);
         const document = parse(fs.readFileSync(target, "utf8"));
         document.components.schemas[schemaName].properties.desiredRevision = {
           type: "integer",
@@ -360,7 +366,10 @@ test("checker rejects grant-pending replay without a matching first-create inten
   expectRejected(
     (directory) => {
       const grantPending = JSON.parse(
-        fs.readFileSync(path.join(directory, "example-order-grant-pending.json"), "utf8"),
+        fs.readFileSync(
+          path.join(directory, "examples/v1/example-order-grant-pending.json"),
+          "utf8",
+        ),
       ).order;
       mutateJson(directory, "example-checkout-replay-paid.json", (fixture) => {
         fixture.response.order = grantPending;
@@ -681,7 +690,7 @@ for (const file of [
 ]) {
   test(`checker rejects missing ${file}`, () => {
     expectRejected(
-      (directory) => fs.rmSync(path.join(directory, file)),
+      (directory) => fs.rmSync(path.join(directory, "examples/v1", file)),
       `missing ${file}`,
       new RegExp(`missing required fixture ${RegExp.escape(file)}`, "u"),
     );
@@ -792,7 +801,12 @@ for (const [request, route, operationId] of [
       (directory) => {
         const body = readProtoMessage(directory, request);
         assert.ok(body.includes("  string order_id = 4;\n"));
-        mutateText(directory, "orders.proto", body, body.replace("  string order_id = 4;\n", ""));
+        mutateText(
+          directory,
+          "grpc/v1/orders.proto",
+          body,
+          body.replace("  string order_id = 4;\n", ""),
+        );
       },
       `${request} missing route target`,
       new RegExp(`${request} preserves action fields and appends order_id at tag 4`, "u"),
@@ -815,7 +829,7 @@ for (const [request, route, operationId] of [
 }
 
 function readProtoMessage(directory, request) {
-  const source = fs.readFileSync(path.join(directory, "orders.proto"), "utf8");
+  const source = fs.readFileSync(path.join(directory, "grpc/v1/orders.proto"), "utf8");
   const body = source.match(new RegExp(`message ${request} \\{[^}]*\\}`, "u"))?.[0];
   assert.ok(body, `${request} exists`);
   return body;
@@ -855,7 +869,7 @@ test("checker rejects protobuf desired_revision presence being removed", () => {
     (directory) =>
       mutateText(
         directory,
-        "orders.proto",
+        "grpc/v1/orders.proto",
         "  optional uint32 desired_revision = 11;",
         "  uint32 desired_revision = 11;",
       ),
@@ -869,7 +883,7 @@ test("checker rejects drift in the published v1 retained descriptor baseline", (
     (directory) =>
       mutateText(
         directory,
-        "orders.proto",
+        "grpc/v1/orders.proto",
         "message CheckCurrentEntitlementRequest {\n  string tenant_id = 1;",
         "message CheckCurrentEntitlementRequest {\n  bytes tenant_id = 1;",
       ),
@@ -945,7 +959,7 @@ test("checker rejects a wrong required field type in an example", () => {
 
 test("checker rejects a missing required fixture", () => {
   expectRejected(
-    (directory) => fs.rmSync(path.join(directory, "example-problems.json")),
+    (directory) => fs.rmSync(path.join(directory, "examples/v1/example-problems.json")),
     "missing required fixture",
     /ENOENT.*example-problems\.json/su,
   );
@@ -968,7 +982,7 @@ test("checker rejects protobuf field numbering out of schema order", () => {
     (directory) =>
       mutateText(
         directory,
-        "orders.proto",
+        "grpc/v1/orders.proto",
         "  uint32 desired_revision = 4;",
         "  uint32 desired_revision = 5;",
       ),
@@ -982,7 +996,7 @@ test("checker rejects a missing internal entitlement RPC", () => {
     (directory) =>
       mutateText(
         directory,
-        "orders.proto",
+        "grpc/v1/orders.proto",
         "  rpc CheckCurrentEntitlement(CheckCurrentEntitlementRequest)\n      returns (CheckCurrentEntitlementResponse);\n",
         "",
       ),
@@ -1086,7 +1100,7 @@ test("checker rejects a duplicate edge topology member with escaped spelling", (
     (directory) =>
       mutateText(
         directory,
-        "edge-topology.json",
+        "http/v1/edge-topology.json",
         '"schemaVersion": 1,',
         '"schemaVersion": 1, "schema\\u0056ersion": 1,',
       ),
@@ -1100,7 +1114,7 @@ test("checker rejects a duplicate root edge topology member", () => {
     (directory) =>
       mutateText(
         directory,
-        "edge-topology.json",
+        "http/v1/edge-topology.json",
         '"schemaVersion": 1,',
         '"schemaVersion": 1, "schemaVersion": 1,',
       ),
@@ -1114,7 +1128,7 @@ test("checker rejects a nested duplicate edge topology member by array pointer",
     (directory) =>
       mutateText(
         directory,
-        "edge-topology.json",
+        "http/v1/edge-topology.json",
         '"operationId": "getCommerceCatalog",',
         '"operationId": "getCommerceCatalog", "operationId": "getCommerceCatalog",',
       ),
@@ -1128,7 +1142,7 @@ test("checker rejects a nested duplicate edge route method", () => {
     (directory) =>
       mutateText(
         directory,
-        "edge-topology.json",
+        "http/v1/edge-topology.json",
         '"method": "GET",',
         '"method": "GET", "method": "GET",',
       ),
@@ -1142,7 +1156,7 @@ test("checker rejects invalid edge topology syntax before duplicate diagnostics"
     (directory) =>
       mutateText(
         directory,
-        "edge-topology.json",
+        "http/v1/edge-topology.json",
         '"schemaVersion": 1,',
         '"schemaVersion": 1, "schemaVersion": 1, "syntax": [},',
       ),
@@ -1158,7 +1172,7 @@ test("checker rejects invalid edge topology syntax before validation", () => {
     ["trailing token", '"schemaVersion": 1,', '"schemaVersion": 1, trailing'],
   ])
     expectRejected(
-      (directory) => mutateText(directory, "edge-topology.json", from, to),
+      (directory) => mutateText(directory, "http/v1/edge-topology.json", from, to),
       `invalid topology syntax (${label})`,
       /edge-topology\.json: invalid JSON/u,
     );
@@ -1169,8 +1183,8 @@ test("checker rejects every non-object edge topology section with context", () =
     (directory) =>
       mutateText(
         directory,
-        "edge-topology.json",
-        fs.readFileSync(path.join(directory, "edge-topology.json"), "utf8"),
+        "http/v1/edge-topology.json",
+        fs.readFileSync(path.join(directory, "http/v1/edge-topology.json"), "utf8"),
         "null",
       ),
     "null topology root",
@@ -1236,7 +1250,7 @@ test("checker rejects an extra private v2 RPC", () => {
     (directory) =>
       mutateText(
         directory,
-        "../internal/v2/orders.proto",
+        "grpc/v2/orders.proto",
         "  rpc CheckCurrentEntitlement(CheckCurrentEntitlementRequest)\n      returns (CheckCurrentEntitlementResponse);\n",
         "  rpc CheckCurrentEntitlement(CheckCurrentEntitlementRequest)\n      returns (CheckCurrentEntitlementResponse);\n  rpc GetCatalog(CheckCurrentEntitlementRequest) returns (CheckCurrentEntitlementResponse);\n",
       ),
@@ -1250,7 +1264,7 @@ test("checker rejects private v2 field-number drift", () => {
     (directory) =>
       mutateText(
         directory,
-        "../internal/v2/orders.proto",
+        "grpc/v2/orders.proto",
         "  uint32 desired_revision = 4;",
         "  uint32 desired_revision = 5;",
       ),
@@ -1264,7 +1278,7 @@ test("checker rejects a private v2 namespace drift", () => {
     (directory) =>
       mutateText(
         directory,
-        "../internal/v2/orders.proto",
+        "grpc/v2/orders.proto",
         "Teck.Cloud.Commerce.Orders.V2",
         "Teck.Cloud.Commerce.Orders.V1",
       ),
@@ -1275,8 +1289,7 @@ test("checker rejects a private v2 namespace drift", () => {
 
 test("checker rejects a private v2 licensing message drift", () => {
   expectRejected(
-    (directory) =>
-      mutateText(directory, "../internal/v2/licensing.proto", "  string key_id = 7;\n", ""),
+    (directory) => mutateText(directory, "grpc/v2/licensing.proto", "  string key_id = 7;\n", ""),
     "private v2 licensing message drift",
     /LicenseClaims|key_id/iu,
   );
@@ -1287,7 +1300,7 @@ test("checker rejects a delete operation on the customer gateway", () => {
     (directory) =>
       mutateText(
         directory,
-        "customer.openapi.yaml",
+        "http/v1/customer.openapi.yaml",
         "  /v1/commerce/orders/{orderId}:\n    get:",
         '  /v1/commerce/orders/{orderId}:\n    delete:\n      operationId: deleteCommerceOrder\n      tags: [Customer orders]\n      x-required-permission: commerce.customer\n      responses:\n        "200":\n          description: Deleted\n    get:',
       ),
@@ -1301,7 +1314,7 @@ test("checker rejects a consistently renamed public operation", () => {
     (directory) => {
       mutateText(
         directory,
-        "customer.openapi.yaml",
+        "http/v1/customer.openapi.yaml",
         "operationId: getCommerceCatalog\n",
         "operationId: getCommerceCatalogRenamed\n",
       );
@@ -1385,8 +1398,12 @@ function operationById(document, operationId) {
 }
 
 test("Orders examples match their declared success responses and validation permits field errors", () => {
-  const customer = parse(fs.readFileSync(path.join(contractRoot, "customer.openapi.yaml"), "utf8"));
-  const admin = parse(fs.readFileSync(path.join(contractRoot, "admin.openapi.yaml"), "utf8"));
+  const customer = parse(
+    fs.readFileSync(path.join(contractRoot, "http/v1/customer.openapi.yaml"), "utf8"),
+  );
+  const admin = parse(
+    fs.readFileSync(path.join(contractRoot, "http/v1/admin.openapi.yaml"), "utf8"),
+  );
   const createOrder = operationById(customer, "createCommerceOrder");
   const decideOrder = operationById(admin, "decideAdminCommerceOrder");
   const checkout = customer.components.examples.CreatedSharedCheckout.value;
@@ -2065,7 +2082,7 @@ test("checker rejects a streaming private v2 RPC", () => {
     (directory) =>
       mutateText(
         directory,
-        "../internal/v2/orders.proto",
+        "grpc/v2/orders.proto",
         "rpc CheckCurrentEntitlement(CheckCurrentEntitlementRequest)",
         "rpc CheckCurrentEntitlement(stream CheckCurrentEntitlementRequest)",
       ),
@@ -2079,7 +2096,7 @@ test("checker rejects a Licensing v2 request/response swap", () => {
     (directory) =>
       mutateText(
         directory,
-        "../internal/v2/licensing.proto",
+        "grpc/v2/licensing.proto",
         "  rpc GetCurrentLicense(GetCurrentLicenseRequest) returns (GetCurrentLicenseResponse);",
         "  rpc GetCurrentLicense(GetCurrentLicenseResponse) returns (GetCurrentLicenseRequest);",
       ),
@@ -2093,12 +2110,12 @@ test("checker rejects a missing v2 harness entry", () => {
     (directory) =>
       mutateText(
         directory,
-        "Commerce.Contract.Protos.csproj",
-        '    <Protobuf Include="../internal/v2/licensing.proto" GrpcServices="None"\n              OutputDir="$(IntermediateOutputPath)internal-v2" />\n',
+        "grpc/v1/Commerce.Contract.Protos.csproj",
+        '    <Protobuf Include="../v2/licensing.proto" GrpcServices="None"\n              OutputDir="$(IntermediateOutputPath)internal-v2" />\n',
         "",
       ),
     "missing licensing v2 harness entry",
-    /contract harness compiles .*internal\/v2\/licensing\.proto/u,
+    /contract harness compiles .*v2\/licensing\.proto/u,
   );
 });
 
@@ -2947,12 +2964,12 @@ function writeTemporaryHarness() {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-descriptor-harness-"));
   try {
     const contract = path.join(parent, "contract");
-    const internal = path.join(parent, "internal", "v2");
+    const internal = path.join(parent, "v2");
     fs.mkdirSync(contract, { recursive: true });
     fs.mkdirSync(internal, { recursive: true });
     for (const file of ["orders.proto", "licensing.proto"]) {
-      fs.copyFileSync(path.join(contractRoot, file), path.join(contract, file));
-      fs.copyFileSync(path.join(commerceRoot, "internal", "v2", file), path.join(internal, file));
+      fs.copyFileSync(path.join(contractRoot, "grpc/v1", file), path.join(contract, file));
+      fs.copyFileSync(path.join(contractRoot, "grpc", "v2", file), path.join(internal, file));
     }
     for (const file of [
       "Directory.Build.props",
@@ -2963,11 +2980,11 @@ function writeTemporaryHarness() {
     ])
       fs.copyFileSync(path.join(repoRoot, file), path.join(parent, file));
     fs.copyFileSync(
-      path.join(contractRoot, "packages.lock.json"),
+      path.join(contractRoot, "grpc/v1/packages.lock.json"),
       path.join(contract, "packages.lock.json"),
     );
     fs.copyFileSync(
-      path.join(contractRoot, "Commerce.Contract.Protos.csproj"),
+      path.join(contractRoot, "grpc/v1/Commerce.Contract.Protos.csproj"),
       path.join(contract, "Commerce.Contract.Protos.csproj"),
     );
     return {
@@ -2986,7 +3003,7 @@ function writeIncompleteLicensingV2Harness() {
   try {
     const project = fs.readFileSync(harness.project, "utf8");
     const withoutLicensing = project.replace(
-      '    <Protobuf Include="../internal/v2/licensing.proto" GrpcServices="None"\n              OutputDir="$(IntermediateOutputPath)internal-v2" />\n',
+      '    <Protobuf Include="../v2/licensing.proto" GrpcServices="None"\n              OutputDir="$(IntermediateOutputPath)internal-v2" />\n',
       "",
     );
     assert.notEqual(

@@ -5,7 +5,7 @@ namespace Teck.Cloud.Commerce.Gateway.Proxy;
 /// <summary>The exact six customer edge operations of the frozen v1 route table.</summary>
 /// <remarks>
 /// Every route forwards the same verb and exact path to the fixed <c lang="text">orders-v1</c> cluster and
-/// requires the customer policy. The table mirrors <c lang="text">docs/contracts/commerce/v1/edge-topology.json</c>;
+/// requires the customer policy. The table mirrors <c lang="text">contracts/commerce/http/v1/edge-topology.json</c>;
 /// the route identifier equals the OpenAPI <c lang="text">operationId</c>.
 /// </remarks>
 public static class CustomerCommerceRoutes

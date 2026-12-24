@@ -1,7 +1,7 @@
 # Licensing Host
 
-Follow the [service layout](../../../../../docs/service-structure.md#layout) and
-[Keycloak composition](../../../../../docs/keycloak-authservices.md).
+Follow the [service layout](../../../../../docs/architecture/service-structure.md#layout) and
+[Keycloak composition](../../../../../docs/identity/keycloak-authservices.md).
 
 - `LicensingHost.Build(string[] args)` returns the composed `WebApplication`; the
   separate `Program` process runs it unless `--migrate` is selected. Build opens no database and starts no
