@@ -3,7 +3,7 @@
 One Nx workspace coordinates native language toolchains. Migrate selected business
 features deliberately from Teck.Monorepo, one verified feature at a time.
 
-- src/apps/<app>: Next.js and React Native application entry points.
+- `src/apps/<app>` contains the Next.js applications and Keycloak theme.
 - src/services/<domain>/<service>: service-owned Domain/Application/Infrastructure/Host projects;
   add layers only for actual responsibilities.
 - src/services/gateway/<gateway>: customer/admin gateways.
@@ -24,12 +24,13 @@ dependencies so mobile modules do not leak into web bundles.
 - `@teck/styles` owns web typography, spacing, control dimensions and the
   Tailwind preset. Import `@teck/styles/css` after any starter styles and
   use `@teck/styles/tailwind` as a preset. Include the UI sources in content scanning.
-- `@teck/ui` provides source-only React DOM controls through its button, input
-  and card exports. Web apps compile the TSX and own page layouts, validation
-  and service interactions. React Native consumes the neutral tokens only.
+- `@teck/ui` provides source-only React DOM components and blocks. Web apps
+  compile the TSX and own page layouts, validation and service interactions.
+- `@teck/ui-native` provides React Native components and blocks using the
+  same neutral tokens. Keep native dependencies out of web bundles.
 
-Keycloak is the first consumer. Its Docker build context and source fingerprint
-include all three packages. Declare workspace dependencies when adding another
+The Keycloak theme's Docker build context and source fingerprint include
+`design-tokens`, `styles` and `ui`. Declare workspace dependencies for each
 consumer and check Nx affected selection for each shared input.
 
 ## Service conventions
@@ -72,8 +73,8 @@ point to compiled outputs (with matching declaration exports); source-only packa
 may intentionally have typecheck but no build target. Verify inferred targets rather
 than assuming that an empty nx run-many result built a package.
 
-Add matching @nx/next and the selected React Native/Expo plugin with the first apps.
-The layout does not select a native mobile testing tool.
+Keep `@nx/next` aligned with Nx. Select the mobile plugin and test runner
+when the first mobile app is added.
 
 Tag projects by scope, type and platform. Tags alone do not enforce boundaries;
 add lint/analyzer/architecture enforcement with actual projects. Cross-process and
@@ -94,12 +95,12 @@ References:
 
 ## Identity platform
 
-The [identity integration plan and diagrams](identity-platform-plan.html) describe
-Keycloak Organizations, gateway token exchange, authorization, theme and event
-integration. Open the standalone HTML in a browser for current acceptance status.
+The [identity foundation plan](identity-platform-plan.html) records the original
+identity fixtures and their acceptance results. For current Commerce behavior,
+see [web authentication](commerce-web.md) and the [edge contract](contracts/commerce/v1/edge-and-service-http.md).
 Native package composition is documented in [Keycloak AuthServices](keycloak-authservices.md);
 the shared lookup and scope contract is in [identity tenancy](identity-tenancy.md).
 
-Customer and admin gateways each act as the BFF for their own clients. They compose
-responses with independently authorized gRPC calls; business rules and durable workflows
-stay with backend services. kgateway provides infrastructure routing, not BFF logic.
+The customer and admin gateways exchange the caller's token and proxy the
+approved HTTP operations to Orders. Only the services call the private
+Commerce RPCs. kgateway handles infrastructure routing.

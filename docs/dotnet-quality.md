@@ -108,8 +108,9 @@ Application command/query handlers return ErrorOr<T>. Invoke Wolverine using tha
 full result type. Each FastEndpoints handler chooses its success response,
 including `201 Created` with a `Location` when appropriate. Map expected errors
 to a consistent Problem Details body.
-A small shared mapping function is allowed; do not create custom endpoint base
-classes or serialize ErrorOr itself as the external response contract.
+Use [SharedKernel validation](validation.md#http-requests) for field names and
+the public error list. Do not duplicate field maps in services, create custom
+endpoint base classes or serialize ErrorOr itself as the external response contract.
 
 Use validation -> 400, not-found -> 404, conflict -> 409 and forbidden -> 403 as
 initial conventions. Authentication challenges stay with authentication middleware.

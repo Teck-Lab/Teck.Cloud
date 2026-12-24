@@ -139,7 +139,8 @@ Services do not
 reference another service's Domain/Application/Infrastructure/Host projects or access
 its database.
 Shared contracts carry IDs and integration DTOs, not EF entities or navigations.
-Gateways remain routing/auth components and do not acquire business-domain layers.
+Gateways own routing, edge security and any explicitly defined BFF operations.
+Keep business-domain layers in the services.
 A stateless worker may omit Domain only when its service-root service-layout.json
 declares {"kind":"stateless-worker"}. Do not infer this exception from the service
 name; without the marker, the four-project business-service layout applies.
@@ -242,12 +243,13 @@ acknowledgement/retry contract rather than blindly adopting request/response res
 
 ### Registration and source generation
 
-Use ServiceScan.SourceGenerator for application service/repository/validator DI
-registration with explicit assembly/type filters and lifetimes. Use its supported
+For generated DI registration, use ServiceScan.SourceGenerator with explicit
+assembly/type filters and lifetimes. Use its supported
 GenerateServiceRegistrations and ScanForTypes APIs; the legacy [ServiceScan]
 examples are not the supported pattern. Central version declarations alone do not
 install or activate the generator. Verify generated registrations and scoped
-context/unit-of-work ownership with the first consuming service.
+context/unit-of-work ownership in the consuming service. Keep FastEndpoints and
+Wolverine validator discovery with their [respective pipelines](validation.md).
 
 For FastEndpoints HTTP services, enable `GenerateSerializerContexts` in the Host
 project. Follow [Orders.Host](../src/services/commerce/orders/Orders.Host/Orders.Host.csproj).
@@ -265,8 +267,8 @@ registration over new runtime assembly scanning; do not globally scan every clas
 
 ### API documentation
 
-Use Scalar.AspNetCore for the interactive API reference. Scalar renders the OpenAPI
-document; it does not generate it. Use the supported FastEndpoints OpenAPI
+Use Scalar.AspNetCore for the interactive API reference. The Admin gateway
+renders the approved service documents in Scalar. Use the supported FastEndpoints OpenAPI
 integration, documenting routes, versions, auth, success schemas and error responses.
 Register the supported release groups once per service, for example
 `services.AddServiceApi("inventory", "Inventory", [1, 3], DiscoveredTypes.All)`.
@@ -274,6 +276,9 @@ Each group generates a separate document, such as `/openapi/inventory-v3.json`.
 FastEndpoints selects the latest version of each route up to the group's major
 version. Keep older endpoint classes for releases that still need them.
 Register only the intended documents in the [Admin gateway catalogue](contracts/commerce/v1/edge-and-service-http.md#9-api-catalogue).
+Licensing generates a document with empty paths because it has no business HTTP
+routes. Keep the checked-in [v1 client contracts](contracts/commerce/v1/README.md)
+as compatibility and client-generation inputs. Never serve them as runtime documents.
 Validate generated documents against actual endpoints, including query parameters,
 required headers, success codes and per-operation Problem Details responses.
 For creation, document `201` and use `Send.CreatedAtAsync` with the named GET

@@ -84,7 +84,8 @@ validated settings, HTTP/auth/gRPC and Wolverine/RabbitMQ integration.
 The [migration audit](infrastructure-migration.md) records what was reused and why.
 The [runtime guide](shared-runtime.md) documents registration and constraints.
 Service entities, mappings, schemas, migration files and business policies remain
-service-owned. Pricing, Licensing and Devices were not imported.
+service-owned. For example, [Licensing](../src/services/commerce/licensing/AGENTS.md)
+owns its grant and entitlement rules outside SharedKernel.
 
 ## Verification
 

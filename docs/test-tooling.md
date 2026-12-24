@@ -110,9 +110,12 @@ Typed FastEndpoints HTTP helpers are useful for ordinary endpoint tests. Keep ex
 checks for externally consumed contracts. Factory.Create endpoint unit tests do not execute
 the full HTTP pipeline. FastEndpoints command/event receivers observe its own bus, not Wolverine.
 
-The initial architecture suite checks Core cannot depend on Persistence/Infrastructure and
-Persistence cannot depend on Infrastructure. Add service-specific slice, read/write handler,
-contract and domain rules when those consumers exist; no empty-service architecture claims.
+The shared architecture suite checks dependency direction and exercises reusable
+rules with compiled fixtures. Orders and Licensing run those rules on their actual
+assemblies. [Commerce architecture tests](../tests/architecture/Commerce.ArchitectureTests/)
+also check HTTP slices, validation, generated serializers, private RPC adapters,
+read/write mappings and gateway dependencies. Prove YARP response forwarding in
+the two gateway integration suites.
 
 ## Coverage
 
@@ -122,8 +125,8 @@ Coverage is installed and verified, but collecting it remains explicit. For exam
 dotnet run --project tests/unit/SharedKernel.Core.UnitTests -c Release -- --coverlet --coverlet-output-format cobertura --coverlet-include "[SharedKernel.Core]*" --results-directory .artifacts/coverage/core
 ```
 
-Use a separate results directory/prefix per suite to avoid overwrites. CI already uploads
-.artifacts and TestResults. Include the same assemblies, generated-code policy and test layers
+Use a separate results directory per suite to avoid overwrites. CI runs tests without
+coverage instrumentation. Include the same assemblies, generated-code policy and test layers
 when comparing before/after coverage. Do not invent a non-regression claim from a single
 snapshot. [Coverage diagnostics](coverage.md) are optional. A failed test requires
 investigation even when no coverage measurements are collected.

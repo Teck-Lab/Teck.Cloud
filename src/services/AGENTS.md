@@ -25,12 +25,13 @@ Do not create empty projects just to host instructions.
   read/write repositories, IUnitOfWork and ErrorOr.
   Wolverine owns CQRS and transactional inbox/outbox; query handlers must not receive
   write access. See the [aggregate and error conventions](../../docs/service-structure.md#aggregate-first-domain-and-errors).
-- Host uses standard FastEndpoints, generated discovery, ServiceScan with explicit
-  lifetimes, source-generated JSON and Scalar. Keep HTTP adapters thin; no custom
+- Business HTTP operations use standard FastEndpoints, generated discovery and
+  source-generated JSON. Keep HTTP adapters thin. Avoid a custom
   endpoint hierarchy or second mediator. Put each endpoint and its models in
   `Http/<UseCase>/`. Use FastEndpoints even for webhooks and private HTTP handlers.
   Use `Version(...)` and generated OpenAPI. Do not map Minimal API handlers or
-  maintain document JSON by hand. Keep framework-owned gRPC, YARP, Scalar and
+  maintain document JSON by hand. The Admin gateway hosts the Commerce Scalar
+  catalogue. Keep framework-owned gRPC, YARP, Scalar and
   health-check registrations on their native middleware.
 - Use the [shared validation contract](../../docs/validation.md#http-requests).
   Declare field aliases in FluentValidation rules. Keep domain status and code

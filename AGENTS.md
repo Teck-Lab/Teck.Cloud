@@ -13,6 +13,8 @@ Before designing tests, read the relevant tests guidance below.
 | Working area                                | Scoped instructions                                                               |
 | ------------------------------------------- | --------------------------------------------------------------------------------- |
 | Service slices, endpoints and domain models | [services](src/services/AGENTS.md) and [layout](docs/service-structure.md#layout) |
+| YARP routes and gateway operations          | [gateways](src/services/gateway/AGENTS.md)                                        |
+| Validation and public errors                | [HTTP and message validation](docs/validation.md)                                 |
 | Shared .NET contracts and adapters          | [shared](src/shared/AGENTS.md), then the project's AGENTS.md                      |
 | Web/mobile applications                     | [apps](src/apps/AGENTS.md)                                                        |
 | Shared TypeScript packages                  | [packages](src/packages/AGENTS.md)                                                |

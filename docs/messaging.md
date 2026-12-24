@@ -7,18 +7,24 @@ domain-event integration, not a second bus or the old manual publishing pipeline
 
 ## Transport boundaries
 
-| Interaction                                     | Required mechanism                                    |
-| ----------------------------------------------- | ----------------------------------------------------- |
-| External client entering the application        | HTTP API with FastEndpoints; Scalar documents OpenAPI |
-| Synchronous call between our services           | gRPC with an explicit contract                        |
-| Asynchronous communication between our services | Wolverine over RabbitMQ                               |
-| Command/query inside one service                | Wolverine in-process dispatch                         |
-| Domain event inside one service                 | Wolverine local handling only                         |
+| Interaction                                     | Required mechanism                                     |
+| ----------------------------------------------- | ------------------------------------------------------ |
+| Public HTTP proxy route                         | YARP to the service's FastEndpoints operation          |
+| Gateway-owned aggregation, when needed          | Separate FastEndpoints operation with its own contract |
+| Synchronous call between business services      | Private gRPC with an explicit contract                 |
+| Asynchronous communication between our services | Wolverine over RabbitMQ                                |
+| Command/query inside one service                | Wolverine in-process dispatch                          |
+| Domain event inside one service                 | Wolverine local handling only                          |
 
-HTTP/REST is an external-facing application interface, not a service-to-service
-business protocol. An edge gateway receiving HTTP uses gRPC when invoking another
-business service; do not proxy a REST call to another service as an internal shortcut.
-Inside one service, use local dispatch rather than a network call to itself.
+The gateway and the receiving service form one HTTP ingress path. YARP
+forwards the service response, including Problem Details and validation
+fields. The [Commerce gateways](contracts/commerce/v1/edge-and-service-http.md)
+proxy business requests to Orders. They never invoke or expose private RPCs.
+Keep [BFF aggregation](service-structure.md#following-a-request-through-a-service)
+separate from proxy routes and consume authorized public service contracts.
+
+Use gRPC for synchronous calls between business services such as Orders and
+Licensing. Inside a service, use local dispatch.
 
 Here HTTP means the application-level HTTP/REST API: gRPC itself normally uses
 HTTP/2. Health probes and telemetry are operational endpoints, not alternative

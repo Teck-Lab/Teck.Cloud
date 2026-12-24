@@ -4,8 +4,7 @@ The Aspire `kind` profile installs these components in **both full and sandbox m
 Only the Cilium/Istio networking layer differs. Start through the existing `bun run dev:kind`
 entry point or the IDE; no separate bootstrap script or Terraform is required.
 The local development cluster is persistent for the same checkout; E2E/CI use
-unique disposable session clusters. Both remain separate from the Orca plugin's
-persistent workspace cluster and any existing user cluster.
+unique disposable session clusters. Keep both separate from existing user clusters.
 
 | Component                       | Pinned chart / release            | Purpose                                               |
 | ------------------------------- | --------------------------------- | ----------------------------------------------------- |
@@ -39,11 +38,9 @@ local CA. Identity waits for its own controllers and mesh; candidate manifests
 wait for the separate `platform-ready` barrier covering every operator. Errors
 and deadlines fail startup; they never select a smaller platform silently.
 
-Helm is required in both modes. The Orca image sources now include Helm 4.1.4 and
-kubectl 1.36.6, which also stays compatible with its existing Kubernetes 1.35 workspace
-cluster. Those image changes require a new kit build/release; reinstalling a plugin does
-not replace binaries in an already-running sandbox. The kgateway registry is included
-in the image network allowlist.
+Both modes require Helm, KIND and a compatible kubectl. Check the installed
+tools and access to the required registries in the runtime running the test.
+See [local development](local-development.md) for mode selection and prerequisites.
 
 Chart URLs are pinned and do not require adding global
 Helm repository aliases. If an existing Helm configuration references missing repository

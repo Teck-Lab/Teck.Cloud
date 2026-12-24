@@ -23,5 +23,5 @@ and [Redis Sentinel](../../docs/redis-sentinel.md) before Redis networking.
   duplicated AppHost-specific implementations.
 
 - KIND uses TECK_KIND_MODE: full by default, sandbox only when explicitly selected
-  (the Orca VM supplies it). Keep reduced mode free of Cilium/Istio ambient and
+  in the AppHost environment. Keep reduced mode free of Cilium/Istio ambient and
   never silently downgrade a full-mode failure. Verify both modes after changes.

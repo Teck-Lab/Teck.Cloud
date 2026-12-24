@@ -8,6 +8,9 @@ relevant [shared runtime](../../docs/shared-runtime.md) and
   Testcontainers dependencies needed for the claim; never boot Aspire in this lane.
   Use WebApplicationFactory (or the existing FastEndpoints.Testing fixture) for
   external HTTP and Kestrel when real HTTP/2, gRPC or TLS behavior matters.
+- Test YARP forwarding against a controlled Orders upstream in each gateway
+  suite. Reserve the existing [Commerce integration suite](Commerce.IntegrationTests/)
+  for cross-host contracts. Keep browser journeys in Aspire E2E.
 - Verify committed database effects through fresh contexts/connections. Do not
   substitute EF InMemory or mocked repositories for relational/transaction proof.
 - Exercise real Wolverine/RabbitMQ for delivery, rollback, retry and inbox/outbox

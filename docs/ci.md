@@ -82,18 +82,11 @@ Declare graph edges for codegen, runtime contracts and E2E. Declare all external
 inputs such as deployment files and image build contexts. Avoid directory-only
 service discovery as the release selector.
 
-## Proposed Sprint 1 CI changes (pending workflow landing)
+## KIND policy
 
-The KIND rows above and this section describe the workflow proposed in
-[PR #81](https://github.com/Teck-Lab/Teck.Cloud/pull/81). Until it lands, check the
-workflow at the candidate revision for the applicable policy. Verify each selected
-mode's results before claiming it ran.
-
-In `fast`, move inexpensive
-workspace configuration, formatting and tooling checks before .NET restore.
-Keep independent jobs parallel.
-
-### Proposed KIND policy
+[CI scope selection](../tools/ci-scope.mjs) supplies the matrix to the
+[CI workflow](../.github/workflows/ci.yml). Verify each selected mode's
+results before claiming it ran.
 
 - **PR into `integration/*`:** No KIND. Keep the existing fast `kubernetes-manifests`
   job in `security.yml` (render, Kubeconform, Kubescape and Kyverno), configuration,
@@ -101,7 +94,7 @@ Keep independent jobs parallel.
   Static manifest checks do not prove live CRDs.
 - **PR into `main`:** Run `full` fresh for deployment, platform, cluster-test,
   shared-build or deployed-image inputs. Run both `full` and `sandbox` fresh only
-  when a changed path matches the explicit mode-selection list in candidate #81
+  when a changed path matches the explicit mode-selection list in
   `tools/ci-scope.mjs` (CI scope and workflow, ambient identity manifests,
   AppHost kind/startup files, and the named cluster, platform and identity proof
   tests) or is a matched platform path containing `sandbox`; ordinary selected
@@ -144,12 +137,8 @@ all selected modes to succeed. Even on failure, CI always uploads available
 `kind-results/` and other diagnostics as `verification-kubernetes-<mode>-<sha>`
 for seven days, using the tested SHA.
 
-PR #81 has no KIND reuse lookup, receipts, extra reuse permissions or Keycloak
-image-ID output. [Coverage reports](coverage.md) are optional.
-Positive same-tree KIND reuse is a separate proposed outcome (04R). It requires
-its own plan, review and approval, plus build-free verification of immutable,
-equivalent inputs for each mode, including browser and OS dependencies, workloads,
-configuration and runner. A matching Git tree alone is not enough.
+Each selected KIND mode runs fresh. CI can reuse a verified Keycloak image
+as an input. It never substitutes a previous cluster test result.
 
 ## Publication boundary
 
@@ -180,8 +169,8 @@ digest under the local test tag. A missing image triggers a source build,
 including on the first run. A failed attestation or fingerprint mismatch stops
 reuse. PRs cannot publish.
 
-Other application publication remains deferred until actual deployable projects and
-registry coordinates exist. Add Nx Release groups only if independent application
+Other application publication remains deferred until registry destinations
+and a release process are defined. Add Nx Release groups only if independent application
 versioning is needed; do not introduce a second version calculator for the
 repository release. Publication selection must compare with the last successful
 publication, not just the latest successful CI build, preserving unshipped changes

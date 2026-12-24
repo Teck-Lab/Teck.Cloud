@@ -46,10 +46,10 @@ an open gap, even when the shared library builds.
 | src/services/commerce/orders           | Orders capabilities, adapters and host                 |
 | src/services/commerce/licensing        | Entitlement projections, issuance and private RPCs     |
 | src/services/gateway                   | YARP edge policy and document catalogue                |
-| src/shared                             | Shared dependency direction and project routing        |
+| src/shared                             | Shared dependencies and Commerce.Contracts             |
 | src/shared/SharedKernel.Core           | Domain primitives and framework-neutral contracts      |
 | src/shared/SharedKernel.Persistence    | EF, specifications, transactions, isolation and caches |
-| src/shared/SharedKernel.Infrastructure | Auth/transports, messaging, health and observability   |
+| src/shared/SharedKernel.Infrastructure | Auth, HTTP validation, messaging and observability     |
 | src/apps and src/packages              | Web/mobile ownership and shared TypeScript boundaries  |
 | src/aspire                             | AppHost profiles, local resources and lifecycle        |
 | tests                                  | Test contract, common tooling and coverage             |
@@ -65,22 +65,25 @@ an open gap, even when the shared library builds.
 Read these when changing the corresponding behavior, rather than copying their
 contents into more instruction files:
 
-| Concern                                            | Source                                                                                                           |
-| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Layout, Nx graph and ownership                     | [architecture](architecture.md)                                                                                  |
-| Change plans, behavior specs and proof feasibility | [OpenSpec project guidance](../openspec/config.yaml), [CI](ci.md), [testing](testing.md)                         |
-| Domain/Application/Infrastructure/Host and slices  | [service structure](service-structure.md)                                                                        |
-| Shared contracts and actual wiring                 | [foundation](shared-foundation.md), [runtime](shared-runtime.md), [migration audit](infrastructure-migration.md) |
-| CQRS, domain/integration events, transactions      | [messaging](messaging.md), [runtime](shared-runtime.md)                                                          |
-| Tenant authority and isolation                     | [multi-tenancy](multi-tenancy.md)                                                                                |
-| Identity authentication and organization lookup    | [Keycloak composition](keycloak-authservices.md), [identity tenancy](identity-tenancy.md)                        |
-| Read/write loading and projections                 | [specifications](specifications.md)                                                                              |
-| Redis, distributed/output caching                  | [caching](caching.md), [Sentinel](redis-sentinel.md)                                                             |
-| OTEL, logs, health and redaction                   | [observability](observability.md), [health](health.md)                                                           |
-| Test selection, mocks and data                     | [testing](testing.md), [tooling](test-tooling.md)                                                                |
-| Analyzer/package/build enforcement                 | [.NET quality](dotnet-quality.md), [coverage](coverage.md)                                                       |
-| Aspire and deployed KIND tests                     | [local development](local-development.md)                                                                        |
-| CI, provenance and deferred work                   | [CI](ci.md), [supply chain](supply-chain.md), [roadmap](ci-roadmap.md)                                           |
+| Concern                                            | Source                                                                                                                     |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Layout, Nx graph and ownership                     | [architecture](architecture.md)                                                                                            |
+| Change plans, behavior specs and proof feasibility | [OpenSpec project guidance](../openspec/config.yaml), [CI](ci.md), [testing](testing.md)                                   |
+| Domain/Application/Infrastructure/Host and slices  | [service structure](service-structure.md)                                                                                  |
+| HTTP validation, message validation and ErrorOr    | [validation](validation.md), [HTTP results](dotnet-quality.md#erroror-at-the-http-boundary)                                |
+| YARP forwarding and gateway-owned operations       | [gateway instructions](../src/services/gateway/AGENTS.md), [Commerce edge](contracts/commerce/v1/edge-and-service-http.md) |
+| Web clients and shared packages                    | [web authentication](commerce-web.md), [package boundaries](architecture.md#shared-frontend-packages)                      |
+| Shared contracts and actual wiring                 | [foundation](shared-foundation.md), [runtime](shared-runtime.md), [migration audit](infrastructure-migration.md)           |
+| CQRS, domain/integration events, transactions      | [messaging](messaging.md), [runtime](shared-runtime.md)                                                                    |
+| Tenant authority and isolation                     | [multi-tenancy](multi-tenancy.md)                                                                                          |
+| Identity authentication and organization lookup    | [Keycloak composition](keycloak-authservices.md), [identity tenancy](identity-tenancy.md)                                  |
+| Read/write loading and projections                 | [specifications](specifications.md)                                                                                        |
+| Redis, distributed/output caching                  | [caching](caching.md), [Sentinel](redis-sentinel.md)                                                                       |
+| OTEL, logs, health and redaction                   | [observability](observability.md), [health](health.md)                                                                     |
+| Test selection, mocks and data                     | [testing](testing.md), [tooling](test-tooling.md)                                                                          |
+| Analyzer/package/build enforcement                 | [.NET quality](dotnet-quality.md), [coverage](coverage.md)                                                                 |
+| Aspire and deployed KIND tests                     | [local development](local-development.md)                                                                                  |
+| CI, provenance and deferred work                   | [CI](ci.md), [supply chain](supply-chain.md), [roadmap](ci-roadmap.md)                                                     |
 
 ## New service layers
 
@@ -129,8 +132,11 @@ local commands. It should not repeat the parent service policy.
 
 - Name the inbound adapters under `Http/<UseCase>/` and `Grpc/`. Point to the
   caller under `Infrastructure/Clients/<Dependency>/` and its Application port.
-- Use standard FastEndpoints/generated discovery, ServiceScan, generated JSON and
-  Scalar. Keep external HTTP adapters thin and internal synchronous calls on gRPC.
+- For HTTP operations, link [FastEndpoints and typed results](service-structure.md#http-endpoints-and-typed-results)
+  and [shared validation](validation.md#http-requests). Declare Keycloak permissions
+  directly on protected endpoints. Keep service RPCs private.
+- Link [generated OpenAPI](service-structure.md#api-documentation) for document
+  ownership and Scalar exposure. An RPC-only host needs no public HTTP operation.
 - Wire trusted auth/scope, the distinct read/write contexts and native inbox/outbox.
 - Keep concrete mappings and provider-specific migrations service-owned; document
   the candidate image's migration mode and failure behavior.

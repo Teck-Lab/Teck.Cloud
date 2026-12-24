@@ -18,12 +18,23 @@ builder.Services.AddFoundationKeycloakAuthentication(new KeycloakServiceOptions
 
 The helper registers native AddKeycloakWebApiAuthentication,
 AddKeycloakAuthorization and AddAuthorizationServer. Hosts must place
-UseAuthentication before UseAuthorization and operation-scope middleware. Keep
-endpoint requirements explicit: use the library's RequireOrganizationMembership
-and RequireProtectedResource policy builders, or IAuthorizationService for the
-same requirements. Resource/scope names are service policy, not caller-controlled
-strings. Authentication is not a substitute for resource authorization or database
-isolation.
+UseAuthentication before UseAuthorization and operation-scope middleware.
+
+On protected business HTTP routes, declare the Keycloak resource and scope
+directly in the FastEndpoints `Configure()` method. For example,
+[GetCommerceOrder](../src/services/commerce/orders/Orders.Host/Http/GetCommerceOrder/Endpoint.cs)
+uses `Options(ep => ep.RequireProtectedResource("orders", "read"))` alongside
+the customer policy and scope metadata. Keep resource and scope names fixed
+by the endpoint. Provision matching resources, scopes, policies and permissions
+in Keycloak Authorization Services. For Commerce, update the [customer and
+admin authorization definitions](../src/aspire/Teck.Cloud.AppHost/Identity/Authorization/).
+Test grants and denials against Keycloak.
+
+YARP exchanges the caller's token for the service audience. The service validates
+that token and uses Keycloak for the resource decision. Preserve organization
+membership where required, tenant isolation and ownership checks. See the
+[Commerce contract](contracts/commerce/v1/edge-and-service-http.md) for private
+RPC workload policies and the separate signed webhook boundary.
 
 A tenant-scoped token must contain the selected Keycloak organization, including
 its stable ID. A raw tenant header grants nothing. The tenant store resolves current
@@ -80,7 +91,8 @@ This registers both the hand-written SDK interfaces and the generated
 KeycloakAdminApiClient. Kiota covers the Organizations API. Native options remain
 available through IOptions<KeycloakAdminClientOptions> for the tenant store.
 The service account needs native basic/roles scopes and optional kc-admin-api scope.
-Keycloak 26.8.2 requires that Admin scope and its native Admin API audience; the helper
+The [pinned Keycloak image](../src/aspire/Teck.Cloud.AppHost/Identity/runtime.json)
+uses that Admin scope and its native Admin API audience. The helper
 requests kc-admin-api through Duende. Granting that scope does not grant Admin roles.
 Never disable the server audience check or add the Admin scope to frontend clients.
 
@@ -136,9 +148,8 @@ identity behavior. IdentityCompositionTests verifies the Aspire model consumes t
 shared image/build configuration and generates secret parameters.
 KeycloakCompositionIntegrationTests exercises actual issuer/audience/signature/membership
 validation and native Duende/Admin read-versus-write permissions using PostgreSQL-backed
-Keycloak. Assembled
-Aspire/browser tests remain necessary proof of the eventual complete frontend/gateway/service
-journey. The native realm scopes are exported from the pinned Keycloak version; retain
+Keycloak. Use [Commerce E2E](testing.md) for the actual web apps and gateways.
+The native realm scopes are exported from the pinned Keycloak version. Retain
 basic, roles, profile and email when updating organization claim mappings. An organization
 mapper alone suppresses the server defaults and can remove subject/role claims.
 

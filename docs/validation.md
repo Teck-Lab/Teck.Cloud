@@ -15,7 +15,10 @@ stateless because FastEndpoints reuses validator instances.
 Bind route, query, header and body inputs from their declared sources. Validate
 required IDs, formats and ranges in `Validator<TRequest>`. Keep state-dependent
 decisions in application handlers and enforce durable uniqueness in storage.
+For each typed request, put one concrete validator in the request's namespace.
 Share a request and validator in `Http/Common/` only when the input rules match.
+The [Commerce transport tests](../tests/architecture/Commerce.ArchitectureTests/TransportBoundaryTests.cs)
+check this on compiled endpoint types.
 
 [SharedKernel ValidationProblems](../src/shared/SharedKernel.Infrastructure/Http/ValidationProblems.cs)
 builds the same public Problem Details shape for FastEndpoints validation

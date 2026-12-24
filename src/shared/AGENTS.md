@@ -2,7 +2,7 @@
 
 Read [shared foundation](../../docs/shared-foundation.md) when changing shared
 contracts and [shared runtime](../../docs/shared-runtime.md) when changing adapter
-composition. Read the relevant child AGENTS.md before editing its project.
+composition. Read the project's AGENTS.md when present.
 
 - [Core](SharedKernel.Core/AGENTS.md): generic domain, CQRS, repository, cache and
   operation/tenant contracts.
@@ -10,6 +10,9 @@ composition. Read the relevant child AGENTS.md before editing its project.
   transactions, FusionCache and Redis.
 - [Infrastructure](SharedKernel.Infrastructure/AGENTS.md): ingress/auth, Wolverine,
   hosting, health, telemetry and API composition.
+- [Commerce.Contracts](Commerce.Contracts/) contains Commerce event contracts,
+  authentication and transport metadata shared by its services and gateways.
+  Follow the [Commerce contract](../../docs/contracts/commerce/v1/README.md).
 - Keep service entities, mappings, migrations and business policy service-owned.
   Pricing, Licensing and Devices are not generic foundations. This split does not
   impose a fourth Persistence project on each service.

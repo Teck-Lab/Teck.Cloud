@@ -86,9 +86,10 @@ conjoined EF model customizer/stamping on these contexts.
 
 This choice preserves ordinary scoped DI (including actor/clock dependencies),
 explicit global operation paths and separate read/write database credentials.
-Wolverine 6.64's conjoined builder requires an options-only constructor and builds
-its contexts from the messaging database configuration. It is a different context
-composition model, not a drop-in switch for this foundation. Native conjoined or
+The original evaluation of Wolverine 6.64 found that its conjoined builder
+required an options-only constructor and built contexts from the messaging
+database configuration. Recheck that behavior against the [pinned version](../Directory.Packages.props)
+before proposing a different context composition model. Native conjoined or
 database-per-tenant profiles can be added when a service needs them, with dedicated
 read-principal, provisioning, migration and generated-code tests. Neither profile
 is claimed implemented here. Finbuckle HTTP tenant resolution is not additionally

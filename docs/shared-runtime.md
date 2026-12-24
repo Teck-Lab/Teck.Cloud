@@ -93,10 +93,11 @@ Contexts may be constructed before Wolverine invokes middleware. Scope is requir
 when data is used; command interception also covers cached query plans and direct
 SQL. The operation remains immutable once initialized.
 
-HTTP endpoints attach OperationScope.Global or OperationScope.Tenant metadata.
+HTTP endpoints declare `OperationScope.Global`, `OperationScope.Tenant` or
+[`OperationScope.AdministrativeTenant`](identity-tenancy.md#administrative-access-without-tenant-headers).
 In a business host, run routing, authentication, authorization and operation scope
 before `UseServiceApi`.
-Unclassified endpoints leave data scope uninitialized. Tenant ingress requires an
+Unclassified endpoints leave data scope uninitialized. Customer tenant ingress requires an
 authenticated Keycloak organization claim with one selected organization ID, and an active
 ITenantDirectory result. Use the shared [Keycloak tenant store](identity-tenancy.md). Raw x-tenant-id headers are not authority. Global metadata
 does not grant authorization; endpoints still need their appropriate policies.
@@ -270,11 +271,11 @@ The API fixture uses WebApplicationFactory, generated endpoint discovery and
 standard FastEndpoints to check responses, error mapping, health, OpenAPI and
 Scalar. It is test code, not a sample production service to deploy.
 
-OpenBao connection provisioning, flags, business audit publication, actual service
-permissions and per-provider migrations are deliberately not ported without a
-consumer. Aspire application/Kubernetes E2E and live identity/gRPC TLS tests belong
-with the first real services. No cloud infrastructure or existing Monorepo code
-was changed.
+Services own their permissions and provider-specific migrations. See the
+[Commerce contract](contracts/commerce/v1/edge-and-service-http.md) for current
+transport boundaries and [testing](testing.md) for Aspire and KIND evidence.
+OpenBao connection provisioning, feature flags and business audit publication
+remain deferred.
 
 UseRequiredRabbitMq also enables Wolverine RabbitMQ control queues for node
 coordination. Grant its broker identity permission to create and use the

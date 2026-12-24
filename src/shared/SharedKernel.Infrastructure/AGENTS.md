@@ -15,8 +15,9 @@ Read only the contracts for the area being changed:
   shared hosting mechanisms. Keep service-specific transport settings, client
   implementations and broker routes in their owning service.
 - Use standard FastEndpoints classes and generated discovery, ErrorOr handler
-  results, generated JSON metadata and Host-only HTTP result mapping. No custom
-  endpoint base hierarchy or competing mediator/bus.
+  results and generated JSON metadata. Hosts choose HTTP status and domain codes.
+  Keep the shared validation format here. Avoid custom endpoint base classes
+  and competing mediators.
 - Async cross-service traffic uses Wolverine/RabbitMQ; sync uses gRPC. HTTP is
   external ingress. Keycloak OIDC/UMA/Admin APIs use their native HTTP protocols.
   Domain events stay local; integration contracts route explicitly.

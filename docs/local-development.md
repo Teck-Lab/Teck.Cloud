@@ -95,15 +95,11 @@ The same kind profile uses TECK_KIND_MODE to select its networking:
 | sandbox       | KIND's default kindnet and kube-proxy | None                                 |
 
 Full is the normal Windows/Linux default; it requires a suitable Linux container
-host kernel (WSL2 on Windows). The Orca Docker Sandbox plugin supplies sandbox
-in the VM image, provisioning environment and startup hooks. Nothing needs to be
-set manually inside a newly provisioned/upgraded sandbox. Existing processes must
-restart to inherit an updated environment. A typo fails startup; there is no
-silent downgrade and no OS-name heuristic. Setting the environment on the AppHost
-process, or passing --TECK_KIND_MODE=full/sandbox, explicitly overrides the default.
-This setting only changes the Aspire kind profile, not development/Sentinel or the
-Orca plugin's separate persistent workspace cluster. Switching modes requires a
-fresh cluster; it does not retrofit a live cluster's CNI.
+host kernel (WSL2 on Windows). Check `TECK_KIND_MODE` in the environment that
+launches the AppHost. To select reduced networking explicitly, set
+`TECK_KIND_MODE=sandbox` before launch. A typo fails startup. The AppHost
+never downgrades a failed full run. Switching modes requires a fresh cluster.
+This setting only applies to the Aspire kind profile.
 
 Full mode disables kindnet before cluster creation and installs Cilium, Istio base,
 istiod, Istio CNI and ztunnel in order through upstream Aspire/Helm resources.
@@ -196,20 +192,18 @@ it applies an ambient-labelled test namespace and Job, proves a pod executes wit
 working cluster DNS, then verifies deletion. Full mode additionally checks Cilium
 and ztunnel rollout and the pod's ambient redirection annotation. Sandbox mode
 checks kindnet rollout and the absence of an Istio namespace; the namespace label
-is inert without the mesh. These checks do not prove mTLS/authorization policy. CI
-runs this same suite once per mode. It additionally exercises the [common platform](kind-platform.md#behavioral-proof)
-with HTTPS/Rollouts, CNPG, authenticated Redis Sentinel and OpenBao fixtures. It does
-not claim to test business application deployments. Actual
-application E2E must use `deployment/local`, candidate images, rollout readiness
-and externally observable assertions when the first application is added.
+is inert without the mesh. The smoke Job alone cannot prove mTLS or authorization.
+CI runs the suite once per [selected mode](ci.md#kind-policy). It also exercises
+the [common platform](kind-platform.md#behavioral-proof) and deployed identity
+fixtures. Use [Commerce E2E](testing.md) for the assembled application journey.
 
 ## Verification
 
 - `bun run test`: unit and architecture checks.
 - `bun run test:integration`: focused real-dependency Testcontainers tests.
-- `bun run test:e2e`: the default Aspire stack smoke and Sentinel failover.
-- `bun run test:kubernetes`: isolated Aspire/KIND lifecycle and workload smoke.
-- `bun run coverage`: full unit/integration coverage gate.
+- `bun run test:e2e` runs the Aspire Commerce, identity and Sentinel suites.
+- `bun run test:kubernetes` runs the isolated Aspire/KIND suite.
+- `bun run coverage` collects [optional .NET diagnostics](coverage.md).
 - `bun run security:audit`: NuGet and Bun dependency checks.
 
 Validation on 2026-11-14 passed both full and sandbox modes in separate disposable

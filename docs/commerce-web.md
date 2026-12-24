@@ -119,9 +119,11 @@ No session or no valid session grant means no gateway request; sign in again for
 legacy sessions or invalid grants. An auth-store transport failure raises
 `AuthUnavailableError`, which the UI shows as temporary unavailability without
 a gateway call. Gateway 401 requires sign-in; 403 shows
-denied; mutations are not retried on either. The gateway alone validates
-signature, audience, organization and staff permissions and alone exchanges into
-internal service audiences.
+denied. Mutations are never retried on either. The gateway validates the
+incoming bearer and exchanges it for the Orders HTTP audience. Orders
+validates the exchanged token and enforces the endpoint's [Keycloak resource
+and scope](keycloak-authservices.md#service-authentication-and-authorization),
+tenant and ownership requirements. The browser never receives a service token.
 
 ## Opaque browser scopes
 

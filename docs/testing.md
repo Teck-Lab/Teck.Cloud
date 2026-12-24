@@ -29,7 +29,10 @@ fixtures are installed. A multi-app integration fixture
 is not evidence of app isolation or a journey through the assembled Aspire stack.
 Mobile testing is undecided; its Nx project can add a runner and targets later.
 
-An integration suite owns one app and the real dependencies needed for the claim.
+Each service or gateway integration suite owns one app and the real dependencies
+needed for the claim. Use `Commerce.IntegrationTests` for the remaining
+cross-host contracts. Keep single-app cases in the owning suite and browser
+journeys in `Commerce.E2ETests`.
 Drive the public entry point and verify committed observable effects through
 fresh contexts or connections. Use Testcontainers for dependencies, not Aspire;
 tests without external dependencies need no container. Reuse framework fixtures,
@@ -53,9 +56,8 @@ to require Licensing to reject the untrusted Keycloak authority and check teardo
 Reserve KIND for deployed workloads and cluster behavior. Tests run candidate
 images using actual `deployment/` manifests through the deployed gateway,
 including operator behavior where relevant. An Aspire-generated chart cannot
-validate different repository manifests. Follow the [current CI guidance](ci.md)
-for KIND selection until the [proposed KIND policy](ci.md#proposed-kind-policy)
-lands. Static manifest checks do not prove live CRDs. Check that the sandbox
+validate different repository manifests. Follow the [KIND policy](ci.md#kind-policy)
+for mode selection. Static manifest checks do not prove live CRDs. Check that the sandbox
 kernel/runtime supports the requested cluster features; report missing capabilities
 instead of weakening the proof.
 

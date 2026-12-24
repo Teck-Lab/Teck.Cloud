@@ -54,6 +54,10 @@ currentness decisions as the final authority.
 
 ## FastEndpoints and gateway output caching
 
+The examples below apply only to explicitly public operations. Both Commerce
+gateways enforce `no-store` on proxied operations, including the authenticated
+catalog. Preserve the [edge contract](contracts/commerce/v1/edge-and-service-http.md).
+
 FastEndpoints can use ASP.NET Core's native `CacheOutput` metadata. The published
 `ZiggyCreatures.FusionCache.AspNetCore.OutputCaching` adapter supplies `IOutputCacheStore`;
 there is no custom endpoint base class or response-cache protocol.
@@ -64,22 +68,22 @@ builder.Services.AddFoundationOutputCaching("development-customer-gateway");
 
 // Optional feature-specific native named policy.
 builder.Services.AddOutputCache(options =>
-    options.AddFoundationPublicPolicy("catalog", TimeSpan.FromSeconds(20), "catalog"));
+    options.AddFoundationPublicPolicy("public-info", TimeSpan.FromSeconds(20), "public-info"));
 ```
 
 Inside a FastEndpoints endpoint's normal `Configure()`:
 
 ```csharp
-Get("/catalog");
+Get("/public-info");
 AllowAnonymous();
 Options(builder => builder
     .WithMetadata(OperationScope.Global)
-    .CacheOutput("catalog"));
+    .CacheOutput("public-info"));
 ```
 
 The built-in `OutputCachingExtensions.PublicPolicy` lasts 30 seconds and uses the `public`
-tag. Gateway replicas share output through a separate named FusionCache cache. Customer and
-admin gateways use different names, even if their routes or public host names overlap.
+tag. If enabled, replicas share output through a named FusionCache cache. Give
+each gateway a distinct cache name even if routes or public host names overlap.
 
 `UseFoundationApi` installs output caching when the store is registered, after operation
 scope middleware and before FastEndpoints. Host routing, authentication and authorization
@@ -99,7 +103,7 @@ presence of a tenant header as a validated tenant identity.
 Evict a feature after its successful mutation using the standard interface:
 
 ```csharp
-await outputCacheStore.EvictByTagAsync("catalog", cancellationToken);
+await outputCacheStore.EvictByTagAsync("public-info", cancellationToken);
 ```
 
 Register lifetime and tags together in one named policy. Multiple `CacheOutput` calls on the

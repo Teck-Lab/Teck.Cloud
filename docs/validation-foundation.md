@@ -1,5 +1,8 @@
 # Foundation validation - 2026-11-14
 
+Historical results only. For current checks and optional coverage, follow
+[CI](ci.md), [testing](testing.md) and [coverage](coverage.md).
+
 This records local evidence for the prepared Teck.Cloud foundation. It replaces the
 2026-11-12 empty-workspace snapshot. It is not evidence of a GitHub Actions run,
 a deployed business application or achieved SLSA Build Level 3.
