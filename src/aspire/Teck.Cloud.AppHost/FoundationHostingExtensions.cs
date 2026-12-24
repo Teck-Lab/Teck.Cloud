@@ -23,6 +23,11 @@ internal static class FoundationHostingExtensions
         var image = runtime.RootElement.GetProperty("image").GetString() ?? throw new InvalidOperationException("The Keycloak image is required.");
         var dockerfile = runtime.RootElement.GetProperty("dockerfile").GetString() ?? throw new InvalidOperationException("The Keycloak Dockerfile is required.");
         var databaseEndpoint = postgres.GetEndpoint("tcp");
+        var realm = new ContainerFile
+        {
+            Name = LocalIdentityRealm.FileName,
+            Contents = LocalIdentityRealm.Create(identityDirectory),
+        };
         var keycloak = builder.AddKeycloak("keycloak")
             .WithEnvironment("TECK_TENANT_READER_SECRET", readerSecret)
             .WithEnvironment("TECK_CUSTOMER_GATEWAY_SECRET", customerSecret)
@@ -33,7 +38,8 @@ internal static class FoundationHostingExtensions
             .WithEnvironment("KC_DB_PASSWORD", postgres.Resource.PasswordParameter)
             .WithEnvironment("KC_HTTP_ENABLED", "true")
             .WithEnvironment("KC_HOSTNAME_STRICT", "false")
-            .WithRealmImport(Path.Combine(identityDirectory, "Realms"))
+            .WithContainerFiles("/usr/share/keycloak/data/import", [realm], defaultOwner: 65532, defaultGroup: 65532)
+            .WithArgs("--import-realm")
             .WithDockerfile(Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..", "..", "..")), dockerfile)
             .WaitFor(identityDatabase);
         _ = keycloak.WithAnnotation(new ContainerImageAnnotation { Image = image }, ResourceAnnotationMutationBehavior.Replace);

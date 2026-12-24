@@ -516,6 +516,9 @@ confidential `commerce-orders-http` client in each realm. Enable service account
 and Authorization Services on that client. Import the [customer settings](../../../../src/aspire/Teck.Cloud.AppHost/Identity/Authorization/orders-customer.json)
 in the customer realm and the [admin settings](../../../../src/aspire/Teck.Cloud.AppHost/Identity/Authorization/orders-admin.json)
 in the admin realm. Use enforcing mode and remove any default grant-all policy.
+Local Aspire, KIND and the Orders integration tests share one `teck-local` realm.
+Its startup import combines both sets of permissions and defines matching realm
+and client roles. User assignments remain explicit.
 The signed Stripe webhook and private workload RPCs retain their own authentication.
 
 ### 5.3 Customer authorization and tenant scope

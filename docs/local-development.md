@@ -60,6 +60,11 @@ publish mode does not run local infrastructure probes.
   authorization code + PKCE S256, with redirects restricted to localhost:3000.
   Password grants and self-registration are disabled. There are no committed user
   passwords. Use the local administration UI to create development users.
+  On first import, Aspire and both KIND modes combine the customer and admin
+  Orders policies from `Identity/Authorization` on `commerce-orders-http`.
+  Assign the matching realm and client roles to development users explicitly.
+  Keycloak skips existing realms on startup. Restarting alone will leave an
+  existing realm unchanged.
 
 Attach future application projects with Aspire `WithReference` and `WaitFor` in the
 composition. Map the Keycloak realm authority to the application's existing JWT
@@ -157,7 +162,7 @@ tags. The overlay includes a CNPG database, a Keycloak Deployment,
 the Hostzero Keycloak operator's instance and realm resources, a certificate, and a
 kgateway route. This follows the same ownership split as `Teck.GitOps` local:
 Hostzero manages the realm settings through the Admin API; the shared realm import
-still supplies clients and authentication flows. The operator does not create the
+supplies clients, authentication flows and Orders permissions. The operator does not create the
 Keycloak server or database. In full mode, the operator namespace joins ambient mesh before Helm installs the operator, so its Admin API calls satisfy Keycloak's mTLS policy. Sandbox mode leaves that namespace unmeshed. Aspire waits for the database, Keycloak, operator
 resources, and Gateway before deploying candidate manifests.
 

@@ -11,6 +11,7 @@ using DotNet.Testcontainers.Configurations;
 using DotNet.Testcontainers.Images;
 using DotNet.Testcontainers.Networks;
 using Identity.Protocol;
+using Teck.Cloud.AppHost;
 using Teck.Cloud.Commerce.Contracts;
 using Testcontainers.Keycloak;
 using Testcontainers.PostgreSql;
@@ -78,7 +79,9 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
             .WithEnvironment("TECK_CUSTOMER_GATEWAY_SECRET", CustomerGatewayClientSecret)
             .WithEnvironment("TECK_ADMIN_GATEWAY_SECRET", AdminGatewayClientSecret)
             .WithEnvironment("TECK_TENANT_READER_SECRET", TenantReaderSecret)
-            .WithRealm(Path.Combine(AppContext.BaseDirectory, "Identity", "Realms", "teck-local-realm.json"));
+            .WithResourceMapping(
+                Encoding.UTF8.GetBytes(LocalIdentityRealm.Create(Path.Combine(AppContext.BaseDirectory, "Identity"))),
+                "/usr/share/keycloak/data/import/" + LocalIdentityRealm.FileName);
         if (runtime.RootElement.TryGetProperty("optimized", out var optimized) && optimized.GetBoolean())
         {
             builder = builder.WithCommand(new OverwriteEnumerable<string>(["start", "--optimized", "--import-realm"]));
@@ -620,20 +623,15 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
 
     private async Task CreateRealmRolesAsync(CancellationToken cancellationToken)
     {
-        await CreateRealmRoleAsync("commerce.customer", cancellationToken).ConfigureAwait(false);
         await CreateRealmRoleAsync(CommerceAuth.LicenseReadPermission, cancellationToken).ConfigureAwait(false);
         await CreateRealmRoleAsync(CommerceAuth.LicenseVerifyPermission, cancellationToken).ConfigureAwait(false);
         await CreateRealmRoleAsync(CommerceAuth.EntitlementCheckPermission, cancellationToken).ConfigureAwait(false);
-        foreach (var role in CommerceRoles)
-        {
-            await CreateRealmRoleAsync(role, cancellationToken).ConfigureAwait(false);
-        }
     }
 
     private async Task<CommerceClientIds> CreateClientsAsync(CancellationToken cancellationToken)
     {
         // Audience-bearing clients exist so the OIDC audience mappers can name them.
-        foreach (var audience in new[] { CommerceAuth.OrdersHttpAudience, CommerceAuth.OrdersGrpcAudience, CommerceAuth.LicensingGrpcAudience })
+        foreach (var audience in new[] { CommerceAuth.OrdersGrpcAudience, CommerceAuth.LicensingGrpcAudience })
         {
             await CreateClientAsync(audience, publicClient: false, directGrants: false, audience: null, cancellationToken).ConfigureAwait(false);
         }
@@ -704,11 +702,9 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         {
             await CreateClientRoleAsync(clients.CustomerGateway, role, cancellationToken).ConfigureAwait(false);
             await CreateClientRoleAsync(clients.AdminGateway, role, cancellationToken).ConfigureAwait(false);
-            await CreateClientRoleAsync(clients.OrdersHttp, role, cancellationToken).ConfigureAwait(false);
         }
 
         await CreateClientRoleAsync(clients.CustomerGateway, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
-        await CreateClientRoleAsync(clients.OrdersHttp, CommerceAuth.CustomerPermission, cancellationToken).ConfigureAwait(false);
         await CreateClientRoleAsync(clients.OrdersGrpc, CommerceAuth.EntitlementCheckPermission, cancellationToken).ConfigureAwait(false);
         await CreateClientRoleAsync(clients.LicensingGrpc, CommerceAuth.LicenseReadPermission, cancellationToken).ConfigureAwait(false);
         await CreateClientRoleAsync(clients.LicensingGrpc, CommerceAuth.LicenseVerifyPermission, cancellationToken).ConfigureAwait(false);
@@ -884,39 +880,11 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     private async Task CreateClientAsync(string clientId, bool publicClient, bool directGrants, string? audience, CancellationToken cancellationToken, bool serviceAccounts = false, string? secret = null, bool organizationScope = false)
     {
         var definition = ClientDefinition(clientId, publicClient, directGrants, audience, serviceAccounts, secret, organizationScope);
-        if (string.Equals(clientId, CommerceAuth.OrdersHttpAudience, StringComparison.Ordinal))
-        {
-            definition["serviceAccountsEnabled"] = true;
-            definition["authorizationServicesEnabled"] = true;
-            definition["authorizationSettings"] = await OrdersAuthorizationAsync(cancellationToken).ConfigureAwait(false);
-        }
-
         using var created = await PostAsync("clients", definition, cancellationToken).ConfigureAwait(false);
         _ = created;
     }
 
 #pragma warning disable SA1204 // The pure client-definition helper stays beside client creation for readability.
-    private static async Task<JsonObject> OrdersAuthorizationAsync(CancellationToken cancellationToken)
-    {
-        // The integration fixture hosts both edges in one realm. Import each named scope only once.
-        var directory = Path.Combine(AppContext.BaseDirectory, "Identity", "Authorization");
-        var customer = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "orders-customer.json"), cancellationToken).ConfigureAwait(false))!.AsObject();
-        var admin = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "orders-admin.json"), cancellationToken).ConfigureAwait(false))!.AsObject();
-        foreach (var section in new[] { "resources", "scopes", "policies" })
-        {
-            var entries = customer[section]!.AsArray();
-            foreach (var entry in admin[section]!.AsArray())
-            {
-                if (!entries.Any(existing => JsonNode.DeepEquals(existing, entry)))
-                {
-                    entries.Add(entry!.DeepClone());
-                }
-            }
-        }
-
-        return customer;
-    }
-
     private static JsonObject ClientDefinition(
         string clientId,
         bool publicClient,
