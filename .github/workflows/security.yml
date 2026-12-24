@@ -362,7 +362,7 @@ jobs:
 
   scorecard:
     name: Advisory repository posture
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'push' || github.event_name == 'schedule'
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 15

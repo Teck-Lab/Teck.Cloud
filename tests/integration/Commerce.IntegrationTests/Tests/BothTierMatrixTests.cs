@@ -24,7 +24,7 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
-        var account = string.Equals(tier, "shared", StringComparison.Ordinal) ? keycloak.CustomerA : keycloak.CustomerB;
+        var account = keycloak.CustomerA;
         var customerToken = (await keycloak.CustomerTokenAsync(account, cancellationToken).ConfigureAwait(true)).AccessToken;
         var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffFull, cancellationToken).ConfigureAwait(true);
         using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
@@ -33,8 +33,9 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         var actor = new LifecycleActor(stack, customer, admin, account, customerToken, staffToken);
         var checkout = await CreatePendingOrderAsync(actor, tier, replicaAddOn, expectedTotal, cancellationToken).ConfigureAwait(true);
         var paidThrough = stack.Stripe.Now.AddMonths(1);
-        await MarkOrderPaidAsync(actor, checkout, paidThrough, cancellationToken).ConfigureAwait(true);
+        await MarkOrderPaidAsync(actor, checkout, paidThrough, tier, cancellationToken).ConfigureAwait(true);
         var active = await ApproveAndActivateAsync(actor, checkout, tier, cancellationToken).ConfigureAwait(true);
+        await AssertCustomerAccessAsync(actor, checkout, active, "active", cancellationToken).ConfigureAwait(true);
         await AssertActiveLicenseAsync(actor, active, checkout, paidThrough, tier, replicaAddOn, cancellationToken).ConfigureAwait(true);
         await AssertReadyPlacementAsync(actor, checkout, tier, cancellationToken).ConfigureAwait(true);
     }
@@ -164,7 +165,7 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
-        var account = string.Equals(tier, "shared", StringComparison.Ordinal) ? keycloak.CustomerA : keycloak.CustomerB;
+        var account = keycloak.CustomerA;
         var customerToken = (await keycloak.CustomerTokenAsync(account, cancellationToken).ConfigureAwait(true)).AccessToken;
         var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffFull, cancellationToken).ConfigureAwait(true);
         using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
@@ -205,10 +206,11 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         // changes, proving the assertion above discriminates notification claims
         // from server-side evidence rather than blocking all paid transitions.
         var paidThrough = stack.Stripe.Now.AddMonths(1);
-        await MarkOrderPaidAsync(actor, checkout, paidThrough, cancellationToken).ConfigureAwait(true);
+        await MarkOrderPaidAsync(actor, checkout, paidThrough, tier, cancellationToken).ConfigureAwait(true);
         var paid = await CommerceFlow.CustomerOrderAsync(actor.Customer, actor.CustomerToken, checkout.OrderId, cancellationToken).ConfigureAwait(true);
         string.Equals((string?)paid["status"], "pendingApproval", StringComparison.Ordinal).ShouldBeTrue(paid.ToJsonString());
         paid["license"].ShouldBeNull();
+        await AssertCustomerAccessAsync(actor, checkout, paid, "pendingApproval", cancellationToken).ConfigureAwait(true);
         (await ActiveGrantCountAsync(actor.Stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(0);
     }
 
@@ -344,10 +346,56 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         rejected.Json()["code"]!.GetValue<string>().ShouldBe("unsupported_option");
     }
 
+    private static async Task AssertCustomerAccessAsync(
+        LifecycleActor actor,
+        Checkout checkout,
+        JsonObject gatewayOrder,
+        string expectedStatus,
+        CancellationToken cancellationToken)
+    {
+        var identity = actor.Stack.Keycloak;
+        using var orders = new CommerceHttp(actor.Stack.OrdersHttpAddress);
+        var ownerToken = await CommerceFlow.CustomerOrdersTokenAsync(identity, actor.CustomerToken, identity.TenantOneAlias, cancellationToken).ConfigureAwait(true);
+        var owner = await CommerceFlow.CustomerOrderAsync(orders, ownerToken, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        var orderId = checkout.OrderId.ToString("D");
+        gatewayOrder["orderId"]!.GetValue<string>().ShouldBe(orderId);
+        owner["orderId"]!.GetValue<string>().ShouldBe(orderId);
+        owner["status"]!.GetValue<string>().ShouldBe(expectedStatus);
+        owner.ContainsKey("license").ShouldBeTrue();
+        JsonNode.DeepEquals(owner["license"], gatewayOrder["license"]).ShouldBeTrue();
+
+        var path = "/v1/commerce/orders/" + orderId;
+        await AssertDeniedAsync(identity.CustomerB, identity.TenantOneAlias).ConfigureAwait(true);
+        await AssertDeniedAsync(identity.CustomerC, identity.TenantTwoAlias).ConfigureAwait(true);
+
+        async Task AssertDeniedAsync(CustomerAccount account, string alias)
+        {
+            var token = (await identity.CustomerTokenAsync(account, cancellationToken).ConfigureAwait(true)).AccessToken;
+            AssertOrderHidden(await actor.Customer.GetAsync(path, token, cancellationToken).ConfigureAwait(true));
+            var delegated = await CommerceFlow.CustomerOrdersTokenAsync(identity, token, alias, cancellationToken).ConfigureAwait(true);
+            AssertOrderHidden(await orders.GetAsync(path, delegated, cancellationToken).ConfigureAwait(true));
+        }
+
+        void AssertOrderHidden(ApiResponse response)
+        {
+            response.Status.ShouldBe(HttpStatusCode.NotFound);
+            var problem = response.Json().AsObject();
+            problem["code"]!.GetValue<string>().ShouldBe("not_found");
+            problem.ContainsKey("order").ShouldBeFalse();
+            problem.ContainsKey("orderId").ShouldBeFalse();
+            problem.ContainsKey("subscriptionId").ShouldBeFalse();
+            problem.ContainsKey("document").ShouldBeFalse();
+            response.Body.ShouldNotContain(orderId, Case.Insensitive);
+            response.Body.ShouldNotContain(checkout.SubscriptionId.ToString("D"), Case.Insensitive);
+            response.Body.ShouldNotContain("license", Case.Insensitive);
+        }
+    }
+
     private static async Task MarkOrderPaidAsync(
         LifecycleActor actor,
         Checkout checkout,
         DateTimeOffset paidThrough,
+        string tier,
         CancellationToken cancellationToken)
     {
         actor.Stack.Stripe.MarkPaid(checkout.OrderId, paidThrough);
@@ -373,6 +421,41 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         string.Equals((string?)paidCustomer["status"], "pendingApproval", StringComparison.Ordinal).ShouldBeTrue();
         paidCustomer["license"].ShouldBeNull();
         (await ActiveGrantCountAsync(actor.Stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(0);
+        await AssertReadOnlyStaffDeniedAsync(actor, checkout.OrderId, paidAdmin, tier, cancellationToken).ConfigureAwait(true);
+    }
+
+    private static async Task AssertReadOnlyStaffDeniedAsync(
+        LifecycleActor actor,
+        Guid orderId,
+        JsonObject paidAdmin,
+        string tier,
+        CancellationToken cancellationToken)
+    {
+        var identity = actor.Stack.Keycloak;
+        var token = await identity.StaffTokenAsync(identity.StaffReadOnly, cancellationToken).ConfigureAwait(true);
+        var tenantId = actor.Account.TenantId;
+        var revision = paidAdmin["revision"]!.GetValue<uint>();
+        var auditCount = await AuditCountAsync().ConfigureAwait(true);
+        var decision = await CommerceFlow.AdminDecisionAsync(
+            actor.Admin, token, tenantId, orderId, "approve", "read-only-approval", revision, cancellationToken).ConfigureAwait(true);
+        decision.Status.ShouldBe(HttpStatusCode.Forbidden);
+        var evidence = await CommerceFlow.AdminEvidenceAsync(
+            actor.Admin, token, tenantId, orderId, PlacementId(tier), "read-only-evidence", revision, cancellationToken).ConfigureAwait(true);
+        evidence.Status.ShouldBe(HttpStatusCode.Forbidden);
+
+        var unchanged = await CommerceFlow.AdminOrderAsync(actor.Admin, actor.StaffToken, tenantId, orderId, cancellationToken).ConfigureAwait(true);
+        unchanged["status"]!.GetValue<string>().ShouldBe("pendingApproval");
+        (await AuditCountAsync().ConfigureAwait(true)).ShouldBe(auditCount);
+        (await ActiveGrantCountAsync(actor.Stack, orderId, cancellationToken).ConfigureAwait(true)).ShouldBe(0);
+
+        Task<long> AuditCountAsync()
+        {
+            return Db.ScalarAsync(
+                actor.Stack.Postgres.Orders.ConnectionString,
+                "SELECT count(*) FROM orders.\"OrderAudit\" WHERE \"OrderId\" = $1",
+                cancellationToken,
+                orderId);
+        }
     }
 
     private static async Task<JsonObject> ApproveAndActivateAsync(
@@ -428,9 +511,13 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         var document = license["document"]!.GetValue<string>();
         document.ShouldNotBeNullOrWhiteSpace();
         license["keyId"]!.GetValue<string>().ShouldBe("K1");
+        var revision = license["revision"]!.GetValue<uint>();
+        revision.ShouldBeGreaterThan(0u);
 
         var verified = await CommerceFlow.VerifyAsync(actor.Stack, document, actor.Account.TenantId, checkout.SubscriptionId, cancellationToken).ConfigureAwait(true);
         verified.Valid.ShouldBeTrue();
+        verified.Claims.KeyId.ShouldBe("K1");
+        verified.Claims.Revision.ShouldBe(revision);
         verified.Claims.TenantId.ShouldBe(actor.Account.TenantId.ToString("D"));
         verified.Claims.OrderId.ShouldBe(checkout.OrderId.ToString("D"));
         verified.Claims.SubscriptionId.ShouldBe(checkout.SubscriptionId.ToString("D"));
@@ -443,6 +530,7 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         }
 
         var expiresAt = DateTimeOffset.Parse(license["expiresAt"]!.GetValue<string>(), CultureInfo.InvariantCulture);
+        Math.Abs((verified.Claims.ExpiresAt.ToDateTimeOffset() - expiresAt).TotalSeconds).ShouldBeLessThan(1);
         expiresAt.ShouldBeLessThanOrEqualTo(paidThrough.AddSeconds(1));
         var proofObservedAt = await Db.TimestampAsync(
             actor.Stack.Postgres.Orders.ConnectionString,
@@ -472,14 +560,15 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         var readyAdmin = await CommerceFlow.AdminOrderAsync(actor.Admin, actor.StaffToken, actor.Account.TenantId, checkout.OrderId, cancellationToken).ConfigureAwait(true);
         string.Equals((string?)readyAdmin["fulfillment"]!["status"], "ready", StringComparison.Ordinal).ShouldBeTrue();
         readyAdmin["fulfillment"]!["failureCode"].ShouldBeNull();
-        readyAdmin["fulfillment"]!["placementId"]!.GetValue<string>().ShouldBe(
-            (string.Equals(tier, "dedicated", StringComparison.Ordinal)
-                ? CommerceTestConfiguration.DedicatedPlacementId
-                : CommerceTestConfiguration.SharedPlacementId).ToString("D"));
+        readyAdmin["fulfillment"]!["placementId"]!.GetValue<string>().ShouldBe(PlacementId(tier).ToString("D"));
         var auditActions = readyAdmin["audit"]!.AsArray().Select(entry => (string?)entry!["action"]).ToArray();
         auditActions.ShouldContain("approve", StringComparer.Ordinal);
         auditActions.ShouldContain("recordPlacementEvidence", StringComparer.Ordinal);
     }
+
+    private static Guid PlacementId(string tier) => string.Equals(tier, "dedicated", StringComparison.Ordinal)
+        ? CommerceTestConfiguration.DedicatedPlacementId
+        : CommerceTestConfiguration.SharedPlacementId;
 
     private static Task<long> ActiveGrantCountAsync(CommerceStack stack, Guid orderId, CancellationToken cancellationToken) =>
         Db.ScalarAsync(

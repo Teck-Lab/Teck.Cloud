@@ -29,9 +29,9 @@ namespace Internal.Generated.WolverineHandlers
             var ordersClient = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Teck.Cloud.Commerce.Orders.V2.Orders.OrdersClient>(serviceScope.ServiceProvider);
             // This service has been marked as requiring service location independent of Wolverine's ability to use constructor injection of everything else
             var licensingReadDbContext = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Teck.Cloud.Commerce.Licensing.Infrastructure.Database.LicensingReadDbContext>(serviceScope.ServiceProvider);
-            var ordersEntitlementClient = new Teck.Cloud.Commerce.Licensing.Infrastructure.Clients.OrdersEntitlementClient(ordersClient, _timeProvider);
-            var genericReadRepositoryOfLicenseGrantAndGuidAndLicensingReadDbContext = new SharedKernel.Persistence.Database.GenericReadRepository<Teck.Cloud.Commerce.Licensing.Domain.Aggregates.LicenseGrants.LicenseGrant, System.Guid, Teck.Cloud.Commerce.Licensing.Infrastructure.Database.LicensingReadDbContext>(licensingReadDbContext);
-            var genericReadRepositoryOfLicenseGenerationAndGuidAndLicensingReadDbContext = new SharedKernel.Persistence.Database.GenericReadRepository<Teck.Cloud.Commerce.Licensing.Domain.Aggregates.LicenseGenerations.LicenseGeneration, System.Guid, Teck.Cloud.Commerce.Licensing.Infrastructure.Database.LicensingReadDbContext>(licensingReadDbContext);
+            var ordersEntitlementClient = new Teck.Cloud.Commerce.Licensing.Infrastructure.Clients.Orders.OrdersEntitlementClient(ordersClient, _timeProvider);
+            var genericReadRepositoryOfLicenseGrantReadModelAndGuidAndLicensingReadDbContext = new SharedKernel.Persistence.Database.GenericReadRepository<Teck.Cloud.Commerce.Licensing.Application.Entitlements.ReadModels.LicenseGrantReadModel, System.Guid, Teck.Cloud.Commerce.Licensing.Infrastructure.Database.LicensingReadDbContext>(licensingReadDbContext);
+            var genericReadRepositoryOfLicenseGenerationReadModelAndGuidAndLicensingReadDbContext = new SharedKernel.Persistence.Database.GenericReadRepository<Teck.Cloud.Commerce.Licensing.Application.Entitlements.ReadModels.LicenseGenerationReadModel, System.Guid, Teck.Cloud.Commerce.Licensing.Infrastructure.Database.LicensingReadDbContext>(licensingReadDbContext);
             // This service has been marked as requiring service location independent of Wolverine's ability to use constructor injection of everything else
             var tenantDirectory = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<SharedKernel.Core.MultiTenancy.ITenantDirectory>(serviceScope.ServiceProvider);
             // This service has been marked as requiring service location independent of Wolverine's ability to use constructor injection of everything else
@@ -44,7 +44,7 @@ namespace Internal.Generated.WolverineHandlers
             Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)?.SetTag("handler.type", "Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.VerifyLicense.V1.VerifyLicenseHandler");
             
             // The actual message execution
-            var outgoing1 = await Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.VerifyLicense.V1.VerifyLicenseHandler.HandleAsync(verifyLicenseQuery, operationContext, genericReadRepositoryOfLicenseGenerationAndGuidAndLicensingReadDbContext, genericReadRepositoryOfLicenseGrantAndGuidAndLicensingReadDbContext, _licenseDocumentService, ordersEntitlementClient, _timeProvider, cancellation).ConfigureAwait(false);
+            var outgoing1 = await Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.VerifyLicense.V1.VerifyLicenseHandler.HandleAsync(verifyLicenseQuery, operationContext, genericReadRepositoryOfLicenseGenerationReadModelAndGuidAndLicensingReadDbContext, genericReadRepositoryOfLicenseGrantReadModelAndGuidAndLicensingReadDbContext, _licenseDocumentService, ordersEntitlementClient, _timeProvider, cancellation).ConfigureAwait(false);
 
             
             // Outgoing, cascaded message

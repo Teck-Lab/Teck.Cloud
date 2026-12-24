@@ -29,6 +29,9 @@ public sealed class IdentityCompositionTests
         runtime.RootElement.GetProperty("baseImage").GetString().ShouldNotBeNull().ShouldContain("@sha256:", Case.Sensitive);
         runtime.RootElement.GetProperty("optimized").GetBoolean().ShouldBeTrue();
         _ = resource.Annotations.OfType<DockerfileBuildAnnotation>().ShouldHaveSingleItem();
+        var import = resource.Annotations.OfType<ContainerFileSystemCallbackAnnotation>()
+            .Single(item => string.Equals(item.DestinationPath, "/usr/share/keycloak/data/import", StringComparison.Ordinal));
+        import.DefaultOwner.ShouldBe(65532);
         var database = builder.Resources.OfType<PostgresDatabaseResource>().Single(item => string.Equals(item.Name, "keycloak-db", StringComparison.Ordinal));
         database.DatabaseName.ShouldBe("keycloak");
         image.Registry.ShouldBeNull();
@@ -39,6 +42,37 @@ public sealed class IdentityCompositionTests
             parameter.Secret.ShouldBeTrue();
             var generated = parameter.Default.ShouldBeOfType<GenerateParameterDefault>();
             generated.MinLength.ShouldBe(48);
+        }
+    }
+
+    /// <summary>Local startup provisions both edges without granting any permissions by default.</summary>
+    [Fact]
+    public void LocalRealmImportsEnforcingOrdersPermissions()
+    {
+        var root = Path.Combine(FindRepository(), "src", "aspire", "Teck.Cloud.AppHost", "Identity");
+        using var realm = JsonDocument.Parse(LocalIdentityRealm.Create(root));
+        var clients = realm.RootElement.GetProperty("clients").EnumerateArray();
+        var orders = clients.Single(client => string.Equals(client.GetProperty("clientId").GetString(), "commerce-orders-http", StringComparison.Ordinal));
+        orders.GetProperty("publicClient").GetBoolean().ShouldBeFalse();
+        orders.GetProperty("serviceAccountsEnabled").GetBoolean().ShouldBeTrue();
+        orders.GetProperty("authorizationServicesEnabled").GetBoolean().ShouldBeTrue();
+        var settings = orders.GetProperty("authorizationSettings");
+        settings.GetProperty("policyEnforcementMode").GetString().ShouldBe("ENFORCING");
+        Names(settings.GetProperty("scopes")).ShouldBe(["create", "decide", "read", "record", "update"]);
+        Names(settings.GetProperty("resources")).ShouldBe(["admin-orders", "basket", "catalog", "orders", "placement-evidence"]);
+
+        var roles = realm.RootElement.GetProperty("roles");
+        string[] expected = ["CommerceOrdersDecide", "CommerceOrdersRead", "CommercePlacementRecord", "commerce.customer"];
+        Names(roles.GetProperty("realm")).ShouldBe(expected);
+        Names(roles.GetProperty("client").GetProperty("commerce-orders-http")).ShouldBe(expected);
+        var policies = settings.GetProperty("policies").EnumerateArray();
+        policies.Count(item => string.Equals(item.GetProperty("type").GetString(), "role", StringComparison.Ordinal)).ShouldBe(4);
+        policies.Count(item => string.Equals(item.GetProperty("type").GetString(), "scope", StringComparison.Ordinal)).ShouldBe(8);
+        policies.Count().ShouldBe(12);
+
+        static string[] Names(JsonElement items)
+        {
+            return [.. items.EnumerateArray().Select(item => item.GetProperty("name").GetString()!).Order(StringComparer.Ordinal)];
         }
     }
 
@@ -66,7 +100,7 @@ public sealed class IdentityCompositionTests
     [InlineData("admin-gateway")]
     public void AdministrativeAccessTokensHaveBoundedLifetime(string clientId)
     {
-        using var realm = JsonDocument.Parse(File.ReadAllText(Path.Combine(FindRepository(), "src", "aspire", "Teck.Cloud.AppHost", "Identity", "Realms", "teck-local-realm.json")));
+        using var realm = JsonDocument.Parse(LocalIdentityRealm.Create(Path.Combine(FindRepository(), "src", "aspire", "Teck.Cloud.AppHost", "Identity")));
         var client = realm.RootElement.GetProperty("clients").EnumerateArray().Single(item => string.Equals(item.GetProperty("clientId").GetString(), clientId, StringComparison.Ordinal));
         client.GetProperty("attributes").GetProperty("access.token.lifespan").GetString().ShouldBe("60");
     }

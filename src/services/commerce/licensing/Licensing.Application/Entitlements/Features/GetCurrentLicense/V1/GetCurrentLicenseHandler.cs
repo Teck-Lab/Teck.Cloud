@@ -5,8 +5,6 @@ using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Licensing.Application.Entitlements.Common;
 using Teck.Cloud.Commerce.Licensing.Application.Entitlements.Ports;
 using Teck.Cloud.Commerce.Licensing.Application.Entitlements.ReadModels;
-using Teck.Cloud.Commerce.Licensing.Domain.Aggregates.LicenseGenerations;
-using Teck.Cloud.Commerce.Licensing.Domain.Aggregates.LicenseGrants;
 using Wolverine.Attributes;
 
 namespace Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.GetCurrentLicense.V1;
@@ -28,8 +26,8 @@ public static class GetCurrentLicenseHandler
     public static Task<ErrorOr<LicenseEnvelopeView>> HandleAsync(
         GetCurrentLicenseQuery query,
         OperationContext operation,
-        IGenericReadRepository<LicenseGeneration, Guid> generations,
-        IGenericReadRepository<LicenseGrant, Guid> grants,
+        IGenericReadRepository<LicenseGenerationReadModel, Guid> generations,
+        IGenericReadRepository<LicenseGrantReadModel, Guid> grants,
         ILicenseDocumentService documents,
         IOrdersEntitlementClient orders,
         TimeProvider clock,
@@ -42,8 +40,8 @@ public static class GetCurrentLicenseHandler
     private static async Task<ErrorOr<LicenseEnvelopeView>> ResolveAsync(
         GetCurrentLicenseQuery query,
         OperationContext operation,
-        IGenericReadRepository<LicenseGeneration, Guid> generations,
-        IGenericReadRepository<LicenseGrant, Guid> grants,
+        IGenericReadRepository<LicenseGenerationReadModel, Guid> generations,
+        IGenericReadRepository<LicenseGrantReadModel, Guid> grants,
         ILicenseDocumentService documents,
         IOrdersEntitlementClient orders,
         TimeProvider clock,

@@ -26,6 +26,7 @@ public static class MessagingExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentException.ThrowIfNullOrWhiteSpace(schema);
 
+        options.UseFoundationDurability();
         options.UseMemoryPackSerialization();
         _ = options.UseFoundationValidation();
         _ = options.PersistMessagesWithPostgresql(connectionString, schema);
@@ -40,6 +41,26 @@ public static class MessagingExtensions
         options.Policies.UseDurableInboxOnAllListeners();
     }
 
+    /// <summary>Retains the physical envelope identity and storage profile without relaxing broker tenant checks.</summary>
+    /// <param name="options">Wolverine options.</param>
+    public static void UseFoundationDurability(this WolverineOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var durability = options.Durability;
+        durability.MessageIdentity = MessageIdentity.IdOnly;
+        durability.AlwaysProvisionOptionalSchemaObjects = false;
+        durability.InboxStaleTime = null;
+        durability.OutboxStaleTime = null;
+        durability.DeadLetterQueueExpirationEnabled = false;
+        durability.EnableInboxPartitioning = false;
+        durability.AlwaysMakeScheduledMessagesDurable = false;
+        durability.ScheduledJobMaxBatchesPerPoll = 1;
+        durability.MessageDeduplicationMode = MessageDeduplicationMode.None;
+        durability.EnableDeduplicatedResponses = false;
+        durability.CompressAgentCommands = false;
+        options.EnableRelayOfUserName = false;
+    }
+
     /// <summary>Enables a required broker and RabbitMQ coordination between Wolverine nodes.</summary>
     /// <param name="options">Wolverine options.</param>
     /// <param name="broker">The secret-supplied RabbitMQ URI.</param>
@@ -52,7 +73,16 @@ public static class MessagingExtensions
             throw new ArgumentException("RabbitMQ requires an amqp or amqps URI.", nameof(broker));
         }
 
-        _ = options.UseRabbitMq(broker).EnableWolverineControlQueues();
+        _ = options.UseRabbitMq(broker)
+            .ConfigureListeners(static listener => listener.DoNotDrainWaitForPrefetch())
+            .EnableWolverineControlQueues();
+
+        // Control queues are system endpoints, outside the application listener policy.
+        if (options.Transports.NodeControlEndpoint is Wolverine.RabbitMQ.Internal.RabbitMqQueue control)
+        {
+            control.DrainWaitForPrefetch = false;
+        }
+
         _ = options.Services.AddSingleton(_ => new RabbitMqHealthConnection(broker));
     }
 

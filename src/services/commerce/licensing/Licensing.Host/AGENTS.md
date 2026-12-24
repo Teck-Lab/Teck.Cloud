@@ -1,13 +1,17 @@
 # Licensing Host
 
+Follow the [service layout](../../../../../docs/architecture/service-structure.md#layout) and
+[Keycloak composition](../../../../../docs/identity/keycloak-authservices.md).
+
 - `LicensingHost.Build(string[] args)` returns the composed `WebApplication`; the
-  separate `Program` process only runs it. Build opens no database and starts no
+  separate `Program` process runs it unless `--migrate` is selected. Build opens no database and starts no
   broker. `Build(string[], Action<IServiceCollection>)` exists only for test clock
   overrides.
-- Transports: internal gRPC `GetCurrentLicense`/`VerifyLicense` only, plus shared
-  health endpoints. There is no browser HTTP surface and no provisioning/delete or
-  force-active operation.
-- Auth/tenant: `CommerceAuth.AddCommerceLicensingServiceAuthV2` validates the
+- Handle `GetCurrentLicense` and `VerifyLicense` in `Grpc/`. The configured
+  private listener also serves the generated OpenAPI document. Keep health
+  endpoints separate and expose no browser business routes. Transport settings
+  belong in `Composition/`.
+- Auth/tenant: `CommerceAuth.AddCommerceLicensingServiceAuth` validates the
   private `commerce-licensing-grpc` audience; only `commerce-orders-workload` is
   accepted, with `CommerceLicenseRead` for `GetCurrentLicense` and
   `CommerceLicenseVerify` for `VerifyLicense`. The shared interceptor requires
@@ -26,15 +30,14 @@
   `CommerceLicensing:Redis:Standalone=true`),
   `CommerceLicensing:ActiveKeyId`, `CommerceLicensing:KeyRing:<i>:{KeyId,PublicKey,
   PrivateKey,PassPhrase}`, optional `CommerceLicensing:Grpc:ListenUrl`,
-  `CommerceLicensing:Grpc:CleartextHttp2`, `CommerceLicensing:Messaging:AutoCreate`,
-  `CommerceLicensing:Database:AutoMigrate`. Credentials come only from the host's
-  secret source.
-- Migrations are a deployment choice: default startup does not migrate; isolated
-  tests may set `Database:AutoMigrate=true` or call `MigrateAsync` on
-  `LicensingWriteDbContext`. Messaging tables need the explicit auto-create flag in
-  isolated environments. A malformed key ring stops startup.
+  `CommerceLicensing:Grpc:CleartextHttp2`. Credentials come only from the host's
+  secret source. A malformed key ring stops ordinary startup.
+- Before startup run the same Release host with `--migrate` and only
+  `ConnectionStrings:LicensingWrite` against the pre-created primary. This applies
+  the write-context migrations and validates the `licensing_messages` schema.
+  Normal startup and restart never migrate or repair storage.
 - Wolverine consumes `commerce.license-desired.v1` and publishes
   `commerce.license-state.v1`; durable inbox/outbox and generation fencing carry
   restart/replay behavior. Health/OTEL/Serilog come from the shared foundation.
-- Acceptance proof belongs to `tests/integration/Commerce.IntegrationTests` with
-  real PostgreSQL, RabbitMQ, Keycloak and both gateway processes.
+- Use `tests/integration/Licensing.IntegrationTests` for the private service and
+  `tests/integration/Commerce.IntegrationTests` for cross-service acceptance.

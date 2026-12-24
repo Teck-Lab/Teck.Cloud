@@ -14,7 +14,7 @@
   canonical UUID `D` strings; expiry is a future UTC instant. Never embed endpoints,
   hosts, credentials or connection strings in a grant.
 - Domain is framework-neutral: no EF, Wolverine, Keycloak, Standard.Licensing or
-  other service implementation. See [service structure](../../../../../docs/service-structure.md#aggregate-first-domain-and-errors)
-  and [multi-tenancy](../../../../../docs/multi-tenancy.md).
+  other service implementation. See [service structure](../../../../../docs/architecture/service-structure.md#aggregate-first-domain-and-errors)
+  and [multi-tenancy](../../../../../docs/architecture/multi-tenancy.md).
 - Architecture coverage lives in the commerce service architecture suite; real
-  issuance/rotation/replay proof belongs in `tests/integration/Commerce.IntegrationTests`.
+  issuance, rotation and replay checks live in `tests/integration/Licensing.IntegrationTests`.

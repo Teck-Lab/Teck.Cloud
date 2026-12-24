@@ -1,6 +1,7 @@
 using ErrorOr;
 using SharedKernel.Core.Database;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Cursor;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Mapping;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Application.Orders.ReadModels;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Wolverine.Attributes;

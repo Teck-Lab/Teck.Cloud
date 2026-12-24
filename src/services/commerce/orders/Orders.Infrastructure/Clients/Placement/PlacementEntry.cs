@@ -1,4 +1,4 @@
-using PlacementView = Teck.Cloud.Commerce.Orders.Application.Orders.Responses.PlacementRegistration;
+using PlacementView = Teck.Cloud.Commerce.Orders.Application.Orders.Ports.PlacementRegistration;
 
 namespace Teck.Cloud.Commerce.Orders.Infrastructure.Clients.Placement;
 

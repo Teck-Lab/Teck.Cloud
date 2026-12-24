@@ -19,4 +19,4 @@ which is the reason this provider is not enabled by default. Normal adapter test
 run without this image and verify real broker/inbox/directory behavior separately.
 
 Do not enable this image for live identity data. See
-[the privacy and operational gate](../../../docs/identity-events.md).
+[the privacy and operational gate](../../../docs/identity/events.md).

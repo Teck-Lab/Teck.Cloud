@@ -1,5 +1,4 @@
 using MemoryPack;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using RabbitMQ.Client;
 using Shouldly;
@@ -23,7 +22,7 @@ internal static class BinaryOutboundProbe
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
         var message = new PublishedExternally { Id = Guid.NewGuid(), RecordId = Guid.NewGuid() };
-        var bus = host.Services.GetRequiredService<IMessageBus>();
+        var bus = host.MessageBus();
         await bus.PublishAsync(message).ConfigureAwait(false);
 
         var connection = await new ConnectionFactory { Uri = new Uri(broker) }.CreateConnectionAsync(deadline.Token).ConfigureAwait(false);

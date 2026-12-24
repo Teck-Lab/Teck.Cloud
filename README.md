@@ -7,39 +7,42 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)](src/apps)
 [![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black)](tools)
 
-Nx + Bun workspace for .NET services, Next.js web apps and React Native mobile apps.
-SharedKernel.Core, Persistence and Infrastructure are implemented with unit and
-Testcontainers integration tests. The [local Aspire and KIND setup](docs/local-development.md)
-starts development dependencies and has foundation, Sentinel failover and Kubernetes
-smoke tests. No business services or frontend have been migrated yet. See
-[shared runtime](docs/shared-runtime.md) for composition and [coverage](docs/coverage.md) for optional reports.
+This Nx and Bun workspace contains the [Storefront and Admin web apps](docs/services/commerce/web.md),
+the Keycloak theme, two YARP gateways and the Orders and Licensing services.
+Follow the [Commerce HTTP contract](contracts/commerce/http/v1/edge-and-service-http.md)
+from the gateways to Orders. Licensing communicates privately with Orders.
+See [local Aspire and KIND setup](docs/development/local-development.md) for development
+dependencies and [testing](docs/testing/strategy.md) for verification.
 
-| Directory    | Responsibility                                               |
-| ------------ | ------------------------------------------------------------ |
-| src/apps     | User-facing apps, such as web-customer, web-admin and mobile |
-| src/services | Backend services grouped by domain, including gateways       |
-| src/packages | Reusable TypeScript workspace packages                       |
-| src/shared   | Focused shared .NET libraries                                |
-| src/aspire   | AppHost composition and service defaults                     |
-| tests        | Unit/integration/architecture and assembled E2E projects     |
-| deployment   | Application base manifests and environment overlays          |
-| tools        | Repository tooling added when needed                         |
+| Directory    | Responsibility                                                                     |
+| ------------ | ---------------------------------------------------------------------------------- |
+| src/apps     | Storefront, Admin and the Keycloak theme                                           |
+| src/services | Backend services grouped by domain, including gateways                             |
+| src/packages | Reusable TypeScript workspace packages                                             |
+| src/shared   | Focused shared .NET libraries                                                      |
+| src/aspire   | AppHost composition and service defaults                                           |
+| tests        | Unit/integration/architecture and assembled E2E projects                           |
+| deployment   | Application base manifests and environment overlays                                |
+| docs         | [Documentation by topic](docs/README.md)                                           |
+| contracts    | [Versioned APIs, messages and test fixtures](contracts/README.md)                  |
+| templates    | [Generate a .NET service or vertical slice](docs/development/service-templates.md) |
+| tools        | Repository tooling added when needed                                               |
 
-See [architecture](docs/architecture.md), [service structure](docs/service-structure.md),
-[shared foundation](docs/shared-foundation.md), [multi-tenancy](docs/multi-tenancy.md), [events and communication](docs/messaging.md), [testing](docs/testing.md), [.NET build quality](docs/dotnet-quality.md), and
-[CI and releases](docs/ci.md).
+See [architecture](docs/architecture/overview.md), [service structure](docs/architecture/service-structure.md),
+[shared foundation](docs/shared-kernel/foundation.md), [multi-tenancy](docs/architecture/multi-tenancy.md), [events and communication](docs/architecture/messaging.md), [testing](docs/testing/strategy.md), [.NET build quality](docs/development/dotnet-quality.md), and
+[CI and releases](docs/delivery/ci.md).
 
 ## Toolchain and commands
 
-Bun 1.4.1, Node 24.18.0, .NET SDK 10.0.401 and Nx 24.0.6 are pinned in repository
-configuration. TypeScript 6.0.2 retains the compiler API needed by the current Nx
-plugin; TypeScript 7 is not compatible with that plugin yet. .NET allows newer patches within the selected SDK feature band.
+Use the Node version in [.node-version](.node-version), the Bun, Nx and TypeScript
+versions in [package.json](package.json) and the .NET SDK in [global.json](global.json).
+.NET allows newer patches within the selected SDK feature band.
 
 Install with `bun install --frozen-lockfile`. For local Git commits, install
 [Gitleaks](https://github.com/gitleaks/gitleaks/releases) on PATH and run
 `bun run hooks:install` once per clone. Rerun it to pick up the pre-push hook.
 Workflow edits require actionlint and Terraform edits require the Terraform CLI.
-See [local checks](docs/ci.md#local-commit-checks).
+See [local checks](docs/delivery/ci.md#local-commit-checks).
 Run bun run check for workspace
 format/lint checks and bun run projects to inspect Nx projects. After adding
 projects or starting a fresh checkout, `dotnet restore Teck.Cloud.slnx --locked-mode` prepares .NET dependencies before Nx
@@ -47,12 +50,12 @@ builds. bun run build and bun run test run existing targets, not placeholder tes
 
 Bun workspaces cover `src/apps/*` and `src/packages/*`. Packages declare `workspace:*`
 dependencies. C# projects use NuGet and ProjectReference. Register new .NET projects
-in the solution. No Next.js/Expo app or mobile test runner is
-created yet; add their matching Nx plugins with the first applications.
+in the solution. The web apps use Next.js. The shared React Native controls live
+in `src/packages/ui-native`. A mobile application and test runner are still pending.
 
-Security automation and the SLSA Build L3 artifact pipeline are described in
-[supply-chain security](docs/supply-chain.md). The [CI roadmap](docs/ci-roadmap.md)
+Security automation, Keycloak image provenance and the SLSA Build L3 target are described in
+[supply-chain security](docs/delivery/supply-chain.md). The [CI roadmap](docs/delivery/ci-roadmap.md)
 records GitHub activation steps and application-dependent work still to implement.
 
 Agent guidance starts at [AGENTS.md](AGENTS.md) and is scoped by source layer and
-test lane. See the [instruction map](docs/agent-instructions.md) when extending it.
+test lane. See the [instruction map](docs/development/agent-instructions.md) when extending it.

@@ -54,6 +54,14 @@ public sealed class CqrsPositiveRuleTests
         Assert.DoesNotContain(nameof(GetOrderByIdReadModel), failure.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>Even a correctly named read model needs its mapping in the read configuration namespace.</summary>
+    [Fact]
+    public void MisplacedReadConfigurationIsRejected()
+    {
+        var failure = Assert.ThrowsAny<Exception>(() => ReadModelRules.ConfigurationsShouldMatchTheirContext(typeof(CqrsPositiveRuleTests).Assembly));
+        Assert.Contains("Database.Configurations.Read", failure.Message, StringComparison.Ordinal);
+    }
+
     internal static class MissingWriteCommandHandler
     {
         public static int Handle(GoodCommand command)

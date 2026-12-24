@@ -21,6 +21,7 @@
         "workspaceDependencies",
         "commerceContract",
         "{workspaceRoot}/src/aspire/Teck.Cloud.AppHost/Identity/runtime.json",
+        "{workspaceRoot}/src/aspire/Teck.Cloud.AppHost/Identity/Authorization/orders-*.json",
         "{workspaceRoot}/src/aspire/Teck.Cloud.AppHost/Identity/Realms/teck-local-realm.json",
         "{workspaceRoot}/tools/run-auth-migration.mjs",
         "{workspaceRoot}/tools/verify-commerce-e2e-result.mjs"

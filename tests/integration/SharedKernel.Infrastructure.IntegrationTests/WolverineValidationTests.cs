@@ -47,7 +47,7 @@ public sealed class WolverineValidationTests
         await host.StartAsync(cancellation).ConfigureAwait(true);
         try
         {
-            var bus = host.Services.GetRequiredService<IMessageBus>();
+            var bus = host.MessageBus();
             var recorder = host.Services.GetRequiredService<WolverineValidationRecorder>();
             var error = await Should.ThrowAsync<ValidationException>(() => bus.InvokeAsync(new WolverineValidationMessage(string.Empty), cancellation)).ConfigureAwait(true);
             error.Message.ShouldContain("Validation failure", Case.Sensitive);

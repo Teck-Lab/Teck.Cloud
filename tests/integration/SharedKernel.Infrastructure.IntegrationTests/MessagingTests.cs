@@ -62,7 +62,7 @@ public sealed class MessagingTests
         await host.StartAsync(cancellation).ConfigureAwait(true);
         try
         {
-            var bus = host.Services.GetRequiredService<IMessageBus>();
+            var bus = host.MessageBus();
             var id = Guid.NewGuid();
             var cache = host.Services.GetRequiredService<IFusionCache>();
             await cache.SetAsync(CreatedLocallyHandler.CacheKey(id), "old", token: cancellation).ConfigureAwait(true);
@@ -517,7 +517,7 @@ public sealed class MessagingTests
 
     private static async Task VerifyTenantMessagesAsync(IHost host, CancellationToken cancellation)
     {
-        var bus = host.Services.GetRequiredService<IMessageBus>();
+        var bus = host.MessageBus();
         var alpha = new CreateTenantRecord(Guid.NewGuid(), "alpha");
         var beta = new CreateTenantRecord(Guid.NewGuid(), "beta");
         var results = await Task.WhenAll(bus.InvokeForTenantAsync<ErrorOr<Guid>>("alpha", alpha, cancellation), bus.InvokeForTenantAsync<ErrorOr<Guid>>("beta", beta, cancellation)).ConfigureAwait(false);

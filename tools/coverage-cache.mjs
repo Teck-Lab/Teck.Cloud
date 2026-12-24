@@ -11,6 +11,10 @@ const cacheRoot = () =>
 const normalized = (value) => value.replaceAll("\\", "/");
 const keycloakProjects = new Set([
   "tests/integration/Commerce.IntegrationTests/Commerce.IntegrationTests.csproj",
+  "tests/integration/Orders.IntegrationTests/Orders.IntegrationTests.csproj",
+  "tests/integration/Licensing.IntegrationTests/Licensing.IntegrationTests.csproj",
+  "tests/integration/CustomerGateway.IntegrationTests/CustomerGateway.IntegrationTests.csproj",
+  "tests/integration/AdminGateway.IntegrationTests/AdminGateway.IntegrationTests.csproj",
   "tests/integration/SharedKernel.Infrastructure.IntegrationTests/SharedKernel.Infrastructure.IntegrationTests.csproj",
 ]);
 
@@ -110,7 +114,7 @@ function included(relative, { directories, links }) {
   )
     return true;
   if (directories.some((directory) => relative.startsWith(`${directory}/`))) return true;
-  if (relative.startsWith("docs/contracts/commerce/") && relative.endsWith(".md")) return false;
+  if (relative.startsWith("contracts/commerce/") && relative.endsWith(".md")) return false;
   return links.some((pattern) => path.matchesGlob(relative, pattern));
 }
 

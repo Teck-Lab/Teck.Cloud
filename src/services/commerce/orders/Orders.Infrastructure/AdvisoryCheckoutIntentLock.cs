@@ -7,7 +7,7 @@ namespace Teck.Cloud.Commerce.Orders.Infrastructure;
 
 /// <summary>Process-independent PostgreSQL advisory locks for one checkout intent scope.</summary>
 /// <param name="context">The Orders write context whose active transaction holds the lock.</param>
-public sealed class AdvisoryCheckoutIntentLock(OrdersWriteDbContext context) : Application.Orders.Checkout.ICheckoutIntentLock
+public sealed class AdvisoryCheckoutIntentLock(OrdersWriteDbContext context) : Application.Orders.Ports.ICheckoutIntentLock
 {
     /// <inheritdoc/>
     public Task AcquireAsync(string tenantId, string subjectId, CancellationToken cancellationToken)

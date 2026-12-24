@@ -6,14 +6,10 @@
     <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
     <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
     <RootNamespace>Commerce.IntegrationTests</RootNamespace>
-    <GenerateCommerceHandlers Condition="'$(GenerateCommerceHandlers)' == ''">false</GenerateCommerceHandlers>
   </PropertyGroup>
-  <ItemGroup Condition="'$(GenerateCommerceHandlers)' != 'true'">
-    <Compile Remove="Infrastructure/CommerceHandlerGeneration.cs" />
-    <Compile Remove="Tests/CommerceHandlerGenerationTests.cs" />
-  </ItemGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Commerce.TestSupport" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
@@ -26,13 +22,12 @@
     <PackageReference Include="Testcontainers.PostgreSql" />
     <PackageReference Include="Testcontainers.RabbitMq" />
     <PackageReference Include="Testcontainers.Redis" />
-    <Compile Include="../../fixtures/Containers/TestRedis.cs" Link="TestRedis.cs" />
-    <Compile Include="../../fixtures/Containers/TestBroker.cs" Link="TestBroker.cs" />
     <PackageReference Include="Testcontainers.Keycloak" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
     <PackageReference Include="Standard.Licensing" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../../fixtures/Commerce.TestSupport/Commerce.TestSupport.csproj" />
     <ProjectReference Include="../../../src/shared/Commerce.Contracts/Commerce.Contracts.csproj" />
     <ProjectReference Include="../../../src/shared/SharedKernel.Infrastructure/SharedKernel.Infrastructure.csproj" />
     <ProjectReference Include="../../../src/services/commerce/orders/Orders.Host/Orders.Host.csproj" />
@@ -41,12 +36,11 @@
     <ProjectReference Include="../../../src/services/gateway/admin-gateway/AdminGateway.Host/AdminGateway.Host.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="../../fixtures/Identity.Protocol/KeycloakFixtureImage.cs" Link="KeycloakFixtureImage.cs" />
     <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="testconfig.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../src/aspire/Teck.Cloud.AppHost/Identity/**/*" Link="Identity/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../../../docs/contracts/commerce/v1/*.openapi.yaml" Link="Contracts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../../../docs/contracts/commerce/v1/edge-topology.json" Link="Contracts/edge-topology.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../contracts/commerce/http/v1/*.openapi.yaml" Link="Contracts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../contracts/commerce/http/v1/edge-topology.json" Link="Contracts/edge-topology.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Infrastructure/Baselines/*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

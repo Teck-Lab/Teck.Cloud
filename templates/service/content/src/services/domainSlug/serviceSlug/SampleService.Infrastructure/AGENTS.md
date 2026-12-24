@@ -1,0 +1,3 @@
+# SampleService Infrastructure
+
+Use SampleServiceWriteDbContext for migrations and tracked changes. SampleServiceReadDbContext can use the configured replica. Keep separate mappings in Database/Configurations/Read and Write. Review `docs/shared-kernel/runtime.md` before adding clients or messaging.

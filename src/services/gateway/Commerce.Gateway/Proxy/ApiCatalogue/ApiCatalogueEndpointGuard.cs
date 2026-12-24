@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Net.Http.Headers;
 using Teck.Cloud.Commerce.Gateway.Errors;
+using Teck.Cloud.Commerce.Gateway.Http;
 
 namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 
@@ -111,8 +112,7 @@ internal sealed class ApiCatalogueEndpointGuard
 
         if (result.Kind == ApiCatalogueDocumentResultKind.Unavailable)
         {
-            await CommerceEdgeProblems
-                .WriteAsync(context, CommerceProblemFactory.DependencyUnavailable())
+            await CommerceHttpResults.WriteProblemAsync(context, CommerceProblemFactory.DependencyUnavailable())
                 .ConfigureAwait(false);
             return;
         }

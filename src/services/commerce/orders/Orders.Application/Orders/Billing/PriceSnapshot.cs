@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Domain.Aggregates.Orders;
 
 namespace Teck.Cloud.Commerce.Orders.Application.Orders.Billing;

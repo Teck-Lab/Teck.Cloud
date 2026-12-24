@@ -10,39 +10,49 @@ being changed; do not load every sibling instruction file or the entire docs tre
 When work crosses a boundary, read the instructions for that boundary too.
 Before designing tests, read the relevant tests guidance below.
 
-| Working area                                | Scoped instructions                                          |
-| ------------------------------------------- | ------------------------------------------------------------ |
-| Service slices, endpoints and domain models | [services](src/services/AGENTS.md)                           |
-| Shared .NET contracts and adapters          | [shared](src/shared/AGENTS.md), then the project's AGENTS.md |
-| Web/mobile applications                     | [apps](src/apps/AGENTS.md)                                   |
-| Shared TypeScript packages                  | [packages](src/packages/AGENTS.md)                           |
-| Local stack and AppHost                     | [Aspire](src/aspire/AGENTS.md)                               |
-| Unit/integration/architecture/E2E           | [tests](tests/AGENTS.md), then the test lane's AGENTS.md     |
-| Kubernetes manifests                        | [deployment](deployment/AGENTS.md)                           |
-| GitHub workflows and dependency automation  | [GitHub](.github/AGENTS.md)                                  |
-| Repository scripts and coverage tooling     | [tools](tools/AGENTS.md)                                     |
-| Documentation and instruction maintenance   | [docs](docs/AGENTS.md)                                       |
+| Working area                                | Scoped instructions                                                                            |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Service slices, endpoints and domain models | [services](src/services/AGENTS.md) and [layout](docs/architecture/service-structure.md#layout) |
+| YARP routes and gateway operations          | [gateways](src/services/gateway/AGENTS.md)                                                     |
+| Validation and public errors                | [HTTP and message validation](docs/development/validation.md)                                  |
+| Versioned API, RPC and event contracts      | [contracts](contracts/AGENTS.md)                                                               |
+| Shared .NET contracts and adapters          | [shared](src/shared/AGENTS.md), then the project's AGENTS.md                                   |
+| Web/mobile applications                     | [apps](src/apps/AGENTS.md)                                                                     |
+| Shared TypeScript packages                  | [packages](src/packages/AGENTS.md)                                                             |
+| Local stack and AppHost                     | [Aspire](src/aspire/AGENTS.md)                                                                 |
+| Unit/integration/architecture/E2E           | [tests](tests/AGENTS.md), then the test lane's AGENTS.md                                       |
+| Kubernetes manifests                        | [deployment](deployment/AGENTS.md)                                                             |
+| GitHub workflows and dependency automation  | [GitHub](.github/AGENTS.md)                                                                    |
+| Repository scripts and coverage tooling     | [tools](tools/AGENTS.md)                                                                       |
+| Documentation and instruction maintenance   | [docs](docs/AGENTS.md) and [index](docs/README.md)                                             |
 
 ## Repository-wide rules
 
+- For a new stateful service, HTTP slice, command or query, use the
+  [repository templates](docs/development/service-templates.md) where applicable.
+  Adapt the result to the approved contract and test the behavior before delivery.
+
 - Keep the src/apps, services, packages, shared and aspire boundaries. For layout
-  or project-graph changes, read [architecture](docs/architecture.md). Do not
+  or project-graph changes, read [architecture](docs/architecture/overview.md). Do not
   create empty business projects or copy old service inventories.
 - Bun owns JS dependencies and bun.lock. Keep Nx plugins aligned; use repository
   scripts and native language toolchains. Add actual project/runtime/codegen
   dependency edges; affected selection must include transitive consumers.
-- .NET packages belong in Directory.Packages.props. Warnings are errors in source
-  and tests. For C# or build-policy changes, read [quality](docs/dotnet-quality.md);
+- Before adding a helper or dependency, check the selected framework and the
+  [package guidance](docs/development/dotnet-quality.md#packages-and-source-generators).
+  Prefer the supported framework API when it meets the contract.
+- .NET package versions belong in [Directory.Packages.props](Directory.Packages.props). Warnings are errors in source
+  and tests. For C# or build-policy changes, read [quality](docs/development/dotnet-quality.md);
   do not weaken analyzers or remove generated compilation inputs. Run
   bun run verify:dotnet-policy after changing packages, analyzers or C# policy.
 - Start RED/GREEN with the smallest useful test at the
-  [smallest real boundary](docs/testing.md). Verify assembled behavior where a
-  narrower test cannot prove it. [Coverage](docs/coverage.md) is optional.
+  [smallest real boundary](docs/testing/strategy.md). Verify assembled behavior where a
+  narrower test cannot prove it. [Coverage](docs/testing/coverage.md) is optional.
   Run applicable tests and never skip assertions to conceal a regression.
 - Tenant-owned work requires validated scope; no default-tenant or global fallback.
   Never commit credentials, expose secrets in telemetry, or bypass ownership/auth.
 - Before asserting existing behavior, trace inherited contracts, callers,
-  registrations and tests. Use [the verification gate](docs/agent-instructions.md#verify-a-contract-before-claiming-it-works)
+  registrations and tests. Use [the verification gate](docs/development/agent-instructions.md#verify-a-contract-before-claiming-it-works)
   for foundation changes.
 - Run checks appropriate to the changed paths; report what actually passed and
   what remains unverified. Empty target sets and documentation are not evidence.
@@ -51,7 +61,7 @@ Before designing tests, read the relevant tests guidance below.
   proposed CI or runtime check can access its target artifact; CI-built images
   are not registry images unless a publication step supplies a digest.
 - Runtime agent roles and orchestration skills belong in the host/plugin.
-  Maintain these scoped rules using [the instruction map](docs/agent-instructions.md).
+  Maintain these scoped rules using [the instruction map](docs/development/agent-instructions.md).
 
 ## Git and GitHub publication
 
@@ -68,11 +78,13 @@ Before designing tests, read the relevant tests guidance below.
   grants no permission.
 - **Human developers** use their own Git and GitHub accounts as usual.
 
-Within approved scope, routine corrections, target sync and branch updates do
-not require another plan approval. Preserve explicit holds and repeat review
-and required checks on each new head.
+Within approved scope, routine corrections and target sync do not require
+another plan approval. A newer `main` alone does not invalidate review.
+Preserve explicit pins and holds. Renew review and required checks for a new
+PR head or a different target branch. Follow the [merge queue](docs/delivery/ci.md#merge-queue)
+for final PRs to `main`.
 
-Everyone follows Conventional Commits, [local checks](docs/ci.md#local-commit-checks),
+Everyone follows Conventional Commits, [local checks](docs/delivery/ci.md#local-commit-checks),
 branch protections and required CI. Link each PR to its owning issue. Before
 merging, confirm acceptance, the live target, the reviewed head and passing
 required checks. Leave signature enforcement to GitHub branch rules. Skip

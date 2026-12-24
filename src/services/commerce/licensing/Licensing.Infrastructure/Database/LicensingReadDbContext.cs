@@ -1,8 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Persistence.Database;
-using Teck.Cloud.Commerce.Licensing.Domain.Aggregates.LicenseGenerations;
-using Teck.Cloud.Commerce.Licensing.Domain.Aggregates.LicenseGrants;
+using Teck.Cloud.Commerce.Licensing.Application.Entitlements.ReadModels;
 
 namespace Teck.Cloud.Commerce.Licensing.Infrastructure.Database;
 
@@ -17,10 +16,10 @@ public sealed class LicensingReadDbContext(
     : ScopedDbContext(options, operation, readOnly: true, clock)
 {
     /// <summary>Gets license grants.</summary>
-    public DbSet<LicenseGrant> Grants => Set<LicenseGrant>();
+    public DbSet<LicenseGrantReadModel> Grants => Set<LicenseGrantReadModel>();
 
     /// <summary>Gets generation fences.</summary>
-    public DbSet<LicenseGeneration> Generations => Set<LicenseGeneration>();
+    public DbSet<LicenseGenerationReadModel> Generations => Set<LicenseGenerationReadModel>();
 
     /// <inheritdoc/>
     protected override void OnModelCreating(ModelBuilder modelBuilder)

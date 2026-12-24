@@ -3,6 +3,9 @@
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
     <RootNamespace>Teck.Cloud.Commerce.Orders.Host</RootNamespace>
+    <GenerateSerializerContexts>true</GenerateSerializerContexts>
+    <GeneratorCliVersion>9.0.0</GeneratorCliVersion>
+    <SerializerContextOutputPath>$(BaseIntermediateOutputPath)$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/FastEndpoints</SerializerContextOutputPath>
     <!-- The alternate lockfile is a restore input only; never an SDK default item. -->
     <DefaultItemExcludes>$(DefaultItemExcludes);packages.codegen.lock.json</DefaultItemExcludes>
   </PropertyGroup>
@@ -11,7 +14,12 @@
     <NuGetLockFilePath>packages.codegen.lock.json</NuGetLockFilePath>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Include both generated inputs even on a clean build, before the files exist. -->
+    <Compile Include="$(SerializerContextOutputPath)/SerializerContexts.g.cs" />
+    <Compile Include="$(SerializerContextOutputPath)/SerializerContextExtensions.g.cs" />
+    <Content Remove="dotnet-tools.json" />
     <PackageReference Include="ErrorOr" />
+    <PackageReference Include="FastEndpoints.Generator" PrivateAssets="all" />
     <PackageReference Include="Grpc.AspNetCore" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" />
     <PackageReference Include="Riok.Mapperly" PrivateAssets="all" />

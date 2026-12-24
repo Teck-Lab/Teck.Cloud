@@ -22,7 +22,8 @@ shared Aspire Identity/runtime.json descriptor. KIND loads that exact candidate 
 its owned node before applying this overlay. This is a single-instance local topology,
 not a production HA or backup policy.
 
-Environment composition supplies identity-realm from the shared realm file and an
+Environment composition builds identity-realm from the shared realm file and Orders
+Authorization Services settings. It supplies an
 identity-bootstrap Secret with generated bootstrap/admin-gateway/customer-gateway
 credentials. No checked-in credential or separate hand-maintained realm is used.
 CNPG supplies the database application Secret. Shared realm changes affect new imports;

@@ -1,8 +1,11 @@
 using ArchUnitNET.Domain;
 using ArchUnitNET.Loader;
+using ArchUnitNET.xUnitV3;
+using Microsoft.AspNetCore.Builder;
 using SharedKernel.Core.Domain;
 using Teck.Cloud.ArchitectureRules;
 using Xunit;
+using static ArchUnitNET.Fluent.ArchRuleDefinition;
 
 namespace Commerce.ArchitectureTests;
 
@@ -16,6 +19,24 @@ public sealed class CommerceServiceArchitectureTests
     private static readonly Architecture LicensingArchitecture = new ArchLoader()
         .LoadAssemblies([.. CommerceAssemblies.LicensingLayers, typeof(BaseEntity).Assembly])
         .Build();
+
+    /// <summary>All custom HTTP handlers belong in FastEndpoints, including probes and private routes.</summary>
+    [Fact]
+    public void CommerceHostsDoNotMapMinimalApiHandlers()
+    {
+        var hosts = new ArchLoader()
+            .LoadAssemblies([
+                typeof(EndpointRouteBuilderExtensions).Assembly,
+                .. CommerceAssemblies.OrdersLayers,
+                .. CommerceAssemblies.LicensingLayers,
+                .. CommerceAssemblies.Gateways,
+                typeof(SharedKernel.Infrastructure.Hosting.ServiceApi).Assembly,
+            ])
+            .Build();
+
+        Types().That().DoNotResideInAssembly(typeof(EndpointRouteBuilderExtensions).Assembly)
+            .Should().NotDependOnAny(typeof(EndpointRouteBuilderExtensions)).Check(hosts);
+    }
 
     /// <summary>Orders keeps the Domain/Application/Infrastructure/Host direction and slice conventions.</summary>
     [Fact]

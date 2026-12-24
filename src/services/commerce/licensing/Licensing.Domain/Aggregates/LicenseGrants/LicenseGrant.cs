@@ -182,19 +182,6 @@ public sealed class LicenseGrant : BaseEntity, IAggregateRoot, ITenantScoped
         return true;
     }
 
-    /// <summary>Checks the grant is still usable for its exact generation and UTC instant.</summary>
-    /// <param name="desiredRevision">The requested desired generation.</param>
-    /// <param name="utcNow">The current UTC instant.</param>
-    /// <returns>True when this grant is an active, current, unexpired document.</returns>
-    public bool IsUsable(uint desiredRevision, DateTimeOffset utcNow) =>
-        State == LicenseGrantState.Active
-        && DesiredRevision == desiredRevision
-        && LicenseRevision is > 0
-        && KeyId is not null
-        && Document is not null
-        && ExpiresAt is { } expires
-        && expires > utcNow.ToUniversalTime();
-
     private static ErrorOr<(string TenantId, string AddOnCodes)> ValidateBinding(
         string tenantId,
         Guid orderId,

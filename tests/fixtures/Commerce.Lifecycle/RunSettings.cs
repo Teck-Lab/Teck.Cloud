@@ -13,6 +13,7 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
     internal const string CustomerRealm = "commerce-customer";
     internal const string AdminRealm = "commerce-admin";
     internal const string Account = "acct_commerce_fixture";
+    internal const string OrdersMessagingSchema = "orders_messaging";
     private const string Transport = "IsolatedDevelopment";
     private const string Token = "/protocol/openid-connect/token";
     private readonly Dictionary<string, string> _secrets = InitialSecrets();
@@ -32,8 +33,6 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
     internal Dictionary<string, Guid> Tenants { get; } = new(StringComparer.Ordinal);
 
     internal Dictionary<string, Guid> Placements { get; } = new(StringComparer.Ordinal) { ["shared"] = Guid.NewGuid(), ["dedicated"] = Guid.NewGuid() };
-
-    internal IReadOnlyDictionary<string, string> Settings(string resource) => _settings[resource];
 
     internal string Secret(string name)
     {
@@ -176,7 +175,7 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         env["ConnectionStrings__orders"] = Database("orders");
         env["ConnectionStrings__orders-read"] = Database("orders");
         env["CommerceOrders__Redis__Standalone"] = "false";
-        env["CommerceOrders__MessagingSchema"] = "orders_messaging";
+        env["CommerceOrders__MessagingSchema"] = OrdersMessagingSchema;
         env["CommerceOrders__Cursor__SigningKey"] = Secret("cursor");
         env["CommerceOrders__Listen__HttpUrl"] = Origin("orders");
         env["CommerceOrders__Listen__GrpcUrl"] = Origin("orders", "grpc");
@@ -244,8 +243,6 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         env["ConnectionStrings__LicensingRead"] = Database("licensing");
         env["CommerceLicensing__Grpc__ListenUrl"] = Origin("licensing", "grpc");
         env["CommerceLicensing__Grpc__CleartextHttp2"] = "true";
-        env["CommerceLicensing__Database__AutoMigrate"] = "true";
-        env["CommerceLicensing__Messaging__AutoCreate"] = "true";
         env["CommerceLicensing__Redis__Standalone"] = "false";
         var pair = KeyGenerator.Create().GenerateKeyPair();
         env["CommerceLicensing__ActiveKeyId"] = "K1";

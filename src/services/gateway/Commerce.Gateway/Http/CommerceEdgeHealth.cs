@@ -1,20 +1,27 @@
+using FastEndpoints;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using SharedKernel.Infrastructure.Hosting;
 
 namespace Teck.Cloud.Commerce.Gateway.Http;
 
-/// <summary>Minimal operational probes for edge processes that own no database or broker.</summary>
+/// <summary>Exposes only process probes on the public proxy hosts.</summary>
 public static class CommerceEdgeHealth
 {
-    /// <summary>Maps liveness, startup and process readiness without dependency probes owned by backend services.</summary>
-    /// <param name="app">The edge application.</param>
+    /// <summary>Registers only the health endpoint, keeping catalogue routes off the proxy listener.</summary>
+    /// <param name="services">Gateway services.</param>
+    public static void AddCommerceEdgeHealth(this IServiceCollection services)
+    {
+        List<Type>[] endpoints = [[typeof(EdgeHealthEndpoint)]];
+        _ = services.AddFastEndpoints(endpoints);
+    }
+
+    /// <summary>Maps the three process probes.</summary>
+    /// <param name="app">The public gateway application.</param>
     /// <returns>The application.</returns>
     public static WebApplication MapCommerceEdgeHealth(this WebApplication app)
     {
-        ArgumentNullException.ThrowIfNull(app);
-        _ = app.MapGet("/health/live", () => Results.Text("live")).AllowAnonymous().ExcludeFromDescription();
-        _ = app.MapGet("/health/startup", () => Results.Text("started")).AllowAnonymous().ExcludeFromDescription();
-        _ = app.MapGet("/health/ready", () => Results.Text("ready")).AllowAnonymous().ExcludeFromDescription();
+        app.UseServiceApi();
         return app;
     }
 }

@@ -1,4 +1,5 @@
 using System.Globalization;
+using SharedKernel.Infrastructure.Hosting;
 
 namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 
@@ -43,14 +44,6 @@ internal static class ApiCatalogueContracts
     /// <summary>The deadline applied to every upstream refresh.</summary>
     internal static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(2);
 
-    private const string OrdersService = "orders";
-
-    private const string LicensingService = "licensing";
-
-    private const string OrdersPrefix = OrdersService + "-v";
-
-    private const string LicensingPrefix = LicensingService + "-v";
-
     /// <summary>Parses a configured <c lang="text">&lt;service&gt;-v&lt;major&gt;</c> document identity.</summary>
     /// <param name="value">The configured document identity.</param>
     /// <param name="service">The owning service when the identity is valid.</param>
@@ -58,19 +51,12 @@ internal static class ApiCatalogueContracts
     /// <returns>True only for a configured service and a canonical positive major version.</returns>
     internal static bool TryParseDocumentIdentity(string? value, out string service, out int majorVersion)
     {
-        if (value is not null)
+        var separator = value?.LastIndexOf("-v", StringComparison.Ordinal) ?? -1;
+        if (value is not null && separator > 0 && ServiceApi.IsValidServiceName(value[..separator])
+            && TryParseMajorVersion(value.AsSpan(separator + 2), out majorVersion))
         {
-            if (value.StartsWith(OrdersPrefix, StringComparison.Ordinal))
-            {
-                service = OrdersService;
-                return TryParseMajorVersion(value.AsSpan(OrdersPrefix.Length), out majorVersion);
-            }
-
-            if (value.StartsWith(LicensingPrefix, StringComparison.Ordinal))
-            {
-                service = LicensingService;
-                return TryParseMajorVersion(value.AsSpan(LicensingPrefix.Length), out majorVersion);
-            }
+            service = value[..separator];
+            return true;
         }
 
         service = string.Empty;
@@ -83,6 +69,7 @@ internal static class ApiCatalogueContracts
         majorVersion = 0;
         return !suffix.IsEmpty
             && suffix[0] != '0'
+            && !suffix.ContainsAnyExceptInRange('0', '9')
             && int.TryParse(suffix, NumberStyles.None, CultureInfo.InvariantCulture, out majorVersion)
             && majorVersion > 0;
     }

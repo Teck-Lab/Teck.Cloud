@@ -1,14 +1,18 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using FluentValidation;
 using SharedKernel.Core.CQRS;
 using Xunit;
-using Assembly = System.Reflection.Assembly;
 
 namespace Teck.Cloud.ArchitectureRules;
 
 /// <summary>Enforces capability-based vertical slices in a service Application project.</summary>
 public static class ApplicationSliceRules
 {
+    private const string EventManifestTypeName = "JasperFx.Generated.DiscoveredEventModels";
+    private const string EventRootsTypeName = "JasperFx.Generated.DiscoveredEventModelsRoots";
+
     /// <summary>
     /// Requires application types to use the Application root namespace, and requires commands,
     /// queries, validators and their static Wolverine handlers to be colocated at
@@ -65,14 +69,55 @@ public static class ApplicationSliceRules
         .Where(type => !type.IsNested
             && !string.Equals(type.Name, "<Module>", StringComparison.Ordinal)
             && !type.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false)
-            && !IsJasperFxEventManifest(type));
+            && !IsVerifiedJasperFxGeneratedType(type, assembly));
+
+    /// <summary>Recognizes the source-generated JasperFx event model manifest and its AOT roots type.</summary>
+    /// <param name="type">The candidate generated type.</param>
+    /// <param name="assembly">The assembly containing the type.</param>
+    /// <returns>Whether the type matches a verified JasperFx generated type.</returns>
+    private static bool IsVerifiedJasperFxGeneratedType(Type type, Assembly assembly) =>
+        IsJasperFxEventManifest(type) || IsJasperFxEventRoots(type, assembly);
 
     /// <summary>Recognizes the internal static manifest emitted without CompilerGeneratedAttribute.</summary>
     /// <param name="type">The candidate generated type.</param>
     /// <returns>Whether the type matches the JasperFx event manifest.</returns>
     private static bool IsJasperFxEventManifest(Type type) =>
-        type is { IsNotPublic: true, IsAbstract: true, IsSealed: true }
-        && string.Equals(type.FullName, "JasperFx.Generated.DiscoveredEventModels", StringComparison.Ordinal);
+        type is { IsClass: true, IsNotPublic: true, IsAbstract: true, IsSealed: true }
+        && string.Equals(type.FullName, EventManifestTypeName, StringComparison.Ordinal);
+
+    /// <summary>Recognizes the generated module initializer that roots the event manifest for AOT.</summary>
+    /// <param name="type">The candidate generated type.</param>
+    /// <param name="assembly">The assembly containing the type.</param>
+    /// <returns>Whether the type matches the JasperFx event model roots emitted by the source generator.</returns>
+    private static bool IsJasperFxEventRoots(Type type, Assembly assembly)
+    {
+        if (type is not { IsClass: true, IsNotPublic: true, IsAbstract: true, IsSealed: true }
+            || !string.Equals(type.FullName, EventRootsTypeName, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var manifest = assembly.GetType(EventManifestTypeName, throwOnError: false);
+        return manifest is not null
+            && IsJasperFxEventManifest(manifest)
+            && type.GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
+                .Any(method => IsJasperFxEventRootsMethod(method, assembly));
+    }
+
+    private static bool IsJasperFxEventRootsMethod(MethodInfo method, Assembly assembly)
+    {
+        var dependency = method.GetCustomAttribute<DynamicDependencyAttribute>(inherit: false);
+        return string.Equals(method.Name, "Root", StringComparison.Ordinal)
+            && method.IsStatic
+            && !method.IsPublic
+            && method.ReturnType == typeof(void)
+            && method.GetParameters().Length == 0
+            && method.IsDefined(typeof(ModuleInitializerAttribute), inherit: false)
+            && dependency is not null
+            && dependency.MemberTypes == DynamicallyAccessedMemberTypes.All
+            && string.Equals(dependency.TypeName, EventManifestTypeName, StringComparison.Ordinal)
+            && string.Equals(dependency.AssemblyName, assembly.GetName().Name, StringComparison.Ordinal);
+    }
 
     private static IEnumerable<Type> GetValidatedTypes(Type validator) => validator.GetInterfaces()
         .Where(contract => contract.IsGenericType && contract.GetGenericTypeDefinition() == typeof(IValidator<>))

@@ -79,7 +79,6 @@ internal sealed class ApiCatalogueOptions
         var transport = ParseTransport(configuration["Commerce:ServiceTransport"] ?? configuration["Commerce:Transport"]);
         var trust = ApiCatalogueTrustPolicy.Load(section.GetSection("Trust"));
         var topology = CommerceGatewayOptions.Load(configuration, environment);
-        var fixtureVersions = string.Equals(environment.EnvironmentName, "Testing", StringComparison.OrdinalIgnoreCase);
         return new ApiCatalogueOptions
         {
             Enabled = true,
@@ -93,8 +92,7 @@ internal sealed class ApiCatalogueOptions
                 section.GetSection("Clusters"),
                 transport,
                 trust,
-                topology.OrdersHttpAddress,
-                fixtureVersions),
+                topology.OrdersHttpAddress),
         };
     }
 
@@ -138,21 +136,19 @@ internal sealed class ApiCatalogueOptions
     private static FrozenDictionary<string, Uri> LoadClusters(
         IConfigurationSection section,
         IdentityTransport transport,
-        Uri ordersOrigin,
-        bool fixtureVersions)
+        Uri ordersOrigin)
     {
         var clusters = new Dictionary<string, Uri>(StringComparer.Ordinal);
         foreach (var child in section.GetChildren())
         {
             var clusterId = child.Key;
-            if (!ApiCatalogueContracts.TryParseDocumentIdentity(clusterId, out var service, out var majorVersion))
+            if (!ApiCatalogueContracts.TryParseDocumentIdentity(clusterId, out _, out _))
             {
                 throw new InvalidOperationException(
                     ClustersKey + " keys must be canonical <service>-v<major> ClusterId values"
-                    + " with service orders or licensing and a canonical positive major version.");
+                    + " with a lowercase service slug and a canonical positive major version.");
             }
 
-            RequireSupportedVersion(ClustersKey, clusterId, service, majorVersion, fixtureVersions);
             var origin = ParseClusterOrigin(child[OriginKey], transport, clusterId);
             if (string.Equals(clusterId, CommerceEdgeRouteTable.OrdersClusterId, StringComparison.Ordinal)
                 && !origin.Equals(ordersOrigin))
@@ -176,11 +172,10 @@ internal sealed class ApiCatalogueOptions
         IConfigurationSection clustersSection,
         IdentityTransport transport,
         ApiCatalogueTrustPolicy trust,
-        Uri ordersOrigin,
-        bool fixtureVersions)
+        Uri ordersOrigin)
     {
-        var configured = ReadConfiguredDocuments(section, fixtureVersions);
-        var clusters = LoadClusters(clustersSection, transport, ordersOrigin, fixtureVersions);
+        var configured = ReadConfiguredDocuments(section);
+        var clusters = LoadClusters(clustersSection, transport, ordersOrigin);
         var documents = new List<ApiCatalogueDocumentBinding>(configured.Count);
         foreach (var (id, service, majorVersion, child) in configured)
         {
@@ -219,8 +214,7 @@ internal sealed class ApiCatalogueOptions
     }
 
     private static List<(string Id, string Service, int MajorVersion, IConfigurationSection Child)> ReadConfiguredDocuments(
-        IConfigurationSection section,
-        bool fixtureVersions)
+        IConfigurationSection section)
     {
         var configured = new List<(string Id, string Service, int MajorVersion, IConfigurationSection Child)>();
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -231,10 +225,8 @@ internal sealed class ApiCatalogueOptions
             {
                 throw new InvalidOperationException(
                     DocumentsKey + " entries must use a configured <service>-v<major> document identity"
-                    + " with service orders or licensing and a canonical positive major version.");
+                    + " with a lowercase service slug and a canonical positive major version.");
             }
-
-            RequireSupportedVersion(DocumentsKey, id, service, majorVersion, fixtureVersions);
 
             if (!ids.Add(id))
             {
@@ -258,26 +250,6 @@ internal sealed class ApiCatalogueOptions
         }
 
         return configured;
-    }
-
-    private static void RequireSupportedVersion(
-        string key,
-        string identity,
-        string service,
-        int majorVersion,
-        bool fixtureVersions)
-    {
-        var fixtureVersion = majorVersion == 2
-            && string.Equals(service, "orders", StringComparison.Ordinal)
-            && fixtureVersions;
-        if (majorVersion != 1 && !fixtureVersion)
-        {
-            throw new InvalidOperationException(
-                key + " entry '" + identity + "' uses major version "
-                + majorVersion.ToString(CultureInfo.InvariantCulture)
-                + "; only the v1 service contracts are authoritative and the isolated orders-v2 fixture is"
-                + " permitted only in Testing.");
-        }
     }
 
     private static FrozenSet<string> LoadOperationIds(IConfigurationSection documentSection, string documentId)

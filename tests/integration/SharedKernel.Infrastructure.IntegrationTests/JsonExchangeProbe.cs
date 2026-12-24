@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using RabbitMQ.Client;
 using Shouldly;
@@ -18,7 +17,7 @@ internal static class JsonExchangeProbe
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
-        var bus = host.Services.GetRequiredService<IMessageBus>();
+        var bus = host.MessageBus();
         var desired = new JsonDesiredProbe { RecordId = Guid.NewGuid(), TenantId = Guid.NewGuid().ToString("D"), Revision = 7 };
         var state = new JsonStateProbe { RecordId = Guid.NewGuid(), State = "active", DesiredRevision = 7 };
         await bus.PublishAsync(desired).ConfigureAwait(false);
