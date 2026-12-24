@@ -1,6 +1,6 @@
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 
-namespace Teck.Cloud.Commerce.Orders.Host.Http.GetCommerceOrder;
+namespace Teck.Cloud.Commerce.Orders.Host.Http.Common;
 
 /// <summary>Customer-visible order with its confirmed license.</summary>
 /// <param name="OrderId">Order identifier.</param>

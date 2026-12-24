@@ -1,7 +1,9 @@
 # .NET business services and gateways
 
 Before changing a service, read the [canonical layout](../../docs/service-structure.md#layout)
-and the relevant layer instructions. See [Orders](commerce/orders/AGENTS.md),
+and the relevant layer instructions. Check [architecture](../../docs/architecture.md#service-conventions)
+for boundaries and [package selection](../../docs/dotnet-quality.md#packages-and-source-generators)
+before adding dependencies or custom framework code. See [Orders](commerce/orders/AGENTS.md),
 [Licensing](commerce/licensing/AGENTS.md) and [gateways](gateway/AGENTS.md).
 When adding its real Domain/Application/Infrastructure/Host projects, add focused
 AGENTS.md files using [the layer checklist](../../docs/agent-instructions.md#new-service-layers).
@@ -32,6 +34,7 @@ Do not create empty projects just to host instructions.
   health-check registrations on their native middleware.
 - For protected business HTTP endpoints, declare the Keycloak resource and scope
   directly with `Options(ep => ep.RequireProtectedResource(resource, scope))`.
+  Follow [Keycloak composition](../../docs/keycloak-authservices.md).
   Keep the issuer, audience, tenant and ownership checks. Provision the matching
   Authorization Services permissions and test both grant and denial.
 - Put inbound RPCs in `Host/Grpc/`, outgoing calls in `Infrastructure/Clients/<Dependency>/`

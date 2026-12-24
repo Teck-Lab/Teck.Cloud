@@ -12,6 +12,21 @@ The corresponding middleware runs them before endpoint handlers and returns
 RFC-compatible Problem Details with status 400 for invalid input. Keep these validators
 stateless because FastEndpoints reuses validator instances.
 
+Bind route, query, header and body inputs from their declared sources. Validate
+required IDs, formats and ranges in `Validator<TRequest>`. Keep state-dependent
+decisions in application handlers and enforce durable uniqueness in storage.
+Share a request and validator in `Http/Common/` only when the input rules match.
+
+The Orders HTTP service keeps the gateway's stable `code` and adds an `errors` array for validation
+failures. Each entry supplies a name, reason and code. Use public messages only.
+Never echo attempted values, raw JSON errors, keys or dependency details. Forward
+the full ErrorOr error list to the host mapper. The endpoint still owns its
+success response. Test both outcomes through HTTP, including header binding and
+generated [OpenAPI](service-structure.md#api-documentation).
+The [v1 gateway contract](contracts/commerce/v1/edge-and-service-http.md)
+projects only its allowlisted Problem fields. Public clients can rely on the
+status and stable code. The service validation list stays internal.
+
 The `ApiTests` WebApplicationFactory test posts both invalid and valid requests through
 the actual HTTP pipeline. It asserts the error status and Problem Details body, then
 checks that valid input reaches the endpoint and is returned successfully. This is a

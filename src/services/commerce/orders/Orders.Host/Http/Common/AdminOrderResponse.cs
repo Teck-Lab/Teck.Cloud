@@ -1,6 +1,6 @@
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 
-namespace Teck.Cloud.Commerce.Orders.Host.Http.GetAdminCommerceOrder;
+namespace Teck.Cloud.Commerce.Orders.Host.Http.Common;
 
 /// <summary>Staff-visible order with approval, fulfillment and audit evidence.</summary>
 /// <param name="OrderId">Order identifier.</param>

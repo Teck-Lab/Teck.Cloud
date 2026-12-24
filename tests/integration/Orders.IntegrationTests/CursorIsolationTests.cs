@@ -160,6 +160,7 @@ public sealed class CursorIsolationTests(CommerceKeycloakFixture keycloak)
         denied.Status.ShouldBe(HttpStatusCode.BadRequest, denied.Body);
         denied.IsProblem().ShouldBeTrue(denied.Body);
         denied.Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
+        denied.Json()["errors"]![0]!["reason"]!.GetValue<string>().ShouldBe("The cursor is invalid for this scope.");
         foreach (var id in new[] { first.OrderId, second.OrderId, first.SubscriptionId, second.SubscriptionId })
         {
             denied.Body.ShouldNotContain(id.ToString("D"));

@@ -31,7 +31,10 @@ Before designing tests, read the relevant tests guidance below.
 - Bun owns JS dependencies and bun.lock. Keep Nx plugins aligned; use repository
   scripts and native language toolchains. Add actual project/runtime/codegen
   dependency edges; affected selection must include transitive consumers.
-- .NET packages belong in Directory.Packages.props. Warnings are errors in source
+- Before adding a helper or dependency, check the selected framework and the
+  [package guidance](docs/dotnet-quality.md#packages-and-source-generators).
+  Prefer the supported framework API when it meets the contract.
+- .NET package versions belong in [Directory.Packages.props](Directory.Packages.props). Warnings are errors in source
   and tests. For C# or build-policy changes, read [quality](docs/dotnet-quality.md);
   do not weaken analyzers or remove generated compilation inputs. Run
   bun run verify:dotnet-policy after changing packages, analyzers or C# policy.

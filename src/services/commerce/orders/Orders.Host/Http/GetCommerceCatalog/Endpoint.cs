@@ -23,6 +23,9 @@ public sealed class GetCommerceCatalogEndpoint(IMessageBus bus, OperationContext
         Get("/{version}/commerce/catalog");
         Policies(CommerceAuth.CustomerPolicy);
         Options(builder => builder
+            .ProducesProblem(401)
+            .ProducesProblem(403)
+            .ProducesProblem(503)
             .RequireProtectedResource("catalog", "read")
             .WithName("getCommerceCatalog").WithMetadata(OperationScope.Tenant));
     }
@@ -37,7 +40,7 @@ public sealed class GetCommerceCatalogEndpoint(IMessageBus bus, OperationContext
             ct).ConfigureAwait(false);
         if (result.IsError)
         {
-            _ = await Send.ResultAsync(OrderProblems.From(result.FirstError)).ConfigureAwait(false);
+            _ = await Send.ResultAsync(OrderProblems.From(result.Errors)).ConfigureAwait(false);
             return;
         }
 

@@ -8,7 +8,7 @@ using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Entitlements;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.ListCustomerOrders.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
-using Teck.Cloud.Commerce.Orders.Host.Http.GetCommerceOrder;
+using Teck.Cloud.Commerce.Orders.Host.Http.Common;
 using Wolverine;
 
 namespace Teck.Cloud.Commerce.Orders.Host.Http.ListCommerceOrders;
@@ -20,31 +20,36 @@ namespace Teck.Cloud.Commerce.Orders.Host.Http.ListCommerceOrders;
 public sealed class ListCommerceOrdersEndpoint(
     IMessageBus bus,
     OperationContext operation,
-    CommerceLicenseResolver licenses) : EndpointWithoutRequest<PagedResultDto<CustomerOrderResponse>>
+    CommerceLicenseResolver licenses) : Endpoint<OrderPageRequest, PagedResultDto<CustomerOrderResponse>>
 {
     /// <inheritdoc/>
     public override void Configure()
     {
+        RequestBinder(new RequestBinder<OrderPageRequest>(BindingSource.QueryParams));
         _ = Version(ServiceApi.V1);
         Get("/{version}/commerce/orders");
         Policies(CommerceAuth.CustomerPolicy);
         Options(builder => builder
+            .ProducesProblem(400)
+            .ProducesProblem(401)
+            .ProducesProblem(403)
+            .ProducesProblem(404)
+            .ProducesProblem(503)
             .RequireProtectedResource("orders", "read")
             .WithName("listCommerceOrders").WithMetadata(OperationScope.Tenant));
     }
 
     /// <inheritdoc/>
-    public override async Task HandleAsync(CancellationToken ct)
+    public override async Task HandleAsync(OrderPageRequest req, CancellationToken ct)
     {
-        var limit = uint.TryParse(HttpContext.Request.Query["limit"], out var parsed) ? parsed : 0;
         var tenant = operation.Scope.TenantId!;
         var result = await bus.InvokeForTenantAsync<ErrorOr<PagedResultDto<CustomerOrderDto>>>(
             tenant,
-            new ListCustomerOrdersQuery(tenant, operation.ActorId!, limit, HttpContext.Request.Query["cursor"]),
+            new ListCustomerOrdersQuery(tenant, operation.ActorId!, req.Limit!.Value, req.Cursor),
             ct).ConfigureAwait(false);
         if (result.IsError)
         {
-            _ = await Send.ResultAsync(OrderProblems.From(result.FirstError)).ConfigureAwait(false);
+            _ = await Send.ResultAsync(OrderProblems.From(result.Errors)).ConfigureAwait(false);
             return;
         }
 
@@ -54,7 +59,7 @@ public sealed class ListCommerceOrdersEndpoint(
             var item = await licenses.ResolveAsync(order, ct).ConfigureAwait(false);
             if (item.IsError)
             {
-                _ = await Send.ResultAsync(OrderProblems.From(item.FirstError)).ConfigureAwait(false);
+                _ = await Send.ResultAsync(OrderProblems.From(item.Errors)).ConfigureAwait(false);
                 return;
             }
 

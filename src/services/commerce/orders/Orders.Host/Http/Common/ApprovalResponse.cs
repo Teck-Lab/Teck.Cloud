@@ -1,4 +1,4 @@
-namespace Teck.Cloud.Commerce.Orders.Host.Http.GetAdminCommerceOrder;
+namespace Teck.Cloud.Commerce.Orders.Host.Http.Common;
 
 /// <summary>Staff approval decision.</summary>
 /// <param name="Status">Approval state.</param>

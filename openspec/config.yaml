@@ -8,6 +8,10 @@ context: |
 
   Use docs/architecture.md for ownership and dependency boundaries,
   docs/testing.md for real test layers, and docs/ci.md for CI and publication.
+  For .NET services, follow docs/service-structure.md for layout and transport,
+  docs/dotnet-quality.md and Directory.Packages.props for dependencies, and
+  docs/validation.md and docs/keycloak-authservices.md for request boundaries.
+  Check the selected framework before proposing a custom abstraction.
   docs/specifications.md describes Ardalis query specifications, not OpenSpec.
 
   Separate source checks, CI-runner checks, and post-deployment checks. The current

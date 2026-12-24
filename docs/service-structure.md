@@ -57,6 +57,7 @@ src/services/<domain>/<service>/:
     Response.cs
     Mapper.cs
     Validator.cs
+  Http/Common/                    # Requests, responses and mappers shared by HTTP slices
   Grpc/                           # Inbound synchronous service adapters
   Composition/                    # Transport settings, validation and wiring
   Workers/                        # Hosted processes
@@ -84,8 +85,10 @@ configuration explicitly: MSBuild otherwise stops at the nearest props file.
 
 The Orders application groups use cases under `Baskets`, `Catalog` and `Orders`. For example,
 [GetCommerceOrder](../src/services/commerce/orders/Orders.Host/Http/GetCommerceOrder/)
-binds its route in `Request.cs`, checks authorization in `Endpoint.cs` and maps
-the result into `Response.cs` using `Mapper.cs`. The folder names the use case.
+declares its route and authorization in `Endpoint.cs`. Its order ID request and
+validator also serve the admin lookup. Its customer response and mapper also serve
+checkout and listing. Keep those types in [Http/Common](../src/services/commerce/orders/Orders.Host/Http/Common/).
+Keep single-use models such as the checkout body beside their endpoint.
 Keep descriptive C# type names so generated schemas and serializers distinguish
 the slices. Omit files with no purpose for the endpoint.
 
@@ -206,8 +209,11 @@ FastEndpoints is the selected HTTP framework. Use its standard Endpoint<TRequest
 TResponse> (or appropriate built-in variant), Configure and HandleAsync/ExecuteAsync
 APIs. Do not recreate the legacy Teck AuthenticatedEndpoint/AdminEndpoint hierarchy
 or introduce custom endpoint base classes. Express authorization with supported
-policies, endpoint configuration and focused composition helpers; preserve tenant
-and permission checks when porting features.
+policies and direct `Options(ep => ep.RequireProtectedResource(resource, scope))`
+for protected business routes. Provision the matching [Keycloak permission](keycloak-authservices.md)
+and preserve tenant and ownership checks. Use [typed request binding and validators](validation.md#http-requests).
+Check the [selected packages](dotnet-quality.md#packages-and-source-generators)
+before writing custom binders, result wrappers or middleware.
 
 Keep vertical slices under Application/<Capability>/Features/<UseCase>/V<n> and align
 Host/Http/<UseCase>/ with that use case. Keep endpoint-specific models beside
@@ -261,7 +267,10 @@ Each group generates a separate document, such as `/openapi/inventory-v3.json`.
 FastEndpoints selects the latest version of each route up to the group's major
 version. Keep older endpoint classes for releases that still need them.
 Register only the intended documents in the [Admin gateway catalogue](contracts/commerce/v1/edge-and-service-http.md#9-api-catalogue).
-Validate generated documents against actual endpoints.
+Validate generated documents against actual endpoints, including query parameters,
+required headers, success codes and per-operation Problem Details responses.
+For creation, document `201` and use `Send.CreatedAtAsync` with the named GET
+route so the framework builds the relative `Location` link.
 Scalar is the selected UI; do not add a separate Swagger UI by default.
 
 Treat OpenAPI generation and rendering as separate concerns for AOT readiness.

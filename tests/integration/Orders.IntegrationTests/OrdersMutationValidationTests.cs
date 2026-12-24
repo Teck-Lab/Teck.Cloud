@@ -51,6 +51,99 @@ public sealed class OrdersMutationValidationTests(OrdersHarnessFixture fixture) 
             endpoint,
             body);
 
+    /// <summary>Missing limits default normally. Explicit invalid values must not silently become 25.</summary>
+    /// <param name="admin">Whether to use the staff route.</param>
+    /// <returns>The paging contract assertion task.</returns>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OrderPageLimitsAreValidated(bool admin)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = fixture.Harness;
+        using var http = harness.Http();
+        var account = harness.Keycloak.CustomerA;
+        var token = admin
+            ? await harness.AdminTokenAsync(harness.Keycloak.StaffFull, ct).ConfigureAwait(true)
+            : await harness.CustomerTokenAsync(account, ct).ConfigureAwait(true);
+        var path = admin ? $"/v1/admin/commerce/tenants/{account.TenantId}/orders" : "/v1/commerce/orders";
+        foreach (var query in new[] { string.Empty, "?limit=1", "?limit=100" })
+        {
+            var valid = await http.GetAsync(path + query, token, ct).ConfigureAwait(true);
+            valid.Status.ShouldBe(HttpStatusCode.OK, valid.Body);
+        }
+
+        foreach (var limit in new[] { string.Empty, "0", "101", "-1", "abc", "4294967296", "1&limit=2" })
+        {
+            var invalid = await http.GetAsync(path + "?limit=" + limit, token, ct).ConfigureAwait(true);
+            invalid.Status.ShouldBe(HttpStatusCode.BadRequest, limit);
+            invalid.Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
+            invalid.Json()["errors"]!.AsArray().Count.ShouldBeGreaterThan(0);
+        }
+
+        var emptyId = await http.GetAsync($"{path}/{Guid.Empty:D}", token, ct).ConfigureAwait(true);
+        emptyId.Status.ShouldBe(HttpStatusCode.BadRequest);
+    }
+
+    /// <summary>The native CreatedAt link points at the authorized order resource, including on replay.</summary>
+    /// <returns>The create and read assertion task.</returns>
+    [Fact]
+    public async Task CheckoutReturnsLocationAndUsesOnlyTheHeaderForIdempotency()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = fixture.Harness;
+        using var http = harness.Http();
+
+        // Isolate asynchronous checkout writes from the mutation snapshots taken for tenant one.
+        var token = await harness.CustomerTokenAsync(harness.Keycloak.CustomerC, ct).ConfigureAwait(true);
+        var basket = await OrdersFlow.PutBasketAsync(http, token, CommerceTestConfiguration.SharedOfferId, [], ct).ConfigureAwait(true);
+        var key = Guid.NewGuid().ToString("D");
+        const string path = "/v1/commerce/orders";
+        var body = new System.Text.Json.Nodes.JsonObject { ["basketRevision"] = basket.Revision };
+        var missing = await http.PostAsync(path, token, body, ct).ConfigureAwait(true);
+        missing.Status.ShouldBe(HttpStatusCode.BadRequest);
+        var injected = new System.Text.Json.Nodes.JsonObject { ["basketRevision"] = basket.Revision, ["idempotencyKey"] = key };
+        var bodyOnly = await http.PostAsync(path, token, injected, ct).ConfigureAwait(true);
+        bodyOnly.Status.ShouldBe(HttpStatusCode.BadRequest);
+        bodyOnly.Body.ShouldNotContain(key);
+        var invalid = await http.PostAsync(path, token, body, ct, new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["Idempotency-Key"] = "private-value",
+        }).ConfigureAwait(true);
+        invalid.Status.ShouldBe(HttpStatusCode.BadRequest);
+        invalid.Body.ShouldNotContain("private-value");
+
+        var multiple = await http.PostAsync(
+            path,
+            token,
+            new System.Text.Json.Nodes.JsonObject { ["basketRevision"] = null },
+            ct,
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["Idempotency-Key"] = "private-value" }).ConfigureAwait(true);
+        multiple.Status.ShouldBe(HttpStatusCode.BadRequest);
+        multiple.Body.ShouldNotContain("private-value");
+        var errors = multiple.Json()["errors"]!.AsArray();
+        errors.Count.ShouldBe(2);
+        var fields = errors.Select(error => error!["name"]!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
+        fields.Contains("Idempotency-Key").ShouldBeTrue();
+        fields.Contains("basketRevision").ShouldBeTrue();
+
+        string? location = null;
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json") };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await token.IssueAsync(ct).ConfigureAwait(true));
+            request.Headers.Add("Idempotency-Key", key);
+            using var response = await http.Client.SendAsync(request, ct).ConfigureAwait(true);
+            response.StatusCode.ShouldBe(HttpStatusCode.Created);
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(true));
+            var id = json.RootElement.GetProperty("order").GetProperty("orderId").GetGuid();
+            location ??= $"{path}/{id:D}";
+            response.Headers.Location?.OriginalString.ShouldBe(location);
+        }
+
+        (await http.GetAsync(location!, token, ct).ConfigureAwait(true)).Status.ShouldBe(HttpStatusCode.OK);
+    }
+
     private static Task<string?> ReadMutationStateAsync(OrdersHarness harness, CustomerAccount account, CancellationToken ct)
     {
         const string query = "SELECT jsonb_build_array(" +
@@ -114,6 +207,7 @@ public sealed class OrdersMutationValidationTests(OrdersHarnessFixture fixture) 
         problem.RootElement.GetProperty("type").GetString().ShouldNotBeNullOrWhiteSpace();
         problem.RootElement.GetProperty("title").GetString().ShouldNotBeNullOrWhiteSpace();
         problem.RootElement.GetProperty("code").GetString().ShouldBe(CommerceErrorCodes.InvalidRequest);
+        problem.RootElement.GetProperty("errors").GetArrayLength().ShouldBeGreaterThan(0);
         (await ReadMutationStateAsync(harness, account, ct).ConfigureAwait(true)).ShouldBe(before);
     }
 }

@@ -2,7 +2,7 @@ using Riok.Mapperly.Abstractions;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Teck.Cloud.Commerce.Orders.Domain.Common;
 
-namespace Teck.Cloud.Commerce.Orders.Host.Http.GetAdminCommerceOrder;
+namespace Teck.Cloud.Commerce.Orders.Host.Http.Common;
 
 [Mapper(EnumNamingStrategy = EnumNamingStrategy.CamelCase)]
 internal static partial class AdminOrderMapper

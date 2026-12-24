@@ -1,4 +1,4 @@
-namespace Teck.Cloud.Commerce.Orders.Host.Http.GetAdminCommerceOrder;
+namespace Teck.Cloud.Commerce.Orders.Host.Http.Common;
 
 /// <summary>Staff placement evidence.</summary>
 /// <param name="Status">Verification state.</param>

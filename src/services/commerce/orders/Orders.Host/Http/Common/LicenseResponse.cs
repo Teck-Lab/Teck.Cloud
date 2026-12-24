@@ -1,4 +1,4 @@
-namespace Teck.Cloud.Commerce.Orders.Host.Http.GetCommerceOrder;
+namespace Teck.Cloud.Commerce.Orders.Host.Http.Common;
 
 /// <summary>Public license envelope.</summary>
 /// <param name="Document">Signed license document.</param>

@@ -251,7 +251,7 @@ public static class OrdersHost
         _ = app.UseAuthorization();
         _ = app.UseMiddleware<OperationScopeMiddleware>();
         app.UseServiceApi(
-            errors => errors.ResponseBuilder = static (_, _, _) => OrderProblems.InvalidRequest().ProblemDetails,
+            errors => errors.ResponseBuilder = static (failures, _, _) => OrderProblems.InvalidRequest(failures).ProblemDetails,
             static options => options.AddSerializerContextsFromTeck_Cloud_Commerce_Orders_Host());
         app.MapFoundationHealth();
         _ = app.MapGrpcService<OrdersGrpcService>();

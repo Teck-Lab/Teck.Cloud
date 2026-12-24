@@ -118,7 +118,31 @@ public sealed class CommerceOwningHostDocumentTests(CommerceKeycloakFixture keyc
         var basket = paths.GetProperty("/v1/commerce/basket").GetProperty("put");
         basket.GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema").ValueKind.ShouldBe(JsonValueKind.Object);
         basket.GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema").ValueKind.ShouldBe(JsonValueKind.Object);
-        paths.GetProperty("/v1/commerce/orders").GetProperty("post").ValueKind.ShouldBe(JsonValueKind.Object);
+        var orders = paths.GetProperty("/v1/commerce/orders");
+        var create = orders.GetProperty("post");
+        var header = create.GetProperty("parameters").EnumerateArray().Single(p =>
+            string.Equals(p.GetProperty("name").GetString(), "Idempotency-Key", StringComparison.OrdinalIgnoreCase));
+        header.GetProperty("in").GetString().ShouldBe("header");
+        header.GetProperty("required").GetBoolean().ShouldBeTrue();
+        var responses = create.GetProperty("responses");
+        responses.TryGetProperty("200", out _).ShouldBeFalse();
+        responses.GetProperty("201").GetProperty("content").GetProperty("application/json").GetProperty("schema").ValueKind.ShouldBe(JsonValueKind.Object);
+        foreach (var status in new[] { "400", "404", "409", "503" })
+        {
+            responses.GetProperty(status).GetProperty("content").GetProperty("application/problem+json").ValueKind.ShouldBe(JsonValueKind.Object);
+        }
+
+        foreach (var route in new[] { "/v1/commerce/orders", "/v1/admin/commerce/tenants/{tenantId}/orders" })
+        {
+            var parameters = paths.GetProperty(route).GetProperty("get").GetProperty("parameters").EnumerateArray()
+                .Where(p => string.Equals(p.GetProperty("in").GetString(), "query", StringComparison.Ordinal))
+                .ToDictionary(p => p.GetProperty("name").GetString()!, StringComparer.Ordinal);
+            foreach (var name in new[] { "limit", "cursor" })
+            {
+                (parameters[name].TryGetProperty("required", out var required) && required.GetBoolean()).ShouldBeFalse();
+            }
+        }
+
         paths.EnumerateObject().All(path => path.Name.StartsWith("/v1/", StringComparison.Ordinal)).ShouldBeTrue();
     }
 

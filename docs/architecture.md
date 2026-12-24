@@ -36,8 +36,9 @@ consumer and check Nx affected selection for each shared input.
 
 See [the service structure](service-structure.md) for project responsibilities,
 capability-based features, persistence, messaging, migrations and the service test
-contract. It also records legacy inconsistencies that must be reconciled during
-migration. src/services/AGENTS.md makes these conventions discoverable to agents.
+contract. Follow [package and generator guidance](dotnet-quality.md#packages-and-source-generators)
+when selecting dependencies. [Service instructions](../src/services/AGENTS.md)
+link each layer to its implementation rules.
 
 The selected service stack is FastEndpoints with standard endpoint classes,
 ServiceScan source-generated DI registration, Wolverine CQRS and typed results,

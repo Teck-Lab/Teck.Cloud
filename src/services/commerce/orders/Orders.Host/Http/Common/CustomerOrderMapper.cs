@@ -2,7 +2,7 @@ using Riok.Mapperly.Abstractions;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Entitlements;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 
-namespace Teck.Cloud.Commerce.Orders.Host.Http.GetCommerceOrder;
+namespace Teck.Cloud.Commerce.Orders.Host.Http.Common;
 
 [Mapper(EnumNamingStrategy = EnumNamingStrategy.CamelCase)]
 internal static partial class CustomerOrderMapper

@@ -24,6 +24,12 @@ public sealed class PutCommerceBasketEndpoint(IMessageBus bus, OperationContext 
         Put("/{version}/commerce/basket");
         Policies(CommerceAuth.CustomerPolicy);
         Options(builder => builder
+            .ProducesProblem(400)
+            .ProducesProblem(401)
+            .ProducesProblem(403)
+            .ProducesProblem(409)
+            .ProducesProblem(422)
+            .ProducesProblem(503)
             .RequireProtectedResource("basket", "update")
             .WithName("putCommerceBasket").WithMetadata(OperationScope.Tenant));
     }
@@ -44,7 +50,7 @@ public sealed class PutCommerceBasketEndpoint(IMessageBus bus, OperationContext 
             ct).ConfigureAwait(false);
         if (result.IsError)
         {
-            _ = await Send.ResultAsync(OrderProblems.From(result.FirstError)).ConfigureAwait(false);
+            _ = await Send.ResultAsync(OrderProblems.From(result.Errors)).ConfigureAwait(false);
             return;
         }
 

@@ -1,4 +1,4 @@
-using Teck.Cloud.Commerce.Orders.Host.Http.GetCommerceOrder;
+using Teck.Cloud.Commerce.Orders.Host.Http.Common;
 
 namespace Teck.Cloud.Commerce.Orders.Host.Http.CreateCommerceOrder;
 

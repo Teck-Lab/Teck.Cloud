@@ -1,4 +1,4 @@
-namespace Teck.Cloud.Commerce.Orders.Host.Http.GetAdminCommerceOrder;
+namespace Teck.Cloud.Commerce.Orders.Host.Http.Common;
 
 /// <summary>One staff action.</summary>
 /// <param name="OrderId">Order identifier.</param>

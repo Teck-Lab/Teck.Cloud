@@ -64,6 +64,11 @@ Directory.Packages.props pins the selected FastEndpoints, Scalar, ErrorOr,
 ServiceScan, Wolverine, FluentValidation, Mapperly, EF Core and specification
 packages. Version pins alone do not install runtime dependencies into every layer.
 Each consuming project declares its PackageReference without a Version attribute.
+Start with [the pinned stack](../Directory.Packages.props) and check the supported
+framework API before adding an adapter, package or middleware. Keep business
+policy in its service. For a FastEndpoints.Generator upgrade, update the Orders
+`GeneratorCliVersion` and `dotnet-tools.json` in the same change. The commerce
+tooling test checks both against the central pin.
 
 FastEndpoints.Generator, ServiceScan.SourceGenerator, Riok.Mapperly and
 Microsoft.EntityFrameworkCore.Design references must use PrivateAssets=all.
@@ -100,8 +105,9 @@ but does not reformat them; regenerate them through restore rather than hand-edi
 ## ErrorOr at the HTTP boundary
 
 Application command/query handlers return ErrorOr<T>. Invoke Wolverine using that
-full result type. Standard FastEndpoints ExecuteAsync endpoints map successful
-values to TypedResults and expected errors to a consistent Problem Details body.
+full result type. Each FastEndpoints handler chooses its success response,
+including `201 Created` with a `Location` when appropriate. Map expected errors
+to a consistent Problem Details body.
 A small shared mapping function is allowed; do not create custom endpoint base
 classes or serialize ErrorOr itself as the external response contract.
 
@@ -109,7 +115,9 @@ Use validation -> 400, not-found -> 404, conflict -> 409 and forbidden -> 403 as
 initial conventions. Authentication challenges stay with authentication middleware.
 Preserve multiple validation errors; choose an explicit precedence for mixed errors.
 Unexpected failures return a safe 500 response while retaining server-side evidence.
-The shared ErrorOr mapper and HTTP fixture are implemented and tested. Add tests
+The shared ErrorOr mapper serves typed-result consumers. Commerce preserves
+its [operation-specific codes](contracts/commerce/v1/edge-and-service-http.md)
+and [validation list](validation.md#http-requests) in the Orders host. Add tests
 for every service-specific response schema and Wolverine result path with its
 first real consumer.
 

@@ -2744,6 +2744,15 @@ function pinnedPackageVersion(packageName) {
   return version;
 }
 
+test("Orders uses the centrally pinned FastEndpoints generator for its build and CLI", () => {
+  const host = path.join(repoRoot, "src/services/commerce/orders/Orders.Host");
+  const project = fs.readFileSync(path.join(host, "Orders.Host.csproj"), "utf8");
+  const manifest = JSON.parse(fs.readFileSync(path.join(host, "dotnet-tools.json"), "utf8"));
+  const version = pinnedPackageVersion("FastEndpoints.Generator");
+  assert.equal(project.match(/<GeneratorCliVersion>([^<]+)<\/GeneratorCliVersion>/u)?.[1], version);
+  assert.equal(manifest.tools["fastendpoints.generator.cli"].version, version);
+});
+
 // Resolve the Google.Protobuf assembly the producer actually restored. The
 // locked producer build writes obj/project.assets.json next to the harness
 // project; its packageFolders and net10.0 target decide the package location

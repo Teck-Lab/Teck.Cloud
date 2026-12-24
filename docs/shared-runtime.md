@@ -94,7 +94,8 @@ when data is used; command interception also covers cached query plans and direc
 SQL. The operation remains immutable once initialized.
 
 HTTP endpoints attach OperationScope.Global or OperationScope.Tenant metadata.
-Run routing, authentication and authorization **before** UseFoundationApi.
+In a business host, run routing, authentication, authorization and operation scope
+before `UseServiceApi`.
 Unclassified endpoints leave data scope uninitialized. Tenant ingress requires an
 authenticated Keycloak organization claim with one selected organization ID, and an active
 ITenantDirectory result. Use the shared [Keycloak tenant store](identity-tenancy.md). Raw x-tenant-id headers are not authority. Global metadata
@@ -218,16 +219,14 @@ host registers its [build-generated serializer context](service-structure.md#reg
 Use exact camelCase names and JSON numbers. Reject duplicate or unknown fields
 and respect nullable annotations. Raw signed webhook bodies stay outside DTO binding.
 
-AddFoundationApi accepts FastEndpoints.Generator's DiscoveredTypes.All lists.
-`UseFoundationApi` runs discovered `FastEndpoints.Validator<T>` rules in the HTTP
-pipeline and maps failures to RFC-compatible Problem Details. See [validation](validation.md).
-Endpoints inherit standard FastEndpoints types; there is no shared custom endpoint
-hierarchy. Use `Send.ResultAsync(result.ToHttpResult(MyJsonContext.Default.Response))`.
-Use generated Web JSON options when camelCase is required. Validation errors map to
-standard validation problems; unexpected error descriptions are not exposed.
+Use the host's typed FastEndpoints response and generated context for JSON.
+The shared test fixture exercises `AddFoundationApi` and `UseFoundationApi` with
+a standalone typed-result mapper. For new business hosts follow
+[service registration](service-structure.md#registration-and-source-generation)
+and [HTTP validation](validation.md#http-requests).
 
-UseFoundationApi can explicitly expose OpenAPI and Scalar. Documentation access is
-a host/ingress policy decision. AddFoundationAuthentication requires an HTTPS
+Documentation access is a host/ingress policy decision.
+AddFoundationAuthentication requires an HTTPS
 issuer and audience; it does not disable validation for development.
 Configure CORS and trusted proxies using standard ASP.NET Core APIs for each host;
 the foundation neither enables wildcard CORS nor clears trusted-proxy restrictions.

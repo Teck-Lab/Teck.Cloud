@@ -7,7 +7,7 @@ using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.RecordPlacementEvidence.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
-using Teck.Cloud.Commerce.Orders.Host.Http.GetAdminCommerceOrder;
+using Teck.Cloud.Commerce.Orders.Host.Http.Common;
 using Wolverine;
 
 namespace Teck.Cloud.Commerce.Orders.Host.Http.RecordAdminPlacementEvidence;
@@ -25,6 +25,12 @@ public sealed class RecordAdminPlacementEvidenceEndpoint(IMessageBus bus, Operat
         Post("/{version}/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}/placement-evidence");
         Policies(CommerceAuth.PlacementRecordPolicy);
         Options(builder => builder
+            .ProducesProblem(400)
+            .ProducesProblem(401)
+            .ProducesProblem(403)
+            .ProducesProblem(404)
+            .ProducesProblem(409)
+            .ProducesProblem(503)
             .RequireProtectedResource("placement-evidence", "record")
             .WithName("recordAdminPlacementEvidence")
             .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.PlacementRecordPolicy)));
@@ -47,7 +53,7 @@ public sealed class RecordAdminPlacementEvidenceEndpoint(IMessageBus bus, Operat
             ct).ConfigureAwait(false);
         if (result.IsError)
         {
-            _ = await Send.ResultAsync(OrderProblems.From(result.FirstError)).ConfigureAwait(false);
+            _ = await Send.ResultAsync(OrderProblems.From(result.Errors)).ConfigureAwait(false);
             return;
         }
 

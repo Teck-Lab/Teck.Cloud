@@ -8,7 +8,7 @@ using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.DecideOrder.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Teck.Cloud.Commerce.Orders.Domain.Common;
-using Teck.Cloud.Commerce.Orders.Host.Http.GetAdminCommerceOrder;
+using Teck.Cloud.Commerce.Orders.Host.Http.Common;
 using Wolverine;
 
 namespace Teck.Cloud.Commerce.Orders.Host.Http.DecideAdminCommerceOrder;
@@ -26,6 +26,12 @@ public sealed class DecideAdminCommerceOrderEndpoint(IMessageBus bus, OperationC
         Post("/{version}/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}/decision");
         Policies(CommerceAuth.OrdersDecidePolicy);
         Options(builder => builder
+            .ProducesProblem(400)
+            .ProducesProblem(401)
+            .ProducesProblem(403)
+            .ProducesProblem(404)
+            .ProducesProblem(409)
+            .ProducesProblem(503)
             .RequireProtectedResource("admin-orders", "decide")
             .WithName("decideAdminCommerceOrder")
             .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.OrdersDecidePolicy)));
@@ -48,7 +54,7 @@ public sealed class DecideAdminCommerceOrderEndpoint(IMessageBus bus, OperationC
             ct).ConfigureAwait(false);
         if (result.IsError)
         {
-            _ = await Send.ResultAsync(OrderProblems.From(result.FirstError)).ConfigureAwait(false);
+            _ = await Send.ResultAsync(OrderProblems.From(result.Errors)).ConfigureAwait(false);
             return;
         }
 
