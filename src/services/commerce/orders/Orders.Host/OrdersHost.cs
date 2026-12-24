@@ -196,7 +196,7 @@ public static class OrdersHost
             : builder.Services.AddFoundationRedis(redis);
         _ = builder.Services.AddGrpc();
 
-        builder.Services.AddServiceApi("orders", "Commerce Orders API", ServiceApi.V1, global::Orders.Host.DiscoveredTypes.All);
+        builder.Services.AddServiceApi("orders", "Commerce Orders API", [ServiceApi.V1], global::Orders.Host.DiscoveredTypes.All);
     }
 
     private static void AddIdentityServices(

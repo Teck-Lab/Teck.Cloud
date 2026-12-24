@@ -320,18 +320,18 @@ public sealed class ApiCatalogueIsolationTests
         exception.Message.ShouldContain("Commerce:Orders:HttpAddress");
     }
 
-    /// <summary>Only the isolated Testing fixture may register the orders-v2 document.</summary>
+    /// <summary>Reject invalid document identities and prevent exposure outside development and testing.</summary>
     /// <param name="environment">The host environment name.</param>
     /// <param name="documentId">The configured document identity.</param>
     /// <param name="service">The declared owning service.</param>
     /// <param name="majorVersion">The declared major version.</param>
     /// <param name="expectedMessage">The expected rejection fragment.</param>
     [Theory]
-    [InlineData("Development", "orders-v2", "orders", 2, "Testing")]
-    [InlineData("Testing", "orders-v3", "orders", 3, "major version")]
-    [InlineData("Testing", "licensing-v2", "licensing", 2, "Testing")]
+    [InlineData("Development", "orders-v2", "orders", 1, "major version")]
+    [InlineData("Testing", "orders-v3", "billing", 3, "service")]
+    [InlineData("Testing", "licensing-v02", "licensing", 2, "Documents")]
     [InlineData("Production", "orders-v2", "orders", 2, "Development")]
-    public void RejectsNonFixtureCatalogueVersions(
+    public void RejectsInvalidCatalogueBindings(
         string environment,
         string documentId,
         string service,
@@ -354,9 +354,9 @@ public sealed class ApiCatalogueIsolationTests
         exception.Message.ShouldContain(expectedMessage);
     }
 
-    /// <summary>The isolated Testing fixture keeps the orders-v2 contract while v1 remains authoritative.</summary>
+    /// <summary>Development accepts configured releases independently of the current production route table.</summary>
     [Fact]
-    public void LoadsTheOrdersV2FixtureOnlyInTesting()
+    public void LoadsAdditionalReleasesInDevelopment()
     {
         using var configuration = CreateOptionsConfiguration(
             new Uri("http://127.0.0.1:15001"),
@@ -369,7 +369,7 @@ public sealed class ApiCatalogueIsolationTests
                     new Uri("http://127.0.0.1:15001"),
                     ["getCommerceCatalogV2"]),
             ]);
-        var options = ApiCatalogueOptions.Load(configuration, new TestHostEnvironment("Testing"));
+        var options = ApiCatalogueOptions.Load(configuration, new TestHostEnvironment("Development"));
         options.Enabled.ShouldBeTrue();
         options.Documents.ShouldHaveSingleItem().Id.ShouldBe("orders-v2");
     }

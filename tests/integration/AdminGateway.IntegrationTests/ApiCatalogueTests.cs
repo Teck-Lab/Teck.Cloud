@@ -194,6 +194,48 @@ public sealed class ApiCatalogueTests
         }
     }
 
+    /// <summary>New services and non-contiguous release groups need only trusted gateway configuration.</summary>
+    /// <returns>The end-to-end document assertions.</returns>
+    [Fact]
+    public async Task ServesGeneratedReleaseGroupsWithUnchangedOperations()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var certificate = CreateCertificate();
+        await using var service = CatalogueReleaseFixture.Build();
+        await service.StartAsync(ct);
+        var origin = new Uri(service.Urls.Single());
+        var documents = new CatalogueDocument[]
+        {
+            new("inventory-items-v3", "inventory-items", 3, "inventory-items-v3", origin, ["readStockV3", "listLocations"]),
+            new("inventory-items-v1", "inventory-items", 1, "inventory-items-v1", origin, ["readStock", "listLocations"]),
+        };
+        await using var gateway = BuildCatalogueHost("Development", origin, certificate.Path, enabled: true, CataloguePassword, documents);
+        await gateway.StartAsync(ct);
+        using var client = CreateClient(CatalogueBoundAddress.Read(gateway), certificate.Thumbprint);
+        using var scalar = await SendAuthorizedAsync(client, HttpMethod.Get, "/scalar", ct);
+        scalar.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var html = await scalar.Content.ReadAsStringAsync(ct);
+        html.ShouldContain("openapi/inventory-items-v1.json");
+        html.ShouldContain("openapi/inventory-items-v3.json");
+        html.ShouldNotContain("inventory-items-v2");
+
+        foreach (var version in new[] { "1", "3" })
+        {
+            var id = "inventory-items-v" + version;
+            using var document = JsonDocument.Parse(await GetDocumentTextAsync(client, "/openapi/" + id + ".json", ct));
+            var root = document.RootElement;
+            root.GetProperty("x-teck-document-id").GetString().ShouldBe(id);
+            root.GetProperty("info").GetProperty("version").GetString().ShouldBe(version + ".0.0");
+            var paths = root.GetProperty("paths").EnumerateObject().Select(path => path.Name).Order(StringComparer.Ordinal);
+            paths.ShouldBe(["/v1/locations", "/v" + version + "/stock"]);
+        }
+
+        using var missing = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/inventory-items-v2.json", ct);
+        missing.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        await gateway.StopAsync(ct);
+        await service.StopAsync(ct);
+    }
+
     /// <summary>Each configured major version is served byte-for-byte from its own binding and cluster origin.</summary>
     /// <returns>The verification task.</returns>
     [Fact]
@@ -541,7 +583,10 @@ public sealed class ApiCatalogueTests
     [InlineData("orders-v01", "orders", 1)]
     [InlineData("orders-v1x", "orders", 1)]
     [InlineData("orders-v", "orders", 1)]
-    [InlineData("payments-v1", "payments", 1)]
+    [InlineData("Payments-v1", "Payments", 1)]
+    [InlineData("pay--ments-v1", "pay--ments", 1)]
+    [InlineData("pay/ments-v1", "pay/ments", 1)]
+    [InlineData("payments-v2147483648", "payments", 1)]
     [InlineData("orders-v1", "licensing", 1)]
     [InlineData("orders-v2", "orders", 1)]
     public void RejectsInvalidConfiguredDocumentIdentity(string id, string service, int majorVersion)

@@ -52,7 +52,7 @@ public static class LicensingHost
 
         ConfigureTransport(builder, runtime.Listener);
         AddHostServices(builder, connections, runtime);
-        builder.Services.AddServiceApi("licensing", "Commerce Licensing API", ServiceApi.V1);
+        builder.Services.AddServiceApi("licensing", "Commerce Licensing API", [ServiceApi.V1]);
         AddMessaging(builder, connections);
         configureServices?.Invoke(builder.Services);
         var app = builder.Build();

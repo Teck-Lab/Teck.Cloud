@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using FastEndpoints;
 using FastEndpoints.Swagger;
@@ -16,17 +17,60 @@ public static class ServiceApi
     /// <param name="services">Host services.</param>
     /// <param name="service">Stable service identifier.</param>
     /// <param name="title">API display name.</param>
-    /// <param name="major">Highest endpoint version in this release.</param>
+    /// <param name="releases">Maximum endpoint version for each published release group.</param>
     /// <param name="endpoints">Source-generated endpoint discovery list, if the service has HTTP operations.</param>
-    public static void AddServiceApi(this IServiceCollection services, string service, string title, int major, params List<Type>[] endpoints)
+    /// <exception cref="ArgumentException">The service name or release list is invalid.</exception>
+    public static void AddServiceApi(this IServiceCollection services, string service, string title, int[] releases, params List<Type>[] endpoints)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(service);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(major);
-        var version = major.ToString(CultureInfo.InvariantCulture);
-        var id = service + "-v" + version;
-        _ = services.AddSingleton(new DocumentIdentity(id));
+        ArgumentNullException.ThrowIfNull(releases);
+        if (!IsValidServiceName(service))
+        {
+            throw new ArgumentException("Expected a lowercase service slug.", nameof(service));
+        }
+
+        if (releases.Length == 0 || releases.Any(static major => major <= 0) || releases.ToHashSet().Count != releases.Length)
+        {
+            throw new ArgumentException("Specify distinct positive release versions.", nameof(releases));
+        }
+
         List<Type>[] discovery = [[typeof(ServiceDocumentEndpoint)], .. endpoints];
         _ = services.AddFastEndpoints(discovery);
+        var ids = new List<string>(releases.Length);
+        foreach (var major in releases)
+        {
+            var id = service + "-v" + major.ToString(CultureInfo.InvariantCulture);
+            ids.Add(id);
+            AddRelease(services, title, major, id);
+        }
+
+        _ = services.AddSingleton(new Documents(ids.ToFrozenSet(StringComparer.Ordinal)));
+    }
+
+    /// <summary>Checks the service component shared by document producers and the gateway.</summary>
+    /// <param name="service">The service name without the release suffix.</param>
+    /// <returns>True for lowercase ASCII names with digits and single hyphen separators.</returns>
+    public static bool IsValidServiceName(string? service) =>
+        !string.IsNullOrEmpty(service)
+        && char.IsAsciiLetterLower(service[0])
+        && service[^1] != '-'
+        && !service.Contains("--", StringComparison.Ordinal)
+        && service.All(static c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-');
+
+    /// <summary>Maps endpoints with the same versioning policy on every listener.</summary>
+    /// <param name="app">The service application.</param>
+    public static void UseServiceApi(this WebApplication app)
+    {
+        // FastEndpoints initializes configuration once per process, even when tests host multiple apps.
+        _ = app.UseFastEndpoints(config =>
+        {
+            config.Versioning.Prefix = "v";
+            config.Versioning.RouteTemplate = "{version}";
+            config.Errors.UseProblemDetails();
+        });
+    }
+
+    private static void AddRelease(IServiceCollection services, string title, int major, string id)
+    {
         _ = services.SwaggerDocument(options =>
         {
             options.ExcludeNonFastEndpoints = true;
@@ -50,18 +94,5 @@ public static class ServiceApi
         });
     }
 
-    /// <summary>Maps endpoints with the same versioning policy on every listener.</summary>
-    /// <param name="app">The service application.</param>
-    public static void UseServiceApi(this WebApplication app)
-    {
-        // FastEndpoints initializes configuration once per process, even when tests host multiple apps.
-        _ = app.UseFastEndpoints(config =>
-        {
-            config.Versioning.Prefix = "v";
-            config.Versioning.RouteTemplate = "{version}";
-            config.Errors.UseProblemDetails();
-        });
-    }
-
-    internal sealed record DocumentIdentity(string Id);
+    internal sealed record Documents(FrozenSet<string> Ids);
 }

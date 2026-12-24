@@ -983,6 +983,15 @@ gateway. A cluster is a contract identity, not a deployment inventory: two
 deployments of the same version may differ in build or replica count only if
 they serve the same compatible document identity, version and operation set.
 
+For each published release, configure a matching entry in
+`Commerce:ApiCatalog:Documents` and `Commerce:ApiCatalog:Clusters`. The ID is
+`<service>-v<major>`. Service names start with a lowercase ASCII letter and
+use lowercase ASCII letters, digits and single hyphens between segments.
+Major versions are positive integers without leading zeros. Each document
+declares its service, major version, matching cluster ID and permitted operation
+IDs. Multiple releases may point to the same service origin through distinct
+cluster IDs. Adding a catalogue entry does not add a public proxy route.
+
 The v1 documents are:
 
 | Cluster / document ID | Service     | Major version | Document path                |

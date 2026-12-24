@@ -215,7 +215,13 @@ registration over new runtime assembly scanning; do not globally scan every clas
 Use Scalar.AspNetCore for the interactive API reference. Scalar renders the OpenAPI
 document; it does not generate it. Use the supported FastEndpoints OpenAPI
 integration, documenting routes, versions, auth, success schemas and error responses.
-Validate the generated document against actual endpoints with the first service.
+Register the supported release groups once per service, for example
+`services.AddServiceApi("inventory", "Inventory", [1, 3], DiscoveredTypes.All)`.
+Each group generates a separate document, such as `/openapi/inventory-v3.json`.
+FastEndpoints selects the latest version of each route up to the group's major
+version. Keep older endpoint classes for releases that still need them.
+Register only the intended documents in the [Admin gateway catalogue](contracts/commerce/v1/edge-and-service-http.md#9-api-catalogue).
+Validate generated documents against actual endpoints.
 Scalar is the selected UI; do not add a separate Swagger UI by default.
 
 Treat OpenAPI generation and rendering as separate concerns for AOT readiness.
