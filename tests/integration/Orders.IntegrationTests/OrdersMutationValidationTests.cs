@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Json;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
 using Xunit;
@@ -29,6 +30,12 @@ public sealed class OrdersMutationValidationTests(OrdersHarnessFixture fixture) 
     /// <param name="body">The raw request, preserving exact member spelling and duplicates.</param>
     /// <returns>The validation assertion task.</returns>
     [Theory]
+    [InlineData("basket", "")]
+    [InlineData("basket", "null")]
+    [InlineData("checkout", "null")]
+    [InlineData("basket", """{"expectedRevision":null,"selection":null}""")]
+    [InlineData("basket", """{"expectedRevision":0}""")]
+    [InlineData("basket", """{"expectedRevision":0,"selection":{"offerId":" ","addOnCodes":[]}}""")]
     [InlineData("basket", """{"expectedRevision":0,"expectedRevision":0,"selection":null}""")]
     [InlineData("basket", """{"expectedRevision":0,"selection":{"offerId":"offer","offerId":"offer","addOnCodes":[]}}""")]
     [InlineData("basket", """{"expectedRevision":0,"selection":{"offerId":"offer","addOnCodes":[],"price":1}}""")]
@@ -36,7 +43,7 @@ public sealed class OrdersMutationValidationTests(OrdersHarnessFixture fixture) 
     [InlineData("checkout", """{"basketRevision":1,"currency":"USD"}""")]
     [InlineData("decision", """{"decision":"approve","reason":"review","expectedRevision":1,"actorId":"other"}""")]
     [InlineData("placement-evidence", """{"placementId":"22222222-2222-4222-8222-222222222222","evidenceReference":"verified","expectedRevision":1,"extra":null}""")]
-    public Task UndeclaredOrDuplicateCommerceMutationMembersReturnInvalidRequest(string endpoint, string body) =>
+    public Task InvalidCommerceMutationBodiesAreRejectedBeforeDispatch(string endpoint, string body) =>
         AssertInvalidMutationAsync(
             string.Equals(endpoint, "checkout", StringComparison.Ordinal) ? fixture.Harness.Keycloak.CustomerB : fixture.Harness.Keycloak.CustomerA,
             endpoint,
@@ -100,7 +107,11 @@ public sealed class OrdersMutationValidationTests(OrdersHarnessFixture fixture) 
             .ShouldBeFalse("The validation response must not expose credentials or the checkout idempotency key.");
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, text);
         (response.Content.Headers.ContentType?.MediaType).ShouldBe("application/problem+json");
-        new ApiResponse(response.StatusCode, text).Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
+        using var problem = JsonDocument.Parse(text);
+        problem.RootElement.GetProperty("status").GetInt32().ShouldBe(400);
+        problem.RootElement.GetProperty("type").GetString().ShouldNotBeNullOrWhiteSpace();
+        problem.RootElement.GetProperty("title").GetString().ShouldNotBeNullOrWhiteSpace();
+        problem.RootElement.GetProperty("code").GetString().ShouldBe(CommerceErrorCodes.InvalidRequest);
         (await ReadMutationStateAsync(harness, account, ct).ConfigureAwait(true)).ShouldBe(before);
     }
 }

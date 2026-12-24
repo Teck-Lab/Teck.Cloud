@@ -58,7 +58,8 @@ public static class ServiceApi
 
     /// <summary>Maps endpoints with the same versioning policy on every listener.</summary>
     /// <param name="app">The service application.</param>
-    public static void UseServiceApi(this WebApplication app)
+    /// <param name="configureErrors">Optional service-specific validation response contract.</param>
+    public static void UseServiceApi(this WebApplication app, Action<ErrorOptions>? configureErrors = null)
     {
         // FastEndpoints initializes configuration once per process, even when tests host multiple apps.
         _ = app.UseFastEndpoints(config =>
@@ -66,6 +67,7 @@ public static class ServiceApi
             config.Versioning.Prefix = "v";
             config.Versioning.RouteTemplate = "{version}";
             config.Errors.UseProblemDetails();
+            configureErrors?.Invoke(config.Errors);
         });
     }
 

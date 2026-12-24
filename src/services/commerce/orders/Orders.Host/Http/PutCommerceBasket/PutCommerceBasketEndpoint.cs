@@ -1,4 +1,3 @@
-using System.Text.Json;
 using ErrorOr;
 using FastEndpoints;
 using Keycloak.AuthServices.Authorization;
@@ -15,11 +14,13 @@ namespace Teck.Cloud.Commerce.Orders.Host.Http.PutCommerceBasket;
 /// <summary>Replaces the authenticated subject's basket at an expected revision.</summary>
 /// <param name="bus">The application message bus.</param>
 /// <param name="operation">The established operation identity.</param>
-public sealed class PutCommerceBasketEndpoint(IMessageBus bus, OperationContext operation) : EndpointWithoutRequest
+public sealed class PutCommerceBasketEndpoint(IMessageBus bus, OperationContext operation) : Endpoint<PutCommerceBasketRequest, BasketDto>
 {
     /// <inheritdoc/>
     public override void Configure()
     {
+        SerializerContext(OrdersJsonContext.Default);
+        RequestBinder(new RequestBinder<PutCommerceBasketRequest>(BindingSource.JsonBody));
         _ = Version(ServiceApi.V1);
         Put("/{version}/commerce/basket");
         Policies(CommerceAuth.CustomerPolicy);
@@ -29,34 +30,25 @@ public sealed class PutCommerceBasketEndpoint(IMessageBus bus, OperationContext 
     }
 
     /// <inheritdoc/>
-    public override async Task HandleAsync(CancellationToken ct)
+    public override async Task HandleAsync(PutCommerceBasketRequest req, CancellationToken ct)
     {
-        using var body = await CommerceMutationBody.ReadAsync(HttpContext.Request.Body, CommerceMutationBody.Shape.Basket, ct).ConfigureAwait(false);
-        var root = body?.RootElement ?? default;
-        var expectedRevision = CommerceMutationBody.ReadRevision(CommerceMutationBody.Member(root, "expectedRevision"));
-        var selection = CommerceMutationBody.Member(root, "selection");
-        var offerId = CommerceMutationBody.ReadString(CommerceMutationBody.Member(selection, "offerId"));
-        var addOnCodes = CommerceMutationBody.ReadAddOns(CommerceMutationBody.Member(selection, "addOnCodes"));
-        if (expectedRevision is null || (selection.ValueKind != JsonValueKind.Null && (string.IsNullOrWhiteSpace(offerId) || addOnCodes is null)))
-        {
-            _ = await Send.ResultAsync(CommerceHttpFailure.Result("invalid_request")).ConfigureAwait(false);
-            return;
-        }
-
+        var selection = req.Selection;
         var tenant = operation.Scope.TenantId!;
         var result = await bus.InvokeForTenantAsync<ErrorOr<BasketDto>>(
             tenant,
             new PutBasketCommand(
                 tenant,
                 operation.ActorId!,
-                offerId,
-                addOnCodes ?? [],
-                expectedRevision.Value),
+                selection?.OfferId,
+                selection?.AddOnCodes ?? [],
+                req.ExpectedRevision!.Value),
             ct).ConfigureAwait(false);
-        _ = await Send.ResultAsync(
-            result.IsError
-                ? CommerceHttpFailure.Result(result.FirstError.Code)
-                : Results.Json(CommerceHttpViews.ToBasketView(result.Value), CommerceHttpViews.WebJson))
-            .ConfigureAwait(false);
+        if (result.IsError)
+        {
+            _ = await Send.ResultAsync(OrderProblems.From(result.FirstError)).ConfigureAwait(false);
+            return;
+        }
+
+        _ = await Send.OkAsync(result.Value, ct).ConfigureAwait(false);
     }
 }

@@ -6,17 +6,19 @@ using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.ListAdminOrders.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
+using Teck.Cloud.Commerce.Orders.Host.Http.GetAdminCommerceOrder;
 using Wolverine;
 
 namespace Teck.Cloud.Commerce.Orders.Host.Http.ListAdminCommerceOrders;
 
 /// <summary>Lists one tenant's orders for staff review.</summary>
 /// <param name="bus">The application message bus.</param>
-public sealed class ListAdminCommerceOrdersEndpoint(IMessageBus bus) : EndpointWithoutRequest
+public sealed class ListAdminCommerceOrdersEndpoint(IMessageBus bus) : EndpointWithoutRequest<PagedResultDto<AdminOrderResponse>>
 {
     /// <inheritdoc/>
     public override void Configure()
     {
+        SerializerContext(OrdersJsonContext.Default);
         _ = Version(ServiceApi.V1);
         Get("/{version}/admin/commerce/tenants/{tenantId}/orders");
         Policies(CommerceAuth.OrdersReadPolicy);
@@ -35,12 +37,12 @@ public sealed class ListAdminCommerceOrdersEndpoint(IMessageBus bus) : EndpointW
             tenantId,
             new ListAdminOrdersQuery(tenantId, limit, HttpContext.Request.Query["cursor"]),
             ct).ConfigureAwait(false);
-        _ = await Send.ResultAsync(
-            result.IsError
-                ? CommerceHttpFailure.Result(result.FirstError.Code)
-                : Results.Json(
-                    new { items = result.Value.Items.Select(CommerceAdminViews.ToAdminView), nextCursor = result.Value.NextCursor },
-                    CommerceHttpViews.WebJson))
-            .ConfigureAwait(false);
+        if (result.IsError)
+        {
+            _ = await Send.ResultAsync(OrderProblems.From(result.FirstError)).ConfigureAwait(false);
+            return;
+        }
+
+        _ = await Send.OkAsync(new PagedResultDto<AdminOrderResponse>([.. result.Value.Items.Select(AdminOrderMapper.ToResponse)], result.Value.NextCursor), ct).ConfigureAwait(false);
     }
 }

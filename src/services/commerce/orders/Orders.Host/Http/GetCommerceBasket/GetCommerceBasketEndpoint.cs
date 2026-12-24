@@ -14,11 +14,12 @@ namespace Teck.Cloud.Commerce.Orders.Host.Http.GetCommerceBasket;
 /// <summary>Returns the authenticated subject's basket.</summary>
 /// <param name="bus">The application message bus.</param>
 /// <param name="operation">The established operation identity.</param>
-public sealed class GetCommerceBasketEndpoint(IMessageBus bus, OperationContext operation) : EndpointWithoutRequest
+public sealed class GetCommerceBasketEndpoint(IMessageBus bus, OperationContext operation) : EndpointWithoutRequest<BasketDto>
 {
     /// <inheritdoc/>
     public override void Configure()
     {
+        SerializerContext(OrdersJsonContext.Default);
         _ = Version(ServiceApi.V1);
         Get("/{version}/commerce/basket");
         Policies(CommerceAuth.CustomerPolicy);
@@ -35,10 +36,12 @@ public sealed class GetCommerceBasketEndpoint(IMessageBus bus, OperationContext 
             tenant,
             new GetBasketQuery(tenant, operation.ActorId!),
             ct).ConfigureAwait(false);
-        _ = await Send.ResultAsync(
-            result.IsError
-                ? CommerceHttpFailure.Result(result.FirstError.Code)
-                : Results.Json(CommerceHttpViews.ToBasketView(result.Value), CommerceHttpViews.WebJson))
-            .ConfigureAwait(false);
+        if (result.IsError)
+        {
+            _ = await Send.ResultAsync(OrderProblems.From(result.FirstError)).ConfigureAwait(false);
+            return;
+        }
+
+        _ = await Send.OkAsync(result.Value, ct).ConfigureAwait(false);
     }
 }

@@ -19,6 +19,7 @@ public sealed class GetCommerceCatalogEndpoint(IMessageBus bus, OperationContext
     /// <inheritdoc/>
     public override void Configure()
     {
+        SerializerContext(OrdersJsonContext.Default);
         _ = Version(ServiceApi.V1);
         Get("/{version}/commerce/catalog");
         Policies(CommerceAuth.CustomerPolicy);
@@ -35,10 +36,12 @@ public sealed class GetCommerceCatalogEndpoint(IMessageBus bus, OperationContext
             tenant,
             new GetCatalogQuery(tenant),
             ct).ConfigureAwait(false);
-        _ = await Send.ResultAsync(
-            result.IsError
-                ? CommerceHttpFailure.Result(result.FirstError.Code)
-                : Results.Json(new CatalogResponse(result.Value.Select(CatalogOffer.From)), CommerceHttpViews.WebJson))
-            .ConfigureAwait(false);
+        if (result.IsError)
+        {
+            _ = await Send.ResultAsync(OrderProblems.From(result.FirstError)).ConfigureAwait(false);
+            return;
+        }
+
+        _ = await Send.OkAsync(new CatalogResponse(result.Value.Select(CatalogOfferMapper.ToResponse)), ct).ConfigureAwait(false);
     }
 }

@@ -7,6 +7,7 @@ using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetCustomerOrder.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
+using Teck.Cloud.Commerce.Orders.Host.Grpc.Licensing;
 using Wolverine;
 
 namespace Teck.Cloud.Commerce.Orders.Host.Http.GetCommerceOrder;
@@ -18,11 +19,12 @@ namespace Teck.Cloud.Commerce.Orders.Host.Http.GetCommerceOrder;
 public sealed class GetCommerceOrderEndpoint(
     IMessageBus bus,
     OperationContext operation,
-    CommerceLicenseResolver licenses) : EndpointWithoutRequest
+    CommerceLicenseResolver licenses) : EndpointWithoutRequest<CustomerOrderResponse>
 {
     /// <inheritdoc/>
     public override void Configure()
     {
+        SerializerContext(OrdersJsonContext.Default);
         _ = Version(ServiceApi.V1);
         Get("/{version}/commerce/orders/{orderId:guid}");
         Policies(CommerceAuth.CustomerPolicy);
@@ -42,15 +44,17 @@ public sealed class GetCommerceOrderEndpoint(
             ct).ConfigureAwait(false);
         if (result.IsError)
         {
-            _ = await Send.ResultAsync(CommerceHttpFailure.Result(result.FirstError.Code)).ConfigureAwait(false);
+            _ = await Send.ResultAsync(OrderProblems.From(result.FirstError)).ConfigureAwait(false);
             return;
         }
 
         var resolved = await licenses.ResolveAsync(result.Value, ct).ConfigureAwait(false);
-        _ = await Send.ResultAsync(
-            resolved.IsError
-                ? CommerceHttpFailure.Result(resolved.FirstError.Code)
-                : Results.Json(CommerceHttpViews.ToCustomerOrderView(resolved.Value.Order, resolved.Value.License), CommerceHttpViews.WebJson))
-            .ConfigureAwait(false);
+        if (resolved.IsError)
+        {
+            _ = await Send.ResultAsync(OrderProblems.From(resolved.FirstError)).ConfigureAwait(false);
+            return;
+        }
+
+        _ = await Send.OkAsync(CustomerOrderMapper.ToResponse(resolved.Value), ct).ConfigureAwait(false);
     }
 }

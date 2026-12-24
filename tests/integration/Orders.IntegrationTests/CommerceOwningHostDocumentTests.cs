@@ -115,7 +115,9 @@ public sealed class CommerceOwningHostDocumentTests(CommerceKeycloakFixture keyc
         AssertOwningHostDocument(document, "orders-v1");
         var paths = document.RootElement.GetProperty("paths");
         paths.GetProperty("/v1/commerce/catalog").GetProperty("get").ValueKind.ShouldBe(JsonValueKind.Object);
-        paths.GetProperty("/v1/commerce/basket").GetProperty("put").ValueKind.ShouldBe(JsonValueKind.Object);
+        var basket = paths.GetProperty("/v1/commerce/basket").GetProperty("put");
+        basket.GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema").ValueKind.ShouldBe(JsonValueKind.Object);
+        basket.GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema").ValueKind.ShouldBe(JsonValueKind.Object);
         paths.GetProperty("/v1/commerce/orders").GetProperty("post").ValueKind.ShouldBe(JsonValueKind.Object);
         paths.EnumerateObject().All(path => path.Name.StartsWith("/v1/", StringComparison.Ordinal)).ShouldBeTrue();
     }

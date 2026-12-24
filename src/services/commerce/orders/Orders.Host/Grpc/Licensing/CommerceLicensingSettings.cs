@@ -1,7 +1,7 @@
 using System.Net;
 using SharedKernel.Infrastructure.Auth;
 
-namespace Teck.Cloud.Commerce.Orders.Host.Http;
+namespace Teck.Cloud.Commerce.Orders.Host.Grpc.Licensing;
 
 /// <summary>Validated private Licensing endpoint and Orders workload credentials.</summary>
 public sealed class CommerceLicensingSettings

@@ -21,6 +21,7 @@ using Teck.Cloud.Commerce.Orders.Application;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Settings;
 using Teck.Cloud.Commerce.Orders.Host.Composition;
 using Teck.Cloud.Commerce.Orders.Host.Grpc;
+using Teck.Cloud.Commerce.Orders.Host.Grpc.Licensing;
 using Teck.Cloud.Commerce.Orders.Host.Http;
 using Teck.Cloud.Commerce.Orders.Host.Workers;
 using Teck.Cloud.Commerce.Orders.Infrastructure;
@@ -387,7 +388,7 @@ public static class OrdersHost
         _ = app.UseAuthentication();
         _ = app.UseAuthorization();
         _ = app.UseMiddleware<OperationScopeMiddleware>();
-        app.UseServiceApi();
+        app.UseServiceApi(errors => errors.ResponseBuilder = static (_, _, _) => OrderProblems.InvalidRequest().ProblemDetails);
         app.MapFoundationHealth();
         _ = app.MapGrpcService<OrdersGrpcService>();
     }

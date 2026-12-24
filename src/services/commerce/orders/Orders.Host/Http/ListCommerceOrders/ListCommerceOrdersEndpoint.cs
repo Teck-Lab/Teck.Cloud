@@ -7,6 +7,8 @@ using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.ListCustomerOrders.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
+using Teck.Cloud.Commerce.Orders.Host.Grpc.Licensing;
+using Teck.Cloud.Commerce.Orders.Host.Http.GetCommerceOrder;
 using Wolverine;
 
 namespace Teck.Cloud.Commerce.Orders.Host.Http.ListCommerceOrders;
@@ -18,11 +20,12 @@ namespace Teck.Cloud.Commerce.Orders.Host.Http.ListCommerceOrders;
 public sealed class ListCommerceOrdersEndpoint(
     IMessageBus bus,
     OperationContext operation,
-    CommerceLicenseResolver licenses) : EndpointWithoutRequest
+    CommerceLicenseResolver licenses) : EndpointWithoutRequest<PagedResultDto<CustomerOrderResponse>>
 {
     /// <inheritdoc/>
     public override void Configure()
     {
+        SerializerContext(OrdersJsonContext.Default);
         _ = Version(ServiceApi.V1);
         Get("/{version}/commerce/orders");
         Policies(CommerceAuth.CustomerPolicy);
@@ -42,7 +45,7 @@ public sealed class ListCommerceOrdersEndpoint(
             ct).ConfigureAwait(false);
         if (result.IsError)
         {
-            _ = await Send.ResultAsync(CommerceHttpFailure.Result(result.FirstError.Code)).ConfigureAwait(false);
+            _ = await Send.ResultAsync(OrderProblems.From(result.FirstError)).ConfigureAwait(false);
             return;
         }
 
@@ -52,22 +55,16 @@ public sealed class ListCommerceOrdersEndpoint(
             var item = await licenses.ResolveAsync(order, ct).ConfigureAwait(false);
             if (item.IsError)
             {
-                _ = await Send.ResultAsync(CommerceHttpFailure.Result(item.FirstError.Code)).ConfigureAwait(false);
+                _ = await Send.ResultAsync(OrderProblems.From(item.FirstError)).ConfigureAwait(false);
                 return;
             }
 
             resolved.Add(item.Value);
         }
 
-        resolved.Sort(static (left, right) => CommerceHttpViews.CompareCustomerOrders(left.Order, right.Order));
-        _ = await Send.ResultAsync(
-            Results.Json(
-                new
-                {
-                    items = resolved.Select(static item => CommerceHttpViews.ToCustomerOrderView(item.Order, item.License)),
-                    nextCursor = result.Value.NextCursor,
-                },
-                CommerceHttpViews.WebJson))
-            .ConfigureAwait(false);
+        var orders = resolved.OrderByDescending(item => item.Order.UpdatedAt)
+            .ThenBy(item => item.Order.OrderId)
+            .Select(CustomerOrderMapper.ToResponse).ToArray();
+        _ = await Send.OkAsync(new PagedResultDto<CustomerOrderResponse>(orders, result.Value.NextCursor), ct).ConfigureAwait(false);
     }
 }

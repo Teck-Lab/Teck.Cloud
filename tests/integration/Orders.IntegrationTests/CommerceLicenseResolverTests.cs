@@ -6,7 +6,7 @@ using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Teck.Cloud.Commerce.Orders.Domain.Common;
-using Teck.Cloud.Commerce.Orders.Host.Http;
+using Teck.Cloud.Commerce.Orders.Host.Grpc.Licensing;
 using Wolverine;
 using Xunit;
 using LicensingV2 = Teck.Cloud.Commerce.Licensing.V2;

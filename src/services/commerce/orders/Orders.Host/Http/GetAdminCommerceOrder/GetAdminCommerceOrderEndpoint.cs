@@ -12,11 +12,12 @@ namespace Teck.Cloud.Commerce.Orders.Host.Http.GetAdminCommerceOrder;
 
 /// <summary>Returns one order in an administrative tenant for staff review.</summary>
 /// <param name="bus">The application message bus.</param>
-public sealed class GetAdminCommerceOrderEndpoint(IMessageBus bus) : EndpointWithoutRequest
+public sealed class GetAdminCommerceOrderEndpoint(IMessageBus bus) : EndpointWithoutRequest<AdminOrderResponse>
 {
     /// <inheritdoc/>
     public override void Configure()
     {
+        SerializerContext(OrdersJsonContext.Default);
         _ = Version(ServiceApi.V1);
         Get("/{version}/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}");
         Policies(CommerceAuth.OrdersReadPolicy);
@@ -35,10 +36,12 @@ public sealed class GetAdminCommerceOrderEndpoint(IMessageBus bus) : EndpointWit
             tenantId,
             new GetAdminOrderQuery(tenantId, orderId),
             ct).ConfigureAwait(false);
-        _ = await Send.ResultAsync(
-            result.IsError
-                ? CommerceHttpFailure.Result(result.FirstError.Code)
-                : Results.Json(CommerceAdminViews.ToAdminView(result.Value), CommerceHttpViews.WebJson))
-            .ConfigureAwait(false);
+        if (result.IsError)
+        {
+            _ = await Send.ResultAsync(OrderProblems.From(result.FirstError)).ConfigureAwait(false);
+            return;
+        }
+
+        _ = await Send.OkAsync(AdminOrderMapper.ToResponse(result.Value), ct).ConfigureAwait(false);
     }
 }

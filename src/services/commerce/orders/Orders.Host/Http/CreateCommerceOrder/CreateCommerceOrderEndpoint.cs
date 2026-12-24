@@ -7,6 +7,8 @@ using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.CreateOrder.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
+using Teck.Cloud.Commerce.Orders.Host.Grpc.Licensing;
+using Teck.Cloud.Commerce.Orders.Host.Http.GetCommerceOrder;
 using Wolverine;
 
 namespace Teck.Cloud.Commerce.Orders.Host.Http.CreateCommerceOrder;
@@ -18,11 +20,13 @@ namespace Teck.Cloud.Commerce.Orders.Host.Http.CreateCommerceOrder;
 public sealed class CreateCommerceOrderEndpoint(
     IMessageBus bus,
     OperationContext operation,
-    CommerceLicenseResolver licenses) : EndpointWithoutRequest
+    CommerceLicenseResolver licenses) : Endpoint<CreateCommerceOrderRequest, CheckoutResponse>
 {
     /// <inheritdoc/>
     public override void Configure()
     {
+        SerializerContext(OrdersJsonContext.Default);
+        RequestBinder(new RequestBinder<CreateCommerceOrderRequest>(BindingSource.JsonBody));
         _ = Version(ServiceApi.V1);
         Post("/{version}/commerce/orders");
         Policies(CommerceAuth.CustomerPolicy);
@@ -32,44 +36,34 @@ public sealed class CreateCommerceOrderEndpoint(
     }
 
     /// <inheritdoc/>
-    public override async Task HandleAsync(CancellationToken ct)
+    public override async Task HandleAsync(CreateCommerceOrderRequest req, CancellationToken ct)
     {
-        using var body = await CommerceMutationBody.ReadAsync(HttpContext.Request.Body, CommerceMutationBody.Shape.Checkout, ct).ConfigureAwait(false);
-        var basketRevision = CommerceMutationBody.ReadRevision(CommerceMutationBody.Member(body?.RootElement ?? default, "basketRevision"));
         var key = HttpContext.Request.Headers["Idempotency-Key"].ToString();
-        if (basketRevision is null || !Guid.TryParseExact(key, "D", out _))
+        if (req.BasketRevision is null || !Guid.TryParseExact(key, "D", out _))
         {
-            _ = await Send.ResultAsync(CommerceHttpFailure.Result("invalid_request")).ConfigureAwait(false);
+            _ = await Send.ResultAsync(OrderProblems.InvalidRequest()).ConfigureAwait(false);
             return;
         }
 
         var tenant = operation.Scope.TenantId!;
         var result = await bus.InvokeForTenantAsync<ErrorOr<CheckoutResultDto>>(
             tenant,
-            new CreateOrderCommand(tenant, operation.ActorId!, basketRevision.Value, key),
+            new CreateOrderCommand(tenant, operation.ActorId!, req.BasketRevision.Value, key),
             ct).ConfigureAwait(false);
         if (result.IsError)
         {
-            _ = await Send.ResultAsync(CommerceHttpFailure.Result(result.FirstError.Code)).ConfigureAwait(false);
+            _ = await Send.ResultAsync(OrderProblems.From(result.FirstError)).ConfigureAwait(false);
             return;
         }
 
         var resolved = await licenses.ResolveAsync(result.Value.Order, ct).ConfigureAwait(false);
         if (resolved.IsError)
         {
-            _ = await Send.ResultAsync(CommerceHttpFailure.Result(resolved.FirstError.Code)).ConfigureAwait(false);
+            _ = await Send.ResultAsync(OrderProblems.From(resolved.FirstError)).ConfigureAwait(false);
             return;
         }
 
-        _ = await Send.ResultAsync(
-            Results.Json(
-                new
-                {
-                    order = CommerceHttpViews.ToCustomerOrderView(resolved.Value.Order, resolved.Value.License),
-                    checkoutUrl = result.Value.CheckoutUrl,
-                },
-                CommerceHttpViews.WebJson,
-                statusCode: StatusCodes.Status201Created))
-            .ConfigureAwait(false);
+        var response = new CheckoutResponse(CustomerOrderMapper.ToResponse(resolved.Value), result.Value.CheckoutUrl);
+        _ = await Send.ResponseAsync(response, StatusCodes.Status201Created, ct).ConfigureAwait(false);
     }
 }

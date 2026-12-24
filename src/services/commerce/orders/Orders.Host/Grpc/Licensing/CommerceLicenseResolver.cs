@@ -11,7 +11,7 @@ using Teck.Cloud.Commerce.Orders.Domain.Common;
 using Wolverine;
 using LicensingRpc = Teck.Cloud.Commerce.Licensing.V2;
 
-namespace Teck.Cloud.Commerce.Orders.Host.Http;
+namespace Teck.Cloud.Commerce.Orders.Host.Grpc.Licensing;
 
 /// <summary>Resolves the confirmed customer license envelope for one active order.</summary>
 /// <remarks>
