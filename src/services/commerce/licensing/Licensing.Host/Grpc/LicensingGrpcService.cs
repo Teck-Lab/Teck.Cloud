@@ -11,9 +11,9 @@ using Teck.Cloud.Commerce.Licensing.V2;
 using Wolverine;
 using LicensingService = Teck.Cloud.Commerce.Licensing.V2.Licensing;
 
-namespace Teck.Cloud.Commerce.Licensing.Host;
+namespace Teck.Cloud.Commerce.Licensing.Host.Grpc;
 
-/// <summary>The only private v2 Licensing RPCs; the scoped Orders workload alone is authorized.</summary>
+/// <summary>Private Licensing RPCs for the authorized Orders workload.</summary>
 /// <param name="bus">Wolverine request/response dispatch.</param>
 /// <param name="operation">The tenant scope established by the shared Commerce interceptor.</param>
 public sealed class LicensingGrpcService(IMessageBus bus, OperationContext operation) : LicensingService.LicensingBase

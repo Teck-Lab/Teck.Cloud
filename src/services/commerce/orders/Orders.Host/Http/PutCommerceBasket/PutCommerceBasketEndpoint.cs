@@ -2,13 +2,14 @@ using System.Text.Json;
 using ErrorOr;
 using FastEndpoints;
 using SharedKernel.Core.MultiTenancy;
+using SharedKernel.Infrastructure.Hosting;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Baskets.Features.PutBasket.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Wolverine;
 
-namespace Teck.Cloud.Commerce.Orders.Host.Http;
+namespace Teck.Cloud.Commerce.Orders.Host.Http.PutCommerceBasket;
 
 /// <summary>Replaces the authenticated subject's basket at an expected revision.</summary>
 /// <param name="bus">The application message bus.</param>
@@ -18,7 +19,8 @@ public sealed class PutCommerceBasketEndpoint(IMessageBus bus, OperationContext 
     /// <inheritdoc/>
     public override void Configure()
     {
-        Put("/v1/commerce/basket");
+        _ = Version(ServiceApi.V1);
+        Put("/{version}/commerce/basket");
         Policies(CommerceAuth.CustomerPolicy);
         Options(builder => builder.WithName("putCommerceBasket").WithMetadata(OperationScope.Tenant));
     }

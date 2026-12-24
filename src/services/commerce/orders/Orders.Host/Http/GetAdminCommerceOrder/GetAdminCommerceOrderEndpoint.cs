@@ -1,12 +1,13 @@
 using ErrorOr;
 using FastEndpoints;
+using SharedKernel.Infrastructure.Hosting;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetAdminOrder.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Wolverine;
 
-namespace Teck.Cloud.Commerce.Orders.Host.Http;
+namespace Teck.Cloud.Commerce.Orders.Host.Http.GetAdminCommerceOrder;
 
 /// <summary>Returns one order in an administrative tenant for staff review.</summary>
 /// <param name="bus">The application message bus.</param>
@@ -15,7 +16,8 @@ public sealed class GetAdminCommerceOrderEndpoint(IMessageBus bus) : EndpointWit
     /// <inheritdoc/>
     public override void Configure()
     {
-        Get("/v1/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}");
+        _ = Version(ServiceApi.V1);
+        Get("/{version}/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}");
         Policies(CommerceAuth.OrdersReadPolicy);
         Options(builder => builder
             .WithName("getAdminCommerceOrder")

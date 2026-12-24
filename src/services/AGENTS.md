@@ -23,7 +23,11 @@ Do not create empty projects just to host instructions.
   write access. See the [aggregate and error conventions](../../docs/service-structure.md#aggregate-first-domain-and-errors).
 - Host uses standard FastEndpoints, generated discovery, ServiceScan with explicit
   lifetimes, source-generated JSON and Scalar. Keep HTTP adapters thin; no custom
-  endpoint hierarchy or second mediator.
+  endpoint hierarchy or second mediator. Put each endpoint and its models in
+  `Http/<UseCase>/`. Use FastEndpoints even for webhooks and private HTTP handlers.
+  Use `Version(...)` and generated OpenAPI. Do not map Minimal API handlers or
+  maintain document JSON by hand. Keep framework-owned gRPC, YARP, Scalar and
+  health-check registrations on their native middleware.
 - For events/transports read [messaging](../../docs/messaging.md): local domain
   events, explicit RabbitMQ integration routes, gRPC synchronous service calls.
 - For tenant-owned features read [multi-tenancy](../../docs/multi-tenancy.md).

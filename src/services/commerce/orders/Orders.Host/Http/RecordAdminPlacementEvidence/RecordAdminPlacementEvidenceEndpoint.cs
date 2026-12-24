@@ -1,28 +1,29 @@
 using ErrorOr;
 using FastEndpoints;
 using SharedKernel.Core.MultiTenancy;
+using SharedKernel.Infrastructure.Hosting;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Features.DecideOrder.V1;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Features.RecordPlacementEvidence.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
-using Teck.Cloud.Commerce.Orders.Domain.Common;
 using Wolverine;
 
-namespace Teck.Cloud.Commerce.Orders.Host.Http;
+namespace Teck.Cloud.Commerce.Orders.Host.Http.RecordAdminPlacementEvidence;
 
-/// <summary>Approves or rejects one order in an administrative tenant.</summary>
+/// <summary>Records placement evidence for one order in an administrative tenant.</summary>
 /// <param name="bus">The application message bus.</param>
 /// <param name="operation">The established operation identity.</param>
-public sealed class DecideAdminCommerceOrderEndpoint(IMessageBus bus, OperationContext operation) : EndpointWithoutRequest
+public sealed class RecordAdminPlacementEvidenceEndpoint(IMessageBus bus, OperationContext operation) : EndpointWithoutRequest
 {
     /// <inheritdoc/>
     public override void Configure()
     {
-        Post("/v1/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}/decision");
-        Policies(CommerceAuth.OrdersDecidePolicy);
+        _ = Version(ServiceApi.V1);
+        Post("/{version}/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}/placement-evidence");
+        Policies(CommerceAuth.PlacementRecordPolicy);
         Options(builder => builder
-            .WithName("decideAdminCommerceOrder")
-            .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.OrdersDecidePolicy)));
+            .WithName("recordAdminPlacementEvidence")
+            .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.PlacementRecordPolicy)));
     }
 
     /// <inheritdoc/>
@@ -30,13 +31,13 @@ public sealed class DecideAdminCommerceOrderEndpoint(IMessageBus bus, OperationC
     {
         var tenantId = Route<string>("tenantId")!;
         var orderId = Route<Guid>("orderId");
-        using var body = await CommerceMutationBody.ReadAsync(HttpContext.Request.Body, CommerceMutationBody.Shape.Decision, ct).ConfigureAwait(false);
+        using var body = await CommerceMutationBody.ReadAsync(HttpContext.Request.Body, CommerceMutationBody.Shape.PlacementEvidence, ct).ConfigureAwait(false);
         var root = body?.RootElement ?? default;
-        var decision = CommerceMutationBody.ReadString(CommerceMutationBody.Member(root, "decision"));
-        var reason = CommerceMutationBody.ReadString(CommerceMutationBody.Member(root, "reason"))?.Trim();
+        var placementId = CommerceMutationBody.ReadString(CommerceMutationBody.Member(root, "placementId"));
+        var reference = CommerceMutationBody.ReadString(CommerceMutationBody.Member(root, "evidenceReference"))?.Trim();
         var revision = CommerceMutationBody.ReadRevision(CommerceMutationBody.Member(root, "expectedRevision"));
-        if (decision is not ("approve" or "reject") ||
-            string.IsNullOrWhiteSpace(reason) || reason.Length > 512 || revision is not > 0)
+        if (!Guid.TryParse(placementId, out _) ||
+            string.IsNullOrWhiteSpace(reference) || reference.Length > 512 || revision is not > 0)
         {
             _ = await Send.ResultAsync(CommerceHttpFailure.Result("invalid_request")).ConfigureAwait(false);
             return;
@@ -44,11 +45,11 @@ public sealed class DecideAdminCommerceOrderEndpoint(IMessageBus bus, OperationC
 
         var result = await bus.InvokeForTenantAsync<ErrorOr<AdminOrderDto>>(
             tenantId,
-            new DecideOrderCommand(
+            new RecordPlacementEvidenceCommand(
                 tenantId,
                 orderId,
-                string.Equals(decision, "approve", StringComparison.Ordinal) ? Decision.Approve : Decision.Reject,
-                reason,
+                placementId ?? string.Empty,
+                reference,
                 revision.Value,
                 operation.ActorId!),
             ct).ConfigureAwait(false);

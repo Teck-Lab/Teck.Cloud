@@ -2,8 +2,6 @@ using System.Net;
 #if !COMMERCE_WOLVERINE_CODEGEN
 using System.Reflection;
 #endif
-using FastEndpoints;
-using FastEndpoints.Swagger;
 using Grpc.AspNetCore.Server;
 using JasperFx;
 using JasperFx.CodeGeneration;
@@ -34,7 +32,7 @@ using Wolverine.RabbitMQ;
 #if !COMMERCE_WOLVERINE_CODEGEN
 using Wolverine.Runtime.Handlers;
 #endif
-using LicensingV2 = Teck.Cloud.Commerce.Licensing.V2;
+using LicensingRpc = Teck.Cloud.Commerce.Licensing.V2;
 
 namespace Teck.Cloud.Commerce.Orders.Host;
 
@@ -198,29 +196,7 @@ public static class OrdersHost
             : builder.Services.AddFoundationRedis(redis);
         _ = builder.Services.AddGrpc();
 
-        // Commerce HTTP endpoints live only in this assembly; never scan unrelated loaded assemblies.
-        _ = builder.Services.AddFastEndpoints(options =>
-        {
-            options.Assemblies = [typeof(OrdersHost).Assembly];
-            options.DisableAutoDiscovery = true;
-        });
-
-        // The owning host publishes its own versioned document for the Admin catalogue.
-        _ = builder.Services.SwaggerDocument(options =>
-        {
-            options.ExcludeNonFastEndpoints = true;
-            options.DocumentSettings = settings =>
-            {
-                settings.DocumentName = "orders-v1";
-                settings.Title = "Commerce Orders API";
-                settings.Version = "1.0.0";
-                settings.PostProcess = document =>
-                {
-                    document.ExtensionData ??= new Dictionary<string, object?>(StringComparer.Ordinal);
-                    document.ExtensionData["x-teck-document-id"] = "orders-v1";
-                };
-            };
-        });
+        builder.Services.AddServiceApi("orders", "Commerce Orders API", ServiceApi.V1, global::Orders.Host.DiscoveredTypes.All);
     }
 
     private static void AddIdentityServices(
@@ -273,7 +249,7 @@ public static class OrdersHost
                 ? [.. ids.Distinct(StringComparer.Ordinal)]
                 : [.. CommerceAuthOptions.DefaultInternalClientIds],
         });
-        _ = builder.Services.AddGrpcClient<LicensingV2.Licensing.LicensingClient>(client => client.Address = licensing.GrpcAddress)
+        _ = builder.Services.AddGrpcClient<LicensingRpc.Licensing.LicensingClient>(client => client.Address = licensing.GrpcAddress)
             .ConfigureChannel(channel => channel.MaxReceiveMessageSize = LicensingMaxReceiveBytes)
             .AddCommerceOperationCredentials(CommerceAuth.LicensingGrpcAudience, licensing.Transport);
         _ = builder.Services.AddScoped<CommerceLicenseResolver>();
@@ -411,11 +387,9 @@ public static class OrdersHost
         _ = app.UseAuthentication();
         _ = app.UseAuthorization();
         _ = app.UseMiddleware<OperationScopeMiddleware>();
-        _ = app.UseFastEndpoints(config => config.Errors.UseProblemDetails());
-        _ = app.UseOpenApi(options => options.Path = "/openapi/{documentName}.json");
+        app.UseServiceApi();
         app.MapFoundationHealth();
-        _ = app.MapGrpcService<OrdersV2GrpcService>();
-        app.MapOrdersWebhook();
+        _ = app.MapGrpcService<OrdersGrpcService>();
     }
 
     private static bool IsListenerConnection(HttpContext context, ListenEndpoint listener)

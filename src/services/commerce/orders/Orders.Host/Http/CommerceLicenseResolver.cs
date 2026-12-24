@@ -9,7 +9,7 @@ using Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetCustomerOrder.V1
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Teck.Cloud.Commerce.Orders.Domain.Common;
 using Wolverine;
-using LicensingV2 = Teck.Cloud.Commerce.Licensing.V2;
+using LicensingRpc = Teck.Cloud.Commerce.Licensing.V2;
 
 namespace Teck.Cloud.Commerce.Orders.Host.Http;
 
@@ -28,7 +28,7 @@ public sealed class CommerceLicenseResolver
 
     private static readonly TimeSpan LicenseDeadline = TimeSpan.FromSeconds(2);
 
-    private readonly LicensingV2.Licensing.LicensingClient _client;
+    private readonly LicensingRpc.Licensing.LicensingClient _client;
     private readonly IMessageBus _bus;
     private readonly OperationContext _operation;
 
@@ -37,7 +37,7 @@ public sealed class CommerceLicenseResolver
     /// <param name="bus">The local message bus used for the single scoped order reread.</param>
     /// <param name="operation">The interceptor-established operation identity.</param>
     public CommerceLicenseResolver(
-        LicensingV2.Licensing.LicensingClient client,
+        LicensingRpc.Licensing.LicensingClient client,
         IMessageBus bus,
         OperationContext operation)
     {
@@ -104,7 +104,7 @@ public sealed class CommerceLicenseResolver
     private static bool IsForbidden(RpcException error) =>
         string.Equals(CommerceRpc.ErrorCode(error), CommerceErrorCodes.Forbidden, StringComparison.Ordinal);
 
-    private static LicensingV2.LicenseEnvelope? ValidatedEnvelope(LicensingV2.LicenseEnvelope? envelope)
+    private static LicensingRpc.LicenseEnvelope? ValidatedEnvelope(LicensingRpc.LicenseEnvelope? envelope)
     {
         if (envelope is null
             || string.IsNullOrWhiteSpace(envelope.Document)
@@ -147,7 +147,7 @@ public sealed class CommerceLicenseResolver
             cancellationToken: cancellationToken);
     }
 
-    private async Task<ErrorOr<LicensingV2.LicenseEnvelope>> LookupAsync(
+    private async Task<ErrorOr<LicensingRpc.LicenseEnvelope>> LookupAsync(
         string tenant,
         CustomerOrderDto order,
         uint generation,
@@ -156,7 +156,7 @@ public sealed class CommerceLicenseResolver
         try
         {
             var call = _client.GetCurrentLicenseAsync(
-                new LicensingV2.GetCurrentLicenseRequest
+                new LicensingRpc.GetCurrentLicenseRequest
                 {
                     TenantId = tenant,
                     OrderId = order.OrderId.ToString("D"),
@@ -173,7 +173,7 @@ public sealed class CommerceLicenseResolver
             var envelope = ValidatedEnvelope(response.License);
             return envelope is null
                 ? DependencyUnavailable()
-                : (ErrorOr<LicensingV2.LicenseEnvelope>)envelope;
+                : (ErrorOr<LicensingRpc.LicenseEnvelope>)envelope;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -281,5 +281,5 @@ public sealed class CommerceLicenseResolver
     /// <summary>A resolved customer order and its confirmed license, if active.</summary>
     /// <param name="Order">The scoped projection, potentially replaced by the single reread.</param>
     /// <param name="License">The validated current envelope only for an active order.</param>
-    internal readonly record struct ResolvedOrder(CustomerOrderDto Order, LicensingV2.LicenseEnvelope? License);
+    internal readonly record struct ResolvedOrder(CustomerOrderDto Order, LicensingRpc.LicenseEnvelope? License);
 }

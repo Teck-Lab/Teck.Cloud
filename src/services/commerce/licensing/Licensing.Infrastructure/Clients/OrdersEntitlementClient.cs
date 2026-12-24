@@ -2,14 +2,14 @@ using System.Globalization;
 using Grpc.Core;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Licensing.Application.Entitlements.Ports;
-using OrdersV2 = Teck.Cloud.Commerce.Orders.V2;
+using OrdersRpc = Teck.Cloud.Commerce.Orders.V2;
 
 namespace Teck.Cloud.Commerce.Licensing.Infrastructure.Clients;
 
 /// <summary>Scoped internal Orders v2 call; every non-canonical result fails closed as unavailable.</summary>
 /// <param name="client">The managed Orders gRPC client with workload credentials.</param>
 /// <param name="clock">The application clock for bounded deadlines.</param>
-public sealed class OrdersEntitlementClient(OrdersV2.Orders.OrdersClient client, TimeProvider clock) : IOrdersEntitlementClient
+public sealed class OrdersEntitlementClient(OrdersRpc.Orders.OrdersClient client, TimeProvider clock) : IOrdersEntitlementClient
 {
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(10);
 
@@ -37,7 +37,7 @@ public sealed class OrdersEntitlementClient(OrdersV2.Orders.OrdersClient client,
         try
         {
             var call = client.CheckCurrentEntitlementAsync(
-                new OrdersV2.CheckCurrentEntitlementRequest
+                new OrdersRpc.CheckCurrentEntitlementRequest
                 {
                     TenantId = tenantId,
                     OrderId = orderId.ToString("D"),

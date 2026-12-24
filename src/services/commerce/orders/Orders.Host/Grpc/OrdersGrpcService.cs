@@ -7,19 +7,19 @@ using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.CheckCurrentEntitlement.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Wolverine;
-using OrdersV2 = Teck.Cloud.Commerce.Orders.V2;
+using OrdersRpc = Teck.Cloud.Commerce.Orders.V2;
 
 namespace Teck.Cloud.Commerce.Orders.Host.Grpc;
 
-/// <summary>The only private v2 Orders RPC; it answers from authoritative primary facts for the scoped Licensing workload.</summary>
+/// <summary>Checks authoritative entitlement facts for the authorized Licensing workload.</summary>
 /// <param name="bus">The local message bus.</param>
 /// <param name="operation">The interceptor-established operation identity.</param>
-public sealed class OrdersV2GrpcService(IMessageBus bus, OperationContext operation) : OrdersV2.Orders.OrdersBase
+public sealed class OrdersGrpcService(IMessageBus bus, OperationContext operation) : OrdersRpc.Orders.OrdersBase
 {
     /// <inheritdoc/>
     [Authorize(Policy = CommerceAuth.EntitlementCheckPolicy)]
-    public override Task<OrdersV2.CheckCurrentEntitlementResponse> CheckCurrentEntitlement(
-        OrdersV2.CheckCurrentEntitlementRequest request,
+    public override Task<OrdersRpc.CheckCurrentEntitlementResponse> CheckCurrentEntitlement(
+        OrdersRpc.CheckCurrentEntitlementRequest request,
         ServerCallContext context)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -27,8 +27,8 @@ public sealed class OrdersV2GrpcService(IMessageBus bus, OperationContext operat
         return CheckCurrentEntitlementAsync(request, context);
     }
 
-    private async Task<OrdersV2.CheckCurrentEntitlementResponse> CheckCurrentEntitlementAsync(
-        OrdersV2.CheckCurrentEntitlementRequest request,
+    private async Task<OrdersRpc.CheckCurrentEntitlementResponse> CheckCurrentEntitlementAsync(
+        OrdersRpc.CheckCurrentEntitlementRequest request,
         ServerCallContext context)
     {
         var tenant = RequireTenant();
@@ -61,7 +61,7 @@ public sealed class OrdersV2GrpcService(IMessageBus bus, OperationContext operat
             context.CancellationToken).ConfigureAwait(false);
         return result.IsError
             ? throw CommerceRpc.Error(result.FirstError.Code)
-            : new OrdersV2.CheckCurrentEntitlementResponse { Eligible = result.Value.Eligible };
+            : new OrdersRpc.CheckCurrentEntitlementResponse { Eligible = result.Value.Eligible };
     }
 
     private string RequireTenant()

@@ -1,13 +1,14 @@
 using ErrorOr;
 using FastEndpoints;
 using SharedKernel.Core.MultiTenancy;
+using SharedKernel.Infrastructure.Hosting;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.CreateOrder.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Wolverine;
 
-namespace Teck.Cloud.Commerce.Orders.Host.Http;
+namespace Teck.Cloud.Commerce.Orders.Host.Http.CreateCommerceOrder;
 
 /// <summary>Creates or replays a checkout for the authenticated subject's basket revision.</summary>
 /// <param name="bus">The application message bus.</param>
@@ -21,7 +22,8 @@ public sealed class CreateCommerceOrderEndpoint(
     /// <inheritdoc/>
     public override void Configure()
     {
-        Post("/v1/commerce/orders");
+        _ = Version(ServiceApi.V1);
+        Post("/{version}/commerce/orders");
         Policies(CommerceAuth.CustomerPolicy);
         Options(builder => builder.WithName("createCommerceOrder").WithMetadata(OperationScope.Tenant));
     }

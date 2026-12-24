@@ -1,13 +1,14 @@
 using ErrorOr;
 using FastEndpoints;
 using SharedKernel.Core.MultiTenancy;
+using SharedKernel.Infrastructure.Hosting;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetCustomerOrder.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Wolverine;
 
-namespace Teck.Cloud.Commerce.Orders.Host.Http;
+namespace Teck.Cloud.Commerce.Orders.Host.Http.GetCommerceOrder;
 
 /// <summary>Returns one order belonging to the authenticated subject.</summary>
 /// <param name="bus">The application message bus.</param>
@@ -21,7 +22,8 @@ public sealed class GetCommerceOrderEndpoint(
     /// <inheritdoc/>
     public override void Configure()
     {
-        Get("/v1/commerce/orders/{orderId:guid}");
+        _ = Version(ServiceApi.V1);
+        Get("/{version}/commerce/orders/{orderId:guid}");
         Policies(CommerceAuth.CustomerPolicy);
         Options(builder => builder.WithName("getCommerceOrder").WithMetadata(OperationScope.Tenant));
     }

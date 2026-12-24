@@ -14,6 +14,7 @@ using SharedKernel.Persistence.Caching;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.GetCurrentLicense.V1;
 using Teck.Cloud.Commerce.Licensing.Application.Entitlements.Ports;
+using Teck.Cloud.Commerce.Licensing.Host.Grpc;
 using Teck.Cloud.Commerce.Licensing.Infrastructure;
 using Teck.Cloud.Commerce.Licensing.Infrastructure.Database;
 using Teck.Cloud.Commerce.Licensing.Infrastructure.Security;
@@ -21,20 +22,13 @@ using Wolverine;
 using Wolverine.EntityFrameworkCore;
 using Wolverine.ErrorHandling;
 using Wolverine.RabbitMQ;
-using OrdersV2 = Teck.Cloud.Commerce.Orders.V2;
+using OrdersRpc = Teck.Cloud.Commerce.Orders.V2;
 
 namespace Teck.Cloud.Commerce.Licensing.Host;
 
 /// <summary>Composes the separate licensing process without opening a database during Build.</summary>
 public static class LicensingHost
 {
-    private const string VersionedDocumentPath = "/openapi/licensing-v1.json";
-
-    private const string VersionedDocument =
-        """
-        {"openapi":"3.0.0","info":{"title":"Commerce Licensing API","version":"1.0.0"},"paths":{},"x-teck-document-id":"licensing-v1"}
-        """;
-
     /// <summary>Builds the licensing web application from trusted configuration.</summary>
     /// <param name="args">Host configuration arguments.</param>
     /// <returns>The composed application; nothing is migrated or started.</returns>
@@ -58,6 +52,7 @@ public static class LicensingHost
 
         ConfigureTransport(builder, runtime.Listener);
         AddHostServices(builder, connections, runtime);
+        builder.Services.AddServiceApi("licensing", "Commerce Licensing API", ServiceApi.V1);
         AddMessaging(builder, connections);
         configureServices?.Invoke(builder.Services);
         var app = builder.Build();
@@ -321,7 +316,7 @@ public static class LicensingHost
             options => options.UseNpgsql(connections.Write, provider => provider.MigrationsAssembly(typeof(LicensingWriteDbContext).Assembly.GetName().Name)),
             LicensingMigrationRunner.MessagingSchema);
         _ = builder.Services.AddCommerceLicensingServiceAuthV2(runtime.Auth);
-        _ = builder.Services.AddGrpcClient<OrdersV2.Orders.OrdersClient>(options => options.Address = runtime.OrdersAddress)
+        _ = builder.Services.AddGrpcClient<OrdersRpc.Orders.OrdersClient>(options => options.Address = runtime.OrdersAddress)
             .AddCommerceOperationCredentials(CommerceAuth.OrdersGrpcAudience, runtime.CommerceTransport);
     }
 
@@ -337,7 +332,7 @@ public static class LicensingHost
             _ = options.Discovery.IncludeAssembly(typeof(LicensingHost).Assembly);
             options.UseFoundationMessaging<LicensingWriteDbContext>(connections.Write, LicensingMigrationRunner.MessagingSchema);
             _ = options.CodeGeneration.AlwaysUseServiceLocationFor<ITenantDirectory>();
-            _ = options.CodeGeneration.AlwaysUseServiceLocationFor<OrdersV2.Orders.OrdersClient>();
+            _ = options.CodeGeneration.AlwaysUseServiceLocationFor<OrdersRpc.Orders.OrdersClient>();
             options.UseRequiredRabbitMq(new Uri(connections.Broker));
             options.RouteJsonIntegrationEvent<LicenseStateEvent>(CommerceMessaging.LicenseState);
             _ = options.ListenToRabbitQueue(CommerceMessaging.LicenseDesired);
@@ -440,9 +435,7 @@ public static class LicensingHost
         });
         _ = app.UseAuthentication();
         _ = app.UseAuthorization();
-        _ = app.MapGet(
-            VersionedDocumentPath,
-            static () => Results.Text(VersionedDocument, "application/json"));
+        app.UseServiceApi();
         _ = app.MapGrpcService<LicensingGrpcService>();
         app.MapFoundationHealth();
     }

@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Teck.Cloud.Commerce.Orders.Domain.Common;
-using LicensingV2 = Teck.Cloud.Commerce.Licensing.V2;
+using LicensingRpc = Teck.Cloud.Commerce.Licensing.V2;
 
 namespace Teck.Cloud.Commerce.Orders.Host.Http;
 
@@ -11,21 +11,7 @@ internal static class CommerceHttpViews
 {
     internal static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
 
-    internal static object ToOfferView(OfferDto offer) => new
-    {
-        offerId = offer.OfferId,
-        tier = offer.Tier == Tier.Shared ? "shared" : "dedicated",
-        displayName = offer.DisplayName,
-        basePrice = new { amountMinor = offer.BasePrice.AmountMinor, currency = offer.BasePrice.Currency },
-        addOns = offer.AddOns.Select(static addOn => new
-        {
-            code = addOn.Code,
-            displayName = addOn.DisplayName,
-            price = new { amountMinor = addOn.Price.AmountMinor, currency = addOn.Price.Currency },
-        }),
-    };
-
-    internal static object ToCustomerOrderView(CustomerOrderDto order, LicensingV2.LicenseEnvelope? license) => new
+    internal static object ToCustomerOrderView(CustomerOrderDto order, LicensingRpc.LicenseEnvelope? license) => new
     {
         orderId = order.OrderId,
         subscriptionId = order.SubscriptionId,

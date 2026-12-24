@@ -30,6 +30,7 @@ public static class AdminGatewayHost
         _ = builder.Services.AddCommerceApiCatalogue(builder.Configuration, builder.Environment);
         configure?.Invoke(builder);
 
+        builder.Services.AddCommerceEdgeHealth();
         var app = builder.Build();
         _ = app.UseRouting();
         _ = app.UseCommerceProblemStatusPages();

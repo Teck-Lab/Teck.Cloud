@@ -1,13 +1,14 @@
 using ErrorOr;
 using FastEndpoints;
 using SharedKernel.Core.MultiTenancy;
+using SharedKernel.Infrastructure.Hosting;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.ListCustomerOrders.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Wolverine;
 
-namespace Teck.Cloud.Commerce.Orders.Host.Http;
+namespace Teck.Cloud.Commerce.Orders.Host.Http.ListCommerceOrders;
 
 /// <summary>Lists the authenticated subject's orders with a scoped opaque cursor.</summary>
 /// <param name="bus">The application message bus.</param>
@@ -21,7 +22,8 @@ public sealed class ListCommerceOrdersEndpoint(
     /// <inheritdoc/>
     public override void Configure()
     {
-        Get("/v1/commerce/orders");
+        _ = Version(ServiceApi.V1);
+        Get("/{version}/commerce/orders");
         Policies(CommerceAuth.CustomerPolicy);
         Options(builder => builder.WithName("listCommerceOrders").WithMetadata(OperationScope.Tenant));
     }

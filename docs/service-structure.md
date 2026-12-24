@@ -179,7 +179,10 @@ policies, endpoint configuration and focused composition helpers; preserve tenan
 and permission checks when porting features.
 
 Keep vertical slices under Application/<Capability>/Features/<UseCase>/V<n> and align
-Host/Endpoints/<Capability>/<UseCase>/V<n> with that use case. Endpoint classes own
+Host/Http/<UseCase>/ with that use case. Keep endpoint-specific models beside
+their endpoint and share only models used by several features. Declare versions
+with FastEndpoints `Version(...)` and the shared `{version}` route template.
+Use FastEndpoints for private HTTP handlers and webhooks as well. Endpoint classes own
 HTTP binding and response mapping; Wolverine handlers own application behavior.
 Use Wolverine for CQRS rather than adding FastEndpoints' command/event bus as a
 second dispatch mechanism.

@@ -113,7 +113,11 @@ public sealed class CommerceOwningHostDocumentTests(CommerceKeycloakFixture keyc
         response.Status.ShouldBe(HttpStatusCode.OK);
         using var document = JsonDocument.Parse(response.Body);
         AssertOwningHostDocument(document, "orders-v1");
-        document.RootElement.GetProperty("paths").EnumerateObject().Any().ShouldBeTrue();
+        var paths = document.RootElement.GetProperty("paths");
+        paths.GetProperty("/v1/commerce/catalog").GetProperty("get").ValueKind.ShouldBe(JsonValueKind.Object);
+        paths.GetProperty("/v1/commerce/basket").GetProperty("put").ValueKind.ShouldBe(JsonValueKind.Object);
+        paths.GetProperty("/v1/commerce/orders").GetProperty("post").ValueKind.ShouldBe(JsonValueKind.Object);
+        paths.EnumerateObject().All(path => path.Name.StartsWith("/v1/", StringComparison.Ordinal)).ShouldBeTrue();
     }
 
     /// <summary>
