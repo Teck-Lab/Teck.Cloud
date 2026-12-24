@@ -7,7 +7,8 @@ its owning request or message type and test the boundary that invokes it.
 
 Host endpoints use the standard `FastEndpoints.Validator<TRequest>` base class.
 FastEndpoints discovers validators from the generated endpoint type lists passed to
-`AddFoundationApi`; `UseFoundationApi` runs them before endpoint handlers and returns
+`AddServiceApi` in business hosts and `AddFoundationApi` in the shared fixture.
+The corresponding middleware runs them before endpoint handlers and returns
 RFC-compatible Problem Details with status 400 for invalid input. Keep these validators
 stateless because FastEndpoints reuses validator instances.
 

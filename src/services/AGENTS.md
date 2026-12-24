@@ -1,6 +1,8 @@
 # .NET business services and gateways
 
-Before creating or migrating a service, read [service structure](../../docs/service-structure.md).
+Before changing a service, read the [canonical layout](../../docs/service-structure.md#layout)
+and the relevant layer instructions. See [Orders](commerce/orders/AGENTS.md),
+[Licensing](commerce/licensing/AGENTS.md) and [gateways](gateway/AGENTS.md).
 When adding its real Domain/Application/Infrastructure/Host projects, add focused
 AGENTS.md files using [the layer checklist](../../docs/agent-instructions.md#new-service-layers).
 Do not create empty projects just to host instructions.
@@ -32,6 +34,10 @@ Do not create empty projects just to host instructions.
   directly with `Options(ep => ep.RequireProtectedResource(resource, scope))`.
   Keep the issuer, audience, tenant and ownership checks. Provision the matching
   Authorization Services permissions and test both grant and denial.
+- Put inbound RPCs in `Host/Grpc/`, outgoing calls in `Infrastructure/Clients/<Dependency>/`
+  and their interfaces in `Application/<Capability>/Ports/`. Configure listeners
+  from deployment settings. Keep the read and write mappings separate and run
+  migrations only through the write context.
 - For events/transports read [messaging](../../docs/messaging.md): local domain
   events, explicit RabbitMQ integration routes, gRPC synchronous service calls.
 - For tenant-owned features read [multi-tenancy](../../docs/multi-tenancy.md).

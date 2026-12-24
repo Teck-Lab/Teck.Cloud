@@ -65,7 +65,7 @@ This flag enables correlation, not the native profiler. A profile ID on a span
 alone does not prove profiling is operational. A deployment also needs:
 
 1. Grafana's native .NET profiler matching the application OS, architecture and
-   libc, installed in the application image. No application images exist here yet.
+   libc, installed in the application image. Verify this on the image being deployed.
 2. Profiler variables set **before the process starts**, including
    `CORECLR_ENABLE_PROFILING=1`,
    `CORECLR_PROFILER={BD1A650D-AC5D-4896-B64F-D6FA25D6B26A}` and

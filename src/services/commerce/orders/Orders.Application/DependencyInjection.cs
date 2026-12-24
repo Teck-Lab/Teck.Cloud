@@ -1,5 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Catalog;
+using Teck.Cloud.Commerce.Orders.Application.Catalog;
 
 namespace Teck.Cloud.Commerce.Orders.Application;
 

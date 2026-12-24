@@ -3,7 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Shouldly;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.ApplyPaymentSnapshot.V1;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Domain.Common;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Work;
 using Wolverine;

@@ -13,7 +13,7 @@ from an edge route.
 - [Host](Licensing.Host/AGENTS.md) is the separate gRPC process, auth/tenant
   composition and settings contract.
 
-Read [service structure](../../../../docs/service-structure.md),
+Read [canonical service layout](../../../../docs/service-structure.md#layout),
 [messaging](../../../../docs/messaging.md), [multi-tenancy](../../../../docs/multi-tenancy.md)
 and the commerce [v1 contract](../../../../docs/contracts/commerce/v1/README.md).
 The only integration endpoints are the internal `GetCurrentLicense`/`VerifyLicense`

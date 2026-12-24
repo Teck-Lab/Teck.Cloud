@@ -111,8 +111,8 @@ still require configuration. OIDC provenance verification is deferred until an
 artifact is published. Follow [the activation checklist](supply-chain.md#activation-and-acceptance-evidence);
 local workflow validation does not satisfy those checks.
 
-No business service, gateway, frontend or mobile application exists yet. There is
-no complete browser journey, production mTLS/default-deny acceptance, application
+This foundation run predates the Commerce services and gateways. It makes no
+complete browser journey, production mTLS/default-deny acceptance, application
 image release or deployment-overlay acceptance claim. The KIND fixtures establish
 platform behavior, not business acceptance, production OpenBao security, database
 backup/restore, Sentinel failover in Kubernetes, or Gateway API weighted-canary

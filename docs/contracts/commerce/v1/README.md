@@ -9,8 +9,10 @@ protobuf; the two event JSON Schemas are draft 2020-12. Executable fixtures are
 checked by `tools/commerce-contract.test.mjs`; the frozen error wire map and the
 paging reread example are checked by `tools/commerce-wire.test.mjs`.
 
-This change is contract-only. It adds no application behavior, persistence,
-Aspire composition, deployment or GitOps. The existing draft
+For the service implementation follow the [service layout](../../../service-structure.md#layout).
+Problem examples illustrate the shape. Match errors by HTTP status and stable
+`code`. The runtime uses framework problem type URIs, which can be shared by
+multiple errors with the same status. The existing draft
 `docs/contracts/dedicated-postgresql/v1/openapi.yaml` and its
 `/v1/dedicated-database` routes are preserved unchanged; the `/v1/commerce`
 flow neither implements nor depends on them. Implementation PRs consume these

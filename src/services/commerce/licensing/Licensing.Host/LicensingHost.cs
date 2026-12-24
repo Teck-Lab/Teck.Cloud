@@ -1,27 +1,23 @@
-using System.Net;
 using Grpc.AspNetCore.Server;
 using JasperFx;
 using JasperFx.CodeGeneration;
-using Microsoft.AspNetCore.Connections.Features;
-using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.EntityFrameworkCore;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.Auth;
 using SharedKernel.Infrastructure.Hosting;
-using SharedKernel.Infrastructure.Messaging;
 using SharedKernel.Infrastructure.MultiTenancy;
 using SharedKernel.Persistence.Caching;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.GetCurrentLicense.V1;
 using Teck.Cloud.Commerce.Licensing.Application.Entitlements.Ports;
+using Teck.Cloud.Commerce.Licensing.Host.Composition;
 using Teck.Cloud.Commerce.Licensing.Host.Grpc;
 using Teck.Cloud.Commerce.Licensing.Infrastructure;
 using Teck.Cloud.Commerce.Licensing.Infrastructure.Database;
+using Teck.Cloud.Commerce.Licensing.Infrastructure.Messaging;
 using Teck.Cloud.Commerce.Licensing.Infrastructure.Security;
 using Wolverine;
 using Wolverine.EntityFrameworkCore;
-using Wolverine.ErrorHandling;
-using Wolverine.RabbitMQ;
 using OrdersRpc = Teck.Cloud.Commerce.Orders.V2;
 
 namespace Teck.Cloud.Commerce.Licensing.Host;
@@ -50,7 +46,7 @@ public static class LicensingHost
             throw new InvalidOperationException("CommerceLicensing:Redis:Standalone is permitted only in the Testing environment.");
         }
 
-        ConfigureTransport(builder, runtime.Listener);
+        LicensingTransport.ConfigureTransport(builder, runtime.Listener);
         AddHostServices(builder, connections, runtime);
         builder.Services.AddServiceApi("licensing", "Commerce Licensing API", [ServiceApi.V1]);
         AddMessaging(builder, connections);
@@ -96,10 +92,10 @@ public static class LicensingHost
         // Listener and Commerce transport policy are fixed before any credential composition. The
         // identity transport never selects the Orders workload hop, and a cleartext receiving listener
         // exists only in the isolated literal-loopback profile.
-        var commerceTransport = ReadCommerceTransport(configuration, environment);
-        var listener = ReadGrpcListener(configuration, commerceTransport, environment);
-        ValidateFallbackListeners(configuration, commerceTransport, environment, listener);
-        var ordersAddress = ParseOrdersAddress(connections.OrdersAddress, commerceTransport, environment);
+        var commerceTransport = LicensingTransport.ReadCommerceTransport(configuration, environment);
+        var listener = LicensingTransport.ReadGrpcListener(configuration, commerceTransport, environment);
+        LicensingTransport.ValidateFallbackListeners(configuration, commerceTransport, environment, listener);
+        var ordersAddress = LicensingTransport.ParseOrdersAddress(connections.OrdersAddress, commerceTransport, environment);
         var standaloneRedis = configuration.GetValue("CommerceLicensing:Redis:Standalone", defaultValue: false);
         var keyRing = LicensingKeyRingOptions.FromConfiguration(configuration.GetSection(LicensingKeyRingOptions.SectionName));
         var auth = CommerceAuth.FromConfiguration(configuration);
@@ -110,185 +106,6 @@ public static class LicensingHost
             commerceTransport,
             ordersAddress,
             listener);
-    }
-
-    private static IdentityTransport ReadCommerceTransport(ConfigurationManager configuration, IHostEnvironment environment)
-    {
-        var value = configuration["Commerce:ServiceTransport"] ?? configuration["Commerce:Transport"];
-        var transport = string.IsNullOrWhiteSpace(value)
-            ? IdentityTransport.Https
-            : RequiredCommerceTransport(value);
-        Require(
-            transport != IdentityTransport.IsolatedDevelopment || IsTestingOrDevelopment(environment.EnvironmentName),
-            "Commerce:ServiceTransport may select IsolatedDevelopment only in Testing or Development.");
-        return transport;
-    }
-
-    private static IdentityTransport RequiredCommerceTransport(string value) =>
-        Enum.TryParse<IdentityTransport>(value, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed)
-            ? parsed
-            : throw new InvalidOperationException("Commerce:ServiceTransport must be Https, AmbientMesh or IsolatedDevelopment.");
-
-    private static GrpcListener? ReadGrpcListener(
-        ConfigurationManager configuration,
-        IdentityTransport transport,
-        IHostEnvironment environment)
-    {
-        var cleartextHttp2 = configuration.GetValue("CommerceLicensing:Grpc:CleartextHttp2", defaultValue: false);
-        var value = configuration["CommerceLicensing:Grpc:ListenUrl"];
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return cleartextHttp2
-                ? throw new InvalidOperationException(
-                    "CommerceLicensing:Grpc:CleartextHttp2 requires an explicitly configured loopback ListenUrl.")
-                : null;
-        }
-
-        if (!Uri.TryCreate(value, UriKind.Absolute, out var url)
-            || url.UserInfo.Length != 0
-            || url.Query.Length != 0
-            || url.Fragment.Length != 0
-            || !IsRootPath(url.AbsolutePath)
-            || url.IsDefaultPort
-            || url.Port == 0
-            || (!string.Equals(url.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal)
-                && !string.Equals(url.Scheme, Uri.UriSchemeHttp, StringComparison.Ordinal)))
-        {
-            throw new InvalidOperationException(
-                "CommerceLicensing:Grpc:ListenUrl must be an absolute HTTP(S) URL with an explicit port"
-                + " and no user information, query or fragment.");
-        }
-
-        var cleartext = string.Equals(url.Scheme, Uri.UriSchemeHttp, StringComparison.Ordinal);
-        if (cleartext != cleartextHttp2)
-        {
-            throw new InvalidOperationException(
-                "CommerceLicensing:Grpc:CleartextHttp2 must match the configured ListenUrl scheme.");
-        }
-
-        if (!IPAddress.TryParse(url.Host, out var address)
-            || NormalizeAddress(address).Equals(IPAddress.Any)
-            || address.Equals(IPAddress.IPv6Any))
-        {
-            throw new InvalidOperationException(
-                "CommerceLicensing:Grpc:ListenUrl must bind a specific IP address, not a DNS name or wildcard.");
-        }
-
-        var httpPrefix = Uri.UriSchemeHttp + Uri.SchemeDelimiter;
-        Require(
-            !cleartext
-                || (transport == IdentityTransport.IsolatedDevelopment
-                    && IsTestingOrDevelopment(environment.EnvironmentName)
-                    && (value.StartsWith(httpPrefix + "127.0.0.1:", StringComparison.OrdinalIgnoreCase)
-                        || value.StartsWith(httpPrefix + "[::1]:", StringComparison.OrdinalIgnoreCase))),
-            "A cleartext Licensing gRPC listener is permitted only on literal 127.0.0.1 or ::1 under IsolatedDevelopment in Testing or Development.");
-        return new GrpcListener(address, url.Port, cleartext);
-    }
-
-    private static void ValidateFallbackListeners(
-        ConfigurationManager configuration,
-        IdentityTransport transport,
-        IHostEnvironment environment,
-        GrpcListener? listener)
-    {
-        if (listener is not null)
-        {
-            return;
-        }
-
-        var urls = configuration["urls"];
-        if (string.IsNullOrWhiteSpace(urls))
-        {
-            return;
-        }
-
-        foreach (var value in urls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            if (!Uri.TryCreate(value, UriKind.Absolute, out var url)
-                || url.UserInfo.Length != 0
-                || url.Query.Length != 0
-                || url.Fragment.Length != 0
-                || !string.Equals(url.AbsolutePath, "/", StringComparison.Ordinal)
-                || (!string.Equals(url.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal)
-                    && !string.Equals(url.Scheme, Uri.UriSchemeHttp, StringComparison.Ordinal)))
-            {
-                throw new InvalidOperationException(
-                    "Licensing listeners must be absolute HTTP(S) origins without path, query, fragment or user information.");
-            }
-
-            if (string.Equals(url.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (transport != IdentityTransport.IsolatedDevelopment
-                || !IsTestingOrDevelopment(environment.EnvironmentName)
-                || url.IsDefaultPort
-                || !IPAddress.TryParse(url.Host.Trim('[', ']'), out var address)
-                || !IPAddress.IsLoopback(address))
-            {
-                throw new InvalidOperationException(
-                    "A cleartext Licensing listener is permitted only as a literal 127.0.0.1 or ::1 URL"
-                    + " with an explicit port under IsolatedDevelopment in Testing or Development.");
-            }
-        }
-    }
-
-    private static Uri ParseOrdersAddress(string value, IdentityTransport transport, IHostEnvironment environment)
-    {
-        if (!Uri.TryCreate(value, UriKind.Absolute, out var address)
-            || address.UserInfo.Length != 0
-            || address.Query.Length != 0
-            || address.Fragment.Length != 0
-            || (!string.Equals(address.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal)
-                && !string.Equals(address.Scheme, Uri.UriSchemeHttp, StringComparison.Ordinal)))
-        {
-            throw new InvalidOperationException(
-                "CommerceOrders:GrpcAddress must be an absolute HTTP(S) URI without user information, query or fragment.");
-        }
-
-        var https = string.Equals(address.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal);
-        var isolatedLoopback = transport == IdentityTransport.IsolatedDevelopment
-            && IsTestingOrDevelopment(environment.EnvironmentName)
-            && !address.IsDefaultPort
-            && IPAddress.TryParse(address.Host.Trim('[', ']'), out var ip)
-            && IPAddress.IsLoopback(ip);
-        return https || isolatedLoopback
-            ? address
-            : throw new InvalidOperationException(
-                "CommerceOrders:GrpcAddress must use HTTPS, or cleartext only as a literal loopback"
-                + " address with an explicit port under IsolatedDevelopment in Testing or Development.");
-    }
-
-    private static void ConfigureTransport(WebApplicationBuilder builder, GrpcListener? listener)
-    {
-        var kestrel = builder.Configuration.GetSection("Kestrel");
-        if (listener is not null
-            && (kestrel.GetSection("Endpoints").GetChildren().Any()
-                || builder.Configuration.GetValue<bool>(WebHostDefaults.PreferHostingUrlsKey)))
-        {
-            throw new InvalidOperationException(
-                "CommerceLicensing:Grpc:ListenUrl cannot be combined with Kestrel endpoints or preferred hosting URLs.");
-        }
-
-        _ = builder.WebHost.ConfigureKestrel(options =>
-        {
-            if (listener is not null)
-            {
-                _ = options.Configure(kestrel, reloadOnChange: false);
-                options.Listen(listener.Address, listener.Port, endpoint =>
-                {
-                    endpoint.Protocols = listener.Cleartext ? HttpProtocols.Http2 : HttpProtocols.Http1AndHttp2;
-                    if (!listener.Cleartext)
-                    {
-                        _ = endpoint.UseHttps();
-                    }
-                });
-                return;
-            }
-
-            options.ConfigureEndpointDefaults(endpoint => endpoint.Protocols = HttpProtocols.Http1AndHttp2);
-        });
     }
 
     private static void AddHostServices(
@@ -322,7 +139,9 @@ public static class LicensingHost
 
     private static void AddMessaging(WebApplicationBuilder builder, LicensingConnections connections)
     {
-        RequireGeneratedHandlerRegistry();
+#if !COMMERCE_WOLVERINE_CODEGEN
+        SharedKernel.Infrastructure.Messaging.GeneratedHandlerRegistry.Require(typeof(LicensingHost).Assembly, "Commerce static Wolverine registry invalid:");
+#endif
         _ = builder.UseWolverine(options =>
         {
             options.ApplicationAssembly = typeof(LicensingHost).Assembly;
@@ -330,18 +149,7 @@ public static class LicensingHost
             options.AutoBuildMessageStorageOnStartup = AutoCreate.None;
             _ = options.Discovery.IncludeAssembly(typeof(GetCurrentLicenseQuery).Assembly);
             _ = options.Discovery.IncludeAssembly(typeof(LicensingHost).Assembly);
-            options.UseFoundationMessaging<LicensingWriteDbContext>(connections.Write, LicensingMigrationRunner.MessagingSchema);
-            _ = options.CodeGeneration.AlwaysUseServiceLocationFor<ITenantDirectory>();
-            _ = options.CodeGeneration.AlwaysUseServiceLocationFor<OrdersRpc.Orders.OrdersClient>();
-            options.UseRequiredRabbitMq(new Uri(connections.Broker));
-            options.RouteJsonIntegrationEvent<LicenseStateEvent>(CommerceMessaging.LicenseState);
-            _ = options.ListenToRabbitQueue(CommerceMessaging.LicenseDesired);
-            _ = options.UseRabbitMq(new Uri(connections.Broker)).AutoProvision()
-                .DeclareExchange(CommerceMessaging.LicenseDesired, exchange => exchange.BindQueue(CommerceMessaging.LicenseDesired));
-            _ = options.OnException<DbUpdateConcurrencyException>()
-                .RetryWithCooldown(TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(250), TimeSpan.FromSeconds(1));
-            _ = options.OnException<DbUpdateException>()
-                .RetryWithCooldown(TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(250), TimeSpan.FromSeconds(1));
+            options.ConfigureLicensingMessaging(connections.Write, LicensingMigrationRunner.MessagingSchema, new Uri(connections.Broker));
 #if COMMERCE_WOLVERINE_CODEGEN
             options.CodeGeneration.TypeLoadMode = TypeLoadMode.Dynamic;
             options.CodeGeneration.SourceCodeWritingEnabled = true;
@@ -369,47 +177,7 @@ public static class LicensingHost
         });
     }
 
-    private static void RequireGeneratedHandlerRegistry()
-    {
-#if !COMMERCE_WOLVERINE_CODEGEN
-        var assembly = typeof(LicensingHost).Assembly;
-        bool valid;
-        try
-        {
-            valid = HasValidGeneratedHandlerRegistry(assembly);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            throw new InvalidOperationException(InvalidRegistryDiagnostic(assembly), exception);
-        }
-
-        if (!valid)
-        {
-            throw new InvalidOperationException(InvalidRegistryDiagnostic(assembly));
-        }
-#endif
-    }
-
-#if !COMMERCE_WOLVERINE_CODEGEN
-    private static bool HasValidGeneratedHandlerRegistry(System.Reflection.Assembly assembly)
-    {
-        var registries = assembly.ExportedTypes
-            .Where(type => type is { IsClass: true, IsAbstract: false }
-                && typeof(Wolverine.Runtime.Handlers.HandlerRegistry).IsAssignableFrom(type))
-            .ToArray();
-        return registries.Length == 1
-            && string.Equals(registries[0].Name, Wolverine.Runtime.Handlers.HandlerRegistry.GeneratedTypeName, StringComparison.Ordinal)
-            && registries[0].GetConstructor(Type.EmptyTypes) is { } constructor
-            && constructor.Invoke(parameters: null) is Wolverine.Runtime.Handlers.HandlerRegistry registry
-            && registry.HandlerTypes() is { Length: > 0 }
-            && registry.MessageTypes() is not null;
-    }
-
-    private static string InvalidRegistryDiagnostic(System.Reflection.Assembly assembly) =>
-        $"Commerce static Wolverine registry invalid: {assembly.GetName().Name ?? "Teck.Cloud.Commerce.Licensing.Host"}";
-#endif
-
-    private static void ConfigurePipeline(WebApplication app, GrpcListener? listener)
+    private static void ConfigurePipeline(WebApplication app, ServiceListener? listener)
     {
         // A malformed or missing active signing key must stop process startup.
         _ = app.Services.GetRequiredService<ILicenseDocumentService>();
@@ -424,7 +192,7 @@ public static class LicensingHost
         {
             var isGrpc = context.GetEndpoint()?.Metadata.GetMetadata<GrpcMethodMetadata>() is not null;
             if ((isGrpc || context.Request.Path.StartsWithSegments("/openapi", StringComparison.OrdinalIgnoreCase))
-                && !IsListenerConnection(context, listener))
+                && listener?.Matches(context) != true)
             {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 context.Response.ContentLength = 0;
@@ -440,42 +208,6 @@ public static class LicensingHost
         app.MapFoundationHealth();
     }
 
-    private static bool IsListenerConnection(HttpContext context, GrpcListener? listener)
-    {
-        var connection = context.Connection;
-
-        // The socket endpoint is independent of request metadata rewritten by forwarding middleware.
-        return listener is not null
-            && connection.LocalIpAddress is { } local
-            && connection.LocalPort == listener.Port
-            && NormalizeAddress(local).Equals(NormalizeAddress(listener.Address))
-            && (listener.Cleartext
-                ? context.Features.Get<IConnectionSocketFeature>()?.Socket.RemoteEndPoint is IPEndPoint peer
-                    && IsCommerceLoopback(NormalizeAddress(peer.Address))
-                : context.Features.Get<ITlsHandshakeFeature>() is not null);
-    }
-
-    private static bool IsCommerceLoopback(IPAddress address) =>
-        address.Equals(IPAddress.Loopback) || address.Equals(IPAddress.IPv6Loopback);
-
-    private static void Require(bool condition, string message)
-    {
-        if (!condition)
-        {
-            throw new InvalidOperationException(message);
-        }
-    }
-
-    private static IPAddress NormalizeAddress(IPAddress address) =>
-        address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
-
-    private static bool IsRootPath(string path) =>
-        path.Length == 0 || string.Equals(path, "/", StringComparison.Ordinal);
-
-    private static bool IsTestingOrDevelopment(string environmentName) =>
-        string.Equals(environmentName, "Testing", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(environmentName, Environments.Development, StringComparison.OrdinalIgnoreCase);
-
     private sealed record LicensingConnections(
         string Write,
         string Read,
@@ -484,13 +216,11 @@ public static class LicensingHost
         string Redis,
         string TenantReaderSecret);
 
-    private sealed record GrpcListener(IPAddress Address, int Port, bool Cleartext);
-
     private sealed record LicensingRuntimeOptions(
         bool StandaloneRedis,
         LicensingKeyRingOptions KeyRing,
         CommerceAuthOptions Auth,
         IdentityTransport CommerceTransport,
         Uri OrdersAddress,
-        GrpcListener? Listener);
+        ServiceListener? Listener);
 }

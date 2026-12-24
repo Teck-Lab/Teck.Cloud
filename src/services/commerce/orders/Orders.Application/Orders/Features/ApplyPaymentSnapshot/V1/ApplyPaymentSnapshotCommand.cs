@@ -1,7 +1,7 @@
 using ErrorOr;
 using SharedKernel.Core.CQRS;
 using SharedKernel.Core.MultiTenancy;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 
 namespace Teck.Cloud.Commerce.Orders.Application.Orders.Features.ApplyPaymentSnapshot.V1;
 

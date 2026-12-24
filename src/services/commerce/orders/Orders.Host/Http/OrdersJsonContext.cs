@@ -23,6 +23,7 @@ namespace Teck.Cloud.Commerce.Orders.Host.Http;
 [JsonSerializable(typeof(CatalogResponse))]
 [JsonSerializable(typeof(BasketDto))]
 [JsonSerializable(typeof(CheckoutResponse))]
+[JsonSerializable(typeof(GetCommerceOrderRequest))]
 [JsonSerializable(typeof(CustomerOrderResponse))]
 [JsonSerializable(typeof(AdminOrderResponse))]
 [JsonSerializable(typeof(PagedResultDto<CustomerOrderResponse>))]

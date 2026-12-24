@@ -43,6 +43,9 @@ an open gap, even when the shared library builds.
 | -------------------------------------- | ------------------------------------------------------ |
 | Root AGENTS.md                         | Tooling, safety, quality floor and task routing        |
 | src/services                           | Service layout, slices and communication contract      |
+| src/services/commerce/orders           | Orders capabilities, adapters and host                 |
+| src/services/commerce/licensing        | Entitlement projections, issuance and private RPCs     |
+| src/services/gateway                   | YARP edge policy and document catalogue                |
 | src/shared                             | Shared dependency direction and project routing        |
 | src/shared/SharedKernel.Core           | Domain primitives and framework-neutral contracts      |
 | src/shared/SharedKernel.Persistence    | EF, specifications, transactions, isolation and caches |
@@ -81,10 +84,12 @@ contents into more instruction files:
 
 ## New service layers
 
-No concrete business-service projects exist yet. A stateful business service uses
+Follow the [canonical service layout](service-structure.md#layout) for Orders, Licensing
+and future stateful services. Link it from each layer. Business services use
 Domain, Application, Infrastructure and Host. Add AGENTS.md in each real project
 directory, adapt checklists to actual responsibilities, and link to canonical
-documents. The sole layout exception is a service-root service-layout.json whose
+documents. Gateways and Keycloak have separate responsibilities. A stateless worker
+declares a service-root service-layout.json whose
 full contents are exactly {"kind":"stateless-worker"}. It requires Application,
 Infrastructure and Host, permits Domain to be absent, and skips the stateful
 architecture-suite requirement. Unknown or malformed markers fail; never infer the
@@ -106,7 +111,7 @@ local commands. It should not repeat the parent service policy.
 
 ### Application/AGENTS.md
 
-- Put each command/query, validator and handler together under <Capability>/Features/<UseCase>/V<n>; keep Responses, ReadModels, Mapping and EventHandlers capability-scoped. Root C# files are limited to the six names in the canonical guide.
+- Put each command/query, validator and handler together under <Capability>/Features/<UseCase>/V<n>; keep Ports, Responses, ReadModels, Mapping and EventHandlers capability-scoped. Root C# files are limited to the six names in the canonical guide.
 - Use Wolverine CQRS and ErrorOr for application results. Domain owns invariant errors; Host owns transport status mapping.
 - Query handlers use read repositories. Command handlers use tracked aggregate
   loading and the scoped IUnitOfWork; preserve Wolverine transaction ownership.
@@ -122,7 +127,8 @@ local commands. It should not repeat the parent service policy.
 
 ### Host/AGENTS.md
 
-- State actual transports, entrypoints and service composition.
+- Name the inbound adapters under `Http/<UseCase>/` and `Grpc/`. Point to the
+  caller under `Infrastructure/Clients/<Dependency>/` and its Application port.
 - Use standard FastEndpoints/generated discovery, ServiceScan, generated JSON and
   Scalar. Keep external HTTP adapters thin and internal synchronous calls on gRPC.
 - Wire trusted auth/scope, the distinct read/write contexts and native inbox/outbox.

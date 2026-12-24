@@ -1,5 +1,7 @@
 # Licensing Application
 
+Follow the [service layout](../../../../../docs/service-structure.md#layout).
+
 - Keep each query/handler together under `Entitlements/Features/<UseCase>/V1`; ports,
   read models, specifications and integration handlers stay capability-scoped.
 - `LicenseDesiredHandler` is the only mutation path. It processes a full desired
@@ -8,6 +10,7 @@
   `LicenseStateEvent` through the same Wolverine/EF transaction as the grant. Never
   publish the state before the grant commits or create a second outbox.
 - `GetCurrentLicenseHandler` and `VerifyLicenseHandler` are read-only. They inspect the
+  `LicenseGrantReadModel` and `LicenseGenerationReadModel` projections for the
   stored signed document, exact binding/generation/revision, expiry and then call the
   `IOrdersEntitlementClient` port; only an authoritative Orders answer may succeed.
   Any Orders failure fails closed as `dependency_unavailable`.

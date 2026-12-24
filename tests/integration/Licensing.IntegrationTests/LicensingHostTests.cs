@@ -3,8 +3,15 @@ using System.Net;
 using System.Text.Json;
 using Grpc.Core;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
+using Teck.Cloud.Commerce.Licensing.Application.Entitlements.ReadModels;
+using Teck.Cloud.Commerce.Licensing.Domain.Aggregates.LicenseGenerations;
+using Teck.Cloud.Commerce.Licensing.Domain.Aggregates.LicenseGrants;
+using Teck.Cloud.Commerce.Licensing.Infrastructure.Database;
 using Xunit;
 
 namespace Licensing.IntegrationTests;
@@ -15,6 +22,32 @@ public sealed class LicensingHostTests(CommerceKeycloakFixture keycloak)
 {
     private const string DocumentPath = "/openapi/licensing-v1.json";
     private const string PrivatePrefix = "/teck.cloud.commerce.licensing.v2.Licensing/";
+
+    /// <summary>Both contexts see the same tables and only the write side owns their schema.</summary>
+    /// <returns>The database model check.</returns>
+    [Fact]
+    public async Task OnlyWriteContextOwnsLicensingMigrations()
+    {
+        await using var harness = await LicensingHarness.StartAsync(keycloak, TestContext.Current.CancellationToken);
+        await using var scope = harness.Application.Services.CreateAsyncScope();
+        var read = scope.ServiceProvider.GetRequiredService<LicensingReadDbContext>().GetService<IDesignTimeModel>().Model;
+        var write = scope.ServiceProvider.GetRequiredService<LicensingWriteDbContext>().GetService<IDesignTimeModel>().Model;
+        foreach (var (projection, entity) in new[]
+        {
+            (typeof(LicenseGrantReadModel), typeof(LicenseGrant)),
+            (typeof(LicenseGenerationReadModel), typeof(LicenseGeneration)),
+        })
+        {
+            var query = read.FindEntityType(projection).ShouldNotBeNull();
+            var tracked = write.FindEntityType(entity).ShouldNotBeNull();
+            query.GetSchemaQualifiedTableName().ShouldBe(tracked.GetSchemaQualifiedTableName());
+            query.IsTableExcludedFromMigrations().ShouldBeTrue();
+            tracked.IsTableExcludedFromMigrations().ShouldBeFalse();
+            tracked.GetIndexes().ShouldContain(index => index.IsUnique);
+        }
+
+        write.FindEntityType(typeof(LicenseGeneration))!.FindProperty(nameof(LicenseGeneration.Fence))!.IsConcurrencyToken.ShouldBeTrue();
+    }
 
     /// <summary>The versioned catalogue belongs to the Licensing private socket, not an edge proxy.</summary>
     /// <returns>The document assertion task.</returns>

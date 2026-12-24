@@ -40,6 +40,11 @@ where applicable. Keep the remaining enabled StyleCop spacing, layout, ordering,
 file/type naming and public XML-documentation rules. Underscore-prefixed fields
 are allowed; this. qualifiers and file copyright banners are not required.
 
+The [HTTP slice convention](service-structure.md#following-a-request-through-a-service)
+uses five role filenames under Orders.Host/Http. Only those files opt out of
+MA0048 and SA1649 so endpoint and DTO names remain unique for generated clients.
+All other names and style rules still apply.
+
 stylecop.json configures public/exposed/interface documentation, not private or
 internal implementation documentation. CS1591 is the sole root NoWarn exception:
 FastEndpoints source generators emit undocumented public types. StyleCop SA1600,

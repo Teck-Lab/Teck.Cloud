@@ -1,12 +1,10 @@
 # .NET service structure
 
-This is the service baseline carried forward from Teck.Monorepo. It defines the
-shape for service migrations into Teck.Cloud. The shared Core, Persistence and
-Infrastructure libraries now have unit/integration and shared architecture tests.
-Concrete business services and their service-specific architecture suites are not
-yet created. Business scope remains a separate decision. Gateway and stateless
-worker exceptions are described below. Add scoped layer instructions with each
-real service project using [the agent instruction checklist](agent-instructions.md#new-service-layers).
+This is the canonical layout for stateful business services. Use
+[Orders](../src/services/commerce/orders/AGENTS.md) and
+[Licensing](../src/services/commerce/licensing/AGENTS.md) as examples. Start with
+the same responsibilities when adding a service, then document local contracts
+and exceptions in its [layer instructions](agent-instructions.md#new-service-layers).
 
 ## Layout
 
@@ -31,6 +29,7 @@ src/services/<domain>/<service>/:
       <UseCase>Command.cs         # Or Query as appropriate
       <UseCase>Validator.cs
       <UseCase>Handler.cs
+    Ports/                        # Interfaces and data used to call dependencies
     Responses/
     ReadModels/                   # Query-specific projection types
     Mapping/                      # Mapperly mappers
@@ -43,18 +42,24 @@ src/services/<domain>/<service>/:
     <Service>ReadDbContext.cs     # Untracked, save-guarded read context
     PersistenceExtensions.cs
     Configurations/
-      Shared/                     # Mappings present on both sides
+      Common/                     # Mappings present on both sides
       Write/                      # Write aggregate mappings
       Read/                       # Read projection mappings
     Migrations/                   # Write-context schema history
-  Clients/                        # Outbound gRPC/other service adapters
+  Clients/<Dependency>/           # Outbound gRPC, HTTP or provider adapters
   Caching/                        # Only when service-specific
   Messaging/                      # Only when service-specific
   <Service>.Infrastructure.csproj
 <Service>.Host/
-  Endpoints/<Capability>/<UseCase>/V1/
+  Http/<UseCase>/
+    Endpoint.cs                   # FastEndpoints route and authorization
+    Request.cs
+    Response.cs
+    Mapper.cs
+    Validator.cs
   Grpc/                           # Inbound synchronous service adapters
-  Composition/
+  Composition/                    # Transport settings, validation and wiring
+  Workers/                        # Hosted processes
   Program.cs
   <Service>.Host.csproj
 ```
@@ -66,7 +71,7 @@ Application/<Capability>/Features/<UseCase>/V<n>/. The V1 shown above is an exam
 versions are added deliberately for versioned contracts and use cases. A version
 directory does not itself configure the externally exposed URL.
 
-Capability-level Responses, ReadModels, Mapping and EventHandlers folders are also
+Capability-level Ports, Responses, ReadModels, Mapping and EventHandlers folders are also
 allowed in Application. Application-root C# files are limited to
 DependencyInjection.cs, ApplicationServiceCollectionExtensions.cs,
 ServiceCollectionExtensions.cs, ApplicationComposition.cs, GlobalUsings.cs and
@@ -74,6 +79,32 @@ AssemblyInfo.cs; put other source under a capability or feature.
 
 A service-local Directory.Build.props is optional. If added, import the parent
 configuration explicitly: MSBuild otherwise stops at the nearest props file.
+
+### Following a request through a service
+
+The Orders application groups use cases under `Baskets`, `Catalog` and `Orders`. For example,
+[GetCommerceOrder](../src/services/commerce/orders/Orders.Host/Http/GetCommerceOrder/)
+binds its route in `Request.cs`, checks authorization in `Endpoint.cs` and maps
+the result into `Response.cs` using `Mapper.cs`. The folder names the use case.
+Keep descriptive C# type names so generated schemas and serializers distinguish
+the slices. Omit files with no purpose for the endpoint.
+
+- An Application port is a C# interface such as `Orders/Ports/ILicensingClient`.
+  It describes what a use case needs from another system. Keep generated gRPC
+  clients, metadata, retries and wire types in Infrastructure.
+- The caller lives in `Orders.Infrastructure/Clients/Licensing/`. The receiving
+  service handles the private RPC in `Licensing.Host/Grpc/`. In the other direction
+  use `Licensing.Infrastructure/Clients/Orders/` and `Orders.Host/Grpc/`. Both sides
+  use the shared Protobuf contract. Never route these RPCs through a public gateway.
+- The host binds listeners from configuration and validates transport and audience.
+  Deployment supplies network addresses and ports. Use the actual socket for
+  listener checks. Do not select free ports or hardcode service addresses in code.
+- Keep service-specific broker topology and persistence wiring in
+  `Infrastructure/Messaging/`, event handlers in the owning Application capability,
+  and host startup and generated registry loading in Host.
+- Gateways use YARP and shared edge policies. They do not own business handlers
+  or a service database. Keycloak realm configuration and the
+  [Keycloak theme](../src/apps/keycloak-theme/AGENTS.md) follow their own layouts.
 
 ## Responsibilities and references
 
@@ -295,7 +326,8 @@ by this structural baseline and must be assessed with the owning feature.
 The existing monorepo uses Wolverine as the in-process command/query dispatcher
 and as its asynchronous messaging runtime. These are distinct responsibilities:
 
-- An endpoint invokes a command/query through IMessageBus.InvokeAsync.
+- Dispatch commands and queries through Wolverine. Use `InvokeForTenantAsync`
+  with the validated operation tenant for tenant-scoped work.
 - A command handler uses the write repository within the shared transaction scope.
 - A query handler uses the read repository and returns a response/projection.
 - Cross-service integration events use Wolverine/RabbitMQ; synchronous service
@@ -316,7 +348,7 @@ For new stateful services, require these invariants in the four-project layout:
    SharedKernel.Persistence.Database.WriteDbContext (Wolverine unit of work and
    outbox); the read context derives directly from ScopedDbContext with
    `readOnly: true`. They cannot derive from one service DbContext base class.
-   Keep EF configurations in Infrastructure/Database/Configurations/Shared,
+   Keep EF configurations in Infrastructure/Database/Configurations/Common,
    Write and Read. Implement ISharedModelConfiguration<TEntity>,
    IWriteModelConfiguration<TEntity> or IReadModelConfiguration<TEntity>.
    Both contexts scan the Infrastructure assembly with their respective
@@ -496,28 +528,6 @@ contents are exactly {"kind":"stateless-worker"}. It requires Application,
 Infrastructure and Host, permits Domain to be absent, and skips the stateful-service
 architecture-suite requirement. Unknown or malformed markers fail the layout check;
 a service name alone never selects this exception.
-
-## Legacy inconsistencies to resolve during migration
-
-The inspected sources were Teck.Monorepo's src/services/AGENTS.md, commerce/AGENTS.md,
-Catalog project files, Catalog.Application/Database, Catalog.Host/Endpoints and
-Catalog.Architecture.UnitTests. They are evidence of intent/implementation, not
-instructions to copy the entire repository.
-
-- Legacy text says Application references Domain only, while actual Application
-  projects reference shared persistence infrastructure and contain EF contexts.
-- Legacy placement guidance puts request/validator types in Application, while
-  Catalog currently has HTTP request/validator files under Host/Endpoints.
-- Some architecture tests prohibit every Host-to-Domain dependency even though
-  Host persistence adapters and project references use Domain entities.
-- Legacy messaging prose claims atomic commits while also showing post-save
-  publication; the actual transaction boundary must be verified when ported.
-- Old setup instructions and service inventories include stale or unimplemented
-  items. Do not copy obsolete service lists, secrets, tenant rules or release groups.
-
-For each migrated service, reconcile code and tests against this baseline and
-record any deliberate exception with that service. Never copy contradictory tests
-and then weaken them merely to obtain a green build.
 
 ## Application unit of work and migration ownership
 

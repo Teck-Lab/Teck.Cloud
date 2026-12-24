@@ -1,8 +1,8 @@
 using Microsoft.Extensions.Configuration;
 using Npgsql;
 using NpgsqlTypes;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
-using PlacementView = Teck.Cloud.Commerce.Orders.Application.Orders.Responses.PlacementRegistration;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
+using PlacementView = Teck.Cloud.Commerce.Orders.Application.Orders.Ports.PlacementRegistration;
 
 namespace Teck.Cloud.Commerce.Orders.Infrastructure.Clients.Placement;
 

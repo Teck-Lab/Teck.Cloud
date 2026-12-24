@@ -4,7 +4,7 @@ using System.Text.Json;
 using ErrorOr;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Options;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Cursor;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Settings;
 
 namespace Teck.Cloud.Commerce.Orders.Infrastructure;

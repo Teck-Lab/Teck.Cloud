@@ -10,18 +10,18 @@ being changed; do not load every sibling instruction file or the entire docs tre
 When work crosses a boundary, read the instructions for that boundary too.
 Before designing tests, read the relevant tests guidance below.
 
-| Working area                                | Scoped instructions                                          |
-| ------------------------------------------- | ------------------------------------------------------------ |
-| Service slices, endpoints and domain models | [services](src/services/AGENTS.md)                           |
-| Shared .NET contracts and adapters          | [shared](src/shared/AGENTS.md), then the project's AGENTS.md |
-| Web/mobile applications                     | [apps](src/apps/AGENTS.md)                                   |
-| Shared TypeScript packages                  | [packages](src/packages/AGENTS.md)                           |
-| Local stack and AppHost                     | [Aspire](src/aspire/AGENTS.md)                               |
-| Unit/integration/architecture/E2E           | [tests](tests/AGENTS.md), then the test lane's AGENTS.md     |
-| Kubernetes manifests                        | [deployment](deployment/AGENTS.md)                           |
-| GitHub workflows and dependency automation  | [GitHub](.github/AGENTS.md)                                  |
-| Repository scripts and coverage tooling     | [tools](tools/AGENTS.md)                                     |
-| Documentation and instruction maintenance   | [docs](docs/AGENTS.md)                                       |
+| Working area                                | Scoped instructions                                                               |
+| ------------------------------------------- | --------------------------------------------------------------------------------- |
+| Service slices, endpoints and domain models | [services](src/services/AGENTS.md) and [layout](docs/service-structure.md#layout) |
+| Shared .NET contracts and adapters          | [shared](src/shared/AGENTS.md), then the project's AGENTS.md                      |
+| Web/mobile applications                     | [apps](src/apps/AGENTS.md)                                                        |
+| Shared TypeScript packages                  | [packages](src/packages/AGENTS.md)                                                |
+| Local stack and AppHost                     | [Aspire](src/aspire/AGENTS.md)                                                    |
+| Unit/integration/architecture/E2E           | [tests](tests/AGENTS.md), then the test lane's AGENTS.md                          |
+| Kubernetes manifests                        | [deployment](deployment/AGENTS.md)                                                |
+| GitHub workflows and dependency automation  | [GitHub](.github/AGENTS.md)                                                       |
+| Repository scripts and coverage tooling     | [tools](tools/AGENTS.md)                                                          |
+| Documentation and instruction maintenance   | [docs](docs/AGENTS.md)                                                            |
 
 ## Repository-wide rules
 

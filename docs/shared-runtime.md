@@ -206,6 +206,13 @@ short and retain database constraints/fencing where correctness requires it.
 
 ## HTTP, gRPC and hosting
 
+For business hosts follow the [service layout](service-structure.md#layout).
+Orders and Licensing register version groups with `AddServiceApi` and serve the
+generated documents with `UseServiceApi`. Orders supplies its discovered HTTP
+endpoints. Licensing exposes only private RPCs for business operations. Both use
+`ServiceListener` to check the socket and `GeneratedHandlerRegistry` to validate
+static Wolverine handlers at startup.
+
 AddFoundationApi accepts FastEndpoints.Generator's DiscoveredTypes.All lists.
 `UseFoundationApi` runs discovered `FastEndpoints.Validator<T>` rules in the HTTP
 pipeline and maps failures to RFC-compatible Problem Details. See [validation](validation.md).

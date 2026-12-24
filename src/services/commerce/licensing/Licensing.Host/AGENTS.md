@@ -1,12 +1,15 @@
 # Licensing Host
 
+Follow the [service layout](../../../../../docs/service-structure.md#layout).
+
 - `LicensingHost.Build(string[] args)` returns the composed `WebApplication`; the
   separate `Program` process runs it unless `--migrate` is selected. Build opens no database and starts no
   broker. `Build(string[], Action<IServiceCollection>)` exists only for test clock
   overrides.
-- Transports: internal gRPC `GetCurrentLicense`/`VerifyLicense` only, plus shared
-  health endpoints. There is no browser HTTP surface and no provisioning/delete or
-  force-active operation.
+- Handle `GetCurrentLicense` and `VerifyLicense` in `Grpc/`. The configured
+  private listener also serves the generated OpenAPI document. Keep health
+  endpoints separate and expose no browser business routes. Transport settings
+  belong in `Composition/`.
 - Auth/tenant: `CommerceAuth.AddCommerceLicensingServiceAuth` validates the
   private `commerce-licensing-grpc` audience; only `commerce-orders-workload` is
   accepted, with `CommerceLicenseRead` for `GetCurrentLicense` and
@@ -35,5 +38,5 @@
 - Wolverine consumes `commerce.license-desired.v1` and publishes
   `commerce.license-state.v1`; durable inbox/outbox and generation fencing carry
   restart/replay behavior. Health/OTEL/Serilog come from the shared foundation.
-- Acceptance proof belongs to `tests/integration/Commerce.IntegrationTests` with
-  real PostgreSQL, RabbitMQ, Keycloak and both gateway processes.
+- Use `tests/integration/Licensing.IntegrationTests` for the private service and
+  `tests/integration/Commerce.IntegrationTests` for cross-service acceptance.

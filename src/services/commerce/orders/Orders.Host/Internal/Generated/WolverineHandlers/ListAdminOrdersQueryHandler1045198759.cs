@@ -2,7 +2,7 @@
 #pragma warning disable
 using Microsoft.Extensions.DependencyInjection;
 using System;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Cursor;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 
 namespace Internal.Generated.WolverineHandlers
 {
@@ -12,9 +12,9 @@ namespace Internal.Generated.WolverineHandlers
     {
         private readonly Microsoft.Extensions.DependencyInjection.IServiceScopeFactory _serviceScopeFactory;
         private readonly System.TimeProvider _timeProvider;
-        private readonly Teck.Cloud.Commerce.Orders.Application.Orders.Cursor.IOrderCursorCodec _orderCursorCodec;
+        private readonly Teck.Cloud.Commerce.Orders.Application.Orders.Ports.IOrderCursorCodec _orderCursorCodec;
 
-        public ListAdminOrdersQueryHandler1045198759(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory serviceScopeFactory, System.TimeProvider timeProvider, Teck.Cloud.Commerce.Orders.Application.Orders.Cursor.IOrderCursorCodec orderCursorCodec)
+        public ListAdminOrdersQueryHandler1045198759(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory serviceScopeFactory, System.TimeProvider timeProvider, Teck.Cloud.Commerce.Orders.Application.Orders.Ports.IOrderCursorCodec orderCursorCodec)
         {
             _serviceScopeFactory = serviceScopeFactory;
             _timeProvider = timeProvider;

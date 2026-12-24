@@ -17,4 +17,4 @@
   other service implementation. See [service structure](../../../../../docs/service-structure.md#aggregate-first-domain-and-errors)
   and [multi-tenancy](../../../../../docs/multi-tenancy.md).
 - Architecture coverage lives in the commerce service architecture suite; real
-  issuance/rotation/replay proof belongs in `tests/integration/Commerce.IntegrationTests`.
+  issuance, rotation and replay checks live in `tests/integration/Licensing.IntegrationTests`.

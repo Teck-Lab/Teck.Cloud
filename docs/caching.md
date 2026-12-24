@@ -117,7 +117,8 @@ Testcontainers tests exercise independent hosts sharing Redis, namespace/tenant 
 detached projection copies, backplane removals, one concurrent application cache fill,
 HTTP response sharing, query/gateway separation, credential/cookie exclusion and tag eviction.
 The [Aspire Sentinel topology](redis-sentinel.md) supplies the real primary-loss E2E test.
-There are no real gateway applications yet; the HTTP tests use a FastEndpoints fixture.
+The shared HTTP tests use a FastEndpoints fixture. Check real edge behavior in
+CustomerGateway.IntegrationTests and AdminGateway.IntegrationTests.
 
 ## References
 

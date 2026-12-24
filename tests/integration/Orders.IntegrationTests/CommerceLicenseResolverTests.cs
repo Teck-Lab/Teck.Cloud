@@ -1,12 +1,14 @@
 using System.Reflection;
+using ErrorOr;
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
 using SharedKernel.Core.MultiTenancy;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Entitlements;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Teck.Cloud.Commerce.Orders.Domain.Common;
-using Teck.Cloud.Commerce.Orders.Host.Grpc.Licensing;
+using Teck.Cloud.Commerce.Orders.Infrastructure.Clients.Licensing;
 using Wolverine;
 using Xunit;
 using LicensingV2 = Teck.Cloud.Commerce.Licensing.V2;
@@ -32,8 +34,8 @@ public sealed class CommerceLicenseResolverTests
                 Status: Status.DefaultSuccess,
                 Trailers: [])).ConfigureAwait(true);
 
-        IsError(result).ShouldBeFalse();
-        var license = License(result);
+        result.IsError.ShouldBeFalse();
+        var license = result.Value.License;
         _ = license.ShouldNotBeNull();
         license.Document.ShouldBe(LicenseDocument);
     }
@@ -52,8 +54,8 @@ public sealed class CommerceLicenseResolverTests
                 Status: Status.DefaultSuccess,
                 Trailers: [CommerceRpc.ErrorTrailer + "=" + CommerceErrorCodes.Forbidden])).ConfigureAwait(true);
 
-        IsError(result).ShouldBeTrue();
-        ErrorCode(result).ShouldBe(CommerceErrorCodes.DependencyUnavailable);
+        result.IsError.ShouldBeTrue();
+        result.FirstError.Code.ShouldBe(CommerceErrorCodes.DependencyUnavailable);
     }
 
     /// <summary>A scoped Licensing forbidden result stays forbidden instead of becoming dependency-unavailable.</summary>
@@ -67,26 +69,18 @@ public sealed class CommerceLicenseResolverTests
                 Status: new Status(StatusCode.PermissionDenied, string.Empty),
                 Trailers: [CommerceRpc.ErrorTrailer + "=" + CommerceErrorCodes.Forbidden])).ConfigureAwait(true);
 
-        IsError(result).ShouldBeTrue();
-        ErrorCode(result).ShouldBe(CommerceErrorCodes.Forbidden);
+        result.IsError.ShouldBeTrue();
+        result.FirstError.Code.ShouldBe(CommerceErrorCodes.Forbidden);
     }
 
-    private static async Task<object> ResolveAsync(ResolverReply reply)
+    private static Task<ErrorOr<CommerceLicenseResolver.ResolvedOrder>> ResolveAsync(ResolverReply reply)
     {
         var operation = new OperationContext();
         operation.Initialize(DataScope.ForTenant(Guid.NewGuid().ToString("D")), "subject");
         var client = new LicensingV2.Licensing.LicensingClient(new StubCallInvoker(reply));
         var bus = DispatchProxy.Create<IMessageBus, ThrowingBusProxy>();
-        var resolver = new CommerceLicenseResolver(client, bus, operation);
-
-        // The resolver and its constructor are public; the entry point and result are internal to Orders.Host.
-        var method = typeof(CommerceLicenseResolver).GetMethod(
-            "ResolveAsync",
-            BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? throw new InvalidOperationException("The resolver method was not found.");
-        var task = (Task)method.Invoke(resolver, [ActiveOrder(), TestContext.Current.CancellationToken])!;
-        await task.ConfigureAwait(true);
-        return task.GetType().GetProperty("Result")!.GetValue(task)!;
+        var resolver = new CommerceLicenseResolver(new LicensingClient(client), bus, operation);
+        return resolver.ResolveAsync(ActiveOrder(), TestContext.Current.CancellationToken);
     }
 
     private static LicensingV2.LicenseEnvelope Envelope() => new()
@@ -111,24 +105,6 @@ public sealed class CommerceLicenseResolverTests
             CreatedAt: now,
             UpdatedAt: now,
             DesiredRevision: 7);
-    }
-
-    private static bool IsError(object result) =>
-        (bool)(result.GetType().GetProperty("IsError")?.GetValue(result)
-            ?? throw new InvalidOperationException("The resolver result has no IsError."));
-
-    private static string ErrorCode(object result)
-    {
-        var error = (ErrorOr.Error)(result.GetType().GetProperty("FirstError")?.GetValue(result)
-            ?? throw new InvalidOperationException("The resolver result has no error."));
-        return error.Code;
-    }
-
-    private static LicensingV2.LicenseEnvelope? License(object result)
-    {
-        var value = result.GetType().GetProperty("Value")?.GetValue(result)
-            ?? throw new InvalidOperationException("The resolver result has no value.");
-        return (LicensingV2.LicenseEnvelope?)value.GetType().GetProperty("License")?.GetValue(value);
     }
 
     private sealed record ResolverReply(

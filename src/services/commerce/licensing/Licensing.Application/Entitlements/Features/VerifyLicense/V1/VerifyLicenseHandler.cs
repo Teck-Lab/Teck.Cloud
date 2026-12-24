@@ -5,8 +5,6 @@ using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Licensing.Application.Entitlements.Common;
 using Teck.Cloud.Commerce.Licensing.Application.Entitlements.Ports;
 using Teck.Cloud.Commerce.Licensing.Application.Entitlements.ReadModels;
-using Teck.Cloud.Commerce.Licensing.Domain.Aggregates.LicenseGenerations;
-using Teck.Cloud.Commerce.Licensing.Domain.Aggregates.LicenseGrants;
 using Wolverine.Attributes;
 
 namespace Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.VerifyLicense.V1;
@@ -30,8 +28,8 @@ public static class VerifyLicenseHandler
     public static Task<ErrorOr<LicenseVerificationView>> HandleAsync(
         VerifyLicenseQuery query,
         OperationContext operation,
-        IGenericReadRepository<LicenseGeneration, Guid> generations,
-        IGenericReadRepository<LicenseGrant, Guid> grants,
+        IGenericReadRepository<LicenseGenerationReadModel, Guid> generations,
+        IGenericReadRepository<LicenseGrantReadModel, Guid> grants,
         ILicenseDocumentService documents,
         IOrdersEntitlementClient orders,
         TimeProvider clock,
@@ -44,8 +42,8 @@ public static class VerifyLicenseHandler
     private static Task<ErrorOr<LicenseVerificationView>> VerifyAsync(
         VerifyLicenseQuery query,
         OperationContext operation,
-        IGenericReadRepository<LicenseGeneration, Guid> generations,
-        IGenericReadRepository<LicenseGrant, Guid> grants,
+        IGenericReadRepository<LicenseGenerationReadModel, Guid> generations,
+        IGenericReadRepository<LicenseGrantReadModel, Guid> grants,
         ILicenseDocumentService documents,
         IOrdersEntitlementClient orders,
         TimeProvider clock,
@@ -96,8 +94,8 @@ public static class VerifyLicenseHandler
         LicenseDocumentClaims claims,
         string expectedTenantId,
         string expectedSubscriptionId,
-        IGenericReadRepository<LicenseGeneration, Guid> generations,
-        IGenericReadRepository<LicenseGrant, Guid> grants,
+        IGenericReadRepository<LicenseGenerationReadModel, Guid> generations,
+        IGenericReadRepository<LicenseGrantReadModel, Guid> grants,
         IOrdersEntitlementClient orders,
         TimeProvider clock,
         CancellationToken cancellationToken)

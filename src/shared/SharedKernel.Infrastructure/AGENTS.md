@@ -11,6 +11,9 @@ Read only the contracts for the area being changed:
 | Probes and required dependencies  | [health](../../../docs/health.md)                 |
 | Gateway output caching            | [caching](../../../docs/caching.md)               |
 
+- Follow the [service layout](../../../docs/service-structure.md#layout) for
+  shared hosting mechanisms. Keep service-specific transport settings, client
+  implementations and broker routes in their owning service.
 - Use standard FastEndpoints classes and generated discovery, ErrorOr handler
   results, generated JSON metadata and Host-only HTTP result mapping. No custom
   endpoint base hierarchy or competing mediator/bus.

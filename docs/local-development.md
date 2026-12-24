@@ -69,8 +69,8 @@ publish mode does not run local infrastructure probes.
 Attach future application projects with Aspire `WithReference` and `WaitFor` in the
 composition. Map the Keycloak realm authority to the application's existing JWT
 configuration, not the master realm. Do not replace service integration Testcontainers
-with Aspire. No business service, gateway, frontend or browser-login test exists yet.
-The current E2E proves dependencies and OIDC discovery, not a complete user journey.
+with Aspire. Test [Orders and Licensing](service-structure.md#layout) independently in their
+service integration projects. Use [assembled tests](testing.md) for user journeys.
 
 The PostgreSQL and RabbitMQ hosting packages follow Aspire 13.6.5. The official
 Keycloak integration is `13.6.5-preview.1.26559.7`; KIND is the compatible Community
