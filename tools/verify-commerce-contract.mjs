@@ -112,13 +112,9 @@ const FROZEN_RESPONSE_STATUSES = new Map(
   FROZEN_PUBLIC_OPERATIONS.map((operation) => [frozenOperationKey(operation), operation[4]]),
 );
 
-// Frozen per-operation Problem allowlist. The global PROBLEM_CODES table alone
-// is not enough: the public edge preserves a dependency Problem only when the
-// matched operation declares both the HTTP status and the code, so a globally
-// valid pair on the wrong operation (for example 409 idempotency_conflict on
-// putCommerceBasket) must fail closed as 503 dependency_unavailable. This map
-// is hardcoded from the frozen contract and is never derived from the OpenAPI
-// documents it validates.
+// Validate the producer contract independently of the OpenAPI documents.
+// A globally valid error can still be wrong for a particular operation.
+// YARP forwards service responses without interpreting this table.
 const FROZEN_OPERATION_ERROR_CODES = new Map([
   [
     "getCommerceCatalog",
@@ -229,12 +225,7 @@ const FROZEN_OPERATION_409_CODES = {
 };
 const FROZEN_OPERATION_IDS = FROZEN_PUBLIC_OPERATIONS.map(([, , , operationId]) => operationId);
 
-// Frozen success surface. Each public operation has exactly one successful
-// response, with one exact status and one exact media type. The edge forwards a
-// successful upstream response unchanged, so a success status or media type
-// that is not declared here would let the edge publish a shape the contract
-// never froze: a 200 checkout, a success Problem or an extra success media type
-// must all fail closed instead of passing through.
+// Each v1 operation declares one successful status and media type.
 const FROZEN_SUCCESS_MEDIA_TYPE = "application/json";
 const FROZEN_SUCCESS_RESPONSES = new Map([
   ["getCommerceCatalog", { status: "200", mediaType: "application/json" }],
@@ -845,10 +836,7 @@ function assertFrozenSuccessInventory() {
   }
 }
 
-// The success response is the one 2xx response and it must carry exactly the
-// frozen status and media type. The edge returns a successful upstream response
-// unchanged, so anything else (a 200 checkout, a missing success content, an
-// extra media type or a Problem-typed success) must fail before it is forwarded.
+// Reject contract drift here, before a client consumes the published schema.
 function assertFrozenSuccessResponse(document, operationLabel, operationId, operation) {
   const frozen = FROZEN_SUCCESS_RESPONSES.get(operationId);
   assert.ok(

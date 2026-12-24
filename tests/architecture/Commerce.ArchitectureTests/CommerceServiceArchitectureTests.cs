@@ -25,14 +25,13 @@ public sealed class CommerceServiceArchitectureTests
     public void CommerceHostsDoNotMapMinimalApiHandlers()
     {
         var hosts = new ArchLoader()
-            .LoadAssemblies(
+            .LoadAssemblies([
                 typeof(EndpointRouteBuilderExtensions).Assembly,
-                CommerceAssemblies.OrdersHost,
-                CommerceAssemblies.LicensingHost,
-                CommerceAssemblies.CustomerGatewayHost,
-                CommerceAssemblies.AdminGatewayHost,
-                typeof(Teck.Cloud.Commerce.Gateway.Http.CommerceEdgeHealth).Assembly,
-                typeof(SharedKernel.Infrastructure.Hosting.ServiceApi).Assembly)
+                .. CommerceAssemblies.OrdersLayers,
+                .. CommerceAssemblies.LicensingLayers,
+                .. CommerceAssemblies.Gateways,
+                typeof(SharedKernel.Infrastructure.Hosting.ServiceApi).Assembly,
+            ])
             .Build();
 
         Types().That().DoNotResideInAssembly(typeof(EndpointRouteBuilderExtensions).Assembly)

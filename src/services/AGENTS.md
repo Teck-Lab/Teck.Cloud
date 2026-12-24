@@ -32,6 +32,9 @@ Do not create empty projects just to host instructions.
   Use `Version(...)` and generated OpenAPI. Do not map Minimal API handlers or
   maintain document JSON by hand. Keep framework-owned gRPC, YARP, Scalar and
   health-check registrations on their native middleware.
+- Use the [shared validation contract](../../docs/validation.md#http-requests).
+  Declare field aliases in FluentValidation rules. Keep domain status and code
+  decisions in the host and avoid per-service lists of validation field names.
 - For protected business HTTP endpoints, declare the Keycloak resource and scope
   directly with `Options(ep => ep.RequireProtectedResource(resource, scope))`.
   Follow [Keycloak composition](../../docs/keycloak-authservices.md).

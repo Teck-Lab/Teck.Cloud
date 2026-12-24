@@ -28,6 +28,9 @@ internal static class CommerceAssemblies
 
     internal static Assembly AdminGatewayHost { get; } = Load("AdminGateway.Host");
 
+    internal static Assembly[] Gateways { get; } =
+        [CustomerGatewayHost, AdminGatewayHost, typeof(Teck.Cloud.Commerce.Gateway.Http.CommerceEdgeHealth).Assembly];
+
     internal static Assembly Contracts { get; } = typeof(Teck.Cloud.Commerce.Contracts.LicenseDesiredEvent).Assembly;
 
     internal static Assembly[] OrdersLayers { get; } =

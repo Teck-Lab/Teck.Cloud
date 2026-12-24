@@ -220,6 +220,9 @@ Use exact camelCase names and JSON numbers. Reject duplicate or unknown fields
 and respect nullable annotations. Raw signed webhook bodies stay outside DTO binding.
 
 Use the host's typed FastEndpoints response and generated context for JSON.
+FastEndpoints configures errors once per process. All hosts install the same
+shared validation response builder. Keep domain error decisions in the owning
+service and leave proxied Problem Details intact.
 The shared test fixture exercises `AddFoundationApi` and `UseFoundationApi` with
 a standalone typed-result mapper. For new business hosts follow
 [service registration](service-structure.md#registration-and-source-generation)

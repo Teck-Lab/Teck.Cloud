@@ -2,7 +2,11 @@
 
 Follow the [gateway exception](../../../docs/service-structure.md#following-a-request-through-a-service)
 and [edge contract](../../../docs/contracts/commerce/v1/edge-and-service-http.md).
-Keep YARP routes, audience checks, token exchange and sanitized error projection
-at the edge. Orders owns the business HTTP endpoints. Keep gRPC private and
+Keep audience checks, token exchange and credential filtering at the edge.
+Stream proxied responses through YARP, including Problem Details extensions,
+Location and Retry-After. Generate errors only for gateway-owned failures.
+Use a separate FastEndpoints slice for an approved BFF aggregation. Consume
+service contracts and keep service implementations and persistence out of
+both hosts and the shared gateway library. Keep gRPC private and
 expose only approved generated documents through the Admin catalogue.
 Run the affected CustomerGateway or AdminGateway integration project.

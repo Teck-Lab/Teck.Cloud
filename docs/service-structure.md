@@ -105,8 +105,15 @@ the slices. Omit files with no purpose for the endpoint.
 - Keep service-specific broker topology and persistence wiring in
   `Infrastructure/Messaging/`, event handlers in the owning Application capability,
   and host startup and generated registry loading in Host.
-- Gateways use YARP and shared edge policies. They do not own business handlers
-  or a service database. Keycloak realm configuration and the
+- Gateway proxy routes use YARP. Preserve service status, content type,
+  body and public headers, including validation errors and created resource
+  locations. Keep authentication, credential filtering, redirect protection
+  and transport errors at the edge.
+- For a frontend that needs a combined result, implement a dedicated gateway
+  FastEndpoints endpoint under `Http/<UseCase>/`. Give it an explicit contract,
+  authorization and tests. Call downstream APIs through clients. Keep business
+  handlers, persistence and private RPCs in the owning services.
+- Keycloak realm configuration and the
   [Keycloak theme](../src/apps/keycloak-theme/AGENTS.md) follow their own layouts.
 
 ## Responsibilities and references

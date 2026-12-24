@@ -54,6 +54,12 @@ async messages use Wolverine/RabbitMQ; synchronous calls use gRPC. HTTP/REST is 
 external ingress, including the customer/admin edge. Read [messaging](messaging.md)
 for Wolverine EF collection, routing, durable handoffs and contract ownership.
 
+A gateway can [proxy or aggregate](service-structure.md#following-a-request-through-a-service).
+YARP forwards a single operation, including the service's Problem Details.
+A backend for frontend (BFF) owns a separate FastEndpoints operation that
+combines downstream results. Both consume public contracts and leave domain
+decisions and persistence in the services.
+
 ## Nx project graph
 
 @nx/dotnet infers each csproj and ProjectReference dependency; also register projects

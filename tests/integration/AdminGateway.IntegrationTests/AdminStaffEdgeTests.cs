@@ -318,7 +318,7 @@ public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak
         await AssertAllRoutesDeniedAsync(edge, await keycloak.SecondRealmStorefrontTokenAsync(ct), HttpStatusCode.Unauthorized, ct);
     }
 
-    /// <summary>Orders redirects and invalid responses never escape the edge's problem mapping.</summary>
+    /// <summary>The admin proxy preserves service responses and rejects redirects.</summary>
     /// <param name="status">The scripted upstream HTTP response code.</param>
     /// <param name="mediaType">The scripted upstream response media type.</param>
     /// <returns>The safe response mapping assertions.</returns>
@@ -326,18 +326,31 @@ public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak
     [InlineData(HttpStatusCode.TemporaryRedirect, "text/plain")]
     [InlineData(HttpStatusCode.Accepted, "application/json")]
     [InlineData(HttpStatusCode.InternalServerError, "application/problem+json")]
-    public async Task AdminEdgeProjectsUnsafeOrdersResponsesToDependencyUnavailable(HttpStatusCode status, string mediaType)
+    [InlineData(HttpStatusCode.BadRequest, "application/problem+json")]
+    public async Task AdminEdgeForwardsOrdersResponsesExceptRedirects(HttpStatusCode status, string mediaType)
     {
         var ct = TestContext.Current.CancellationToken;
         var token = await keycloak.StaffTokenAsync(keycloak.StaffFull, ct);
         await using var edge = await AdminEdgeHarness.StartAsync(keycloak, ct);
         var target = AdminStaffRoutes.All[0].Target(keycloak.TenantOneId, Guid.NewGuid());
         var location = status == HttpStatusCode.TemporaryRedirect ? new Uri(edge.OrdersAddress, "/must-not-follow").AbsoluteUri : null;
-        edge.Reply(status, UpstreamMarker, mediaType, location);
+        const string Problem = """{"status":400,"errors":[{"name":"tenantId","reason":"Invalid","code":"format"}]}""";
+        var body = status == HttpStatusCode.BadRequest ? Problem : UpstreamMarker;
+        edge.Reply(status, body, mediaType, location);
         using var request = AdminEdgeHarness.Request(HttpMethod.Get, target, token);
         using var response = await edge.Client.SendAsync(request, ct);
-        await AdminStaffRoutes.AssertProblemAsync(response, HttpStatusCode.ServiceUnavailable, CommerceErrorCodes.DependencyUnavailable, ct);
-        (await response.Content.ReadAsStringAsync(ct)).ShouldNotContain(UpstreamMarker, Case.Sensitive);
+        if (status == HttpStatusCode.TemporaryRedirect)
+        {
+            await AdminStaffRoutes.AssertProblemAsync(response, HttpStatusCode.ServiceUnavailable, CommerceErrorCodes.DependencyUnavailable, ct);
+            (await response.Content.ReadAsStringAsync(ct)).ShouldNotContain(UpstreamMarker, Case.Sensitive);
+        }
+        else
+        {
+            response.StatusCode.ShouldBe(status);
+            (response.Content.Headers.ContentType?.MediaType).ShouldBe(mediaType);
+            (await response.Content.ReadAsStringAsync(ct)).ShouldBe(body);
+        }
+
         response.Headers.Location.ShouldBeNull();
         new Uri(edge.Requests.Single().AbsoluteUrl).PathAndQuery.ShouldBe(target);
         edge.TokenExchanges.ShouldBe(1);

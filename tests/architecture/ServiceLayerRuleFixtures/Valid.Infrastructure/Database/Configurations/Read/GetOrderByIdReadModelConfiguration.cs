@@ -2,7 +2,7 @@ using ArchitectureRuleFixtures.Valid.Application.Sales.ReadModels;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using SharedKernel.Persistence.Database;
 
-namespace ArchitectureRuleFixtures.Valid.Infrastructure.Database.Configurations;
+namespace ArchitectureRuleFixtures.Valid.Infrastructure.Database.Configurations.Read;
 
 /// <summary>Valid read-side EF mapping included in the Infrastructure architecture fixture.</summary>
 public sealed class GetOrderByIdReadModelConfiguration : IReadModelConfiguration<GetOrderByIdReadModel>

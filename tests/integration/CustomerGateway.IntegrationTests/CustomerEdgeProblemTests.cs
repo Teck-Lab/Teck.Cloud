@@ -68,32 +68,76 @@ public sealed class CustomerEdgeProblemTests(CommerceKeycloakFixture keycloak)
     public Task OrdersProblemIsNotRewrittenBeforeLicenseLookup_CustomerGateway() =>
         AssertDeclaredProblemAsync("GET", CustomerEdgeHarness.DetailPath, HttpStatusCode.NotFound, CommerceErrorCodes.NotFound, "not-found");
 
-    /// <summary>Undeclared success, redirects and malformed or undeclared errors fail closed without another upstream call.</summary>
+    /// <summary>Forwards service responses without interpreting the body, even for unknown status and code combinations.</summary>
     /// <param name="status">The scripted upstream status.</param>
     /// <param name="mediaType">The scripted upstream media type.</param>
     /// <param name="body">The scripted upstream body.</param>
-    /// <returns>The fail-closed response assertions.</returns>
+    /// <returns>The response and call count assertions.</returns>
     [Theory]
     [InlineData(202, "application/json", "{\"source\":\"orders\"}")]
-    [InlineData(302, "text/plain", "internal-redirect")]
+    [InlineData(502, "text/plain", "")]
+    [InlineData(400, ProblemMediaType, """{"status":400,"errors":[{"name":"limit","reason":"Invalid","code":"range"}]}""")]
     [InlineData(500, "text/plain", "internal-upstream-error")]
     [InlineData(404, ProblemMediaType, "not-json")]
     [InlineData(404, ProblemMediaType, "{\"type\":\"urn:foreign\",\"title\":\"Not visible\",\"status\":404,\"code\":\"foreign\"}")]
-    public async Task CustomerEdgeRejectsUnexpectedOrdersResponses(int status, string mediaType, string body)
+    public async Task CustomerEdgePreservesOrdersResponses(int status, string mediaType, string body)
     {
         var cancellation = TestContext.Current.CancellationToken;
         var token = await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellation);
         await using var edge = await CustomerEdgeHarness.StartAsync(keycloak, cancellation);
         const string Path = CustomerEdgeHarness.DetailPath;
+        edge.Respond("GET", Path, status, body, mediaType, ("Set-Cookie", "session=private"), ("Authorization", "private"));
+        using var request = CustomerEdgeHarness.Request(HttpMethod.Get, Path + Query, token.AccessToken);
+
+        using var response = await edge.Client.SendAsync(request, cancellation);
+
+        response.StatusCode.ShouldBe((HttpStatusCode)status);
+        (response.Content.Headers.ContentType?.MediaType).ShouldBe(mediaType);
+        (await response.Content.ReadAsStringAsync(cancellation)).ShouldBe(body);
+        response.Headers.Contains("Set-Cookie").ShouldBeFalse();
+        response.Headers.Contains("Authorization").ShouldBeFalse();
+        AssertSingleOrdersCall(edge, "GET", Path);
+    }
+
+    /// <summary>A created order retains its public resource location.</summary>
+    /// <returns>The created response assertions.</returns>
+    [Fact]
+    public async Task CustomerEdgePreservesCreatedLocation()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var token = await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellation);
+        await using var edge = await CustomerEdgeHarness.StartAsync(keycloak, cancellation);
+        const string Path = CustomerEdgeHarness.OrdersPath;
+        edge.Respond("POST", Path, 201, "{}", "application/json", ("Location", CustomerEdgeHarness.DetailPath));
+        using var request = CustomerEdgeHarness.Request(HttpMethod.Post, Path + Query, token.AccessToken, "{}");
+        _ = request.Headers.TryAddWithoutValidation("Idempotency-Key", Guid.NewGuid().ToString("D"));
+
+        using var response = await edge.Client.SendAsync(request, cancellation);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (response.Headers.Location?.OriginalString).ShouldBe(CustomerEdgeHarness.DetailPath);
+        AssertSingleOrdersCall(edge, "POST", Path);
+    }
+
+    /// <summary>Redirects cannot expose a private destination or trigger a second request.</summary>
+    /// <returns>The redirect assertions.</returns>
+    [Fact]
+    public async Task CustomerEdgeRejectsOrdersRedirects()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var token = await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellation);
+        await using var edge = await CustomerEdgeHarness.StartAsync(keycloak, cancellation);
+        const string Path = CustomerEdgeHarness.DetailPath;
+        const string Body = "internal-redirect";
         edge.Respond("GET", "/unexpected-redirect-target", 200, "{\"source\":\"redirect-target\"}");
-        edge.Respond("GET", Path, status, body, mediaType, ("Location", new Uri(edge.OrdersAddress, "/unexpected-redirect-target").AbsoluteUri));
+        edge.Respond("GET", Path, 302, Body, "text/plain", ("Location", new Uri(edge.OrdersAddress, "/unexpected-redirect-target").AbsoluteUri));
         using var request = CustomerEdgeHarness.Request(HttpMethod.Get, Path + Query, token.AccessToken);
 
         using var response = await edge.Client.SendAsync(request, cancellation);
 
         await CustomerEdgeHarness.AssertProblemAsync(response, HttpStatusCode.ServiceUnavailable, CommerceErrorCodes.DependencyUnavailable, cancellation);
         response.Headers.Location.ShouldBeNull();
-        (await response.Content.ReadAsStringAsync(cancellation)).ShouldNotContain(body);
+        (await response.Content.ReadAsStringAsync(cancellation)).ShouldNotContain(Body);
         AssertSingleOrdersCall(edge, "GET", Path);
     }
 
@@ -119,9 +163,9 @@ public sealed class CustomerEdgeProblemTests(CommerceKeycloakFixture keycloak)
             code,
             detail = "A safe upstream explanation",
             instance = path,
+            traceId = "orders-trace",
         });
-        var upstream = expected[..^1] + ",\"unlisted\":\"internal-diagnostic\"}";
-        edge.Respond(method, path, (int)status, upstream, ProblemMediaType);
+        edge.Respond(method, path, (int)status, expected, ProblemMediaType, ("Retry-After", "17"));
         using var request = CustomerEdgeHarness.Request(new HttpMethod(method), path + Query, token.AccessToken);
         if (string.Equals(method, "POST", StringComparison.Ordinal))
         {
@@ -134,7 +178,7 @@ public sealed class CustomerEdgeProblemTests(CommerceKeycloakFixture keycloak)
         (await response.Content.ReadAsStringAsync(cancellation)).ShouldBe(expected);
         if (status == HttpStatusCode.ServiceUnavailable)
         {
-            (response.Headers.RetryAfter?.Delta).ShouldBe(TimeSpan.FromSeconds(1));
+            (response.Headers.RetryAfter?.Delta).ShouldBe(TimeSpan.FromSeconds(17));
         }
 
         AssertSingleOrdersCall(edge, method, path);

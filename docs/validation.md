@@ -17,15 +17,29 @@ required IDs, formats and ranges in `Validator<TRequest>`. Keep state-dependent
 decisions in application handlers and enforce durable uniqueness in storage.
 Share a request and validator in `Http/Common/` only when the input rules match.
 
-The Orders HTTP service keeps the gateway's stable `code` and adds an `errors` array for validation
-failures. Each entry supplies a name, reason and code. Use public messages only.
-Never echo attempted values, raw JSON errors, keys or dependency details. Forward
-the full ErrorOr error list to the host mapper. The endpoint still owns its
-success response. Test both outcomes through HTTP, including header binding and
-generated [OpenAPI](service-structure.md#api-documentation).
+[SharedKernel ValidationProblems](../src/shared/SharedKernel.Infrastructure/Http/ValidationProblems.cs)
+builds the same public Problem Details shape for FastEndpoints validation
+and ErrorOr validation results. Register this once in `UseServiceApi` so
+starting several hosts in a test process cannot change the response format.
+Use `invalid_request` for invalid input. Each entry in `errors` supplies
+a public field `name`, `reason` and `code`.
+
+Use the validator's property path. Nested fields use camelCase. Set
+`OverridePropertyName` on a rule for a header such as `Idempotency-Key` or
+a wrapped body with a different wire name. Binding failures without a
+validator path use `request`. Never expose attempted values, binder messages,
+raw JSON paths, keys or dependency details. Keep field lists out of services.
+
+Application errors have no binding path. Pass all public validation errors
+to `ValidationProblems.FromErrors` and use only caller-safe descriptions.
+The service owns domain status and code decisions, such as Orders returning
+422 for `unsupported_option`. The endpoint keeps its own success response
+and generated [OpenAPI](service-structure.md#api-documentation).
+
 The [v1 gateway contract](contracts/commerce/v1/edge-and-service-http.md)
-projects only its allowlisted Problem fields. Public clients can rely on the
-status and stable code. The service validation list stays internal.
+preserves the service's complete public Problem Details response, including
+the validation list. Test field names, reasons and codes through both gateways.
+The gateway generates its own errors for failed admission or transport.
 
 The `ApiTests` WebApplicationFactory test posts both invalid and valid requests through
 the actual HTTP pipeline. It asserts the error status and Problem Details body, then

@@ -26,7 +26,7 @@ public sealed class CommerceBoundaryTests
     [Fact]
     public void GatewaysDoNotReferenceServiceImplementations() =>
         AssertDoesNotReference(
-            [CommerceAssemblies.CustomerGatewayHost, CommerceAssemblies.AdminGatewayHost],
+            CommerceAssemblies.Gateways,
             [.. CommerceAssemblies.OrdersLayers, .. CommerceAssemblies.LicensingLayers],
             "Gateways must not reference service implementation projects");
 
@@ -35,7 +35,7 @@ public sealed class CommerceBoundaryTests
     public void ServiceImplementationsDoNotReferenceGateways() =>
         AssertDoesNotReference(
             [.. CommerceAssemblies.OrdersLayers, .. CommerceAssemblies.LicensingLayers],
-            [CommerceAssemblies.CustomerGatewayHost, CommerceAssemblies.AdminGatewayHost],
+            CommerceAssemblies.Gateways,
             "Services must not reference gateway projects");
 
     /// <summary>Shared commerce contracts stay free of service implementation dependencies.</summary>
@@ -47,18 +47,19 @@ public sealed class CommerceBoundaryTests
             "Commerce.Contracts must not reference service implementation projects");
 
     /// <summary>
-    /// Gateways only take direct references for routing, authorization and hosting. Persistence
+    /// Gateway routing and aggregation consume downstream contracts. Persistence
     /// packages may flow transitively through SharedKernel.Infrastructure, so only direct metadata
     /// references are inspected here; runtime credentials are verified by the integration lane.
     /// </summary>
     [Fact]
     public void GatewaysDoNotTakeDirectPersistenceDependencies() =>
         AssertDoesNotReference(
-            [CommerceAssemblies.CustomerGatewayHost, CommerceAssemblies.AdminGatewayHost],
+            CommerceAssemblies.Gateways,
             [
                 "Microsoft.EntityFrameworkCore",
                 "Microsoft.EntityFrameworkCore.Abstractions",
                 "Microsoft.EntityFrameworkCore.Relational",
+                "Npgsql",
                 "Npgsql.EntityFrameworkCore.PostgreSQL",
                 "SharedKernel.Persistence",
                 "WolverineFx.EntityFrameworkCore",

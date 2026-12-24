@@ -6,6 +6,7 @@ using FastEndpoints;
 using FastEndpoints.Swagger;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using SharedKernel.Infrastructure.Http;
 
 namespace SharedKernel.Infrastructure.Hosting;
 
@@ -60,11 +61,9 @@ public static class ServiceApi
 
     /// <summary>Maps endpoints with the same versioning policy on every listener.</summary>
     /// <param name="app">The service application.</param>
-    /// <param name="configureErrors">Optional service-specific validation response contract.</param>
     /// <param name="addSerializerContexts">Registers generated HTTP serializers from the host assembly.</param>
     public static void UseServiceApi(
         this WebApplication app,
-        Action<ErrorOptions>? configureErrors = null,
         Action<JsonSerializerOptions>? addSerializerContexts = null)
     {
         // FastEndpoints initializes configuration once per process, even when tests host multiple apps.
@@ -84,8 +83,8 @@ public static class ServiceApi
                 addSerializerContexts(json);
             }
 
-            config.Errors.UseProblemDetails();
-            configureErrors?.Invoke(config.Errors);
+            config.Errors.UseProblemDetails(static options =>
+                options.ResponseBuilder = static (failures, _, status) => ValidationProblems.FromRequest(failures, status));
         });
     }
 

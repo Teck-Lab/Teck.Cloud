@@ -30,6 +30,9 @@ Read only the contracts for the area being changed:
 - Preserve correlated trace/span logs across transport boundaries. Use shared
   OTLP/Serilog composition and application masking; never log secrets or use
   tenant/request/trace IDs as metric labels. Alloy is additional redaction.
+- Keep [validation responses](../../../docs/validation.md#http-requests) consistent
+  across hosts. SharedKernel formats public errors, services own business codes
+  and YARP forwards the result.
 - Keep required readiness dependencies enabled, database checks provider-dependent,
   liveness independent of external outages and diagnostics internal/sanitized.
 - Runtime Redis uses Sentinel. Output caching is explicit and policy-scoped; do

@@ -78,9 +78,13 @@ public sealed partial class IngressTests
         ErrorOr<Response> success = new Response("ok");
         var json = success.ToHttpResult(ApiJson.Default.Response).ShouldBeOfType<JsonHttpResult<Response>>();
         (json.Value?.Value).ShouldBe("ok");
-        ErrorOr<Response> invalid = Error.Validation("name", "Required");
-        var validation = invalid.ToHttpResult(ApiJson.Default.Response).ShouldBeOfType<ValidationProblem>();
-        validation.ProblemDetails.Errors["name"].ShouldHaveSingleItem().ShouldBe("Required");
+        ErrorOr<Response> invalid = new List<Error> { Error.Validation("name", "Required"), Error.Validation("age", "Out of range") };
+        var validation = invalid.ToHttpResult(ApiJson.Default.Response).ShouldBeOfType<ProblemHttpResult>();
+        validation.StatusCode.ShouldBe(400);
+        validation.ProblemDetails.Extensions["code"].ShouldBe("invalid_request");
+        var errors = validation.ProblemDetails.Extensions["errors"].ShouldBeOfType<FastEndpoints.ProblemDetails.Error[]>();
+        errors.Select(error => error.Code).ShouldBe(["name", "age"]);
+        errors.Select(error => error.Reason).ShouldBe(["Required", "Out of range"]);
         ErrorOr<Response> failed = Error.Unexpected("Database", "private connection details");
         var problem = failed.ToHttpResult(ApiJson.Default.Response).ShouldBeOfType<ProblemHttpResult>();
         problem.StatusCode.ShouldBe(500);

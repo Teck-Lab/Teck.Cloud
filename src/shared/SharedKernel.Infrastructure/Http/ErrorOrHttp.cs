@@ -21,8 +21,7 @@ public static class ErrorOrHttp
 
         if (result.Errors.TrueForAll(error => error.Type == ErrorType.Validation))
         {
-            return TypedResults.ValidationProblem(result.Errors.GroupBy(error => error.Code, StringComparer.Ordinal)
-                .ToDictionary(group => group.Key, group => group.Select(error => error.Description).ToArray(), StringComparer.Ordinal));
+            return ValidationProblems.FromErrors(result.Errors);
         }
 
         var status = result.FirstError.Type switch

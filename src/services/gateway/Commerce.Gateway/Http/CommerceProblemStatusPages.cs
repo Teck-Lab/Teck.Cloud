@@ -26,8 +26,7 @@ public static class CommerceProblemStatusPages
             };
             if (code is not null)
             {
-                await CommerceHttpResults.WriteProblem(context.HttpContext, CommerceProblemFactory.FromCode(code))
-                    .ExecuteAsync(context.HttpContext)
+                await CommerceHttpResults.WriteProblemAsync(context.HttpContext, CommerceProblemFactory.FromCode(code))
                     .ConfigureAwait(false);
             }
         });

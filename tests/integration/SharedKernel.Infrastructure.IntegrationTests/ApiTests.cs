@@ -25,7 +25,10 @@ public sealed class ApiTests(ApiApp app) : TestBase<ApiApp>
         using var rejected = await client.GetAsync(new Uri("/probe?reject=true", UriKind.Relative), cancellation).ConfigureAwait(true);
         rejected.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         using var problem = JsonDocument.Parse(await rejected.Content.ReadAsStringAsync(cancellation).ConfigureAwait(true));
-        problem.RootElement.TryGetProperty("errors", out _).ShouldBeTrue();
+        problem.RootElement.GetProperty("code").GetString().ShouldBe("invalid_request");
+        var error = problem.RootElement.GetProperty("errors")[0];
+        error.GetProperty("code").GetString().ShouldBe("input");
+        error.GetProperty("reason").GetString().ShouldBe("Rejected by the fixture");
         using var health = await client.GetAsync(new Uri("/health/live", UriKind.Relative), cancellation).ConfigureAwait(true);
         health.StatusCode.ShouldBe(HttpStatusCode.OK);
         using var openApi = await client.GetAsync(new Uri("/openapi/v1.json", UriKind.Relative), cancellation).ConfigureAwait(true);
@@ -34,6 +37,24 @@ public sealed class ApiTests(ApiApp app) : TestBase<ApiApp>
         document.RootElement.GetProperty("paths").TryGetProperty("/probe", out _).ShouldBeTrue();
         using var scalar = await client.GetAsync(new Uri("/scalar/v1", UriKind.Relative), cancellation).ConfigureAwait(true);
         scalar.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    /// <summary>Malformed input cannot turn binder diagnostics into public validation messages.</summary>
+    /// <returns>The response redaction assertions.</returns>
+    [Fact]
+    public async Task BindingErrorsDoNotExposeSubmittedData()
+    {
+        using var client = app.CreateClient();
+        var ct = TestContext.Current.CancellationToken;
+        using var response = await client.PostAsJsonAsync(
+            new Uri("/validation-probe", UriKind.Relative), new { name = new { privateField = "private-value" } }, ct).ConfigureAwait(true);
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(true);
+        body.ShouldNotContain("privateField");
+        body.ShouldNotContain("private-value");
+        body.ShouldNotContain("System.String");
+        using var problem = JsonDocument.Parse(body);
+        problem.RootElement.GetProperty("errors")[0].GetProperty("name").GetString().ShouldBe("request");
     }
 
     /// <summary>FastEndpoints discovers and runs request validators before returning a successful endpoint response.</summary>
@@ -48,8 +69,9 @@ public sealed class ApiTests(ApiApp app) : TestBase<ApiApp>
         invalid.Content.Headers.ContentType?.MediaType.ShouldBe("application/problem+json");
         using var problem = JsonDocument.Parse(await invalid.Content.ReadAsStringAsync(cancellation).ConfigureAwait(true));
         problem.RootElement.GetProperty("status").GetInt32().ShouldBe((int)HttpStatusCode.BadRequest);
-        problem.RootElement.GetProperty("errors").GetArrayLength().ShouldBeGreaterThan(0);
-        problem.RootElement.GetRawText().ShouldContain("Name is required.", Case.Sensitive);
+        problem.RootElement.GetProperty("code").GetString().ShouldBe("invalid_request");
+        problem.RootElement.GetProperty("errors")[0].GetProperty("name").GetString().ShouldBe("name");
+        problem.RootElement.GetProperty("errors")[0].GetProperty("reason").GetString().ShouldBe("Name is required.");
 
         using var valid = await client.PostAsJsonAsync(new Uri("/validation-probe", UriKind.Relative), new { name = "Teck" }, cancellation).ConfigureAwait(true);
         valid.StatusCode.ShouldBe(HttpStatusCode.OK);

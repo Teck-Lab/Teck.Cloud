@@ -4,7 +4,7 @@ using Teck.Cloud.Commerce.Gateway.Models;
 
 namespace Teck.Cloud.Commerce.Gateway.Errors;
 
-/// <summary>Maps only frozen commerce codes to their published problem shapes.</summary>
+/// <summary>Creates problem documents for failures originating at the gateway.</summary>
 public static class CommerceProblemFactory
 {
     private static readonly Dictionary<string, (int Status, string Title, string Detail)> Problems = new(StringComparer.Ordinal)
@@ -13,17 +13,8 @@ public static class CommerceProblemFactory
         [CommerceErrorCodes.Unauthenticated] = (401, "Authentication required", "A valid access token is required."),
         [CommerceErrorCodes.Forbidden] = (403, "Not permitted", "The principal is not permitted to perform this operation."),
         [CommerceErrorCodes.NotFound] = (404, "Resource not available", "The resource does not exist or is not visible to this principal."),
-        [CommerceErrorCodes.IdempotencyConflict] = (409, "Idempotency key conflict", "The idempotency key was already used with a different basket revision."),
-        [CommerceErrorCodes.StaleRevision] = (409, "Revision conflict", "The expected revision does not match the current revision."),
-        [CommerceErrorCodes.InvalidTransition] = (409, "Order state does not allow this operation", "The current order state does not allow this transition."),
-        [CommerceErrorCodes.UnsupportedOption] = (422, "Selection is not offered", "One or more offer or add-on codes are not currently offered."),
         [CommerceErrorCodes.DependencyUnavailable] = (503, "Dependency unavailable", "A required dependency is temporarily unavailable; retry with backoff."),
     };
-
-    /// <summary>Checks whether a code is one of the frozen v1 commerce codes.</summary>
-    /// <param name="code">The candidate code.</param>
-    /// <returns>True only for an exact frozen code.</returns>
-    public static bool IsKnown(string? code) => code is not null && Problems.ContainsKey(code);
 
     /// <summary>Builds the sanitized problem for a known code; unknown values fail closed as unavailable.</summary>
     /// <param name="code">Validated stable dependency code.</param>
@@ -42,18 +33,6 @@ public static class CommerceProblemFactory
             Detail = detail,
             Instance = instance,
         };
-    }
-
-    /// <summary>Gets the HTTP status frozen for a known code.</summary>
-    /// <param name="code">The frozen code.</param>
-    /// <returns>The published HTTP status.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">The code is not part of the frozen problem set.</exception>
-    public static int StatusOf(string code)
-    {
-        ArgumentNullException.ThrowIfNull(code);
-        return Problems.TryGetValue(code, out var problem)
-            ? problem.Status
-            : throw new ArgumentOutOfRangeException(nameof(code), "The code is not part of the frozen commerce problem set.");
     }
 
     /// <summary>Builds a dependency-unavailable problem.</summary>

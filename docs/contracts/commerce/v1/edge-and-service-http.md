@@ -150,11 +150,10 @@ is fixed by the OpenAPI `x-required-permission` extension:
   provisioning, deletion or readiness-override operation. Neither edge exposes
   `/openapi`, `/scalar`, health, metrics, diagnostics, reflection or
   service-to-service endpoints on its public listener.
-- There is no BFF aggregation endpoint. The edge exposes no endpoint that
-  composes multiple public operations and no additional customer or admin
-  route. The customer license lookup and confirmation behavior frozen by
-  [README.md](README.md) is enforced inside the Orders HTTP host as described in
-  section 5.7; the edge is a single-operation proxy.
+- These ten v1 routes each proxy a single Orders operation. Orders owns the
+  customer license lookup and confirmation in section 5.7. A new gateway
+  operation that combines multiple services needs its own FastEndpoints route,
+  authorization, response contract and tests outside this proxy table.
 
 ### 2.4 Private RPC set
 
@@ -606,28 +605,15 @@ destination.
 
 ### 5.6 Response hygiene and retries
 
-The edge forwards a successful upstream response only after both checks pass,
-in this order:
+YARP streams the Orders status, media type and body unchanged. It preserves
+end-to-end headers including `Location` on a created order and `Retry-After`
+on service errors. The gateway strips cookies, applies its cache policy and
+leaves hop-by-hop headers to YARP. It never buffers or deserializes a service
+response to decide the status or filter Problem Details fields.
 
-1. the matched public operation declares that exact success status and the
-   declared success media type. Every operation has exactly one declared 2xx:
-   `201` for `createCommerceOrder` and `200` for the other nine, all
-   `application/json`;
-2. the response body is not a Problem and matches the declared success body for
-   that operation.
-
-Only then does the edge forward that declared status, `application/json`, the
-body and the allowed headers unchanged, except for the stripping of cookies and
-hop-by-hop or credential-bearing headers.
-
-A successful upstream status or media type not declared for the matched
-operation — for example `200` on `createCommerceOrder`, whose declared success
-is `201`, or a non-`application/json` success media type — is an undeclared
-response. A successful response that carries a Problem, or whose body is
-malformed or does not match the declared success body, is not a declared
-success either. Both are malformed dependency responses and are sanitized to
-`503 dependency_unavailable`; they are never forwarded, rewritten or passed
-through as success.
+Orders owns the operation contract, including `201` on create and `200` on
+the other successful responses. A contract mismatch is a service defect.
+Check the published schema and test the service response at its source.
 
 Static success schema checks verify shape, not the absence of private data.
 Orders owns the public projection: Admin omits license, provider references and
@@ -635,19 +621,17 @@ secret identifiers; neither audience receives internal desired generation or
 dependency diagnostics. Runtime integration verifies these exclusions without
 closing additive public schemas.
 
-The edge does not follow upstream redirects and does not emit a redirect that
-could carry a token; an upstream 3xx is treated as a malformed dependency
-response and sanitized to `503 dependency_unavailable`.
+The gateway blocks upstream redirects (301, 302, 303, 307 and 308) and
+returns its own sanitized `503 dependency_unavailable` without a destination.
+Before a response starts, a YARP forwarding error can also produce a gateway
+Problem. A downstream 4xx or 5xx, including one with no body, remains the
+service response.
 
-Problem responses are projected from the allowlisted v1 fields only:
-`type`, `title`, `status`, `code`, optional sanitized `detail`, optional
-`instance`, and optional `Retry-After` on `503`. For every Problem response, in
-addition to the status/code mapping rules in section 6, the body `status` must
-equal the actual upstream HTTP status; a missing, non-integer or mismatched
-`status` is a malformed dependency response and fails closed as
-`503 dependency_unavailable` before projection. Upstream exception text, stack
-traces, SQL text, dependency status strings, tokens, cookies and tenant data are
-never included.
+Orders supplies only public Problem Details. The HTTP status matches the
+body's `status`. The top-level `code` stays stable. Validation may add an
+`errors` array with a field name (`name`), public message (`reason`) and
+`code`. Exclude raw binding errors, attempted values, dependency messages,
+credentials and internal diagnostics at the service boundary.
 
 Every authenticated response, including an error, carries
 `Cache-Control: no-store`. Tokens, cookies, authorization headers and
@@ -709,7 +693,7 @@ and gRPC pairs. No other 409 code is introduced.
   reveal whether the order exists elsewhere.
 - An unavailable Keycloak metadata endpoint or token endpoint, an unavailable
   Orders or Licensing dependency, an unavailable tenant directory/cache, an
-  invalid TLS peer, a malformed upstream response or a failed exchange
+  invalid TLS peer, a malformed token response or a failed exchange
   preservation is sanitized `503 dependency_unavailable`. It is never a guessed
   `401`, `403` or `404`.
 - A valid, authenticated identity provider refusal of the requested exchange
@@ -718,38 +702,18 @@ and gRPC pairs. No other 409 code is introduced.
   independently checks that role before resolving tenant scope; the gateway does
   not authorize the service operation. It does not decide order state,
   approval, readiness, entitlement or idempotency; `404`, `409` and `422`
-  business outcomes originate in Orders and pass through the frozen Problem
-  projection. The gateway's own decisions are limited to credential validity,
-  route admission and dependency availability.
-- On the edge→Orders HTTP hop the edge validates the frozen HTTP status and the
-  Problem `code` against the matched public operation: the media type must be
-  `application/problem+json`, the status must be one the matched operation
-  declares in the frozen OpenAPI, the `code` must be in that operation's
-  allowed code set for that status (per-operation error allowlist below), and
-  the `code` must map to that exact status. A status/code pair that is globally
-  valid but not allowed for the matched operation is malformed. The three `409`
-  codes (`idempotency_conflict`, `stale_revision` and `invalid_transition`)
-  stay distinct, and valid `404`, `409` and `422` outcomes admitted by the
-  matched operation pass through unchanged. Only a malformed response
-  (including a success response that carries a Problem), an unknown or
-  non-allowlisted `code`, a `code` outside the matched operation's set or a
-  status/code mismatch fails closed as `503 dependency_unavailable`. The
-  `teck-commerce-error-code` trailer, its exact lowercase ASCII spelling and
-  its frozen gRPC status/code pair are validated by the calling workload on
-  private RPCs only; the edge does not parse trailers on the HTTP hop.
+  business outcomes originate in Orders and pass through unchanged.
+- The calling service validates private gRPC status and trailers. The gateway
+  handles its own authentication, route and transport failures. It does not
+  translate downstream HTTP errors into dependency failures.
 - Problem `detail` is sanitized or absent. `403` does not disclose which
   internal role is missing; `404` does not disclose another tenant's resource;
   `503` does not disclose dependency text. `Retry-After` may be present on
   `503` as an integer.
 
-**Per-operation error allowlist.** The edge preserves an Orders Problem
-response only when the matched public operation both declares that HTTP status
-in the frozen OpenAPI and the response `code` is in that operation's allowed
-code set for that status. A pair that is globally valid but not allowed for the
-matched operation is a malformed dependency response: the edge fails closed as
-the existing sanitized `503 dependency_unavailable`. It never passes the pair
-through, never remaps it to a nearby allowed pair and never exposes it to the
-caller.
+**Per-operation service contract.** Orders must emit the status and code
+pairs below. Contract checks enforce these declarations in the published
+OpenAPI documents. The proxy does not maintain a second copy of this table.
 
 | Operation (`RouteId`)          | Allowed error status and `code` pairs                                                                                                                                            |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -764,21 +728,9 @@ caller.
 | `decideAdminCommerceOrder`     | `400 invalid_request`; `401 unauthenticated`; `403 forbidden`; `404 not_found`; `409 stale_revision`, `invalid_transition`; `503 dependency_unavailable`                         |
 | `recordAdminPlacementEvidence` | `400 invalid_request`; `401 unauthenticated`; `403 forbidden`; `404 not_found`; `409 stale_revision`, `invalid_transition`; `503 dependency_unavailable`                         |
 
-A status that is not listed in an operation's row is not declared by that
-operation, so no `code` is allowed for it and the response is malformed. The
-success statuses `200` and `201` are not error classes and carry no Problem
-pair; a success response that carries a Problem is malformed. The three `409`
-codes stay distinct: `putCommerceBasket` admits only `stale_revision` and never
-`idempotency_conflict` or `invalid_transition`; an Orders `409` carrying
-either excluded code on that operation is globally valid but malformed for the
-operation and fails closed as `503 dependency_unavailable`.
-`createCommerceOrder` admits all three `409` codes;
-`decideAdminCommerceOrder` and `recordAdminPlacementEvidence` admit
-`stale_revision` and `invalid_transition`. No read route (`getCommerceCatalog`,
-`getCommerceBasket`, `listCommerceOrders`, `getCommerceOrder`,
-`listAdminCommerceOrders`, `getAdminCommerceOrder`) admits `409`. A valid
-scoped `404`, `409` or `422` outcome that the matched operation admits passes
-through unchanged; the edge never converts it to `503`.
+Keep the three `409` outcomes distinct. For example, basket updates can
+report a stale revision. Only checkout can report an idempotency conflict.
+The gateway preserves the exact service code.
 
 ## 7. Private workloads
 
