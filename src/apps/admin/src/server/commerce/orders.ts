@@ -25,9 +25,7 @@ import {
 } from "./validate";
 
 type Identity =
-  | { kind: "ok"; token: string; scope: string }
-  | { kind: "unauthorized" }
-  | { kind: "unavailable" };
+  { kind: "ok"; token: string; scope: string } | { kind: "unauthorized" } | { kind: "unavailable" };
 
 type GatewayResponse =
   | {

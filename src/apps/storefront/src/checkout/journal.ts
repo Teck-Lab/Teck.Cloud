@@ -60,13 +60,7 @@ export type CheckoutReplayOutcome =
   | { status: "unavailable" };
 
 export type CheckoutRetainedReason =
-  | "denied"
-  | "unauthorized"
-  | "forbidden"
-  | "conflict"
-  | "unavailable"
-  | "malformed"
-  | "unresolved";
+  "denied" | "unauthorized" | "forbidden" | "conflict" | "unavailable" | "malformed" | "unresolved";
 
 export type CheckoutApplyOutcome =
   | { kind: "bound"; orderId: string; checkoutUrl: string | null }
