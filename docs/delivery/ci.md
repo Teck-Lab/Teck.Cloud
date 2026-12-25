@@ -38,6 +38,10 @@ The scope job resolves NX_BASE and NX_HEAD and uses the Nx graph and changed fil
 to select jobs in `tools/ci-scope.mjs`. Fast checks start alongside image builds.
 Workspace configuration, formatting and tooling always run. The Keycloak job
 prepares one candidate for browser, integration, static Wolverine and KIND jobs.
+Every other affected Nx `container:build` target gets its own runner, with up to
+four concurrent builds. Service and identity fixture Dockerfiles restore locked
+dependencies and publish inside the build stage, so those targets have no host
+build prerequisites. Nx still follows project dependencies when selecting images.
 These jobs can start while other affected images build. The final gate requires
 all selected image builds. Static handler verification exercises generated paths independently.
 
@@ -47,7 +51,7 @@ all selected image builds. Static handler verification exercises generated paths
 | Shared web controls, styles or tokens only            | Affected components, image and identity browser                         | Same                                                          |
 | Cluster, deployment, AppHost or deployed build inputs | No KIND                                                                 | Fresh `full` KIND                                             |
 | Mode selection or sandbox-specific platform inputs    | No KIND                                                                 | Fresh `full` and `sandbox` KIND                               |
-| Documentation only                                    | Workspace checks and affected targets                                   | Same                                                          |
+| Documentation only                                    | Workspace, formatting, tooling and layout checks                        | Same                                                          |
 
 Use the target branch, never the source branch, to select child behavior. Mixed
 changes retain the applicable backend checks. The unit job starts after scope selection, builds the full solution in Release
@@ -193,10 +197,18 @@ on Monday at 05:23 UTC. Only a newer run for the same PR cancels a prior run.
 | Trigger                            | Gitleaks history         | Dependency checks                                   | Images and manifests                                        |
 | ---------------------------------- | ------------------------ | --------------------------------------------------- | ----------------------------------------------------------- |
 | PR into a branch other than `main` | Commits unique to the PR | Dependency Review and new Bun and NuGet resolutions | Nx-affected images and deployment checks when inputs change |
-| PR into `main`                     | Commits unique to the PR | Dependency Review and full audits                   | All                                                         |
-| Merge queue                        | Group base to group head | Full audits                                         | All                                                         |
+| PR into `main`                     | Commits unique to the PR | Dependency Review and full audits                   | All unless documentation only                               |
+| Merge queue                        | Group base to group head | Full audits                                         | All unless documentation only                               |
 | Push to `main`                     | All commits in the push  | Full audits                                         | All                                                         |
 | Weekly or manual                   | All fetched refs         | Full audits                                         | All                                                         |
+
+For PRs and merge groups, a nonempty diff containing only Markdown anywhere
+or PNG, JPEG, WebP, GIF and Mermaid diagrams under `docs/` or `openspec/` skips
+image, configuration and rendered manifest scans. The [shared check](../../tools/documentation-only.mjs)
+includes deletions and treats renames as delete/add pairs. MDX, configuration
+files and mixed changes follow normal selection. CodeQL, Gitleaks and dependency
+checks still run. Security scans on `main` pushes, weekly runs and manual runs
+keep their full scope.
 
 Gitleaks checks `base..head` for every PR and `before..after` for pushes to
 `main`, including commits that later removed a secret. Creating `main` scans its
@@ -242,7 +254,9 @@ privileged triggers.
 ### Container and code scanning
 
 Trivy scans locally built candidate images and blocks on fixable high or critical
-vulnerabilities. The `security-images` artifact contains per-image reports.
+vulnerabilities. Each selected image is built and scanned on the same runner
+and publishes a `security-images-<project>` report. The security matrix runs up
+to four jobs concurrently, independently of the affected build matrix.
 The scan inventory discovers [service images](../development/service-templates.md#container-images)
 from `src/services/*/*/*.Host/Dockerfile` and the matching Host projects.
 Keep service directory names unique because they determine local tags.
@@ -258,11 +272,9 @@ workflow publishes its own result directly, without a polling job. A PR title
 edit reruns the combined Security and quality workflow so its gate reflects the
 new title. CI keeps its result for the unchanged head commit.
 
-Teck.Cloud is public. Enable code scanning and add a code-scanning ruleset to block
-the selected alert severities:
-a successful CodeQL analysis/upload alone does not mean zero findings. These server
-settings have not been changed locally. Workflows need a pushed commit to run on
-GitHub; local validation cannot claim a GitHub Actions pass.
+The default branch's code scanning rule enforces alert thresholds separately
+from the workflow gate. An analysis can upload successfully with blocking alerts.
+The workflow requires successful CodeQL jobs even for documentation-only changes.
 
 The aligned Nx 24.1 beta uses minimatch 11 without a local package patch. The Bun
 override keeps transitive minimatch instances on 11.0.8 for GHSA-g3hv-75wg-m249.

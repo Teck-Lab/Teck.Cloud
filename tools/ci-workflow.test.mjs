@@ -171,10 +171,10 @@ test("only steps building or pulling DHI images receive the registry secrets", (
       "steps.candidate.outputs.kind == 'build'",
     ],
     [workflow, "backend", "node tools/backend-tests.mjs", undefined],
-    [workflow, "images", "bun run affected:images", undefined],
+    [workflow, "images", `bun run nx run "\${PROJECT}:container:build"`, undefined],
     [workflow, "static", "bun run nx affected -t verify:static --parallel=1", undefined],
     [workflow, "kubernetes", "bun run test:kubernetes", undefined],
-    [security, "images", "bash -euo pipefail", "steps.selection.outputs.images == 'true'"],
+    [security, "images", 'node "$BUILD_SCRIPT"', "needs.scope.outputs.image_matrix != '[]'"],
   ]) {
     const steps = file.jobs[job].steps;
     const build = steps.find((step) => step.run?.includes(`bash tools/with-dhi.sh ${command}`));
@@ -247,6 +247,37 @@ test("KIND runs fresh without reuse authority or receipts", () => {
   }
   assert.deepEqual(identity.outputs, { archive: `\${{ steps.identity.outputs.archive }}` });
   for (const step of identity.steps) assert.doesNotMatch(step.run ?? "", /image_id/);
+});
+
+test("affected builds and Trivy fan out by image and keep the two required checks", () => {
+  const { jobs } = parse(
+    fs.readFileSync(new URL("../.github/workflows/security.yml", import.meta.url), "utf8"),
+  );
+  const ci = workflow.jobs.images;
+  assert.equal(ci.if, "needs.scope.outputs.images == 'true'");
+  assert.equal(ci.strategy.matrix.project, `\${{ fromJSON(needs.scope.outputs.image_projects) }}`);
+  assert.equal(ci.env.PROJECT, `\${{ matrix.project }}`);
+  assert.equal(
+    workflow.jobs.scope.outputs.image_projects,
+    `\${{ steps.plan.outputs.image_projects }}`,
+  );
+  assert.equal(jobs.scope.outputs.image_matrix, `\${{ steps.selection.outputs.matrix }}`);
+  assert.match(jobs.images.strategy.matrix.include, /needs.scope.outputs.image_matrix/);
+  assert.equal(jobs.images.env.IMAGE, `\${{ matrix.image }}`);
+  assert.equal(jobs.images.env.BUILD_SCRIPT, `\${{ matrix.script }}`);
+  for (const job of [ci, jobs.images]) {
+    assert.equal(job.strategy["fail-fast"], false);
+    assert.equal(job.strategy["max-parallel"], 4);
+    assert.match(
+      job.steps.find((step) => step.uses?.startsWith("actions/upload-artifact")).with.name,
+      /matrix\./,
+    );
+  }
+  const scan = jobs.images.steps.find((step) => step.run?.includes('trivy" image'));
+  assert.equal(scan.if, "needs.scope.outputs.image_matrix != '[]'");
+  assert.match(scan.run, /--image-src docker.*--severity HIGH,CRITICAL/);
+  assert.match(scan.run, /--exit-code 1.*"\$IMAGE"/);
+  assert.match(scan.run, /exit 1/);
 });
 
 test("unit tests start immediately and every integration project gets an independent runner", () => {

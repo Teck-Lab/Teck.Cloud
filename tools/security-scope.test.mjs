@@ -7,7 +7,13 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { serviceImages } from "./build-service-image.mjs";
-import { addedPackages, checkAdvisories, scope, selectImages } from "./security-scope.mjs";
+import {
+  addedPackages,
+  checkAdvisories,
+  imageMatrix,
+  scope,
+  selectImages,
+} from "./security-scope.mjs";
 
 const base = "a".repeat(40);
 const head = "b".repeat(40);
@@ -32,7 +38,43 @@ test("PR scope follows the target and fails closed on missing revisions", () => 
   assert.throws(() => scope({ event: "unexpected" }, []));
 });
 
-test("the PR planner checks both merge parents and ignores inherited resolutions", (t) => {
+test("only verified prose and documentation assets avoid image and infrastructure scans", () => {
+  for (const event of ["pull_request", "merge_group"]) {
+    const meta = { event, target: "main", base, head };
+    const docs = [
+      "docs/guide.md",
+      "README.md",
+      "src/apps/ui/AGENTS.md",
+      "openspec/changes/task/design.md",
+      "contracts/api.md",
+      "docs/diagram.mmd",
+      "docs/screenshots/a.png",
+    ];
+    const plan = scope(meta, docs);
+    assert.equal(plan.docsOnly, true);
+    assert.equal(plan.config || plan.manifests, false);
+    for (const other of [
+      "docs/example.js",
+      "docs/guide.mdx",
+      "docs/config.yaml",
+      "openspec/config.yaml",
+      "src/service.cs",
+      "src/app/image.png",
+      "bun.lock",
+      ".github/workflows/ci.yml",
+    ]) {
+      const mixed = scope(meta, [...docs, other]);
+      assert.equal(mixed.docsOnly, false, other);
+      assert.ok(mixed.full && mixed.config && mixed.manifests);
+    }
+    assert.equal(scope(meta, []).docsOnly, false);
+  }
+  for (const event of ["push", "schedule", "workflow_dispatch"]) {
+    assert.equal(scope({ event }, ["docs/guide.md"]).docsOnly, false);
+  }
+});
+
+test("the planner checks merge parents and queue heads and ignores inherited resolutions", (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "teck-pr-scope-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const env = {
@@ -69,6 +111,19 @@ test("the PR planner checks both merge parents and ignores inherited resolutions
   assert.match(run("bun", helper, "audit"), /New npm versions: \[\]/);
   env.HEAD_SHA = env.BASE_SHA;
   assert.throws(() => run(process.execPath, helper, "plan"), /Unexpected checkout head/);
+
+  env.GITHUB_EVENT_NAME = "merge_group";
+  assert.throws(() => run(process.execPath, helper, "plan"), /Unexpected merge group head/);
+  env.BASE_SHA = git("rev-parse", "HEAD");
+  writeFileSync(join(cwd, "README.md"), "docs");
+  git("add", "README.md");
+  env.HEAD_SHA = git("commit-tree", git("write-tree"), "-m", "docs", "-p", env.BASE_SHA);
+  git("update-ref", "HEAD", env.HEAD_SHA);
+  assert.match(run(process.execPath, helper, "plan"), /docsOnly: true/);
+  git("mv", "bun.lock", "former-lock.md");
+  env.HEAD_SHA = git("commit-tree", git("write-tree"), "-m", "rename", "-p", env.HEAD_SHA);
+  git("update-ref", "HEAD", env.HEAD_SHA);
+  assert.match(run(process.execPath, helper, "plan"), /docsOnly: false/);
 });
 
 test("manifest inputs and deletions select all checks for the deployment", () => {
@@ -84,6 +139,44 @@ test("manifest inputs and deletions select all checks for the deployment", () =>
   assert.deepEqual(selectImages(["Identity.TestHost"]), ["Identity.TestHost"]);
   assert.throws(() => selectImages(["unknown"]));
   assert.throws(() => selectImages([], true));
+});
+
+test("parallel restores never share writable NuGet package state, including new services", () => {
+  const dockerfiles = [...serviceImages().values()].map(({ dockerfile }) => dockerfile);
+  dockerfiles.push(
+    "templates/service/content/src/services/domainSlug/serviceSlug/SampleService.Host/Dockerfile",
+  );
+  for (const file of dockerfiles) {
+    const text = readFileSync(file, "utf8");
+    assert.doesNotMatch(text, /--mount=type=cache,.*(?:nuget|NuGet)/, file);
+    assert.match(
+      text,
+      /RUN dotnet restore .* --locked-mode[\s\S]*RUN dotnet publish .* --no-restore/,
+      file,
+    );
+  }
+});
+
+test("image matrix validates every selected build and its local scan target", () => {
+  const projects = [
+    ...serviceImages().keys(),
+    "keycloak-theme",
+    "Identity.ClusterProbe",
+    "Identity.TestHost",
+  ];
+  const matrix = imageMatrix(projects, true);
+  assert.deepEqual(
+    matrix.map((row) => row.name),
+    projects,
+  );
+  assert.equal(new Set(matrix.map((row) => row.image)).size, projects.length);
+  assert.equal(
+    matrix.find((row) => row.name === "Orders.Host").image,
+    "localhost/teck/orders:local",
+  );
+  assert.throws(() => imageMatrix(["Orders.Host"], true));
+  assert.throws(() => imageMatrix(["--other"], false));
+  assert.deepEqual(imageMatrix([], false), []);
 });
 
 test("service image scans cover the four hosts and default to pinned non-dev runtimes", () => {

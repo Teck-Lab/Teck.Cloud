@@ -49,6 +49,8 @@ jobs:
       theme: ${{ steps.plan.outputs.theme }}
       identity: ${{ steps.plan.outputs.identity }}
       images: ${{ steps.plan.outputs.images }}
+      image_projects: ${{ steps.plan.outputs.image_projects }}
+      docsOnly: ${{ steps.plan.outputs.docsOnly }}
       web: ${{ steps.plan.outputs.web }}
     steps:
       - &checkout
@@ -116,10 +118,12 @@ jobs:
       - name: Verify tooling behavior
         run: bun run test:tooling
       - name: Restore .NET projects
+        if: needs.scope.outputs.docsOnly != 'true'
         run: dotnet restore Teck.Cloud.slnx --locked-mode
       - name: Materialize the first-run empty-tree baseline
         run: git hash-object -w -t tree --stdin < /dev/null
       - name: Build and test a generated service when template inputs change
+        if: needs.scope.outputs.docsOnly != 'true'
         run: |
           if ! git diff --quiet "$NX_BASE" "$NX_HEAD" -- templates/ tools/generate-service.mjs \
             tools/build-service-image.mjs tools/verify-templates.mjs tools/verify-service-layout.mjs src/shared/SharedKernel.*/ \
@@ -128,8 +132,10 @@ jobs:
             bun run verify:templates
           fi
       - name: Verify .NET analyzer policy and package compatibility
+        if: needs.scope.outputs.docsOnly != 'true'
         run: bun run verify:dotnet-policy
       - name: Verify project references are synchronized
+        if: needs.scope.outputs.docsOnly != 'true'
         run: bun run sync:check
       - name: Record affected scope
         run: |
@@ -139,6 +145,7 @@ jobs:
       - name: Enforce the service project layout
         run: bun run verify:service-layout
       - name: Affected build and fast checks
+        if: needs.scope.outputs.docsOnly != 'true'
         env:
           CHILD: ${{ needs.scope.outputs.child }}
           BACKEND: ${{ needs.scope.outputs.backend }}
@@ -475,12 +482,18 @@ jobs:
           retention-days: 7
 
   images:
-    name: Affected container builds
+    name: Affected container build (${{ matrix.project }})
     if: needs.scope.outputs.images == 'true'
     needs: scope
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        project: ${{ fromJSON(needs.scope.outputs.image_projects) }}
     env:
+      PROJECT: ${{ matrix.project }}
       NX_BASE: ${{ needs.scope.outputs.base }}
       NX_HEAD: ${{ needs.scope.outputs.head }}
     steps:
@@ -489,18 +502,14 @@ jobs:
       - *bun
       - *dotnet
       - *install
-      - name: Restore .NET projects
-        run: dotnet restore Teck.Cloud.slnx --locked-mode
-      - name: Materialize the first-run empty-tree baseline
-        run: git hash-object -w -t tree --stdin < /dev/null
-      - name: Build other affected deployable images
+      - name: Build the selected image
         env: *dhi-pull
-        run: bash tools/with-dhi.sh bun run affected:images --exclude=keycloak-theme
+        run: bash tools/with-dhi.sh bun run nx run "${PROJECT}:container:build"
       - name: Upload verification evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: verification-images-${{ github.sha }}
+          name: verification-images-${{ matrix.project }}-${{ github.sha }}
           path: |
             .artifacts/
             **/TestResults/
