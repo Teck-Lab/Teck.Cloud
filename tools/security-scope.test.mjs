@@ -313,6 +313,20 @@ test("weekly runs stay independent from pushes and each scanner is required", ()
     assert(security.jobs.gate.needs.includes(id));
     assert(!security.jobs[id]["continue-on-error"]);
   }
-  assert.equal(readWorkflow("ci").env.TECK_DELTA_AUDIT, security.env.TECK_DELTA_AUDIT);
-  assert.match(security.env.TECK_DELTA_AUDIT, /github.base_ref != 'main'/);
+  const deltaAudit = readWorkflow("ci").env.TECK_DELTA_AUDIT;
+  assert.match(deltaAudit, /github.base_ref != 'main'/);
+  for (const id of ["scope", "dependencies", "images", "codeql"]) {
+    assert.equal(security.jobs[id].env?.TECK_DELTA_AUDIT, deltaAudit, id);
+  }
+});
+
+test("OpenSSF publication rejects workflow and Scorecard job env or defaults", () => {
+  const security = readWorkflow("security");
+  const scorecard = security.jobs.scorecard;
+  for (const section of [security, scorecard]) {
+    assert.equal(section.env, undefined);
+    assert.equal(section.defaults, undefined);
+  }
+  const action = scorecard.steps.find((step) => step.uses?.startsWith("ossf/scorecard-action@"));
+  assert.equal(action.with.publish_results, true);
 });
