@@ -1,11 +1,15 @@
 # Teck.Cloud
 
-[![CI](https://github.com/Teck-Lab/Teck.Cloud/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/Teck-Lab/Teck.Cloud/actions/workflows/ci.yml)
-[![Security and quality](https://github.com/Teck-Lab/Teck.Cloud/actions/workflows/security.yml/badge.svg?branch=main&event=push)](https://github.com/Teck-Lab/Teck.Cloud/actions/workflows/security.yml)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Teck-Lab/Teck.Cloud/badge)](https://scorecard.dev/viewer/?uri=github.com/Teck-Lab/Teck.Cloud)
-[![C#](https://img.shields.io/badge/C%23-512BD4?logo=dotnet&logoColor=white)](src/services)
-[![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)](src/apps)
-[![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black)](tools)
+[![CI](https://img.shields.io/github/actions/workflow/status/Teck-Lab/Teck.Cloud/ci.yml?branch=main&event=push&style=for-the-badge&label=CI&logo=githubactions)](https://github.com/Teck-Lab/Teck.Cloud/actions/workflows/ci.yml)
+[![Security and quality](https://img.shields.io/github/actions/workflow/status/Teck-Lab/Teck.Cloud/security.yml?branch=main&event=push&style=for-the-badge&label=Security%20and%20quality&logo=githubactions)](https://github.com/Teck-Lab/Teck.Cloud/actions/workflows/security.yml)
+[![OpenSSF Scorecard](https://img.shields.io/ossf-scorecard/github.com/Teck-Lab/Teck.Cloud?style=for-the-badge&label=OpenSSF%20Scorecard)](https://scorecard.dev/viewer/?uri=github.com/Teck-Lab/Teck.Cloud)
+
+[![C#](https://img.shields.io/badge/C%23-512BD4?style=for-the-badge&logo=dotnet&logoColor=white)](src/services)
+[![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=for-the-badge&logo=typescript&logoColor=white)](src/apps)
+[![JavaScript](https://img.shields.io/badge/JavaScript-323330?style=for-the-badge&logo=javascript&logoColor=F7DF1E)](tools)
+[![Bun](https://img.shields.io/badge/Bun-000000?style=for-the-badge&logo=bun&logoColor=white)](package.json)
+[![Nx](https://img.shields.io/badge/Nx-143055?style=for-the-badge&logo=nx&logoColor=white)](docs/delivery/ci.md)
+[![Next.js](https://img.shields.io/badge/Next.js-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](docs/services/commerce/web.md)
 
 This Nx and Bun workspace contains the [Storefront and Admin web apps](docs/services/commerce/web.md),
 the Keycloak theme, two YARP gateways and the Orders and Licensing services.
@@ -13,6 +17,68 @@ Follow the [Commerce HTTP contract](contracts/commerce/http/v1/edge-and-service-
 from the gateways to Orders. Licensing communicates privately with Orders.
 See [local Aspire and KIND setup](docs/development/local-development.md) for development
 dependencies and [testing](docs/testing/strategy.md) for verification.
+
+## Quick start
+
+### Prerequisites
+
+Install the repository-pinned toolchain:
+
+- **Node** from [.node-version](.node-version) (24.18.0).
+- **Bun** from the `packageManager` pin in [package.json](package.json) (`bun@1.4.1`; its
+  supported `engines` range is `>=1.4.1 <2`).
+- **.NET SDK** from [global.json](global.json) (10.0.401, rolling forward to `latestPatch`).
+
+Before starting the default development profile, you also need:
+
+- A running **Docker** or **Podman** container engine on a working local connection, signed in
+  to `dhi.io` with pull access. Set `ASPIRE_CONTAINER_RUNTIME=podman` to select Podman; it
+  defaults to `docker`. See [local Aspire and KIND setup](docs/development/local-development.md).
+- A non-loopback IPv4 address, or a DNS name that resolves to a usable IPv4 address, for
+  **Redis Sentinel** that is reachable from both host processes and containers, set as
+  `Parameters:redis-advertised-host` in AppHost user secrets or configuration. Loopback,
+  wildcard, URL, `host:port` and IPv6-only values are rejected. See
+  [Sentinel networking](docs/platform/redis-sentinel.md).
+- A working local **HTTPS development certificate** for the default `https` launch profile
+  (`dotnet dev-certs https --check`).
+
+Gitleaks and Git hooks are for contributors making commits, not prerequisites to start the
+app; see [local commit checks](docs/delivery/ci.md#local-commit-checks).
+
+### Start the local stack
+
+From the repository root:
+
+1. Install the locked JavaScript dependencies and restore the .NET packages:
+
+   ```bash
+   bun install --frozen-lockfile
+   dotnet restore Teck.Cloud.slnx --locked-mode
+   ```
+
+2. If you use Podman, select it with `export ASPIRE_CONTAINER_RUNTIME=podman` (Docker is the
+   default). Configure the reachable Redis Sentinel address once through AppHost user secrets:
+
+   ```bash
+   dotnet user-secrets set "Parameters:redis-advertised-host" "<reachable-host-or-ip>" \
+     --project src/aspire/Teck.Cloud.AppHost/Teck.Cloud.AppHost.csproj
+   ```
+
+3. Start the default development profile:
+
+   ```bash
+   bun run dev
+   ```
+
+   Open the authenticated Aspire dashboard with the `Dashboard:` sign-in URL printed by
+   `bun run dev`; it contains a session token, so do not share or commit it. The bare
+   <https://localhost:17000> URL redirects to sign-in. The profile starts PostgreSQL, RabbitMQ,
+   Keycloak and Redis Sentinel. Press `Ctrl+C` in the terminal to stop; stopping the AppHost
+   removes its containers and local test data. See
+   [local Aspire and KIND setup](docs/development/local-development.md) for profiles, KIND,
+   optional tooling and troubleshooting.
+
+## Repository layout
 
 | Directory    | Responsibility                                                                     |
 | ------------ | ---------------------------------------------------------------------------------- |
@@ -34,19 +100,20 @@ See [architecture](docs/architecture/overview.md), [service structure](docs/arch
 
 ## Toolchain and commands
 
-Use the Node version in [.node-version](.node-version), the Bun, Nx and TypeScript
-versions in [package.json](package.json) and the .NET SDK in [global.json](global.json).
-.NET allows newer patches within the selected SDK feature band.
+The [quick start](#quick-start) uses the toolchain versions pinned in [.node-version](.node-version),
+[package.json](package.json) and [global.json](global.json); .NET allows newer patches within
+the selected SDK feature band. After dependency changes or in a fresh checkout, run
+`bun install --frozen-lockfile` and `dotnet restore Teck.Cloud.slnx --locked-mode`.
 
-Install with `bun install --frozen-lockfile`. For local Git commits, install
-[Gitleaks](https://github.com/gitleaks/gitleaks/releases) on PATH and run
-`bun run hooks:install` once per clone. Rerun it to pick up the pre-push hook.
-Workflow edits require actionlint and Terraform edits require the Terraform CLI.
-See [local checks](docs/delivery/ci.md#local-commit-checks).
-Run bun run check for workspace
-format/lint checks and bun run projects to inspect Nx projects. After adding
-projects or starting a fresh checkout, `dotnet restore Teck.Cloud.slnx --locked-mode` prepares .NET dependencies before Nx
-builds. bun run build and bun run test run existing targets, not placeholder tests.
+For local Git commits, install [Gitleaks](https://github.com/gitleaks/gitleaks/releases) on
+PATH and run `bun run hooks:install` once per clone. Rerun it to pick up the pre-push hook.
+Workflow edits require actionlint and Terraform edits require the Terraform CLI. See
+[local checks](docs/delivery/ci.md#local-commit-checks).
+
+Run `bun run check` for workspace format/lint checks and `bun run projects` to inspect Nx
+projects. `bun run build` and `bun run test` run existing targets, not placeholder tests. See
+[local Aspire and KIND setup](docs/development/local-development.md) for local profiles, KIND,
+optional tooling and troubleshooting, and [testing](docs/testing/strategy.md) for test lanes.
 
 Bun workspaces cover `src/apps/*` and `src/packages/*`. Packages declare `workspace:*`
 dependencies. C# projects use NuGet and ProjectReference. Register new .NET projects
