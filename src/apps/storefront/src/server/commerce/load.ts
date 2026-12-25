@@ -7,16 +7,10 @@ import {
 } from "./problems";
 
 export type CommerceFailureKind =
-  | "unauthorized"
-  | "forbidden"
-  | "not_found"
-  | "conflict"
-  | "unavailable"
-  | "error";
+  "unauthorized" | "forbidden" | "not_found" | "conflict" | "unavailable" | "error";
 
 export type CommerceLoadResult<T> =
-  | { ok: true; value: T }
-  | { ok: false; kind: CommerceFailureKind; code?: CommerceProblemCode };
+  { ok: true; value: T } | { ok: false; kind: CommerceFailureKind; code?: CommerceProblemCode };
 
 export async function loadCommerce<T>(operation: () => Promise<T>): Promise<CommerceLoadResult<T>> {
   try {

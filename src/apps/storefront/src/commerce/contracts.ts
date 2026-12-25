@@ -44,8 +44,7 @@ export type BasketSubmission = BasketSaveInput & {
 };
 
 export type BasketActionResult =
-  | { status: 200; basket: BasketView }
-  | { status: number; code?: string };
+  { status: 200; basket: BasketView } | { status: number; code?: string };
 
 export type OrderSummaryView = {
   id: string;
