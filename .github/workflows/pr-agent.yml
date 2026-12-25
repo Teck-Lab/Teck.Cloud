@@ -1,0 +1,61 @@
+name: PR Agent (DeepSeek)
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+  # Only trusted PR commands reach a digest-pinned container. No checkout or shell.
+  issue_comment: # zizmor: ignore[dangerous-triggers]
+    types: [created]
+
+permissions: {}
+
+jobs:
+  review:
+    if: >-
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       !github.event.pull_request.draft &&
+       (github.event.sender.type == 'User' || github.event.sender.login == 'teck-agent[bot]')) ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.pull_request &&
+       github.event.sender.type == 'User' &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+       (contains(fromJSON('["/review","/describe","/improve"]'), github.event.comment.body) ||
+        startsWith(github.event.comment.body, '/ask ')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # Pin the runtime itself. The upstream action wrapper pulls a rolling Docker tag.
+      - name: Review and summarize the pull request
+        uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd # 0.51.0-github_action
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENAI_KEY: ${{ secrets.LITELLM_API_KEY }}
+          OPENAI.API_BASE: https://litellm.tecklab.dk/v1
+          CONFIG.MODEL: openai/deepseek-v4.1-flash
+          CONFIG.ADDITIONAL_REASONING_EFFORT_MODELS: '["openai/deepseek-v4.1-flash"]'
+          CONFIG.REASONING_EFFORT: max
+          # LiteLLM owns provider retries and the Luna fallback.
+          CONFIG.FALLBACK_MODELS: "[]"
+          CONFIG.CUSTOM_MODEL_MAX_TOKENS: "700000"
+          CONFIG.AI_TIMEOUT: "180"
+          LITELLM.ADD_SESSION_ID_TO_REQUESTS: "true"
+          LITELLM.TURN_OFF_MESSAGE_LOGGING: "true"
+          CONFIG.USE_REPO_SETTINGS_FILE: "false"
+          CONFIG.ENABLE_AUTO_APPROVAL: "false"
+          GITHUB_ACTION_CONFIG.AUTO_REVIEW: "true"
+          GITHUB_ACTION_CONFIG.AUTO_DESCRIBE: "true"
+          PR_DESCRIPTION.PUBLISH_DESCRIPTION_AS_COMMENT: "true"
+          PR_DESCRIPTION.ENABLE_PR_DIAGRAM: "true"
+          PR_REVIEWER.NUM_MAX_FINDINGS: "5"
+          PR_REVIEWER.REQUIRE_SECURITY_REVIEW: "true"
+          PR_REVIEWER.REQUIRE_TESTS_REVIEW: "true"
+          PR_REVIEWER.REQUIRE_ESTIMATE_EFFORT_TO_REVIEW: "true"
+          PR_REVIEWER.EXTRA_INSTRUCTIONS: >-
+            Focus on concrete defects introduced by this diff, including tenant isolation,
+            authorization, API compatibility, migrations, performance and missing regression tests.
+            Explain the failure scenario and suggest the smallest correction. Skip speculative
+            redesigns, unrelated issues and style preferences.
