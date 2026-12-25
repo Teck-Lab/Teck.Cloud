@@ -42,6 +42,10 @@ jobs:
           CONFIG.FALLBACK_MODELS: "[]"
           CONFIG.CUSTOM_MODEL_MAX_TOKENS: "700000"
           CONFIG.AI_TIMEOUT: "180"
+          # Stream long reviews so the proxy receives data while DeepSeek reasons.
+          LITELLM.CUSTOM_LLM_PROVIDER: openai
+          LITELLM.FORCE_STREAMING_CUSTOM_LLM_PROVIDER: openai
+          LITELLM.FORCE_STREAMING_API_BASE_SUBSTRINGS: '["https://litellm.tecklab.dk/v1"]'
           LITELLM.ADD_SESSION_ID_TO_REQUESTS: "true"
           LITELLM.TURN_OFF_MESSAGE_LOGGING: "true"
           CONFIG.USE_REPO_SETTINGS_FILE: "false"

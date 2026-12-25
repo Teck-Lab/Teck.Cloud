@@ -34,6 +34,11 @@ test("PR Agent uses the coding route and leaves approval, title and description 
     env["CONFIG.MODEL"],
   ]);
   assert.equal(env["CONFIG.REASONING_EFFORT"], "max");
+  assert.equal(env["LITELLM.CUSTOM_LLM_PROVIDER"], "openai");
+  assert.equal(env["LITELLM.FORCE_STREAMING_CUSTOM_LLM_PROVIDER"], "openai");
+  assert.deepEqual(JSON.parse(env["LITELLM.FORCE_STREAMING_API_BASE_SUBSTRINGS"]), [
+    env["OPENAI.API_BASE"],
+  ]);
   assert.equal(env["LITELLM.ADD_SESSION_ID_TO_REQUESTS"], "true");
   assert.equal(env["CONFIG.ENABLE_AUTO_APPROVAL"], "false");
   assert.equal(env["PR_DESCRIPTION.PUBLISH_DESCRIPTION_AS_COMMENT"], "true");
