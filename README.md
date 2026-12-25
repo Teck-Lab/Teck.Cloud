@@ -1,8 +1,8 @@
 # Teck.Cloud
 
-[![CI](https://github.com/Teck-Lab/Teck.Cloud/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/Teck-Lab/Teck.Cloud/actions/workflows/ci.yml)
-[![Security and quality](https://github.com/Teck-Lab/Teck.Cloud/actions/workflows/security.yml/badge.svg?branch=main&event=push)](https://github.com/Teck-Lab/Teck.Cloud/actions/workflows/security.yml)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Teck-Lab/Teck.Cloud/badge)](https://scorecard.dev/viewer/?uri=github.com/Teck-Lab/Teck.Cloud)
+[![CI](https://img.shields.io/github/actions/workflow/status/Teck-Lab/Teck.Cloud/ci.yml?branch=main&event=push&style=for-the-badge&label=CI&logo=githubactions)](https://github.com/Teck-Lab/Teck.Cloud/actions/workflows/ci.yml)
+[![Security and quality](https://img.shields.io/github/actions/workflow/status/Teck-Lab/Teck.Cloud/security.yml?branch=main&event=push&style=for-the-badge&label=Security%20and%20quality&logo=githubactions)](https://github.com/Teck-Lab/Teck.Cloud/actions/workflows/security.yml)
+[![OpenSSF Scorecard](https://img.shields.io/ossf-scorecard/github.com/Teck-Lab/Teck.Cloud?style=for-the-badge&label=OpenSSF%20Scorecard)](https://scorecard.dev/viewer/?uri=github.com/Teck-Lab/Teck.Cloud)
 
 [![C#](https://img.shields.io/badge/C%23-512BD4?style=for-the-badge&logo=dotnet&logoColor=white)](src/services)
 [![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=for-the-badge&logo=typescript&logoColor=white)](src/apps)
