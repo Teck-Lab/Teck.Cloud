@@ -54,7 +54,10 @@ Gateway API. cert-manager, CNPG, OpenBao Operator and Argo
 Rollouts can install while the full-mode Cilium/Istio chain starts. The Keycloak
 operator waits for its ambient-enabled namespace in full mode. A
 `platform-defaults` resource waits only for cert-manager before applying the
-local CA. Identity waits for its own controllers and mesh; candidate manifests
+local CA. Identity waits for its own controllers and mesh. After the CNPG rollout,
+the API server must accept a server-side dry run of the identity database manifest.
+Only connection refusals and missing endpoints for the CNPG webhook are retried,
+for up to one minute. Candidate manifests
 wait for the separate `platform-ready` barrier covering every operator. Errors
 and deadlines fail startup; they never select a smaller platform silently.
 
