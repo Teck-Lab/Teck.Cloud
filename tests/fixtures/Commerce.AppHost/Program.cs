@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using System.Text.Json;
 
 namespace Commerce.AppHost;
@@ -16,16 +17,25 @@ public static class Program
         var root = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..", "..", ".."));
         var directory = Path.GetDirectoryName(Environment.GetEnvironmentVariable("COMMERCE_E2E_DISCOVERY_FILE"))
             ?? throw new InvalidOperationException("Launch through the Commerce.E2ETests driver.");
+
+        // Build through project references before the driver switches to its private home and test CA.
+        var configuration = typeof(Program).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()!.Configuration;
+        IResourceBuilder<ExecutableResource> AddService(string name, string projectDirectory)
+        {
+            var cwd = Path.Combine(root, "src", "services", projectDirectory);
+            return builder.AddExecutable(name, "dotnet", cwd, "run", "--no-build", "--no-launch-profile", "--configuration", configuration);
+        }
+
         AddDependencies(builder, directory);
         AddRedis(builder);
-        _ = builder.AddDotnetProject("orders", "../../../src/services/commerce/orders/Orders.Host/Orders.Host.csproj", static options => options.ExcludeLaunchProfile = true)
+        _ = AddService("orders", "commerce/orders/Orders.Host")
             .WithHttpEndpoint(name: "http", isProxied: false)
             .WithHttpEndpoint(name: "grpc", isProxied: false).WithExplicitStart();
-        _ = builder.AddDotnetProject("licensing", "../../../src/services/commerce/licensing/Licensing.Host/Licensing.Host.csproj", static options => options.ExcludeLaunchProfile = true)
+        _ = AddService("licensing", "commerce/licensing/Licensing.Host")
             .WithHttpEndpoint(name: "grpc", isProxied: false).WithExplicitStart();
-        _ = builder.AddDotnetProject("customer-gateway", "../../../src/services/gateway/customer-gateway/CustomerGateway.Host/CustomerGateway.Host.csproj", static options => options.ExcludeLaunchProfile = true)
+        _ = AddService("customer-gateway", "gateway/customer-gateway/CustomerGateway.Host")
             .WithHttpsEndpoint(name: "https", isProxied: false).WithExplicitStart();
-        _ = builder.AddDotnetProject("admin-gateway", "../../../src/services/gateway/admin-gateway/AdminGateway.Host/AdminGateway.Host.csproj", static options => options.ExcludeLaunchProfile = true)
+        _ = AddService("admin-gateway", "gateway/admin-gateway/AdminGateway.Host")
             .WithHttpsEndpoint(name: "https", isProxied: false).WithExplicitStart();
         foreach (var name in new[] { "storefront", "admin" })
         {

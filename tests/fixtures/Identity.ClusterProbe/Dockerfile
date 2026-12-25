@@ -11,8 +11,9 @@ RUN dotnet publish tests/fixtures/Identity.ClusterProbe/Identity.ClusterProbe.cs
 FROM dhi.io/aspnetcore:11.0.1-debian13-dev@sha256:2f8ce164fa0e6c1755cc382e1afa0b369f5054fbda5c0703f15b15dcc7d92fc8
 USER root
 ENV APP_UID=1654
-RUN apt-get update && apt-get install --no-install-recommends -y passwd init-system-helpers && groupadd -g "$APP_UID" app && useradd --no-log-init -m -u "$APP_UID" -g app app \
-    && apt-get install --no-install-recommends -y libnss3-tools ca-certificates fonts-liberation && rm -rf /var/lib/apt/lists/* \
+RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/*.sources && apt-get update \
+    && apt-get install --no-install-recommends -y passwd init-system-helpers && groupadd -g "$APP_UID" app && useradd --no-log-init -m -u "$APP_UID" -g app app \
+    && apt-get install --no-install-recommends -y libatomic1 libnss3-tools ca-certificates fonts-liberation && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /home/app/.pki/nssdb && chown -R "$APP_UID:$APP_UID" /home/app
 WORKDIR /app
 COPY --from=build /app ./

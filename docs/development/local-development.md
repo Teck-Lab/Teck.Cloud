@@ -75,7 +75,10 @@ with Aspire. Test [Orders and Licensing](../architecture/service-structure.md#la
 service integration projects. Use [assembled tests](../testing/strategy.md) for user journeys.
 
 Use Aspire CLI 17.0.2 with the matching AppHost, PostgreSQL and RabbitMQ packages.
-The AppHosts use Microsoft.NET.Sdk and explicit Aspire.Hosting.Dotnet references.
+AppHosts that launch .NET projects with `AddDotnetProject` reference `Aspire.Hosting.Dotnet`.
+The Commerce E2E fixture builds its four hosts through project references before starting
+the isolated test environment. Aspire runs those builds with `dotnet run --no-build` so
+the test home and test CA do not need access to NuGet.
 The Keycloak integration and Community Toolkit KIND package remain preview dependencies.
 See [central package versions](../../Directory.Packages.props) for the exact pins.
 

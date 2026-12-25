@@ -23,7 +23,8 @@ if build_theme "$primary" primary > "$scratch/maven.log" 2>&1; then
     cat "$scratch/maven.log"
 else
     cat "$scratch/maven.log" >&2
-    grep -Fq "from/to teck-central ($primary): status code: 429" "$scratch/maven.log" || exit 1
+    grep -Fq -e "from/to teck-central ($primary): status code: 429" \
+        -e "from/to teck-central ($primary): HTTP Status: 429" "$scratch/maven.log" || exit 1
     echo 'Maven Central throttled; trying Central mirror'
     build_theme "$mirror" mirror
 fi
