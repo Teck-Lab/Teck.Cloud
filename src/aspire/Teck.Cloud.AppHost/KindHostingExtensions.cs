@@ -138,7 +138,7 @@ internal static class KindHostingExtensions
         where T : IResource
         where TDependency : IResource
     {
-        // Toolkit 13.6 rejects sibling WaitFor annotations under the same KIND parent.
+        // KIND resources share a parent. Order the chart and manifest installers at startup.
         // Its chart/manifest installers publish this supported event before touching the API.
         return resource.OnBeforeResourceStarted(async (target, args, cancellationToken) =>
         {
@@ -160,6 +160,22 @@ internal static class KindHostingExtensions
                 throw;
             }
         });
+    }
+
+    internal static async Task WaitForPlatformAsync(ResourceNotificationService notifications, IResource dependency, string[] workloads, CancellationToken cancellationToken)
+    {
+        var state = await notifications.WaitForResourceAsync(dependency.Name, [KnownResourceStates.Running, KnownResourceStates.FailedToStart], cancellationToken).ConfigureAwait(false);
+        if (!string.Equals(state, KnownResourceStates.Running, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"KIND dependency {dependency.Name} failed; inspect its resource logs.");
+        }
+
+        // The upstream label-based health check considers zero matches healthy.
+        // Named rollouts fail on missing objects and prove actual readiness.
+        foreach (var workload in workloads)
+        {
+            await KindPlatformReadiness.WaitForRolloutAsync((KindHelmChartResource)dependency, workload, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private static void ConfigureRegistry(IResourceBuilder<KindClusterResource> cluster, string? registryConfig)
@@ -205,21 +221,5 @@ internal static class KindHostingExtensions
         return cluster.AddHelmChart(name, $"oci://dhi.io/{chart}-chart")
             .WithChartVersion(version)
             .WithNamespace("istio-system");
-    }
-
-    private static async Task WaitForPlatformAsync(ResourceNotificationService notifications, IResource dependency, string[] workloads, CancellationToken cancellationToken)
-    {
-        var state = await notifications.WaitForResourceAsync(dependency.Name, [KnownResourceStates.Running, KnownResourceStates.FailedToStart], cancellationToken).ConfigureAwait(false);
-        if (!string.Equals(state, KnownResourceStates.Running, StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException($"KIND dependency {dependency.Name} failed; inspect its resource logs.");
-        }
-
-        // The upstream label-based health check considers zero matches healthy.
-        // Named rollouts fail on missing objects and prove actual readiness.
-        foreach (var workload in workloads)
-        {
-            await KindPlatformReadiness.WaitForRolloutAsync((KindHelmChartResource)dependency, workload, cancellationToken).ConfigureAwait(false);
-        }
     }
 }

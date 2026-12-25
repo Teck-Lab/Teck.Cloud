@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Build from the repository root. Select --target dev only for local diagnostics.
-FROM --platform=$BUILDPLATFORM dhi.io/dotnet:10.0.405-sdk-debian13@sha256:a4bc11fd0b0045a7fa33e7ba7136d6d1c725dc45850cbd7a78b25ec6bbfee3c3 AS build
+FROM --platform=$BUILDPLATFORM dhi.io/dotnet:11.0.101-sdk-debian13@sha256:7fb38a0a9cf9a26c6b174afbe0fccef0165b09e4510666844a55e5e83101c17b AS build
 WORKDIR /source
 COPY global.json nuget.config Directory.Build.props Directory.Packages.props ./
 # Keep locked restore reusable across source edits.
@@ -20,13 +20,13 @@ COPY src/services/domainSlug/serviceSlug ./src/services/domainSlug/serviceSlug
 RUN dotnet publish src/services/domainSlug/serviceSlug/SampleService.Host/SampleService.Host.csproj -c Release --no-restore \
         --no-self-contained -p:UseAppHost=false -o /publish
 
-FROM dhi.io/aspnetcore:10.0.16-debian13-dev@sha256:e74130fe34d9f2d426ac773f41ae1b842264c2eb5024f502396808696bb4198e AS dev
+FROM dhi.io/aspnetcore:11.0.1-debian13-dev@sha256:2f8ce164fa0e6c1755cc382e1afa0b369f5054fbda5c0703f15b15dcc7d92fc8 AS dev
 WORKDIR /app
 COPY --from=build /publish/ ./
 USER 65532:65532
 ENTRYPOINT ["dotnet", "SampleService.Host.dll"]
 
-FROM dhi.io/aspnetcore:10.0.16@sha256:e6e78047cc75887e73e2bf5f46be890244da32f93fff9c5f6bb2afe459f49fd0 AS prod
+FROM dhi.io/aspnetcore:11.0.1@sha256:766b31fdab06040b8b76296bf7202077c1cd9b9ec9b35f087785fd000fcfb48e AS prod
 WORKDIR /app
 COPY --from=build /publish/ ./
 USER 65532:65532

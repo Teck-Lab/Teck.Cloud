@@ -17,8 +17,8 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
     private const string Transport = "IsolatedDevelopment";
     private const string Token = "/protocol/openid-connect/token";
     private readonly Dictionary<string, string> _secrets = InitialSecrets();
-    private readonly Dictionary<string, Dictionary<string, string>> _settings = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, int> _ports = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Dictionary<string, string>> _settings = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<string, int> _ports = [with(StringComparer.Ordinal)];
 
     internal string Ca => Path.Combine(directory, "ca.crt");
 
@@ -30,7 +30,7 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
 
     internal string Control { get; set; } = string.Empty;
 
-    internal Dictionary<string, Guid> Tenants { get; } = new(StringComparer.Ordinal);
+    internal Dictionary<string, Guid> Tenants { get; } = [with(StringComparer.Ordinal)];
 
     internal Dictionary<string, Guid> Placements { get; } = new(StringComparer.Ordinal) { ["shared"] = Guid.NewGuid(), ["dedicated"] = Guid.NewGuid() };
 

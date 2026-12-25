@@ -246,7 +246,7 @@ Keep the native `acr` client scope and original `auth_time`; never synthesize as
 from `iat`, a request header, or a freshly renewed token. The assembled regression
 first observed one authenticated identity and a valid `auth_time` but no `acr`, then
 checks the same native policy after retaining that signed claim. See the pinned
-[ASP.NET Core OIDC defaults](https://github.com/dotnet/aspnetcore/blob/v10.0.15/src/Security/Authentication/OpenIdConnect/src/OpenIdConnectOptions.cs).
+[ASP.NET Core OIDC defaults](https://github.com/dotnet/aspnetcore/blob/v11.0.1/src/Security/Authentication/OpenIdConnect/src/OpenIdConnectOptions.cs).
 
 ## Assembled acceptance and token-exchange limitation
 

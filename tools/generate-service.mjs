@@ -147,6 +147,18 @@ export function instantiate(args, root = repository) {
   return { kind, owner, host, suites };
 }
 
+export function addServiceProjects(root, host, suites) {
+  const tests = suites.map((s) => `${s}/${path.basename(s)}.csproj`);
+  const layers = fs.globSync(`${path.posix.dirname(host)}/*/*.csproj`, { cwd: root });
+  // SDK 11 recursively adds shared references by default, including duplicate projects.
+  execFileSync(
+    "dotnet",
+    ["sln", "Teck.Cloud.slnx", "add", "--include-references", "false", ...layers, ...tests],
+    { cwd: root, stdio: "inherit" },
+  );
+  return tests;
+}
+
 function generate(args) {
   const request = instantiate(args);
   if (!request) return;
@@ -156,8 +168,7 @@ function generate(args) {
   const errors = validateServiceLayout(root);
   assert.equal(errors.length, 0, errors.join("\n"));
   if (kind === "service") {
-    const projects = suites.map((s) => `${s}/${path.basename(s)}.csproj`);
-    run("dotnet", ["sln", "Teck.Cloud.slnx", "add", ...projects]);
+    const projects = addServiceProjects(root, host, suites);
     run("bun", ["run", "sync"]);
     for (const project of projects) run("dotnet", ["restore", project]);
     for (const project of projects) run("dotnet", ["build", project, "--no-restore"]);

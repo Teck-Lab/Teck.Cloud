@@ -27,7 +27,7 @@ Install the repository-pinned toolchain:
 - **Node** from [.node-version](.node-version) (24.18.0).
 - **Bun** from the `packageManager` pin in [package.json](package.json) (`bun@1.4.1`; its
   supported `engines` range is `>=1.4.1 <2`).
-- **.NET SDK** from [global.json](global.json) (10.0.401, rolling forward to `latestPatch`).
+- **.NET SDK** from [global.json](global.json) (11.0.101, rolling forward to `latestPatch`).
 
 Before starting the default development profile, you also need:
 

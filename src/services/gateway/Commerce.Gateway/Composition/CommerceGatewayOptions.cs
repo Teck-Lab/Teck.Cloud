@@ -72,7 +72,7 @@ public sealed class CommerceGatewayOptions
         var authorityStart = schemeSeparator + 3;
         var authorityEnd = text.IndexOfAny(['/', '?', '#'], authorityStart);
         var authority = authorityEnd < 0 ? text[authorityStart..] : text[authorityStart..authorityEnd];
-        if (authority.StartsWith('['))
+        if (authority.StartsWith('[', StringComparison.Ordinal))
         {
             var closingBracket = authority.IndexOf(']', StringComparison.Ordinal);
             return closingBracket > 0
@@ -82,7 +82,7 @@ public sealed class CommerceGatewayOptions
                 && authority[(closingBracket + 2)..].All(char.IsAsciiDigit);
         }
 
-        var portSeparator = authority.LastIndexOf(':');
+        var portSeparator = authority.LastIndexOf(':', StringComparison.Ordinal);
         return portSeparator > 0
             && authority.Length > portSeparator + 1
             && authority[(portSeparator + 1)..].All(char.IsAsciiDigit);

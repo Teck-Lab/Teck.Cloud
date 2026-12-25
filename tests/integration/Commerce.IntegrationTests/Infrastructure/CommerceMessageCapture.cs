@@ -363,7 +363,7 @@ internal sealed class CommerceMessageCapture
             ? id
             : throw new InvalidOperationException("A captured broker envelope has no valid message id.");
         var headers = properties.Headers is null
-            ? new Dictionary<string, object?>(StringComparer.Ordinal)
+            ? [with(StringComparer.Ordinal)]
             : new Dictionary<string, object?>(properties.Headers, StringComparer.Ordinal);
         return new CapturedBrokerMessage(
             exchange,

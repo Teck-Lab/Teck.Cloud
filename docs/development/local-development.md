@@ -74,11 +74,13 @@ configuration, not the master realm. Do not replace service integration Testcont
 with Aspire. Test [Orders and Licensing](../architecture/service-structure.md#layout) independently in their
 service integration projects. Use [assembled tests](../testing/strategy.md) for user journeys.
 
-The PostgreSQL and RabbitMQ hosting packages follow Aspire 13.6.5. The official
-Keycloak integration is `13.6.5-preview.1.26559.7`; KIND is the compatible Community
-Toolkit `13.6.2-beta.959`. The newer Toolkit 17 beta depends on an unavailable Aspire
-17 hosting package, so it is not used. These preview dependencies are explicitly
-pinned and exercised by the E2E suites.
+Use Aspire CLI 17.0.2 with the matching AppHost, PostgreSQL and RabbitMQ packages.
+AppHosts that launch .NET projects with `AddDotnetProject` reference `Aspire.Hosting.Dotnet`.
+The Commerce E2E fixture builds its four hosts through project references before starting
+the isolated test environment. Aspire runs those builds with `dotnet run --no-build` so
+the test home and test CA do not need access to NuGet.
+The Keycloak integration and Community Toolkit KIND package remain preview dependencies.
+See [central package versions](../../Directory.Packages.props) for the exact pins.
 
 ## Kubernetes verification
 

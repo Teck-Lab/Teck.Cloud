@@ -618,7 +618,7 @@ internal static class CommerceFlow
         var start = document.IndexOf("<Attribute name=\"tenant_id\">", StringComparison.Ordinal);
         start.ShouldBeGreaterThan(-1);
         var valueStart = start + "<Attribute name=\"tenant_id\">".Length;
-        var valueEnd = document.IndexOf('<', valueStart);
+        var valueEnd = document.IndexOf('<', valueStart, StringComparison.Ordinal);
         var replacement = Guid.NewGuid().ToString("D");
         return document[..valueStart] + replacement + document[valueEnd..];
     }

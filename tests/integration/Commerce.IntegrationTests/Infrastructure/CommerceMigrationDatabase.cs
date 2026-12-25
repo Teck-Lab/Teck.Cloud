@@ -73,6 +73,8 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
 
     internal string Owner => orders ? "orders" : "licensing";
 
+    internal string HistoryEntry => MigrationId + ":" + Microsoft.EntityFrameworkCore.Infrastructure.ProductInfo.GetVersion();
+
     internal string MigrationId => orders ? "20261217000000_AddOrdersMessagingCompatibility" : "20261217000000_AddLicensingMessagingCompatibility";
 
     /// <inheritdoc/>
@@ -304,7 +306,7 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
         var history = await HistoryAsync(historySchema).ConfigureAwait(false);
         _ = history.ShouldNotBeNull();
         history.ShouldContain(orders ? "20261127000000_InitialOrders" : "20261127120000_InitialLicensing");
-        history.Split(',').Count(row => row.StartsWith(MigrationId + ":10.0.15", StringComparison.Ordinal)).ShouldBe(1);
+        history.Split(',').Count(row => string.Equals(row, HistoryEntry, StringComparison.Ordinal)).ShouldBe(1);
     }
 
     private async Task<string?> ReadAsync(Action<NpgsqlCommand> configure, string? parameter = null, string searchPath = "public")

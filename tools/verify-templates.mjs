@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { serviceImages } from "./build-service-image.mjs";
-import { instantiate } from "./generate-service.mjs";
+import { addServiceProjects, instantiate } from "./generate-service.mjs";
 import { validateServiceLayout } from "./verify-service-layout.mjs";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "teck-gen-"));
@@ -47,9 +47,10 @@ try {
       .includes("!src/services/warehouse/inventory/**"),
   );
   assert.throws(() => instantiate(args, root), /already exists/);
-  const projects = suites.map((s) => `${s}/${path.basename(s)}.csproj`);
   fs.writeFileSync(path.join(root, "Teck.Cloud.slnx"), "<Solution />\n");
-  dotnet("sln", "Teck.Cloud.slnx", "add", ...projects);
+  const projects = addServiceProjects(root, host, suites);
+  const solution = fs.readFileSync(path.join(root, "Teck.Cloud.slnx"), "utf8");
+  assert.equal(solution.match(/<Project Path=/g)?.length, 7);
   // Only the disposable solution and code generator may create their initial locks.
   dotnet("restore", "Teck.Cloud.slnx", "-p:RestoreLockedMode=false");
   dotnet("build", "Teck.Cloud.slnx", "--no-restore");

@@ -207,7 +207,7 @@ jobs:
         run: |
           dotnet build tests/integration/SharedKernel.Infrastructure.IntegrationTests/SharedKernel.Infrastructure.IntegrationTests.csproj -c Release --no-restore
           # Use the hosted runner's system libraries without refreshing unrelated APT feeds.
-          pwsh tests/integration/SharedKernel.Infrastructure.IntegrationTests/bin/Release/net10.0/playwright.ps1 install chromium
+          pwsh tests/integration/SharedKernel.Infrastructure.IntegrationTests/bin/Release/net11.0/playwright.ps1 install chromium
       - name: Affected static Wolverine handlers
         # Static verification runs the SharedKernel integration fixtures with Testcontainers.
         env: &dhi-pull
@@ -283,7 +283,7 @@ jobs:
         run: docker load -i "$RUNNER_TEMP/identity/keycloak.tar"
       - name: Install Chromium for Keycloak integration
         if: endsWith(matrix.project, '/SharedKernel.Infrastructure.IntegrationTests.csproj')
-        run: pwsh tests/integration/SharedKernel.Infrastructure.IntegrationTests/bin/Release/net10.0/playwright.ps1 install chromium
+        run: pwsh tests/integration/SharedKernel.Infrastructure.IntegrationTests/bin/Release/net11.0/playwright.ps1 install chromium
       - name: Run integration tests
         env: *dhi-pull
         run: exec bash tools/with-dhi.sh node tools/backend-tests.mjs "$PROJECT"
@@ -316,7 +316,7 @@ jobs:
           jq -e 'type == "array" and all(.[]; type == "string")' <<< "$projects" > /dev/null
           if printf '%s' "$projects" | jq -e 'index("Identity.E2ETests") != null' > /dev/null; then
             dotnet build tests/e2e/web/Identity.E2ETests/Identity.E2ETests.csproj -c Release --no-restore
-            pwsh tests/e2e/web/Identity.E2ETests/bin/Release/net10.0/playwright.ps1 install chromium
+            pwsh tests/e2e/web/Identity.E2ETests/bin/Release/net11.0/playwright.ps1 install chromium
           fi
           if printf '%s' "$projects" | jq -e 'index("Commerce.E2ETests") != null' > /dev/null; then
             echo 'commerce=true' >> "$GITHUB_OUTPUT"

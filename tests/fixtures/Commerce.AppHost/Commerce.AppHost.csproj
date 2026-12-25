@@ -1,5 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <Sdk Name="Aspire.AppHost.Sdk" Version="13.6.5" />
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <IsAspireHost>true</IsAspireHost>
@@ -9,10 +8,10 @@
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting.AppHost" />
     <PackageReference Include="YamlDotNet" />
-    <ProjectReference Include="../../../src/services/commerce/orders/Orders.Host/Orders.Host.csproj" />
-    <ProjectReference Include="../../../src/services/commerce/licensing/Licensing.Host/Licensing.Host.csproj" />
-    <ProjectReference Include="../../../src/services/gateway/customer-gateway/CustomerGateway.Host/CustomerGateway.Host.csproj" />
-    <ProjectReference Include="../../../src/services/gateway/admin-gateway/AdminGateway.Host/AdminGateway.Host.csproj" />
+    <ProjectReference Include="../../../src/services/commerce/orders/Orders.Host/Orders.Host.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../../src/services/commerce/licensing/Licensing.Host/Licensing.Host.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../../src/services/gateway/customer-gateway/CustomerGateway.Host/CustomerGateway.Host.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../../src/services/gateway/admin-gateway/AdminGateway.Host/AdminGateway.Host.csproj" ReferenceOutputAssembly="false" />
     <Content Include="../../../src/aspire/Teck.Cloud.AppHost/Identity/Authorization/orders-*.json" Link="Identity/Authorization/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../src/aspire/Teck.Cloud.AppHost/Identity/runtime.json" Link="Identity/runtime.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../src/aspire/Teck.Cloud.AppHost/Identity/Realms/teck-local-realm.json" Link="Identity/realm.json" CopyToOutputDirectory="PreserveNewest" />

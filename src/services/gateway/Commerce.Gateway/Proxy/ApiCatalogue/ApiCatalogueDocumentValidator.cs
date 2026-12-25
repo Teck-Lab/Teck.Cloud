@@ -8,8 +8,9 @@ namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 /// <summary>Validates and confines a fetched OpenAPI document before any byte may be cached or served.</summary>
 internal static class ApiCatalogueDocumentValidator
 {
-    private static readonly HashSet<string> OperationNames = new(StringComparer.Ordinal)
-    {
+    private static readonly HashSet<string> OperationNames =
+    [
+        with(StringComparer.Ordinal),
         "get",
         "put",
         "post",
@@ -18,14 +19,15 @@ internal static class ApiCatalogueDocumentValidator
         "head",
         "patch",
         "trace",
-    };
+    ];
 
-    private static readonly HashSet<string> ReferenceNames = new(StringComparer.Ordinal)
-    {
+    private static readonly HashSet<string> ReferenceNames =
+    [
+        with(StringComparer.Ordinal),
         "$ref",
         "$dynamicRef",
         "$recursiveRef",
-    };
+    ];
 
     /// <summary>Validates identity, version, local references and duplicate keys, then strips every OpenAPI server entry.</summary>
     /// <param name="body">The raw upstream body.</param>
