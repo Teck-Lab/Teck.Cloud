@@ -24,7 +24,7 @@ public sealed class AdminEdgeAuthenticationTests
         await using var identity = await AdminIdentityStub.StartAsync(ct);
         await using var edge = await AdminEdgeHarness.StartAsync(identity, ct);
         var valid = identity.StaffToken();
-        var signatureStart = valid.LastIndexOf('.') + 1;
+        var signatureStart = valid.LastIndexOf('.', StringComparison.Ordinal) + 1;
         var tampered = valid[..signatureStart] + (valid[signatureStart] == 'A' ? 'B' : 'A') + valid[(signatureStart + 1)..];
         foreach (var ingress in new[] { tampered, identity.StaffToken(untrustedSignature: true) })
         {

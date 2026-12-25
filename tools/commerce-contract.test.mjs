@@ -2255,11 +2255,12 @@ test("Orders uses the centrally pinned FastEndpoints generator for its build and
 
 // Resolve the Google.Protobuf assembly the producer actually restored. The
 // locked producer build writes obj/project.assets.json next to the harness
-// project; its packageFolders and net10.0 target decide the package location
+// project; its packageFolders and net11.0 target decide the package location
 // and asset, so a configured package folder or another compatible TFM is
 // honoured without guessing the NuGet cache and without restoring or
 // rebuilding the producer.
 const COMPATIBLE_PROTOBUF_ASSETS = [
+  /^lib\/net11\.0\//u,
   /^lib\/net10\.0\//u,
   /^lib\/net9\.0\//u,
   /^lib\/net8\.0\//u,
@@ -2282,7 +2283,7 @@ function googleProtobufAssembly(projectPath) {
   const packageKey = `Google.Protobuf/${protobufVersion}`;
   const assetPaths = new Set();
   for (const [targetName, target] of Object.entries(assets.targets ?? {})) {
-    if (targetName !== "net10.0" && !targetName.startsWith("net10.0/")) continue;
+    if (targetName !== "net11.0" && !targetName.startsWith("net11.0/")) continue;
     const entry = Object.entries(target ?? {}).find(
       ([key]) => key.toLowerCase() === packageKey.toLowerCase(),
     )?.[1];
@@ -2292,7 +2293,7 @@ function googleProtobufAssembly(projectPath) {
   }
   assert.ok(
     assetPaths.size > 0,
-    `${assetsFile} must record a net10.0 compile or runtime asset for Google.Protobuf ${protobufVersion}; found targets ${JSON.stringify(Object.keys(assets.targets ?? {}))}`,
+    `${assetsFile} must record a net11.0 compile or runtime asset for Google.Protobuf ${protobufVersion}; found targets ${JSON.stringify(Object.keys(assets.targets ?? {}))}`,
   );
   const preferred = [...assetPaths]
     .map((asset) => ({
@@ -2305,7 +2306,7 @@ function googleProtobufAssembly(projectPath) {
     .sort((left, right) => left.rank - right.rank);
   assert.ok(
     preferred.length > 0,
-    `${assetsFile} must record a net10.0-compatible asset for Google.Protobuf ${protobufVersion}; found ${JSON.stringify([...assetPaths])}`,
+    `${assetsFile} must record a net11.0-compatible asset for Google.Protobuf ${protobufVersion}; found ${JSON.stringify([...assetPaths])}`,
   );
   const packageFolders = Object.keys(assets.packageFolders ?? {});
   assert.ok(
@@ -2357,7 +2358,7 @@ function writeDescriptorReader(parent, harnessAssembly, protobufAssembly) {
     `<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>CommerceDescriptorReader</AssemblyName>
@@ -2459,7 +2460,7 @@ function readCompiledDescriptors(readerDirectory, harnessAssembly) {
     readerDirectory,
     "bin",
     "Debug",
-    "net10.0",
+    "net11.0",
     "CommerceDescriptorReader.dll",
   );
   assert.ok(fs.existsSync(readerAssembly), "descriptor reader assembly exists after its build");
@@ -3024,7 +3025,7 @@ function compiledHarnessAssembly(projectPath) {
     path.dirname(projectPath),
     "bin",
     "Debug",
-    "net10.0",
+    "net11.0",
     "Commerce.Contract.Protos.dll",
   );
 }

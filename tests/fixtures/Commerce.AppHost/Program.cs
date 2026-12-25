@@ -18,14 +18,14 @@ public static class Program
             ?? throw new InvalidOperationException("Launch through the Commerce.E2ETests driver.");
         AddDependencies(builder, directory);
         AddRedis(builder);
-        _ = builder.AddProject<Projects.Orders_Host>("orders", launchProfileName: null)
+        _ = builder.AddDotnetProject("orders", "../../../src/services/commerce/orders/Orders.Host/Orders.Host.csproj", static options => options.ExcludeLaunchProfile = true)
             .WithHttpEndpoint(name: "http", isProxied: false)
             .WithHttpEndpoint(name: "grpc", isProxied: false).WithExplicitStart();
-        _ = builder.AddProject<Projects.Licensing_Host>("licensing", launchProfileName: null)
+        _ = builder.AddDotnetProject("licensing", "../../../src/services/commerce/licensing/Licensing.Host/Licensing.Host.csproj", static options => options.ExcludeLaunchProfile = true)
             .WithHttpEndpoint(name: "grpc", isProxied: false).WithExplicitStart();
-        _ = builder.AddProject<Projects.CustomerGateway_Host>("customer-gateway", launchProfileName: null)
+        _ = builder.AddDotnetProject("customer-gateway", "../../../src/services/gateway/customer-gateway/CustomerGateway.Host/CustomerGateway.Host.csproj", static options => options.ExcludeLaunchProfile = true)
             .WithHttpsEndpoint(name: "https", isProxied: false).WithExplicitStart();
-        _ = builder.AddProject<Projects.AdminGateway_Host>("admin-gateway", launchProfileName: null)
+        _ = builder.AddDotnetProject("admin-gateway", "../../../src/services/gateway/admin-gateway/AdminGateway.Host/AdminGateway.Host.csproj", static options => options.ExcludeLaunchProfile = true)
             .WithHttpsEndpoint(name: "https", isProxied: false).WithExplicitStart();
         foreach (var name in new[] { "storefront", "admin" })
         {

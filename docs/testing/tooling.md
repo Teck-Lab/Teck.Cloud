@@ -28,13 +28,13 @@ and [opaque pagination cursors](../../src/apps/storefront/src/server/commerce/pa
 | Mock misuse detection                        | NSubstitute.Analyzers.CSharp 1.0.17                            | Projects referencing NSubstitute; private analyzer dependency       |
 | Arbitrary object graphs and SUT construction | AutoFixture 5.0.0-rc.1                                         | Unit tests and Infrastructure integration tests                     |
 | Realistic data with explicit rules           | Bogus 35.6.5                                                   | Same test projects                                                  |
-| Automatic population of DTOs                 | Soenneker.Utils.AutoBogus 11.0.1011                            | Same test projects; compatible .NET 10 assets                       |
+| Automatic population of DTOs                 | Soenneker.Utils.AutoBogus 11.0.1011                            | Same test projects using the .NET 11 assets                         |
 | AutoBogus interface/abstract substitutes     | Soenneker.Utils.AutoBogus.NSubstitute 11.0.880                 | Same test projects                                                  |
 | Endpoint fixtures                            | FastEndpoints.Testing 9.0.0                                    | Infrastructure endpoint integration tests                           |
 | Architecture rules                           | TngTech.ArchUnitNET and TngTech.ArchUnitNET.xUnitV3 0.13.5     | SharedKernel.ArchitectureTests                                      |
 | Coverage                                     | coverlet.MTP 10.1.0                                            | All executable test projects                                        |
 | Real dependencies                            | Testcontainers PostgreSql, Redis, RabbitMq and Keycloak 4.16.0 | Integration projects as needed                                      |
-| Whole-stack lifecycle                        | Aspire.Hosting.Testing 13.6.5                                  | Application E2E                                                     |
+| Whole-stack lifecycle                        | Aspire.Hosting.Testing 17.0.2                                  | Application E2E                                                     |
 
 The old repository pins Shouldly, AutoFixture and Bogus/AutoBogus, but its test projects do
 not actually reference all those pins. NSubstitute and ArchUnitNET are actively referenced.

@@ -75,7 +75,7 @@ public sealed class CustomerEdgeAdmissionTests(CommerceKeycloakFixture keycloak)
         {
             var token = await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellation);
             var encoded = token.AccessToken;
-            var signatureStart = encoded.LastIndexOf('.') + 1;
+            var signatureStart = encoded.LastIndexOf('.', StringComparison.Ordinal) + 1;
             bearer = encoded[..signatureStart] + (encoded[signatureStart] == 'A' ? 'B' : 'A') + encoded[(signatureStart + 1)..];
         }
 

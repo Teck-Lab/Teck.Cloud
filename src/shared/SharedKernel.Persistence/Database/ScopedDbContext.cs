@@ -14,7 +14,7 @@ public abstract class ScopedDbContext : DbContext, IMultiTenantDbContext
 {
     private readonly OperationContext _operation;
     private readonly TimeProvider _clock;
-    private readonly HashSet<object> _hardDeletes = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<object> _hardDeletes = [with(ReferenceEqualityComparer.Instance)];
 
     /// <summary>Initializes a new instance of the <see cref="ScopedDbContext"/> class.</summary>
     /// <param name="options">Provider and model options.</param>

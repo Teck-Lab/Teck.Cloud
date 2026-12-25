@@ -51,7 +51,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     private readonly PostgreSqlContainer _database;
     private readonly INetwork _network = new NetworkBuilder().Build();
     private readonly HttpClient _http = new(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
-    private readonly Dictionary<string, string> _usernames = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _usernames = [with(StringComparer.Ordinal)];
     private DateTimeOffset _adminTokenExpiresAt;
 
     /// <summary>Initializes a new instance of the <see cref="CommerceKeycloakFixture"/> class from the built theme image.</summary>

@@ -2,13 +2,12 @@
 
 All C# projects inherit the root Directory.Build.props: production code, tests and
 future Aspire hosts use the same warnings-as-errors policy in Debug and Release.
-The SDK remains .NET 10; EF Core is pinned to the current 10.x patch rather than
-silently moving the repository to .NET 11.
+The solution targets .NET 11 and EF Core 11. Use the SDK pinned in [global.json](../../global.json).
 
 ## Enforcement
 
 - Compiler warnings, nullable diagnostics and enabled analyzer warnings fail builds.
-- SDK code-quality analysis uses 10.0-recommended; security uses 10.0-all. Extra
+- SDK code-quality analysis uses 11.0-recommended and 11.0-all for security. Extra
   rules enforce source-generated logging, repeated enumeration checks, disposal
   and cancellation-token forwarding.
 - Code style runs during builds. Enabled third-party suggestions are promoted to

@@ -85,7 +85,7 @@ test("reuses only reports whose test and transitive source inputs are unchanged"
       assemblies,
       projects,
       coverageFiles(root),
-      "10.0.401",
+      "11.0.101",
     ];
     assert.equal(cachedReport(...args(0)), null);
     for (const [index, value] of reports.entries()) {
@@ -164,7 +164,7 @@ test("reuses only reports whose test and transitive source inputs are unchanged"
           assemblies,
           [...projects, ...fixtureProjects],
           coverageFiles(root),
-          "10.0.401",
+          "11.0.101",
         ];
         const save = () =>
           saveReport(...fixtureArgs.slice(0, 2), reports[0], ...fixtureArgs.slice(2));

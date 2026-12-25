@@ -44,24 +44,24 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         InvoicePaymentAmountMinor: null);
 
     private readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web);
-    private readonly Dictionary<string, ProviderState> _byOrder = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, ProviderState> _bySession = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, ProviderState> _bySubscription = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, ProviderState> _byInvoice = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _idempotentSessions = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, OrderControls> _controls = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, RenewalInvoice> _renewalInvoices = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ProviderState> _byOrder = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<string, ProviderState> _bySession = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<string, ProviderState> _bySubscription = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<string, ProviderState> _byInvoice = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<string, string> _idempotentSessions = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<string, OrderControls> _controls = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<string, RenewalInvoice> _renewalInvoices = [with(StringComparer.Ordinal)];
     private readonly List<SeededSession> _seededSessions = [];
-    private readonly HashSet<string> _stalledSessionScanCursors = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, int> _stalledSessionScanServes = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _stalledSessionScanCursors = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<string, int> _stalledSessionScanServes = [with(StringComparer.Ordinal)];
     private readonly List<string> _sessionScanStartingAfterRequests = [];
     private readonly List<string> _filteredSessionScanStartingAfterRequests = [];
     private readonly List<string> _subscriptionSearchPages = [];
     private readonly List<SeededSubscription> _seededSubscriptions = [];
-    private readonly Dictionary<string, List<Dictionary<string, string>>> _createForms = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<string>> _sessionCreateIdempotencyKeys = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, SessionCreateFailure> _sessionCreateFailures = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, int> _paymentIntentReads = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<Dictionary<string, string>>> _createForms = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<string, List<string>> _sessionCreateIdempotencyKeys = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<string, SessionCreateFailure> _sessionCreateFailures = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<string, int> _paymentIntentReads = [with(StringComparer.Ordinal)];
     private readonly Lock _sync = new();
     private readonly DateTimeOffset _sessionExpiresAt = DateTimeOffset.UtcNow.AddHours(24);
     private WebApplication? _app;
@@ -725,7 +725,7 @@ public sealed class StripeProviderFixture : IAsyncLifetime
         {
             return _createForms.TryGetValue(orderId.ToString("D"), out var forms) && forms.Count > 0
                 ? new Dictionary<string, string>(forms[^1], StringComparer.Ordinal)
-                : new Dictionary<string, string>(StringComparer.Ordinal);
+                : [with(StringComparer.Ordinal)];
         }
     }
 

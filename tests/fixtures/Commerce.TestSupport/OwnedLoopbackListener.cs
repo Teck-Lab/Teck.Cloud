@@ -25,7 +25,7 @@ internal sealed class OwnedLoopbackListener : IAsyncDisposable
         _socket = socket;
         _transport = transport;
         EndPoint = (IPEndPoint)transport.EndPoint;
-        Address = new Uri($"http://{EndPoint}");
+        Address = new Uri(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"http://{EndPoint}"));
         StartRejecting();
     }
 
@@ -106,7 +106,7 @@ internal sealed class OwnedLoopbackListener : IAsyncDisposable
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
         if (!await _transition.WaitAsync(0, cancellationToken).ConfigureAwait(false))
         {
-            throw new InvalidOperationException($"A listener transition is already in progress for {EndPoint}.");
+            throw new InvalidOperationException(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"A listener transition is already in progress for {EndPoint}."));
         }
 
         try
@@ -114,7 +114,7 @@ internal sealed class OwnedLoopbackListener : IAsyncDisposable
             ObjectDisposedException.ThrowIf(_disposed != 0, this);
             if (_leased)
             {
-                throw new InvalidOperationException($"The fixture listener {EndPoint} is already leased.");
+                throw new InvalidOperationException(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"The fixture listener {EndPoint} is already leased."));
             }
 
             using var handover = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

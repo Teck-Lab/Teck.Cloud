@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM dhi.io/dotnet:10.0.405-sdk-debian13@sha256:a4bc11fd0b0045a7fa33e7ba7136d6d1c725dc45850cbd7a78b25ec6bbfee3c3 AS build
+FROM dhi.io/dotnet:11.0.101-sdk-debian13@sha256:7fb38a0a9cf9a26c6b174afbe0fccef0165b09e4510666844a55e5e83101c17b AS build
 WORKDIR /source
 ARG TECK_DELTA_AUDIT=false
 COPY global.json nuget.config Directory.Build.props Directory.Packages.props stylecop.json .editorconfig ./
@@ -8,7 +8,7 @@ COPY tests/e2e/web/Identity.E2ETests/IdentityProvisioner.cs ./tests/e2e/web/Iden
 COPY tests/fixtures/Identity.TestHost/Assets/index.html ./tests/fixtures/Identity.TestHost/Assets/index.html
 RUN dotnet restore tests/fixtures/Identity.ClusterProbe/Identity.ClusterProbe.csproj --locked-mode
 RUN dotnet publish tests/fixtures/Identity.ClusterProbe/Identity.ClusterProbe.csproj -c Release --no-restore --no-self-contained -o /app
-FROM dhi.io/aspnetcore:10.0.16-debian13-dev@sha256:e74130fe34d9f2d426ac773f41ae1b842264c2eb5024f502396808696bb4198e
+FROM dhi.io/aspnetcore:11.0.1-debian13-dev@sha256:2f8ce164fa0e6c1755cc382e1afa0b369f5054fbda5c0703f15b15dcc7d92fc8
 USER root
 ENV APP_UID=1654
 RUN apt-get update && apt-get install --no-install-recommends -y passwd init-system-helpers && groupadd -g "$APP_UID" app && useradd --no-log-init -m -u "$APP_UID" -g app app \

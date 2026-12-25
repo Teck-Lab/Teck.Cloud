@@ -39,13 +39,14 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
 
     private static readonly TimeSpan RecoveryVisibilityGrace = TimeSpan.FromHours(1);
 
-    private static readonly HashSet<string> ActiveDisputeStatuses = new(StringComparer.Ordinal)
-    {
+    private static readonly HashSet<string> ActiveDisputeStatuses =
+    [
+        with(StringComparer.Ordinal),
         "warning_needs_response",
         "warning_under_review",
         "needs_response",
         "under_review",
-    };
+    ];
 
     private readonly StripeCommerceOptions _options;
 
