@@ -18,12 +18,12 @@ concurrency:
   group: security-quality-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
-env:
-  TECK_DELTA_AUDIT: ${{ github.event_name == 'pull_request' && github.base_ref != '' && github.base_ref != 'main' }}
-
 jobs:
   scope:
     name: Select security checks
+    # OpenSSF rejects workflows with global env or defaults. Scope this to .NET jobs.
+    env:
+      TECK_DELTA_AUDIT: &delta-audit ${{ github.event_name == 'pull_request' && github.base_ref != '' && github.base_ref != 'main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -107,6 +107,8 @@ jobs:
 
   dependencies:
     name: Dependency audit
+    env:
+      TECK_DELTA_AUDIT: *delta-audit
     needs: scope
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -170,6 +172,7 @@ jobs:
         # Report an empty selection without using registry credentials.
         include: ${{ fromJSON(needs.scope.outputs.image_matrix == '[]' && '[{"name":"no affected images"}]' || needs.scope.outputs.image_matrix) }}
     env:
+      TECK_DELTA_AUDIT: *delta-audit
       TECK_IMAGE_PROJECT: ${{ matrix.name }}
       BUILD_SCRIPT: ${{ matrix.script }}
       IMAGE: ${{ matrix.image }}
@@ -216,6 +219,8 @@ jobs:
 
   codeql:
     name: CodeQL (${{ matrix.language }})
+    env:
+      TECK_DELTA_AUDIT: *delta-audit
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
