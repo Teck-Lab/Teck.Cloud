@@ -124,5 +124,9 @@ Security automation, Keycloak image provenance and the SLSA Build L3 target are 
 [supply-chain security](docs/delivery/supply-chain.md). The [CI roadmap](docs/delivery/ci-roadmap.md)
 records GitHub activation steps and application-dependent work still to implement.
 
+Report vulnerabilities privately using the [security policy](SECURITY.md).
+Teck.Cloud is available under the [MIT License](LICENSE). Third-party components
+retain their own licenses and notices.
+
 Agent guidance starts at [AGENTS.md](AGENTS.md) and is scoped by source layer and
 test lane. See the [instruction map](docs/development/agent-instructions.md) when extending it.

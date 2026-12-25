@@ -80,6 +80,9 @@ Before designing tests, read the relevant tests guidance below.
 
 Within approved scope, routine corrections and target sync do not require
 another plan approval. A newer `main` alone does not invalidate review.
+Independent reviewers with an assigned GitHub review identity submit their
+[PR verdict](docs/delivery/ci.md#independent-pr-reviews) on the reviewed commit.
+Never use the publisher's identity to approve its own work.
 Preserve explicit pins and holds. Renew review and required checks for a new
 PR head or a different target branch. Follow the [merge queue](docs/delivery/ci.md#merge-queue)
 for final PRs to `main`.

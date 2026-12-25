@@ -7,6 +7,18 @@ existing fixture and Testcontainers patterns. These packages are test dependenci
 never service runtime dependencies. Repository tooling tests are a separate Node.js lane;
 see [test layers](strategy.md#test-layers).
 
+## Property-based tests
+
+Use FsCheck.Xunit.v3 for generated .NET inputs and fast-check in the Storefront
+Bun suite. These run with the normal unit tests. Keep the case count bounded
+and use a fixed replay seed. A failing property should reduce to an input that
+can also be added as a focused regression case.
+
+The [tenant connection tests](../../tests/unit/SharedKernel.Core.UnitTests/TenantConnectionTests.cs)
+check read/write selection and reject configuration separators before lookup.
+The Storefront tests cover [callback origins](../../src/apps/storefront/src/server/auth-return.test.ts)
+and [opaque pagination cursors](../../src/apps/storefront/src/server/commerce/paging.test.ts).
+
 ## Packages adopted from Teck.Monorepo
 
 | Purpose                                      | Package                                                        | Use in Teck.Cloud                                                   |

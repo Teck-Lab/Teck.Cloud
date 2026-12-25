@@ -39,6 +39,7 @@
     "ai": "7.0.183",
     "auth": "1.7.28",
     "fake-indexeddb": "6.2.8",
+    "fast-check": "5.0.1",
     "jsdom": "31.0.1",
     "openapi-typescript": "7.13.0",
     "postcss": "8.5.33",
