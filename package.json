@@ -53,20 +53,20 @@
     "security:audit": "node tools/security-audit.mjs"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.7",
-    "@commitlint/config-conventional": "21.2.4",
-    "@commitlint/lint": "21.2.4",
-    "@commitlint/load": "21.2.4",
+    "@biomejs/biome": "2.6.11",
+    "@commitlint/config-conventional": "21.3.0",
+    "@commitlint/lint": "21.3.0",
+    "@commitlint/load": "21.3.0",
     "@nx/dotnet": "24.1.0-beta.2",
     "@nx/js": "24.1.0-beta.2",
     "@nx/next": "24.1.0-beta.2",
     "@nx/vite": "24.1.0-beta.2",
-    "@playwright/test": "1.64.1",
-    "@types/node": "26.0.1",
+    "@playwright/test": "1.66.1",
+    "@types/node": "26.6.12",
     "lefthook": "2.3.3",
     "nx": "24.1.0-beta.2",
     "typescript": "6.0.2",
-    "yaml": "2.9.0"
+    "yaml": "2.9.1"
   },
   "trustedDependencies": [
     "nx"
