@@ -48,9 +48,10 @@ meter supplies `dotnet.process.cpu.time` and `dotnet.process.memory.working_set`
 No additional EventCounters or Runtime instrumentation package is installed.
 Resource attributes describe the process; metrics measure its behavior.
 
-Pins: Container/ProcessRuntime/OperatingSystem 1.21.0-beta.1;
-Process resource detector and Process instrumentation 1.21.0-rc.1. These remain
-prerelease dependencies and should be upgraded together with telemetry tests.
+The container, process runtime and operating system resource detectors use beta
+packages. The process resource detector and process instrumentation use release
+candidates. Update their [central pins](../../Directory.Packages.props) together
+and run the telemetry tests.
 Do not promote process/container IDs into Loki indexed labels.
 
 ## Optional Pyroscope profiling
