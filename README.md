@@ -3,9 +3,13 @@
 [![CI](https://github.com/Teck-Lab/Teck.Cloud/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/Teck-Lab/Teck.Cloud/actions/workflows/ci.yml)
 [![Security and quality](https://github.com/Teck-Lab/Teck.Cloud/actions/workflows/security.yml/badge.svg?branch=main&event=push)](https://github.com/Teck-Lab/Teck.Cloud/actions/workflows/security.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Teck-Lab/Teck.Cloud/badge)](https://scorecard.dev/viewer/?uri=github.com/Teck-Lab/Teck.Cloud)
-[![C#](https://img.shields.io/badge/C%23-512BD4?logo=dotnet&logoColor=white)](src/services)
-[![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)](src/apps)
-[![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black)](tools)
+
+[![C#](https://img.shields.io/badge/C%23-512BD4?style=for-the-badge&logo=dotnet&logoColor=white)](src/services)
+[![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=for-the-badge&logo=typescript&logoColor=white)](src/apps)
+[![JavaScript](https://img.shields.io/badge/JavaScript-323330?style=for-the-badge&logo=javascript&logoColor=F7DF1E)](tools)
+[![Bun](https://img.shields.io/badge/Bun-000000?style=for-the-badge&logo=bun&logoColor=white)](package.json)
+[![Nx](https://img.shields.io/badge/Nx-143055?style=for-the-badge&logo=nx&logoColor=white)](docs/delivery/ci.md)
+[![Next.js](https://img.shields.io/badge/Next.js-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](docs/services/commerce/web.md)
 
 This Nx and Bun workspace contains the [Storefront and Admin web apps](docs/services/commerce/web.md),
 the Keycloak theme, two YARP gateways and the Orders and Licensing services.
