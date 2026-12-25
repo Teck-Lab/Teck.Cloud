@@ -22,6 +22,8 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../../../src/aspire/Teck.Cloud.AppHost/LocalIdentityRealm.cs" Link="LocalIdentityRealm.cs" />
+    <Compile Include="../Containers/TestRedis.cs" Link="TestRedis.cs" />
+    <Compile Include="../Containers/TestBroker.cs" Link="TestBroker.cs" />
     <Compile Include="../PostgresTestDatabase.cs" Link="PostgresTestDatabase.cs" />
     <Compile Include="../Identity.Protocol/KeycloakFixtureImage.cs" Link="KeycloakFixtureImage.cs" />
     <Content Include="../../../src/aspire/Teck.Cloud.AppHost/Identity/**/*" Link="Identity/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

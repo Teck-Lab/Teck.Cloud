@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using Integration.Containers;
 using RabbitMQ.Client;
 using Teck.Cloud.Commerce.Contracts;
 using Testcontainers.RabbitMq;
@@ -38,7 +39,7 @@ public sealed class CommerceRabbitMqFixture : IAsyncLifetime
             return;
         }
 
-        _container = new RabbitMqBuilder("rabbitmq:4-alpine")
+        _container = TestBroker.CreateBuilder()
             .WithUsername("commerce")
             .WithPassword(_password)
             .Build();

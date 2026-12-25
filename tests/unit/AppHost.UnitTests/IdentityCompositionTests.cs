@@ -76,6 +76,23 @@ public sealed class IdentityCompositionTests
         }
     }
 
+    /// <summary>The development broker uses an account that can connect through Aspire's mapped port.</summary>
+    /// <returns>The parameter resolution task.</returns>
+    [Fact]
+    public async Task BrokerUsesDedicatedUserAndSecretPassword()
+    {
+        var builder = DistributedApplication.CreateBuilder(new DistributedApplicationOptions
+        {
+            ProjectDirectory = Path.Combine(FindRepository(), "src", "aspire", "Teck.Cloud.AppHost"),
+            DisableDashboard = true,
+        });
+        builder.AddFoundationServices();
+        var broker = builder.Resources.OfType<RabbitMQServerResource>().ShouldHaveSingleItem();
+        (await broker.UserNameReference.GetValueAsync(TestContext.Current.CancellationToken).ConfigureAwait(true)).ShouldBe("teck");
+        broker.PasswordParameter.Secret.ShouldBeTrue();
+        _ = broker.PasswordParameter.Default.ShouldNotBeNull();
+    }
+
     /// <summary>Administrative tokens remain short-lived after the BFF's MFA boundary.</summary>
     /// <param name="clientId">The public login or confidential exchange client.</param>
     [Theory]

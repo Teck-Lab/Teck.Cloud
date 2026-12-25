@@ -122,7 +122,7 @@ jobs:
       - name: Build and test a generated service when template inputs change
         run: |
           if ! git diff --quiet "$NX_BASE" "$NX_HEAD" -- templates/ tools/generate-service.mjs \
-            tools/verify-templates.mjs tools/verify-service-layout.mjs src/shared/SharedKernel.*/ \
+            tools/build-service-image.mjs tools/verify-templates.mjs tools/verify-service-layout.mjs src/shared/SharedKernel.*/ \
             tests/architecture/Teck.Cloud.ArchitectureRules/ Directory.*.props .editorconfig \
             global.json nuget.config stylecop.json .github/workflows/ci.yml; then
             bun run verify:templates
@@ -202,7 +202,11 @@ jobs:
           # Use the hosted runner's system libraries without refreshing unrelated APT feeds.
           pwsh tests/integration/SharedKernel.Infrastructure.IntegrationTests/bin/Release/net10.0/playwright.ps1 install chromium
       - name: Affected static Wolverine handlers
-        run: bun run nx affected -t verify:static --parallel=1
+        # Static verification runs the SharedKernel integration fixtures with Testcontainers.
+        env: &dhi-pull
+          DHI_USERNAME: ${{ secrets.DHI_USERNAME }}
+          DHI_PASSWORD: ${{ secrets.DHI_PASSWORD }}
+        run: bash tools/with-dhi.sh bun run nx affected -t verify:static --parallel=1
       - name: Upload verification evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -274,7 +278,8 @@ jobs:
         if: endsWith(matrix.project, '/SharedKernel.Infrastructure.IntegrationTests.csproj')
         run: pwsh tests/integration/SharedKernel.Infrastructure.IntegrationTests/bin/Release/net10.0/playwright.ps1 install chromium
       - name: Run integration tests
-        run: exec node tools/backend-tests.mjs "$PROJECT"
+        env: *dhi-pull
+        run: exec bash tools/with-dhi.sh node tools/backend-tests.mjs "$PROJECT"
 
   aspire:
     name: Application E2E
@@ -317,7 +322,10 @@ jobs:
       - name: Affected application E2E
         env:
           IDENTITY_ONLY: ${{ needs.scope.outputs.web }}
+          DHI_USERNAME: ${{ secrets.DHI_USERNAME }}
+          DHI_PASSWORD: ${{ secrets.DHI_PASSWORD }}
         run: |
+          bash tools/with-dhi.sh bash -euo pipefail <<'TESTS'
           TECK_REDIS_ADVERTISED_HOST="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')"
           export TECK_REDIS_ADVERTISED_HOST
           if [[ "$IDENTITY_ONLY" == true ]]; then
@@ -325,6 +333,7 @@ jobs:
           else
             bun run affected:e2e
           fi
+          TESTS
       - name: Require both Commerce journeys
         if: steps.browsers.outputs.commerce == 'true'
         run: node tools/verify-commerce-e2e-result.mjs
@@ -382,9 +391,11 @@ jobs:
           mv "$RUNNER_TEMP/linux-amd64/helm" "$RUNNER_TEMP/helm"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Selected Kubernetes E2E
+        # Nx builds both .NET probes as dependencies of test:kubernetes.
+        env: *dhi-pull
         run: |
           mkdir "$RUNNER_TEMP/kind-results"
-          bun run test:kubernetes --args="--no-build --no-restore --results-directory $RUNNER_TEMP/kind-results --report-xunit-ctrf --report-xunit-ctrf-filename tests.json"
+          bash tools/with-dhi.sh bun run test:kubernetes --args="--no-build --no-restore --results-directory $RUNNER_TEMP/kind-results --report-xunit-ctrf --report-xunit-ctrf-filename tests.json"
           node tools/merged-kind.mjs result
       - name: Upload verification evidence
         if: always()
@@ -443,10 +454,8 @@ jobs:
           echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
       - name: Build the shared Keycloak image
         if: steps.candidate.outputs.kind == 'build'
-        env:
-          DHI_USERNAME: ${{ secrets.DHI_USERNAME }}
-          DHI_PASSWORD: ${{ secrets.DHI_PASSWORD }}
-        run: bash tools/build-keycloak-ci.sh
+        env: *dhi-pull
+        run: bash tools/with-dhi.sh node src/apps/keycloak-theme/image/build.mjs
       - name: Verify and save the shared identity image
         id: identity
         env:
@@ -485,7 +494,8 @@ jobs:
       - name: Materialize the first-run empty-tree baseline
         run: git hash-object -w -t tree --stdin < /dev/null
       - name: Build other affected deployable images
-        run: bun run affected:images --exclude=keycloak-theme
+        env: *dhi-pull
+        run: bash tools/with-dhi.sh bun run affected:images --exclude=keycloak-theme
       - name: Upload verification evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -43,7 +43,8 @@
   },
   "sources": [
     {
-      "source": "./content"
+      "source": "./content",
+      "rename": { "project.template.json": "project.json" }
     }
   ]
 }

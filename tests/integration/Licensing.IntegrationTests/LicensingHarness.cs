@@ -381,7 +381,7 @@ internal sealed class LicensingHarness : IAsyncDisposable
 
         internal Task StartContainerAsync(CancellationToken cancellationToken)
         {
-            _container = new PostgreSqlBuilder("postgres:18-alpine")
+            _container = new PostgreSqlBuilder("dhi.io/postgres:18.7-alpine@sha256:8bffc47fc01fbad9a7346bb6ec483363bbf1731bf21e2981e4f18630a10bac75")
                 .WithDatabase("licensing").WithUsername("licensing").WithPassword(RandomNumberGenerator.GetHexString(48))
                 .Build();
             return _container.StartAsync(cancellationToken);

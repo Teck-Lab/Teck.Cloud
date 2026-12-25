@@ -1,5 +1,5 @@
 using System.Globalization;
-using Testcontainers.Redis;
+using Integration.Containers;
 using Xunit;
 
 namespace Commerce.TestSupport;
@@ -10,12 +10,12 @@ public sealed class CommerceRedisFixture : IAsyncLifetime
     private const int DatabaseCount = 128;
     private string? _serverId;
     private int _database;
-    private RedisContainer _container = null!;
+    private TestRedis _container = null!;
 
     /// <summary>Gets the StackExchange.Redis standalone connection string.</summary>
     public string ConnectionString { get; private set; } = string.Empty;
 
-    internal string ContainerId => _serverId ?? _container.Id;
+    internal string ContainerId => _serverId ?? _container.Container.Id;
 
     /// <inheritdoc/>
     public async ValueTask InitializeAsync()
@@ -27,11 +27,9 @@ public sealed class CommerceRedisFixture : IAsyncLifetime
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         deadline.CancelAfter(TimeSpan.FromMinutes(2));
-        _container = new RedisBuilder("redis:8-alpine")
-            .WithCommand("redis-server", "--databases", DatabaseCount.ToString(CultureInfo.InvariantCulture))
-            .Build();
+        _container = new TestRedis(DatabaseCount);
         await _container.StartAsync(deadline.Token).ConfigureAwait(false);
-        ConnectionString = _container.Hostname + ":" + _container.GetMappedPublicPort(6379);
+        ConnectionString = _container.GetConnectionString();
     }
 
     /// <inheritdoc/>

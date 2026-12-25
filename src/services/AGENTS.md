@@ -61,4 +61,7 @@ Do not create empty projects just to host instructions.
   full Native AOT. Add unit, real Testcontainers and architecture tests with the
   first slice; actual assembled journeys use Aspire E2E.
 - Each csproj participates in Nx; the Host image is the deployable/release unit.
+  Keep the Dockerfile, Dockerfile.dockerignore and Nx container:build target inside
+  the Host. Follow [container images](../../docs/development/service-templates.md#container-images).
+  Only select the dev target explicitly for local diagnostics.
   Reconcile legacy inconsistencies before copying code or architecture tests.

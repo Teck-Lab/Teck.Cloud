@@ -3,5 +3,6 @@
 Use the repository's `docs/architecture/service-structure.md`. This is a stateful service under `src/services/domainSlug/serviceSlug`.
 
 - Adapt the tenant-owned SampleServiceItem to the approved model before shipping.
+- Keep the Dockerfile in SampleService.Host and build the production image from the repository root with `bun run nx run SampleService.Host:container:build`.
 - Run the SampleService.UnitTests, SampleService.IntegrationTests and SampleService.Architecture.UnitTests suites. Add behavior and real dependency tests with each feature.
 - Review generated handlers for `Unimplemented`, replace placeholder resource/scope values, and regenerate static Wolverine handlers as described in `docs/development/service-templates.md`.

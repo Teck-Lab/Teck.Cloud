@@ -75,12 +75,10 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
     private static readonly string StartScript = string.Join(
         '\n',
         "set -e",
-        "install -d -o postgres -g postgres \"$PGDATA\"",
         "cp /tmp/commerce-tls/server.crt /var/lib/postgresql/server.crt",
         "cp /tmp/commerce-tls/server.key /var/lib/postgresql/server.key",
-        "chown postgres:postgres /var/lib/postgresql/server.crt /var/lib/postgresql/server.key",
         "chmod 600 /var/lib/postgresql/server.key",
-        "exec /usr/local/bin/docker-entrypoint.sh postgres \\",
+        "exec /usr/local/bin/docker-entrypoint.sh \\",
         "  -c ssl=on \\",
         "  -c ssl_cert_file=/var/lib/postgresql/server.crt \\",
         "  -c ssl_key_file=/var/lib/postgresql/server.key");
@@ -450,14 +448,15 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
     }
 
     private PostgreSqlContainer CreateContainer(string name, string database, string? script = null) =>
-        new PostgreSqlBuilder("postgres:18-alpine")
+        new PostgreSqlBuilder("dhi.io/postgres:18.7-alpine@sha256:8bffc47fc01fbad9a7346bb6ec483363bbf1731bf21e2981e4f18630a10bac75")
             .WithNetwork(_network)
             .WithNetworkAliases(name)
             .WithDatabase(database)
             .WithUsername(User)
             .WithPassword(_password)
             .WithResourceMapping(new DirectoryInfo(_tlsDirectory), "/tmp/commerce-tls")
-            .WithCommand(new OverwriteEnumerable<string>(["bash", "-c", script ?? StartScript]))
+            .WithEntrypoint("bash")
+            .WithCommand(new OverwriteEnumerable<string>(["-c", script ?? StartScript]))
 
             // A standby's outbound pg_basebackup socket also matches a generic port-5432 check.
             .WithWaitStrategy(script is null
@@ -470,10 +469,7 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
             '\n',
             "set -e",
             $"until pg_isready -h {primary} -p 5432 -U replicator; do sleep 1; done",
-            "install -d -o postgres -g postgres \"$PGDATA\"",
-            "rm -rf \"$PGDATA\"/*",
             $"PGPASSWORD={_replicationPassword} pg_basebackup -h {primary} -p 5432 -U replicator -D \"$PGDATA\" -Fp -Xs -R",
-            "chown -R postgres:postgres \"$PGDATA\"",
             StartScript));
 
     private async Task InitializeSharedAsync(CancellationToken cancellationToken)

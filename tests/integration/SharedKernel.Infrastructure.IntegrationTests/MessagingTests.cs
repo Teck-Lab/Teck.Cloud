@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ErrorOr;
+using Integration.Containers;
 using JasperFx;
 using JasperFx.CodeGeneration;
 using MemoryPack;
@@ -18,7 +19,6 @@ using SharedKernel.Persistence.Database;
 using Shouldly;
 using Testcontainers.PostgreSql;
 using Testcontainers.RabbitMq;
-using Testcontainers.Redis;
 using Wolverine;
 using Wolverine.EntityFrameworkCore;
 using Wolverine.ErrorHandling;
@@ -45,11 +45,11 @@ public sealed class MessagingTests
     public async Task TransactionsCollectEventsAndDeliverThroughRabbitMq()
     {
         var cancellation = TestContext.Current.CancellationToken;
-        var database = new PostgreSqlBuilder("postgres:18-alpine").Build();
+        var database = new PostgreSqlBuilder("dhi.io/postgres:18.7-alpine@sha256:8bffc47fc01fbad9a7346bb6ec483363bbf1731bf21e2981e4f18630a10bac75").Build();
         await using var disposeDatabase = database.ConfigureAwait(true);
-        var rabbit = new RabbitMqBuilder("rabbitmq:4-alpine").Build();
+        var rabbit = TestBroker.CreateBuilder().Build();
         await using var disposeRabbit = rabbit.ConfigureAwait(true);
-        var redis = new RedisBuilder("redis:8-alpine").Build();
+        var redis = new TestRedis();
         await using var disposeRedis = redis.ConfigureAwait(true);
         await Task.WhenAll(database.StartAsync(cancellation), rabbit.StartAsync(cancellation), redis.StartAsync(cancellation)).ConfigureAwait(true);
         using var host = BuildHost(database.GetConnectionString(), rabbit.GetConnectionString(), redis.GetConnectionString());
@@ -103,9 +103,9 @@ public sealed class MessagingTests
     public async Task ApplicationSavesRecoverOutboxAfterRestart()
     {
         var cancellation = TestContext.Current.CancellationToken;
-        await using var database = new PostgreSqlBuilder("postgres:18-alpine").Build();
-        await using var rabbit = new RabbitMqBuilder("rabbitmq:4-alpine").Build();
-        await using var redis = new RedisBuilder("redis:8-alpine").Build();
+        await using var database = new PostgreSqlBuilder("dhi.io/postgres:18.7-alpine@sha256:8bffc47fc01fbad9a7346bb6ec483363bbf1731bf21e2981e4f18630a10bac75").Build();
+        await using var rabbit = TestBroker.CreateBuilder().Build();
+        await using var redis = new TestRedis();
         await Task.WhenAll(database.StartAsync(cancellation), rabbit.StartAsync(cancellation), redis.StartAsync(cancellation)).ConfigureAwait(true);
         var ids = new[] { Guid.NewGuid(), Guid.NewGuid() };
         IReadOnlyList<Envelope> pending;
@@ -152,9 +152,9 @@ public sealed class MessagingTests
     public async Task JsonContractProducerRecoversOutboxAfterRestart()
     {
         var cancellation = TestContext.Current.CancellationToken;
-        await using var database = new PostgreSqlBuilder("postgres:18-alpine").Build();
-        await using var rabbit = new RabbitMqBuilder("rabbitmq:4-alpine").Build();
-        await using var redis = new RedisBuilder("redis:8-alpine").Build();
+        await using var database = new PostgreSqlBuilder("dhi.io/postgres:18.7-alpine@sha256:8bffc47fc01fbad9a7346bb6ec483363bbf1731bf21e2981e4f18630a10bac75").Build();
+        await using var rabbit = TestBroker.CreateBuilder().Build();
+        await using var redis = new TestRedis();
         await Task.WhenAll(database.StartAsync(cancellation), rabbit.StartAsync(cancellation), redis.StartAsync(cancellation)).ConfigureAwait(true);
         var recordId = Guid.NewGuid();
         var pending = await ProduceJsonOutboxWhileOfflineAsync(database.GetConnectionString(), rabbit, redis.GetConnectionString(), recordId, cancellation).ConfigureAwait(true);

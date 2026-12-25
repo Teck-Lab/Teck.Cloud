@@ -105,6 +105,7 @@ internal static class KindHostingExtensions
         var cluster = builder.AddKindCluster(name)
             .WithNodeImage("kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5")
             .WithClusterLifetime(lifetime);
+        ConfigureRegistry(cluster, builder.Configuration["TECK_DHI_CONFIG"]);
         if (identity)
         {
             _ = cluster.WithKindConfig(config => ConfigureIdentityPortMapping(config, exposeIdentityHost));
@@ -161,6 +162,21 @@ internal static class KindHostingExtensions
         });
     }
 
+    private static void ConfigureRegistry(IResourceBuilder<KindClusterResource> cluster, string? registryConfig)
+    {
+        if (registryConfig is { Length: > 0 })
+        {
+            using var config = System.Text.Json.JsonDocument.Parse(File.ReadAllText(registryConfig));
+            var auths = config.RootElement.GetProperty("auths");
+            if (auths.EnumerateObject().Take(2).Count() != 1 || !auths.TryGetProperty("dhi.io", out var dhi) || !dhi.TryGetProperty("auth", out _))
+            {
+                throw new InvalidOperationException("TECK_DHI_CONFIG must contain only an inline dhi.io login.");
+            }
+
+            _ = cluster.WithNodeMount(Path.GetFullPath(registryConfig), "/var/lib/kubelet/config.json", readOnly: true);
+        }
+    }
+
     private static IResourceBuilder<KindHelmChartResource> AddFullPlatform(IResourceBuilder<KindClusterResource> cluster, IResourceBuilder<K8sManifestResource> gatewayApi)
     {
         _ = cluster.WithKindConfig(config =>
@@ -168,25 +184,25 @@ internal static class KindHostingExtensions
             config.Networking ??= new KindNetworkingModel();
             config.Networking.DisableDefaultCNI = true;
         });
-        var cilium = cluster.AddHelmChart("cilium", "oci://quay.io/cilium/charts/cilium")
-            .WithChartVersion("1.20.4")
+        var cilium = cluster.AddHelmChart("cilium", "oci://dhi.io/cilium-chart")
+            .WithChartVersion("1.20.6")
             .WithNamespace("kube-system")
             .WithHelmValue("operator.replicas", "1")
             .WithHelmValue("ipam.mode", "kubernetes")
             .WithHelmValue("kubeProxyReplacement", "false")
             .WithHelmValue("cni.exclusive", "false")
             .WithHelmValue("bpf.masquerade", "false");
-        var istioBase = AfterDeployment(AddIstioChart(cluster, "istio-base", "base"), cilium, "daemonset/cilium", "daemonset/cilium-envoy", "deployment/cilium-operator");
+        var istioBase = AfterDeployment(AddIstioChart(cluster, "istio-base", "istio-base"), cilium, "daemonset/cilium", "daemonset/cilium-envoy", "deployment/cilium-operator");
         _ = AfterDeployment(istioBase, gatewayApi);
-        var istiod = AfterDeployment(AddIstioChart(cluster, "istiod", "istiod").WithHelmValue("profile", "ambient"), istioBase);
-        var cni = AfterDeployment(AddIstioChart(cluster, "istio-cni", "cni").WithHelmValue("profile", "ambient"), istiod, "deployment/istiod");
+        var istiod = AfterDeployment(AddIstioChart(cluster, "istiod", "istio-discovery").WithHelmValue("profile", "ambient"), istioBase);
+        var cni = AfterDeployment(AddIstioChart(cluster, "istio-cni", "istio-cni").WithHelmValue("profile", "ambient"), istiod, "deployment/istiod");
         return AfterDeployment(AddIstioChart(cluster, "ztunnel", "ztunnel"), cni, "daemonset/istio-cni-node");
     }
 
     private static IResourceBuilder<KindHelmChartResource> AddIstioChart(IResourceBuilder<KindClusterResource> cluster, string name, string chart)
     {
-        const string version = "1.32.0";
-        return cluster.AddHelmChart(name, $"oci://ghcr.io/istio/release/charts/{chart}")
+        const string version = "1.32.2";
+        return cluster.AddHelmChart(name, $"oci://dhi.io/{chart}-chart")
             .WithChartVersion(version)
             .WithNamespace("istio-system");
     }

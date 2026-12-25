@@ -1,5 +1,7 @@
 # Local Aspire and KIND
 
+Sign into dhi.io before starting containers. The [KIND registry setup](../platform/kind.md#registry-login) covers the separate Helm and node pull configuration.
+
 The AppHost now has three explicit profiles. Run it from your IDE or use the Bun
 shortcuts below. Bun remains the JavaScript package manager and Nx owns test selection.
 
@@ -91,7 +93,7 @@ The same kind profile uses TECK_KIND_MODE to select its networking:
 
 | Value         | Network                               | Mesh                                 |
 | ------------- | ------------------------------------- | ------------------------------------ |
-| unset or full | Cilium 1.20.4, standard kube-proxy    | Istio 1.32.0 ambient, Istio's own CA |
+| unset or full | Cilium 1.20.6, standard kube-proxy    | Istio 1.32.2 ambient, Istio's own CA |
 | sandbox       | KIND's default kindnet and kube-proxy | None                                 |
 
 Full is the normal Windows/Linux default; it requires a suitable Linux container
@@ -116,7 +118,7 @@ istio.io/dataplane-mode: ambient; enforce STRICT PeerAuthentication and the inte
 AuthorizationPolicy in the actual application/platform manifests. Installing the
 mesh does not by itself enforce application mTLS/default-deny policy. Both modes also
 install the [common KIND platform](../platform/kind.md): Gateway API, kgateway, cert-manager,
-CloudNativePG, Redis Operator, OpenBao Operator and Argo Rollouts. Argo CD and Kargo
+CloudNativePG, OpenBao Operator and Argo Rollouts. Argo CD and Kargo
 are deliberately absent.
 
 Docker Sandboxes 0.53.0's Windows kernel still lacks IPv4 multiple routing tables

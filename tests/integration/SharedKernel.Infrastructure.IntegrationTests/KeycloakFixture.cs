@@ -36,7 +36,7 @@ public sealed partial class KeycloakFixture : IAsyncLifetime
         using var runtime = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Identity", "runtime.json")));
         _image = KeycloakFixtureImage.Resolve(runtime.RootElement, imageOverride);
         var databasePassword = RandomNumberGenerator.GetHexString(48);
-        _database = new PostgreSqlBuilder("postgres:18-alpine")
+        _database = new PostgreSqlBuilder("dhi.io/postgres:18.7-alpine@sha256:8bffc47fc01fbad9a7346bb6ec483363bbf1731bf21e2981e4f18630a10bac75")
             .WithNetwork(Network)
             .WithNetworkAliases("identity-db")
             .WithDatabase("keycloak")
@@ -99,15 +99,6 @@ public sealed partial class KeycloakFixture : IAsyncLifetime
         await _database.StartAsync(deadline.Token).ConfigureAwait(false);
         await _container.StartAsync(deadline.Token).ConfigureAwait(false);
         await _image.VerifyContainerAsync(_container.Id, deadline.Token).ConfigureAwait(false);
-        var fields = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["grant_type"] = "password",
-            ["client_id"] = "admin-cli",
-            ["username"] = "admin",
-            ["password"] = _adminPassword,
-        };
-        using var admin = await GrantAsync(new Uri(new Uri(_container.GetBaseAddress()), "realms/master/protocol/openid-connect/token"), fields, deadline.Token).ConfigureAwait(false);
-        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", admin.RootElement.GetProperty("access_token").GetString());
         await ProvisionAsync(deadline.Token).ConfigureAwait(false);
     }
 
@@ -120,7 +111,7 @@ public sealed partial class KeycloakFixture : IAsyncLifetime
         await Network.DisposeAsync().ConfigureAwait(false);
     }
 
-    internal async Task<System.Net.Http.Headers.AuthenticationHeaderValue> AdminAuthorizationAsync(CancellationToken cancellationToken)
+    internal async Task<AuthenticationHeaderValue> AdminAuthorizationAsync(CancellationToken cancellationToken)
     {
         var fields = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -130,7 +121,7 @@ public sealed partial class KeycloakFixture : IAsyncLifetime
             ["password"] = _adminPassword,
         };
         using var reply = await GrantAsync(new Uri(ServerAddress, "realms/master/protocol/openid-connect/token"), fields, cancellationToken).ConfigureAwait(false);
-        return new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", reply.RootElement.GetProperty("access_token").GetString());
+        return new AuthenticationHeaderValue("Bearer", reply.RootElement.GetProperty("access_token").GetString());
     }
 
     internal async Task<string> LoginAsync(string username, CancellationToken cancellationToken, string? scope = null)
@@ -174,6 +165,7 @@ public sealed partial class KeycloakFixture : IAsyncLifetime
     internal async Task<JsonDocument> AdminAsync(HttpMethod method, string path, JsonNode? body, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(method, new Uri(new Uri(_container.GetBaseAddress()), "admin/realms/teck-local/" + path));
+        request.Headers.Authorization = await AdminAuthorizationAsync(cancellationToken).ConfigureAwait(false);
         if (body is not null)
         {
             request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");

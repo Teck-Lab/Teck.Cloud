@@ -1,7 +1,8 @@
 # Local Redis Sentinel with Aspire
 
 `src/aspire/Teck.Cloud.AppHost` is the runnable local composition. It creates one Redis
-primary, one replica and three Sentinels (quorum 2), using the official Redis image.
+primary, one replica and three Sentinels (quorum 2), using the DHI Redis compatibility
+image. The [KIND platform proof](kind.md) uses Valkey with Sentinel instead.
 Aspire owns resource startup, dynamic ports, secrets and cleanup. A small container entry
 script renders Redis's writable Sentinel configuration; no host-side cluster setup script
 or permanent VM configuration is installed.

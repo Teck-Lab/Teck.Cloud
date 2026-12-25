@@ -49,8 +49,13 @@ spec:
                 secretKeyRef:
                   name: identity-path-secrets
                   key: redis-password
+            - name: SENTINEL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: identity-path-secrets
+                  key: sentinel-password
             - name: ConnectionStrings__redis
-              value: redis-sentinel.platform-proof.svc.cluster.local:26379,serviceName=myMaster,password=$(REDIS_PASSWORD),abortConnect=false
+              value: redis-sentinel.platform-proof.svc.cluster.local:26379,serviceName=myMaster,sentinelUser=sentinel,sentinelPassword=$(SENTINEL_PASSWORD),password=$(REDIS_PASSWORD),abortConnect=false
             - name: Identity__ClientSecret
               valueFrom:
                 secretKeyRef:
@@ -167,8 +172,13 @@ spec:
                 secretKeyRef:
                   name: identity-path-secrets
                   key: redis-password
+            - name: SENTINEL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: identity-path-secrets
+                  key: sentinel-password
             - name: ConnectionStrings__redis
-              value: redis-sentinel.platform-proof.svc.cluster.local:26379,serviceName=myMaster,password=$(REDIS_PASSWORD),abortConnect=false
+              value: redis-sentinel.platform-proof.svc.cluster.local:26379,serviceName=myMaster,sentinelUser=sentinel,sentinelPassword=$(SENTINEL_PASSWORD),password=$(REDIS_PASSWORD),abortConnect=false
             - name: Identity__ClientSecret
               valueFrom:
                 secretKeyRef:

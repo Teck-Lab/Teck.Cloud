@@ -12,10 +12,16 @@ internal static class FoundationHostingExtensions
     internal static void AddFoundationServices(this IDistributedApplicationBuilder builder, string? identityDirectory = null)
     {
         identityDirectory ??= Path.Combine(builder.AppHostDirectory, "Identity");
-        var postgres = builder.AddPostgres("postgres");
+        var postgres = builder.AddPostgres("postgres").WithImage("postgres", "18.7-alpine").WithImageRegistry("dhi.io").WithImageSHA256("8bffc47fc01fbad9a7346bb6ec483363bbf1731bf21e2981e4f18630a10bac75");
         _ = postgres.AddDatabase("application-db");
         var identityDatabase = postgres.AddDatabase("keycloak-db", "keycloak");
-        _ = builder.AddRabbitMQ("rabbitmq").WithManagementPlugin();
+
+        // RabbitMQ restricts guest to loopback. Aspire's health check connects through a mapped port.
+        var brokerUser = builder.AddParameter("rabbitmq-user", "teck", publishValueAsDefault: true);
+        _ = builder.AddRabbitMQ("rabbitmq", userName: brokerUser).WithManagementPlugin()
+            .WithImage("rabbitmq", "4.4.2").WithImageRegistry("dhi.io").WithImageSHA256("21134c1bdef2438223405f5d88ec6ee01b8bca8691d8a0ef106768fe2bd77db5")
+            .WithEnvironment("RABBITMQ_ENABLED_PLUGINS_FILE", "/var/lib/rabbitmq/enabled_plugins")
+            .WithEntrypoint("sh").WithArgs("-ec", "echo '[rabbitmq_management].' > /var/lib/rabbitmq/enabled_plugins && exec rabbitmq-server");
         var customerSecret = builder.AddParameter("keycloak-customer-gateway-secret", new GenerateParameterDefault { MinLength = 48, Special = false }, secret: true);
         var readerSecret = builder.AddParameter("keycloak-tenant-reader-secret", new GenerateParameterDefault { MinLength = 48, Special = false }, secret: true);
         var adminSecret = builder.AddParameter("keycloak-admin-gateway-secret", new GenerateParameterDefault { MinLength = 48, Special = false }, secret: true);

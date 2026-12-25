@@ -295,7 +295,7 @@ public sealed partial class PersistenceTests(PersistenceTests.DatabaseFixture da
     /// <summary>Creates the schema once, leaving the template idle during cloning.</summary>
     public sealed class DatabaseFixture : IAsyncLifetime
     {
-        private readonly PostgreSqlContainer _server = new PostgreSqlBuilder("postgres:18-alpine").WithDatabase("persistence_template").Build();
+        private readonly PostgreSqlContainer _server = new PostgreSqlBuilder("dhi.io/postgres:18.7-alpine@sha256:8bffc47fc01fbad9a7346bb6ec483363bbf1731bf21e2981e4f18630a10bac75").WithDatabase("persistence_template").Build();
 
         /// <inheritdoc/>
         public async ValueTask InitializeAsync()

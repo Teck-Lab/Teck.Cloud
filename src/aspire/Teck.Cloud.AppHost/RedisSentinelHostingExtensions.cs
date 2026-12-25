@@ -26,7 +26,7 @@ public static class RedisSentinelHostingExtensions
 
     private static IResourceBuilder<ContainerResource> AddNode(IDistributedApplicationBuilder builder, string name, string role, int targetPort, IResourceBuilder<ParameterResource> advertised, IResourceBuilder<ParameterResource> password, string script)
     {
-        var node = builder.AddContainer(name, "redis", "8-alpine")
+        var node = builder.AddContainer(name, "dhi.io/redis", "8.12.2-debian13-compat").WithImageSHA256("c201e4e5f0c92fe9e092ab74941f8b483cccece7a9a9a9f4d913d950dd8275c5")
             .WithEndpoint(targetPort: targetPort, name: "tcp", isProxied: false)
             .WithEndpoint("tcp", endpoint => endpoint.TargetHost = "0.0.0.0")
             .WithCertificateTrustScope(CertificateTrustScope.None)
