@@ -52,9 +52,10 @@ provider recovers. The five-second request-path bound continues independently.
 ## KETE evaluation gate
 
 KETE is **not enabled or shipped in the normal application image**. The isolated
-`tests/fixtures/keycloak-kete/Dockerfile` pins upstream release
-`2026.08.27.08.03` with its release SHA-256, and is disabled until explicitly
-configured. This is an evaluation artifact, not production rollout configuration.
+[evaluation image](../../tests/fixtures/keycloak-kete/README.md) pins the same
+Keycloak base digest as the normal runtime and verifies the upstream KETE release
+`2026.08.27.08.03` by SHA-256. It omits the UI theme and leaves KETE disabled
+until explicitly configured.
 
 Upstream's ProviderFactory automatically enables all stored user events,
 administrative events and administrative representations on matched realms. Its

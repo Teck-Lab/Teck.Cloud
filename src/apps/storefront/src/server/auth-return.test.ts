@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import * as fc from "fast-check";
 
 import { safeReturnTo } from "./auth-claims";
 import { performSignIn } from "./auth-sign-in";
@@ -16,6 +17,17 @@ function expectSameAppOrigin(reference: string): void {
 }
 
 describe("safeReturnTo final destination", () => {
+  test("generated callback paths stay on the storefront origin after URL normalization", () => {
+    const segment = fc.oneof(fc.string(), fc.constantFrom(".", "..", "%2e", "%2E%2e", "", "\\"));
+    fc.assert(
+      fc.property(fc.array(segment, { maxLength: 16 }), fc.string(), (segments, query) => {
+        const path = `/${segments.join("/")}?next=${query}`;
+        expectSameAppOrigin(safeReturnTo(path, BASE));
+      }),
+      { seed: 12501, numRuns: 250 },
+    );
+  });
+
   test("keeps internal paths, queries and fragments on this origin", () => {
     const cases: readonly [string, string][] = [
       ["/", "/"],

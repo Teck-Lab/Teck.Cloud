@@ -71,6 +71,16 @@ test("the PR planner checks both merge parents and ignores inherited resolutions
   assert.throws(() => run(process.execPath, helper, "plan"), /Unexpected checkout head/);
 });
 
+test("the optional KETE image uses the pinned identity base and a checksummed provider", () => {
+  const { baseImage } = JSON.parse(
+    readFileSync("src/aspire/Teck.Cloud.AppHost/Identity/runtime.json", "utf8"),
+  );
+  assert.match(baseImage, /^dhi\.io\/keycloak:[^@]+@sha256:[a-f0-9]{64}$/);
+  const recipe = readFileSync("tests/fixtures/keycloak-kete/Dockerfile", "utf8");
+  assert.deepEqual(recipe.match(/^FROM .+$/gm), [`FROM ${baseImage}`]);
+  assert.match(recipe, /^ADD .*--checksum=sha256:[a-f0-9]{64} .*\/kete\.jar /m);
+});
+
 test("manifest inputs and deletions select all checks for the deployment", () => {
   for (const file of [
     "deployment/local/identity/kustomization.yaml",

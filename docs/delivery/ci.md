@@ -7,6 +7,29 @@ so failed changes are not skipped. Without a successful baseline, select everyth
 The fast job runs [the template smoke test](../development/service-templates.md#verification)
 when the generators, shared kernel, architecture rules, CI workflow or build inputs change.
 
+## Independent PR reviews
+
+Review the diff against the intended target and check the evidence for the
+requested behavior. Use GitHub's **Review changes** action or the
+[pull request review API](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request)
+with the full reviewed head SHA as `commit_id`. Recheck the target and head
+before submitting. If either changed, review the delta first.
+
+- Submit `APPROVE` for an independent pass or `REQUEST_CHANGES` for a blocking
+  finding. Include the evidence and identify the affected files. Use comments
+  for nonblocking suggestions. Resolve threads after checking the correction.
+- The reviewer must be distinct from the PR author and the writer. Use only
+  the reviewer credentials assigned to the task. Reuse an existing review for
+  the same verdict, target and head to avoid duplicate reviews on retries.
+- When a separate GitHub reviewer is unavailable, retain the review evidence
+  in the existing workflow. It does not count as a GitHub approval. Follow the
+  live branch rules. Never approve automatically from passing checks.
+
+Before requiring approvals on a branch, verify that GitHub counts a review on
+a representative PR and that an updated diff gets a fresh review. Check that
+the reviewer can address outstanding threads and that the reviewed change can
+enter the merge queue where applicable.
+
 ## Merge queue
 
 The `main` ruleset requires GitHub's merge queue, configured for one PR at a

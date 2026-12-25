@@ -2,7 +2,9 @@
 
 This image is deliberately separate from the application image. It enables a test
 of upstream publication and its privacy side effects using disposable data only.
-Build the normal `keycloak-theme:container:build` Nx target first, then:
+The evaluation uses the admin API and broker only. It builds from the digest-pinned
+Keycloak base in the [identity descriptor](../../../src/aspire/Teck.Cloud.AppHost/Identity/runtime.json)
+without the UI theme. Sign in to `dhi.io` with pull access before building.
 
 ```sh
 docker build -f tests/fixtures/keycloak-kete/Dockerfile \
