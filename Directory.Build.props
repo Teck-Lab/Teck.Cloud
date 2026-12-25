@@ -1,6 +1,8 @@
 <Project>
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
+    <!-- Official MultiTenant 11 NuGet packages are subject to https://www.finbuckle.com/Pricing. -->
+    <AcceptFinbuckleEULA>true</AcceptFinbuckleEULA>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Deterministic>true</Deterministic>

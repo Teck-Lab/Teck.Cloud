@@ -52,12 +52,12 @@ public static class Program
             var mismatch = DescribeServiceLocationMismatch(app.Services);
             if (mismatch is not null)
             {
-                await Console.Error.WriteLineAsync(ServiceLocationInvalidPrefix + " " + HostAssemblyName + " " + mismatch).ConfigureAwait(false);
+                await Console.Error.WriteLineAsync((ServiceLocationInvalidPrefix + " " + HostAssemblyName + " " + mismatch).AsMemory(), app.Lifetime.ApplicationStopping).ConfigureAwait(false);
                 return 1;
             }
 
             var names = string.Join(", ", ServiceLocationAllowlist.Select(type => type.FullName).Order(StringComparer.Ordinal));
-            await Console.Out.WriteLineAsync(ServiceLocationVerifiedPrefix + " " + HostAssemblyName + " " + nameof(ServiceLocationPolicy.NotAllowed) + " " + names).ConfigureAwait(false);
+            await Console.Out.WriteLineAsync((ServiceLocationVerifiedPrefix + " " + HostAssemblyName + " " + nameof(ServiceLocationPolicy.NotAllowed) + " " + names).AsMemory(), app.Lifetime.ApplicationStopping).ConfigureAwait(false);
             return await app.RunJasperFxCommands(args).ConfigureAwait(false);
         }
         finally

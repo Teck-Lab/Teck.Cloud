@@ -1,3 +1,5 @@
+using Finbuckle.MultiTenant.Abstractions;
+using Finbuckle.MultiTenant.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SharedKernel.Core.Database;
@@ -28,6 +30,18 @@ public sealed class RepositoryRegistrationTests
             registration.ServiceType == typeof(IGenericWriteRepository<Order, Guid>)
             && registration.ImplementationType == typeof(GenericWriteRepository<Order, Guid, WriteContext>));
         Assert.DoesNotContain(services, registration => registration.ServiceType == typeof(IGenericReadRepository<Order, Guid>));
+    }
+
+    /// <summary>Finbuckle cannot replace the tenant chosen by the trusted operation scope.</summary>
+    [Fact]
+    public void TenantCannotBeReassignedThroughFinbuckle()
+    {
+        var operation = new OperationContext();
+        operation.Initialize(DataScope.ForTenant("alpha"));
+        using var context = new ReadContext(new DbContextOptionsBuilder<ReadContext>().Options, operation);
+        IMultiTenantDbContext<string> tenantContext = context;
+        _ = Assert.Throws<InvalidOperationException>(() => tenantContext.TenantInfo = new TenantInfo<string> { Id = "beta", Identifier = "beta" });
+        Assert.Equal("alpha", tenantContext.TenantInfo?.Id);
     }
 
     internal sealed class Order : IAggregateRoot, IReadModel<Guid>

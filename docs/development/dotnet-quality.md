@@ -75,6 +75,10 @@ ServiceScan.SourceGenerator is the package implementing the selected APIs; do no
 also add the legacy ServiceScan package simply because it was centrally listed.
 Do not add FastEndpoints messaging or another mediator beside Wolverine.
 
+The repository accepts the [Finbuckle 11 NuGet package terms](https://www.finbuckle.com/Pricing)
+in Directory.Build.props. Review the maintenance fee threshold before commercial use
+and when upgrading the package. The source code has separate Apache 2.0 terms.
+
 ## Reproducible dependency restores
 
 Every C# project records its complete dependency graph in packages.lock.json.

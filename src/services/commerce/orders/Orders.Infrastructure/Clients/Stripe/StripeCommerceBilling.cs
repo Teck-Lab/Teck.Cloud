@@ -530,7 +530,7 @@ internal sealed class StripeCommerceBilling : ICommerceBilling
         foreach (var candidate in lines)
         {
             if (!string.Equals(
-                    candidate.Pricing?.PriceDetails?.Price,
+                    candidate.Pricing?.PriceDetails?.PriceId,
                     orderLine.ProviderPriceId,
                     StringComparison.Ordinal) ||
                 candidate.Quantity != 1)

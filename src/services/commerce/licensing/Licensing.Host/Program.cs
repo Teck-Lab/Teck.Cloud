@@ -55,11 +55,11 @@ public static class Program
         {
             if (!TryVerifyServiceLocation(codegenApp.Services.GetRequiredService<WolverineOptions>()))
             {
-                await Console.Error.WriteLineAsync($"Commerce codegen service-location policy invalid: {HostAssemblyName}").ConfigureAwait(false);
+                await Console.Error.WriteLineAsync($"Commerce codegen service-location policy invalid: {HostAssemblyName}".AsMemory(), codegenApp.Lifetime.ApplicationStopping).ConfigureAwait(false);
                 return 1;
             }
 
-            await Console.Out.WriteLineAsync(ServiceLocationAttestation).ConfigureAwait(false);
+            await Console.Out.WriteLineAsync(ServiceLocationAttestation.AsMemory(), codegenApp.Lifetime.ApplicationStopping).ConfigureAwait(false);
             return await codegenApp.RunJasperFxCommands(args).ConfigureAwait(false);
         }
 #else

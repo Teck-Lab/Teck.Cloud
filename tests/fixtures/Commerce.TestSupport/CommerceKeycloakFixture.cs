@@ -81,7 +81,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
             .WithEnvironment("TECK_TENANT_READER_SECRET", TenantReaderSecret)
             .WithResourceMapping(
                 Encoding.UTF8.GetBytes(LocalIdentityRealm.Create(Path.Combine(AppContext.BaseDirectory, "Identity"))),
-                "/usr/share/keycloak/data/import/" + LocalIdentityRealm.FileName);
+                FilePath.Of("/usr/share/keycloak/data/import/" + LocalIdentityRealm.FileName));
         if (runtime.RootElement.TryGetProperty("optimized", out var optimized) && optimized.GetBoolean())
         {
             builder = builder.WithCommand(new OverwriteEnumerable<string>(["start", "--optimized", "--import-realm"]));

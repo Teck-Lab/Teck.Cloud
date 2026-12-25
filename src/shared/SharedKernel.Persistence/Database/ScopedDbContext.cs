@@ -10,7 +10,7 @@ using SharedKernel.Core.MultiTenancy;
 namespace SharedKernel.Persistence.Database;
 
 /// <summary>Common model behavior for distinct read/write contexts and mixed tenant/global models.</summary>
-public abstract class ScopedDbContext : DbContext, IMultiTenantDbContext
+public abstract class ScopedDbContext : DbContext, IMultiTenantDbContext<string>
 {
     private readonly OperationContext _operation;
     private readonly TimeProvider _clock;
@@ -36,8 +36,15 @@ public abstract class ScopedDbContext : DbContext, IMultiTenantDbContext
     /// <summary>Gets a value indicating whether saves are prohibited.</summary>
     public bool ReadOnly { get; }
 
+    /// <summary>Gets the tenant established by the validated operation scope.</summary>
+    public ITenantInfo<string>? TenantInfo => Scope.TenantId is { } id ? new TenantInfo<string> { Id = id, Identifier = id } : null;
+
     /// <inheritdoc/>
-    public ITenantInfo? TenantInfo => Scope.TenantId is { } id ? new TenantInfo { Id = id, Identifier = id } : null;
+    ITenantInfo<string>? IMultiTenantDbContext<string>.TenantInfo
+    {
+        get => TenantInfo;
+        set => throw new InvalidOperationException("The operation scope owns tenant identity.");
+    }
 
     /// <inheritdoc/>
     public TenantMismatchMode TenantMismatchMode => TenantMismatchMode.Throw;
@@ -110,7 +117,7 @@ public abstract class ScopedDbContext : DbContext, IMultiTenantDbContext
 
             if (typeof(ITenantScoped).IsAssignableFrom(type))
             {
-                _ = entity.IsMultiTenant();
+                _ = entity.IsMultiTenant<string>();
                 _ = entity.Property(nameof(ITenantScoped.TenantId)).IsConcurrencyToken();
             }
 
@@ -138,7 +145,7 @@ public abstract class ScopedDbContext : DbContext, IMultiTenantDbContext
                 throw new InvalidOperationException("Tenant writes require a tenant scope.");
             }
 
-            this.EnforceMultiTenant();
+            this.EnforceMultiTenant<ScopedDbContext, string>();
         }
     }
 }
