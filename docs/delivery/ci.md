@@ -13,8 +13,10 @@ PR Agent summarizes and reviews same-repository pull requests opened, reopened o
 marked ready by people or `teck-agent[bot]`. Drafts and other bots skip automatic
 feedback. Owners, members and collaborators can comment `/review`, `/describe`,
 `/improve` (an alias for `/review`) or `/ask <question>` on a PR. Use `/review`
-for a fresh assessment after pushing corrections. Summaries are posted as comments
-so the PR title, description and closing links stay intact.
+for a fresh assessment after pushing corrections. A single summary comment explains
+the behavior change and includes a diagram when relevant. The workflow removes
+the repeated title from that comment and keeps the file walkthrough collapsed.
+The PR title, description and closing links stay intact.
 
 Grant Teck.Cloud access to the organization Actions secret `LITELLM_API_KEY`.
 Use a dedicated virtual key for `deepseek-v4.1-flash` and its gateway fallback

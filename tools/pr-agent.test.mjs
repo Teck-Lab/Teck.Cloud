@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 import { parse } from "yaml";
 
 const workflow = parse(
@@ -17,11 +18,19 @@ test("PR Agent runs only on eligible PRs and explicit trusted comments without e
   assert.match(job.if, /!github\.event\.pull_request\.draft/);
   assert.match(job.if, /teck-agent\[bot\]/);
   assert.match(job.if, /github\.event\.issue\.pull_request/);
-  assert.match(job.if, /github\.event\.comment\.author_association/);
-  assert.match(job.if, /github\.event\.comment\.body/);
+  assert.ok(
+    job.if.includes(
+      'fromJSON(\'["OWNER","MEMBER","COLLABORATOR"]\'), github.event.comment.author_association',
+    ),
+  );
+  assert.ok(
+    job.if.includes('fromJSON(\'["/review","/describe","/improve"]\'), github.event.comment.body'),
+  );
+  assert.ok(job.if.includes("startsWith(github.event.comment.body, '/ask ')"));
   assert.deepEqual(job.permissions, { contents: "read", "pull-requests": "write" });
-  assert.equal(job.steps.length, 1);
+  assert.equal(job.steps.length, 2);
   assert.match(job.steps[0].uses, /^docker:\/\/pragent\/pr-agent@sha256:[a-f0-9]{64}$/);
+  assert.match(job.steps[1].uses, /^actions\/github-script@[a-f0-9]{40}$/);
 });
 
 test("PR Agent uses the coding route and leaves approval, title and description with their owners", () => {
@@ -41,5 +50,41 @@ test("PR Agent uses the coding route and leaves approval, title and description 
   ]);
   assert.equal(env["LITELLM.ADD_SESSION_ID_TO_REQUESTS"], "true");
   assert.equal(env["CONFIG.ENABLE_AUTO_APPROVAL"], "false");
+  assert.equal(env["CONFIG.USE_REPO_SETTINGS_FILE"], "false");
+  assert.equal(env["GITHUB_ACTION_CONFIG.AUTO_REVIEW"], "true");
+  assert.equal(env["GITHUB_ACTION_CONFIG.AUTO_DESCRIBE"], "true");
   assert.equal(env["PR_DESCRIPTION.PUBLISH_DESCRIPTION_AS_COMMENT"], "true");
+  assert.equal(env["PR_DESCRIPTION.PUBLISH_DESCRIPTION_AS_COMMENT_PERSISTENT"], "true");
+  assert.equal(env["PR_DESCRIPTION.ENABLE_PR_TYPE"], "false");
+  assert.equal(env["PR_DESCRIPTION.ENABLE_PR_DIAGRAM"], "true");
+});
+
+test("summary cleanup preserves the diagram, file walkthrough and PR Agent identity on refresh", async () => {
+  const marker = "<!-- pr-agent:describe:persistent -->";
+  const content =
+    "New behavior\n\n### Diagram Walkthrough\n\n```mermaid\nflowchart LR\nA-->B\n```\n<details>Files</details>";
+  const bot = { login: "github-actions[bot]" };
+  const updates = [];
+  const context = { repo: { owner: "example", repo: "app" }, issue: { number: 42 } };
+  const issues = { listComments() {}, updateComment: (change) => updates.push(change) };
+  const summary = { id: 1, user: bot };
+  const comments = [summary, { id: 2, user: bot, body: "## PR Reviewer Guide" }];
+  const github = { rest: { issues }, paginate: async () => comments };
+  const run = () =>
+    runInNewContext(`(async () => { ${job.steps[1].with.script} })()`, { context, github });
+  for (const header of ["", "#### (Describe updated until commit abc)\n\n"]) {
+    summary.body = `## Title\n\n${marker}\n\n${header}Original title\n\n___\n### **Description**\n${content}`;
+    comments.push({ id: 3, user: { login: "contributor" }, body: summary.body });
+    await run();
+    assert.equal(updates.length, 1);
+    const change = updates.pop();
+    assert.equal(change.comment_id, summary.id);
+    assert.equal(change.body, `${marker}\n\n### Summary\n\n${content}`);
+    summary.body = change.body;
+    await run();
+    assert.equal(updates.length, 0);
+  }
+  summary.body = `## Title\n\n${marker}\n\nUnrecognized format`;
+  await run();
+  assert.equal(updates.length, 0);
 });

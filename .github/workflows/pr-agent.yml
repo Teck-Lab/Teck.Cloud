@@ -53,7 +53,15 @@ jobs:
           GITHUB_ACTION_CONFIG.AUTO_REVIEW: "true"
           GITHUB_ACTION_CONFIG.AUTO_DESCRIBE: "true"
           PR_DESCRIPTION.PUBLISH_DESCRIPTION_AS_COMMENT: "true"
+          PR_DESCRIPTION.PUBLISH_DESCRIPTION_AS_COMMENT_PERSISTENT: "true"
+          PR_DESCRIPTION.ENABLE_PR_TYPE: "false"
           PR_DESCRIPTION.ENABLE_PR_DIAGRAM: "true"
+          PR_DESCRIPTION.EXTRA_INSTRUCTIONS: >-
+            Lead with the observable change and who it affects. Contrast old and new
+            behavior when the diff establishes both. Prioritize breaking changes,
+            required configuration and migration steps when relevant. Avoid file
+            inventories, repeated titles and unsupported claims about tests.
+            Use the diagram to illustrate how the changed behavior works.
           PR_REVIEWER.NUM_MAX_FINDINGS: "5"
           PR_REVIEWER.REQUIRE_SECURITY_REVIEW: "true"
           PR_REVIEWER.REQUIRE_TESTS_REVIEW: "true"
@@ -63,3 +71,27 @@ jobs:
             authorization, API compatibility, migrations, performance and missing regression tests.
             Explain the failure scenario and suggest the smallest correction. Skip speculative
             redesigns, unrelated issues and style preferences.
+
+      # PR Agent always prepends the PR title. Keep its hidden marker for later updates.
+      - name: Remove the repeated title from the summary comment
+        if: >-
+          !cancelled() && (github.event_name == 'pull_request' || github.event.comment.body == '/describe')
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const marker = '<!-- pr-agent:describe:persistent -->';
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...context.repo, issue_number: context.issue.number, per_page: 100
+            });
+            const summary = comments.findLast(c =>
+              c.user?.login === 'github-actions[bot]' &&
+              c.body?.startsWith(`## Title\n\n${marker}\n`)
+            );
+            if (!summary) return;
+            const divider = '\n___\n### **Description**\n';
+            const start = summary.body.indexOf(divider);
+            if (start < 0) return;
+            await github.rest.issues.updateComment({
+              ...context.repo, comment_id: summary.id,
+              body: `${marker}\n\n### Summary\n\n${summary.body.slice(start + divider.length)}`
+            });
