@@ -30,10 +30,11 @@ Before starting the default development profile, you also need:
 - A running **Docker** or **Podman** container engine on a working local connection, signed in
   to `dhi.io` with pull access. Set `ASPIRE_CONTAINER_RUNTIME=podman` to select Podman; it
   defaults to `docker`. See [local Aspire and KIND setup](docs/development/local-development.md).
-- A non-loopback IPv4 address or DNS name for **Redis Sentinel** that is reachable from both
-  host processes and containers, set as `Parameters:redis-advertised-host` in AppHost user
-  secrets or configuration. Loopback, wildcard, URL and `host:port` values are rejected.
-  See [Sentinel networking](docs/platform/redis-sentinel.md).
+- A non-loopback IPv4 address, or a DNS name that resolves to a usable IPv4 address, for
+  **Redis Sentinel** that is reachable from both host processes and containers, set as
+  `Parameters:redis-advertised-host` in AppHost user secrets or configuration. Loopback,
+  wildcard, URL, `host:port` and IPv6-only values are rejected. See
+  [Sentinel networking](docs/platform/redis-sentinel.md).
 - A working local **HTTPS development certificate** for the default `https` launch profile
   (`dotnet dev-certs https --check`).
 
@@ -65,9 +66,11 @@ From the repository root:
    bun run dev
    ```
 
-   The authenticated Aspire dashboard opens at <https://localhost:17000>. The profile starts
-   PostgreSQL, RabbitMQ, Keycloak and Redis Sentinel. Press `Ctrl+C` in the terminal to stop;
-   stopping the AppHost removes its containers and local test data. See
+   Open the authenticated Aspire dashboard with the `Dashboard:` sign-in URL printed by
+   `bun run dev`; it contains a session token, so do not share or commit it. The bare
+   <https://localhost:17000> URL redirects to sign-in. The profile starts PostgreSQL, RabbitMQ,
+   Keycloak and Redis Sentinel. Press `Ctrl+C` in the terminal to stop; stopping the AppHost
+   removes its containers and local test data. See
    [local Aspire and KIND setup](docs/development/local-development.md) for profiles, KIND,
    optional tooling and troubleshooting.
 
