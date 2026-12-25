@@ -13,16 +13,13 @@ COPY src/services/commerce/orders/Orders.Application/*.csproj src/services/comme
 COPY src/services/commerce/orders/Orders.Infrastructure/*.csproj src/services/commerce/orders/Orders.Infrastructure/packages.lock.json ./src/services/commerce/orders/Orders.Infrastructure/
 COPY src/services/commerce/orders/Orders.Host/*.csproj src/services/commerce/orders/Orders.Host/packages.lock.json ./src/services/commerce/orders/Orders.Host/
 ARG TECK_DELTA_AUDIT=false
-RUN --mount=type=cache,target=/root/.nuget/packages \
-    --mount=type=cache,target=/root/.local/share/NuGet/v3-cache \
-    dotnet restore src/services/commerce/orders/Orders.Host/Orders.Host.csproj --locked-mode
+RUN dotnet restore src/services/commerce/orders/Orders.Host/Orders.Host.csproj --locked-mode
 
 COPY stylecop.json .editorconfig ./
 COPY src/shared ./src/shared
 COPY contracts/commerce/grpc ./contracts/commerce/grpc
 COPY src/services/commerce/orders ./src/services/commerce/orders
-RUN --mount=type=cache,target=/root/.nuget/packages \
-    dotnet publish src/services/commerce/orders/Orders.Host/Orders.Host.csproj -c Release --no-restore \
+RUN dotnet publish src/services/commerce/orders/Orders.Host/Orders.Host.csproj -c Release --no-restore \
         --no-self-contained -p:UseAppHost=false -o /publish
 
 FROM dhi.io/aspnetcore:10.0.16-debian13-dev@sha256:e74130fe34d9f2d426ac773f41ae1b842264c2eb5024f502396808696bb4198e AS dev

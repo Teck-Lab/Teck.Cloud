@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { documentationOnly } from "./documentation-only.mjs";
 
 const documentation = /^(?:docs\/|openspec\/|\.github\/(?!workflows\/ci\.yml$))|\.mdx?$/;
 const contract = /^contracts\/.*\.(?:proto|json|yaml)$/;
@@ -68,7 +69,8 @@ export function selectLanes(
   { eventName, manualKindMode, uncertainPlatformImpact = false },
 ) {
   const child = eventName === "pull_request" && baseRef.startsWith("integration/");
-  const changed = files.filter(nonDoc);
+  const docsOnly = eventName !== "workflow_dispatch" && documentationOnly(files);
+  const changed = docsOnly ? [] : files.filter(nonDoc);
   const backend = changed.some((file) => !web.test(file) && !file.startsWith("deployment/"));
   const modes = kindModes(
     changed,
@@ -79,11 +81,14 @@ export function selectLanes(
     uncertainPlatformImpact,
   );
   const kubernetes = modes.length > 0;
-  const aspire = targets.aspire.length > 0;
+  const aspire = !docsOnly && targets.aspire.length > 0;
   const staticHandlers = backend && targets.static.length > 0;
-  const theme = targets.images.includes("keycloak-theme");
+  const theme = !docsOnly && targets.images.includes("keycloak-theme");
+  const imageProjects = docsOnly ? [] : targets.images.filter((name) => name !== "keycloak-theme");
+  for (const project of imageProjects) assert.match(project, /^[A-Za-z0-9][\w.-]*$/);
   return {
     child,
+    docsOnly,
     web:
       changed.length > 0 &&
       changed.every((file) => web.test(file)) &&
@@ -95,7 +100,8 @@ export function selectLanes(
     modes,
     theme,
     identity: backend || aspire || kubernetes || theme,
-    images: targets.images.some((name) => name !== "keycloak-theme"),
+    images: imageProjects.length > 0,
+    image_projects: imageProjects,
   };
 }
 

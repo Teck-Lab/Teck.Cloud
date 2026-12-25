@@ -11,17 +11,14 @@ COPY src/shared/Commerce.Contracts/*.csproj src/shared/Commerce.Contracts/packag
 COPY src/services/gateway/Commerce.Gateway/*.csproj src/services/gateway/Commerce.Gateway/packages.lock.json ./src/services/gateway/Commerce.Gateway/
 COPY src/services/gateway/customer-gateway/CustomerGateway.Host/*.csproj src/services/gateway/customer-gateway/CustomerGateway.Host/packages.lock.json ./src/services/gateway/customer-gateway/CustomerGateway.Host/
 ARG TECK_DELTA_AUDIT=false
-RUN --mount=type=cache,target=/root/.nuget/packages \
-    --mount=type=cache,target=/root/.local/share/NuGet/v3-cache \
-    dotnet restore src/services/gateway/customer-gateway/CustomerGateway.Host/CustomerGateway.Host.csproj --locked-mode
+RUN dotnet restore src/services/gateway/customer-gateway/CustomerGateway.Host/CustomerGateway.Host.csproj --locked-mode
 
 COPY stylecop.json .editorconfig ./
 COPY src/shared ./src/shared
 COPY contracts/commerce/grpc ./contracts/commerce/grpc
 COPY src/services/gateway/Commerce.Gateway ./src/services/gateway/Commerce.Gateway
 COPY src/services/gateway/customer-gateway ./src/services/gateway/customer-gateway
-RUN --mount=type=cache,target=/root/.nuget/packages \
-    dotnet publish src/services/gateway/customer-gateway/CustomerGateway.Host/CustomerGateway.Host.csproj -c Release --no-restore \
+RUN dotnet publish src/services/gateway/customer-gateway/CustomerGateway.Host/CustomerGateway.Host.csproj -c Release --no-restore \
         --no-self-contained -p:UseAppHost=false -o /publish
 
 FROM dhi.io/aspnetcore:10.0.16-debian13-dev@sha256:e74130fe34d9f2d426ac773f41ae1b842264c2eb5024f502396808696bb4198e AS dev

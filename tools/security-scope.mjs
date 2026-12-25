@@ -4,6 +4,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serviceImages } from "./build-service-image.mjs";
+import { documentationOnly } from "./documentation-only.mjs";
 
 const sha = /^[a-f0-9]{40}$/;
 const git = (...args) =>
@@ -22,6 +23,9 @@ export function scope({ event, target, base, head }, changed) {
     assert(target && sha.test(base) && sha.test(head), "Incomplete pull request metadata");
   }
   const full = event !== "pull_request" || target === "main";
+  const docsOnly =
+    (event === "pull_request" || event === "merge_group") && documentationOnly(changed);
+  if (docsOnly) return { full, manifests: false, config: false, docsOnly };
   const manifests =
     full ||
     changed.some((name) =>
@@ -43,6 +47,7 @@ export function scope({ event, target, base, head }, changed) {
     full,
     manifests,
     config,
+    docsOnly,
   };
 }
 
@@ -171,21 +176,23 @@ export function selectImages(names, full = false) {
   return names;
 }
 
+export function imageMatrix(names, full) {
+  return selectImages(names, full).map((name) => {
+    const [script, source] = builds[name];
+    const image =
+      name === "keycloak-theme" ? JSON.parse(readFileSync(source, "utf8")).image : source;
+    assert(/^localhost\/teck\/[\w.-]+:[\w.-]+$/.test(image), "Unexpected local image name");
+    return { name, script, image };
+  });
+}
+
 function images(full, base) {
   const args = ["run", "nx", "show", "projects", "--with-target=container:build", "--json"];
   if (!full) {
     assert(sha.test(base), "Missing image comparison base");
     args.push("--affected", `--base=${base}`, "--head=HEAD");
   }
-  const names = selectImages(JSON.parse(execFileSync("bun", args, { encoding: "utf8" })), full);
-  const selected = names.map((name) => {
-    const [script, source] = builds[name];
-    const image =
-      name === "keycloak-theme" ? JSON.parse(readFileSync(source, "utf8")).image : source;
-    assert(/^localhost\/teck\/[\w.-]+:[\w.-]+$/.test(image), "Unexpected local image name");
-    return [name, script, image].join(" ");
-  });
-  return selected.join("\n") + (selected.length ? "\n" : "");
+  return imageMatrix(JSON.parse(execFileSync("bun", args, { encoding: "utf8" })), full);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -199,6 +206,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   switch (process.argv[2]) {
     case "plan": {
       const pr = event === "pull_request";
+      const queued = event === "merge_group";
+      if (queued) {
+        assert(sha.test(base) && sha.test(head), "Missing merge group revisions");
+        assert.equal(git("rev-parse", "HEAD").trim(), head, "Unexpected merge group head");
+      }
       if (pr) {
         assert(sha.test(base) && sha.test(head), "Missing PR revisions");
         assert.equal(git("rev-parse", "HEAD^1").trim(), base, "Unexpected checkout base");
@@ -206,7 +218,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       }
       const result = scope(
         { event, target, base, head },
-        pr ? files("diff", "--name-only", "--no-renames", "-z", base, "HEAD") : [],
+        pr || queued ? files("diff", "--name-only", "--no-renames", "-z", base, "HEAD") : [],
       );
       for (const [key, value] of Object.entries(result))
         appendFileSync(output, `${key}=${value}\n`);
@@ -218,7 +230,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       break;
     case "images":
       assert(["true", "false"].includes(process.env.FULL_SCAN));
-      process.stdout.write(images(process.env.FULL_SCAN === "true", base));
+      process.stdout.write(JSON.stringify(images(process.env.FULL_SCAN === "true", base)));
       break;
     default:
       throw new Error("Unknown security operation");

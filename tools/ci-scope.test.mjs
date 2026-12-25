@@ -13,6 +13,29 @@ const targets = {
   static: ["SharedKernel.Infrastructure.IntegrationTests"],
 };
 
+test("one matrix entry per affected image, with Keycloak handled separately", () => {
+  for (const options of [pr, push, { eventName: "merge_group" }]) {
+    const images = ["Orders.Host", "keycloak-theme", "AdminGateway.Host"];
+    const plan = selectLanes(["src/shared/Foo.cs"], { ...empty, images }, "main", options);
+    assert.deepEqual(plan.image_projects, ["Orders.Host", "AdminGateway.Host"]);
+    assert.equal(plan.images, true);
+    assert.equal(plan.identity, true);
+    const docs = selectLanes(["README.md"], empty, "main", options);
+    assert.deepEqual(docs.image_projects, []);
+    assert.equal(docs.images, false);
+    const nested = selectLanes(
+      ["src/services/orders/Orders.Host/AGENTS.md"],
+      { ...targets, images },
+      "main",
+      options,
+    );
+    assert.equal(nested.docsOnly, true);
+    assert.equal(nested.identity || nested.images || nested.aspire, false);
+    assert.equal(plan.docsOnly, false);
+  }
+  assert.throws(() => selectLanes([], { ...empty, images: ["--all"] }, "main", pr));
+});
+
 test("queued candidates run the main lanes without a PR base ref", () => {
   const files = [".github/workflows/ci.yml"];
   const queued = selectLanes(files, targets, "", { eventName: "merge_group" });

@@ -28,6 +28,11 @@ The generated Host includes its own `Dockerfile`, `Dockerfile.dockerignore` and
 `project.json`. Build from the repository root so the SDK can restore the locked
 project graph and compile shared code. Sign into `dhi.io` with pull access first.
 
+The SDK stage caches locked restore as a layer before copying application
+source. Keep NuGet package files in that layer so concurrent builds have
+isolated writes and `publish --no-restore` can reuse the restored graph.
+Only the published output is copied into the runtime stages.
+
 ```sh
 bun run nx run Inventory.Host:container:build
 bun run nx run Orders.Host:container:build
