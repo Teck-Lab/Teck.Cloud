@@ -34,6 +34,11 @@ The service SHALL expose request, inspect, and release through the Multica issue
 
 A handoff SHALL require fresh authoritative evidence that the matching runtime and eligible agent can admit work, an exclusive logical lease and a single-use handoff claim bound to the exact authorized leader turn. Multica SHALL own the resulting assignment and all native attempts. The same intent MUST NOT trigger a second managed native submission after retry or an ambiguous acknowledgement.
 
+#### Scenario: Native handoff is verified on a private fixture
+
+- **WHEN** kickoff verification exercises native handoff on the assigned OMP worker
+- **THEN** it uses a disposable private Multica v0.16.1 instance, with fixture identities, credentials, data and runtime registrations isolated from shared installations. The installed surface and native evidence are verified before durable service acceptance, without changing shared settings or other runs.
+
 #### Scenario: Runtime becomes available
 
 - **WHEN** the worker has a fresh online observation, an eligible matching agent and free reserved capacity, and the authorized leader claims the handoff

@@ -13,7 +13,7 @@ A squad leader needs to know that the intended worker can accept a run before ha
 
 ## Remaining kickoff scope
 
-A1/A2 still require the accepted v1 lease/handoff contract, private fixture feasibility on the existing OMP registration, and the service, plugin and assembled proof. K1 (#88) is a reviewed draft; K2 remains held until K1 closes both gates. A3 (#87) remains an offline contract closure, with separate delivery and evidence holds. A4 (#89) is already delivered on the integration branch; reuse the reviewed browser contract and check its shared identity boundary against final K1, without reopening browser implementation or provider qualification.
+A1/A2 still require the accepted v1 lease/handoff contract, demonstrated private fixture access, and the service, plugin and assembled proof. During K1 execution, Teck Lab Remote operates and installs a separate disposable Multica v0.16.1 instance on the assigned Coolify Worker - OMP. K1 uses a test-only companion, not K2 product code or a pre-existing shared registration. K2 remains held until K1 closes both gates. A3 (#87) remains an offline contract closure, with separate delivery and evidence holds. A4 (#89) is already delivered on integration; reuse the reviewed browser contract and check shared identity compatibility with final K1 without reopening browser implementation or provider qualification.
 
 ## Capabilities
 
