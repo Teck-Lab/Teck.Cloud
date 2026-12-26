@@ -11,7 +11,10 @@ paths:
       operationId: quoteCompute
       x-required-permission: worker-capacity.compute.quote
       summary: Evaluate a scoped canonical intent without reserving or allocating.
-      description: Before a fresh quote, apply any due cleanup-deadline suspension in either scope.
+      description: >-
+        Before a fresh quote, apply due cleanup-deadline suspensions for held allocations
+        that may have been dispatched and lack confirmed cleanup. A provably unsent hold
+        does not trigger suspension but still counts against admission limits until cancelled.
       requestBody:
         required: true
         content:
@@ -36,12 +39,15 @@ paths:
       summary: Revalidate a quote and durably reserve before any vendor allocation call.
       description: >-
         After scope authorization, check the accepted intent first: replay matching parameters
-        or return INTENT_CONFLICT before any quote lookup. For a first allocation, look up quotes
-        only in the authorized scope. Missing, foreign, or different-intent or different-lease
+        without holding or returning quota again, or return INTENT_CONFLICT before any quote
+        lookup. For a first allocation, look up quotes only in the authorized scope. Missing,
+        foreign, or different-intent or different-lease
         quotes return the same QUOTE_MISMATCH before any live-lease conflict. A matching quote
         for a second live allocation returns INTENT_CONFLICT. Apply due cleanup-deadline
-        suspensions before revalidating admission. Persist the admitted account, mode, entitlement,
-        and operation ID server-side. A later dispatch with different current pins fails with
+        suspensions only for held allocations that may have been dispatched and lack confirmed
+        cleanup before revalidating admission. Hold native quota by kind against the admitted
+        billing binding. Persist the admitted account, mode, entitlement, and operation ID
+        server-side. A later dispatch with different current pins fails with
         QUOTE_MISMATCH without mutation or a vendor allocate call.
       requestBody:
         required: true
@@ -93,7 +99,8 @@ paths:
       summary: Resolve ambiguous provider outcomes without reissuing allocation.
       description: >-
         Authoritative allocated or not-allocated evidence must match the admitted account,
-        mode, entitlement, and operation ID. A mismatch returns QUOTE_MISMATCH without changing
+        mode, entitlement, and operation ID. Authoritative not-allocated closure returns unused
+        quota once to that binding. A mismatch returns QUOTE_MISMATCH without changing
         state or sending cleanup. Cleanup and billing evidence must also match the bound vendor ID
         when known; mismatched evidence is ignored. Matched final billing is recorded independently
         while allocated without confirming deletion or initiating cleanup from that observation.
@@ -118,8 +125,10 @@ paths:
       x-required-permission: worker-capacity.compute.release
       summary: Fence dispatch and request cleanup idempotently.
       description: >-
-        Cancel a provably unsent reservation with zero settlement. Otherwise persist the
-        release request, including while allocation is ambiguous, and continue cleanup automatically
+        Cancel a provably unsent reservation with zero settlement and no vendor call. Release
+        the hold and return unused native quota once to the admitted account, mode, and
+        entitlement, even if current pins differ; never credit a replacement binding. Otherwise
+        persist the release request, including while allocation is ambiguous, and continue cleanup automatically
         once the resource is bound. If current account, mode, or entitlement differs from the
         admitted pins, leave cleanup queued without sending. Recovery can send it once the admitted
         pins are restored. Hold budget until authoritative cleanup and settlement permit release.
@@ -469,8 +478,11 @@ components:
         cleanupDeadlineAt:
           $ref: "#/components/schemas/UtcTimestamp"
           description: >-
-            Durable deletion and cost bound. If reached before authoritative cleanup, suspend both
-            scopes before fresh admission; do not release the reservation.
+            Durable deletion and cost bound. If reached while a possibly dispatched allocation is
+            still held without confirmed cleanup, suspend both scopes before fresh admission;
+            do not release the reservation on that basis. A provably unsent reservation does not
+            trigger suspension. The first recovery at or after expiresAt cancels it with zero
+            settlement, releases the hold and unused quota, and makes no vendor call.
         releasedAt:
           oneOf:
             - $ref: "#/components/schemas/UtcTimestamp"

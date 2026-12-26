@@ -139,9 +139,10 @@ provider mode, `entitlementId`, quota facts and `noOverageControl` to the quote 
 accepted operation; keep these server-side. Revalidate them at allocation and hold
 native units by kind atomically against the shared entitlement and both budget
 scopes. Do not silently substitute another account, mode, or entitlement. A denied
-or conflicting request creates no reservation and makes no vendor call. Do not
-return consumed quota to available capacity without authoritative quota evidence;
-provably unused holds can be returned.
+or conflicting request creates no reservation and makes no vendor call. Return
+provably unused native quota once to the admitted billing binding, never to a
+replacement entitlement. Do not return consumed quota without authoritative quota
+evidence. Replaying an accepted intent neither holds nor returns quota again.
 
 Persist the canonical fingerprint, scoped idempotency record, initial `reserved`
 allocation, and gross hold in one durable commit before any vendor allocation call.
@@ -184,10 +185,15 @@ maximum storage over that time in the verified billing unit. The fixture
 a configuration with no storage exposure must explicitly prove zero storage exposure.
 Apply conservative bounds to other chargeable exposure too. Deny when exposure
 during cleanup cannot be bounded. At or after a held allocation's `cleanupDeadlineAt`,
-if cleanup is not confirmed, suspend both scopes and continue reconciling. Process
-all such due suspensions before fresh quote or allocation admission, including on
-another intent and even if no expiry or recovery sweep has run. The deadline never
-proves deletion, ends vendor charges, releases a hold, or clears a suspension.
+if dispatch may have occurred and cleanup is not confirmed, suspend both scopes and
+continue reconciling. Process all such due suspensions before fresh quote or allocation
+admission, including on another intent and even if no expiry or recovery sweep has run.
+A provably never-dispatched `reserved` hold does not trigger deletion-deadline
+suspension; it still counts against admission limits until cancelled. The first
+recovery at or after `expiresAt`, including at `cleanupDeadlineAt`, cancels it with
+zero settlement and releases the hold and quota without vendor calls or suspension.
+For possible vendor exposure, the deadline never proves deletion, ends vendor
+charges, releases a hold, or clears a suspension.
 
 ## Authoritative lifecycle
 
@@ -214,8 +220,10 @@ accepted authoritative provider observation, or `null` if none.
 | `quarantined`     | Confirmed gross overrun or paid spend. No automatic release or reuse; retain ownership and budget for operator reconciliation.                                                                         |
 
 Release and dispatch are competing durable transitions. If release wins while
-`reserved`, cancel the provably unsent operation and release the hold and unused
-quota once, with no vendor call. If dispatch wins, release records its request while
+`reserved`, cancel the provably unsent operation with no vendor call. Release the
+hold and return unused native quota by kind exactly once to the admitted billing
+binding (`accountId`, mode, `entitlementId`), even if the current pins have changed.
+Never credit the replacement binding. If dispatch wins, release records its request while
 `allocating` or `unknown` and keeps the hold. Timeout or restart after possible send
 moves `allocating` to `unknown` without clearing the request. Authoritative adoption
 of the exact resource then binds `vendorId` and enters `release_pending` with one
@@ -236,8 +244,9 @@ or sending cleanup. These evidence fields are server-side, not client inputs.
 Authoritative `not_allocated` evidence must prove no allocation and no future effect
 or charge (not merely an empty list or a timeout). It and provably unsent cancellation
 close with `cleanup: not_required`, `settlement: confirmed`, and both `settledCostUnits`
-and `settledBillableCostUnits` set to `"0"`. Persist the cleanup command and its
-send marker against the exact bound resource. Send only when the current account,
+and `settledBillableCostUnits` set to `"0"`. Both return unused quota to the admitted
+binding. When cleanup is required, persist the cleanup command and its send marker
+against the exact bound resource. Send only when the current account,
 mode, and entitlement match the admitted pins. Drift leaves the command queued
 without a provider call; after restoration, recovery sends the queued command once.
 Recovery reconciles ambiguous deletion rather than blindly sending cleanup twice.
@@ -283,13 +292,13 @@ pending; confirmed cleanup and in-reservation, zero-paid final settlement releas
 “Supported” is a **contract-only** classification, not a live capability, account,
 quota, credential, or availability check. Unverified configuration remains ineligible.
 
-| Provider               | Status                                                                             | Activation conditions and cost/lifecycle limits                                                                                                                                                                                                                                      |
-| ---------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `oracle-arm`           | Supported, contract-only; official references inaccessible in authoring and review | Mode `always_free`; verify scoped OCI Ampere A1 `VM.Standard.A1.Flex` region, shape, capacity and remaining entitlement, including attached block-storage, egress and idle-resource costs. Mandatory: `private-network`, `bounded-ttl`.                                              |
-| `docker-sandboxes`     | Supported, contract-only; official docs checked 2026-12-17                         | Modes `included` and `metered` in **cloud** only, never local. Verify scoped entitlement and zero overage. Mandatory: `bounded-ttl`, `no-public-ports`.                                                                                                                              |
-| `github-codespaces`    | Supported, contract-only; official docs checked 2026-12-17                         | Mode `personal` (Free/Pro) only. Both repository-owner and personal-account opt-ins apply to any Codespaces request, regardless of proposed mode. Verify exact repository ID, branch, machine, capacity, compute **and** storage quota. Mandatory: `no-public-ports`, `bounded-ttl`. |
-| `cloudflare-sandboxes` | Candidate, ineligible; official docs source checked 2026-12-17                     | Workers Paid plan required; separate authorization and future OMP smoke required.                                                                                                                                                                                                    |
-| `upstash-box`          | Candidate, ineligible; official `upstash/docs` source checked 2026-12-17           | Box/EphemeralBox not eligible; separate authorization and future OMP smoke required. Pricing page was not fetched.                                                                                                                                                                   |
+| Provider               | Status                                                                   | Activation conditions and cost/lifecycle limits                                                                                                                                                                                                                                      |
+| ---------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `oracle-arm`           | Supported, contract-only; official Oracle terms cited as of 2026-12-26   | Mode `always_free`; verify scoped OCI Ampere A1 `VM.Standard.A1.Flex` region, shape, capacity and remaining entitlement, including attached block-storage, egress and idle-resource costs. Mandatory: `private-network`, `bounded-ttl`.                                              |
+| `docker-sandboxes`     | Supported, contract-only; official docs checked 2026-12-17               | Modes `included` and `metered` in **cloud** only, never local. Verify scoped entitlement and zero overage. Mandatory: `bounded-ttl`, `no-public-ports`.                                                                                                                              |
+| `github-codespaces`    | Supported, contract-only; official docs checked 2026-12-17               | Mode `personal` (Free/Pro) only. Both repository-owner and personal-account opt-ins apply to any Codespaces request, regardless of proposed mode. Verify exact repository ID, branch, machine, capacity, compute **and** storage quota. Mandatory: `no-public-ports`, `bounded-ttl`. |
+| `cloudflare-sandboxes` | Candidate, ineligible; official docs source checked 2026-12-17           | Workers Paid plan required; separate authorization and future OMP smoke required.                                                                                                                                                                                                    |
+| `upstash-box`          | Candidate, ineligible; official `upstash/docs` source checked 2026-12-17 | Box/EphemeralBox not eligible; separate authorization and future OMP smoke required. Pricing page was not fetched.                                                                                                                                                                   |
 
 The mode allowlist and mandatory controls are server policy, even when the caller's
 `requiredCapabilities` is empty. Caller requirements may add to these controls,
@@ -297,15 +306,20 @@ never replace them. The candidate mode does not qualify a provider.
 
 ### Oracle ARM
 
-The official Oracle pages were inaccessible in both the authoring and review
-sandboxes. No fixed numeric Always Free allowance is asserted. Admission requires
-fresh facts scoped to the exact quote's A1 shape, region, remaining tenancy entitlement,
-attached block-storage and egress, and idle-resource cost bounds. Do not assume capacity,
-eligibility, or continued availability of idle resources. These references **must be
-re-verified against official pages during contract review before integration or activation**:
-[Always Free Resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm),
-[OCI Free Tier](https://www.oracle.com/cloud/free/), and
-[compute pricing](https://www.oracle.com/cloud/compute/pricing/).
+Official Oracle terms cited as of 2026-12-26: [Always Free Resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm)
+documents A1 home-region shape limits (excluding Chuncheon), 1,500 OCPU-hours and
+9,000 GB-hours monthly, 200 GB of combined home-region boot/block volume storage,
+five combined backups, and possible idle reclamation. Use actual billable volume
+size, not the differing nominal sizes in that reference. [Oracle networking](https://www.oracle.com/cloud/networking/)
+describes public egress limits. [Instance termination](https://docs.oracle.com/en-us/iaas/Content/Compute/Tasks/terminatinginstance.htm)
+and [stopped-instance billing](https://docs.oracle.com/en-us/iaas/Content/Compute/Tasks/resource-billing-stopped-instances.htm)
+distinguish retained volumes and stopped compute from final deletion and settlement.
+
+These are official published contract citations, not live verification. Published
+limits do not establish tenant entitlement, remaining allowance, regional capacity,
+or settlement. Admission fails closed without fresh verified facts for the exact
+account, A1 shape and region, remaining quota, and all chargeable exposure through
+deletion. Stopping an instance or retaining any attached volume is not cleanup proof.
 
 ### Docker Sandboxes
 
@@ -457,8 +471,8 @@ ordering and costs, durable lifecycle examples, cleanup and settlement matrix,
 stable problems, and README links. Fixtures: [allows](example-decisions-allowed.json),
 [denials](example-decisions-denied.json), [lifecycle](example-lifecycle-reservation.json),
 [cleanup and settlement](example-cleanup-settlement.json), and [problems](example-problems.json).
-Reference status is based on official Docker, GitHub, Cloudflare and Upstash docs
-or sources consulted for the brief; Oracle official pages need re-verification before
-integration or activation. Link checks do not fetch external pages. Review
-of the exact revision and this verifier do not establish live qualification,
-authorization, runtime behavior, quota, or actual vendor costs.
+Link checks validate the presence of the official provider citations, including the
+Oracle terms from the approved design dated 2026-12-26, without fetching external
+pages or calling providers. Review and offline verification do not establish live
+qualification, authorization, tenant entitlement, remaining quota, regional
+availability, runtime behavior, or final vendor settlement.

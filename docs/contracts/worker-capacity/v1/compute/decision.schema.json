@@ -273,26 +273,7 @@
           "type": "array",
           "items": { "$ref": "#/$defs/costLine" }
         },
-        "includedQuota": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "reliedOn": { "$ref": "#/$defs/boolean" },
-            "status": {
-              "enum": ["known", "unknown", "uncertain"]
-            },
-            "coversConfiguration": { "$ref": "#/$defs/boolean" },
-            "remainingByKind": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "compute": { "$ref": "#/$defs/count" },
-                "storage": { "$ref": "#/$defs/count" },
-                "egress": { "$ref": "#/$defs/count" }
-              }
-            }
-          }
-        },
+        "includedQuota": { "$ref": "#/$defs/quotaProperties" },
         "accountId": { "$ref": "#/$defs/text" },
         "entitlementId": { "$ref": "#/$defs/text" },
         "noOverageControl": {
@@ -311,6 +292,25 @@
         "volumeDisposalControl": {
           "enum": ["not_applicable", "verified", "missing", "unverified"]
         }
+      }
+    },
+    "quotaProperties": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reliedOn": { "$ref": "#/$defs/boolean" },
+        "status": { "enum": ["known", "unknown", "uncertain"] },
+        "coversConfiguration": { "$ref": "#/$defs/boolean" },
+        "remainingByKind": { "$ref": "#/$defs/quotaByKind" }
+      }
+    },
+    "quotaByKind": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "compute": { "$ref": "#/$defs/count" },
+        "storage": { "$ref": "#/$defs/count" },
+        "egress": { "$ref": "#/$defs/count" }
       }
     },
     "costLine": {
@@ -489,6 +489,10 @@
             },
             "quotaUnits": { "$ref": "#/$defs/count" },
             "providerPins": { "$ref": "#/$defs/billingBinding" },
+            "replacementQuota": {
+              "$ref": "#/$defs/quotaProperties",
+              "required": ["reliedOn", "status", "coversConfiguration", "remainingByKind"]
+            },
             "billingBinding": { "$ref": "#/$defs/billingBinding" },
             "operationId": { "$ref": "#/$defs/text" }
           },
@@ -601,7 +605,20 @@
         "usageInEachScope": { "$ref": "#/$defs/counters" },
         "vendorAllocateCalls": { "$ref": "#/$defs/nonnegative" },
         "vendorCleanupCalls": { "$ref": "#/$defs/nonnegative" },
-        "ledgerReleases": { "$ref": "#/$defs/nonnegative" }
+        "ledgerReleases": { "$ref": "#/$defs/nonnegative" },
+        "entitlementQuota": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["billingBinding", "remainingByKind"],
+            "properties": {
+              "billingBinding": { "$ref": "#/$defs/billingBinding" },
+              "remainingByKind": { "$ref": "#/$defs/quotaByKind" }
+            }
+          }
+        }
       }
     },
     "allocationSnapshot": {

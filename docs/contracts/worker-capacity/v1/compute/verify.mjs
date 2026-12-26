@@ -541,8 +541,13 @@ function providerPins({ accountId, mode, entitlementId }) {
   return { accountId, mode, entitlementId };
 }
 
+function billingKey({ accountId, mode, entitlementId }) {
+  return JSON.stringify([accountId, mode, entitlementId]);
+}
+
 function lifecycle(input, foreignQuotes = []) {
   // Each target is a separate intent on the same authorized scoped lease.
+  const providerFacts = structuredClone(input.provider);
   let store = {
     quotes: new Map(),
     latestQuote: new Map(),
@@ -550,7 +555,8 @@ function lifecycle(input, foreignQuotes = []) {
     // Present in the fixture as other-scope records; allocation never looks here.
     foreignQuotes: new Map(foreignQuotes.map((quote) => [quote.id, quote])),
     usage: structuredClone(input.usage),
-    provider: structuredClone(input.provider),
+    provider: providerFacts,
+    quotaByBinding: new Map([[billingKey(providerFacts), providerFacts.includedQuota]]),
   };
   let clock = input.evaluatedAt;
   const counters = { vendorAllocateCalls: 0, vendorCleanupCalls: 0, ledgerReleases: 0 };
@@ -616,10 +622,10 @@ function lifecycle(input, foreignQuotes = []) {
       releaseRequested,
     });
     record.posted = true;
-    const { provider } = store;
-    if (unused && isDeepStrictEqual(record.pins, providerPins(provider))) {
+    if (unused) {
+      const admittedQuota = store.quotaByBinding.get(billingKey(record.pins));
       for (const [kind, units] of Object.entries(record.quotaHold))
-        adjustQuota(provider.includedQuota, kind, units, label);
+        adjustQuota(admittedQuota, kind, units, label);
     }
     post(-1, -gross, settled);
     counters.ledgerReleases++;
@@ -666,7 +672,7 @@ function lifecycle(input, foreignQuotes = []) {
     requireThat(reached(at, clock), `${label}: time moved backwards`);
     clock = at;
     if (action === "restart") store = structuredClone(store);
-    const { allocations, latestQuote, quotes, usage, provider } = store;
+    const { allocations, latestQuote, quotes, usage, provider, quotaByBinding } = store;
     const record = allocations.get(target);
     const snapshot = record?.snapshot;
     const result = (outcome, allocation = null, reasonCodes = []) => ({
@@ -698,10 +704,11 @@ function lifecycle(input, foreignQuotes = []) {
       if (action === "cleanupObservation" && !matchesObservation(record, step.observation))
         return result("current", snapshot);
     }
-    // All holds in this model share both accounting scopes. Sweep before admission,
+    // All holds share these scopes. Sweep possible vendor exposure before admission,
     // independently of the intent named by the action.
-    for (const { snapshot: held } of allocations.values()) {
+    for (const { snapshot: held, dispatched } of allocations.values()) {
       if (
+        dispatched &&
         held.reservation === "held" &&
         held.cleanup !== "confirmed" &&
         reached(at, held.cleanupDeadlineAt)
@@ -732,8 +739,17 @@ function lifecycle(input, foreignQuotes = []) {
       return result("facts_updated");
     }
     if (action === "replaceProviderPins") {
-      requireThat(step.providerPins, `${label}: missing replacement pins`);
-      Object.assign(provider, step.providerPins);
+      const key = billingKey(step.providerPins);
+      if (!quotaByBinding.has(key)) {
+        requireThat(step.replacementQuota, `${label}: missing quota facts for new billing binding`);
+        quotaByBinding.set(key, structuredClone(step.replacementQuota));
+      } else {
+        requireThat(
+          !step.replacementQuota,
+          `${label}: cannot reseed quota for a known billing binding`,
+        );
+      }
+      Object.assign(provider, step.providerPins, { includedQuota: quotaByBinding.get(key) });
       return result("facts_updated");
     }
     if (action === "quote") {
@@ -911,10 +927,18 @@ function lifecycle(input, foreignQuotes = []) {
       compare(actual.allocation?.reservation, before, `${label} reservation retention`);
       compare(counters.ledgerReleases, ledgerReleases, `${label} ledger retention`);
     }
-    const { usageInEachScope, ...expectedResult } = expected;
+    const { usageInEachScope, entitlementQuota = [], ...expectedResult } = expected;
     compare({ ...actual, ...counters }, expectedResult, label);
     for (const scope of scopes)
       compare(store.usage[scope], usageInEachScope, `${label} ${scope} usage`);
+    for (const { billingBinding, remainingByKind } of entitlementQuota) {
+      const key = billingKey(billingBinding);
+      compare(
+        store.quotaByBinding.get(key)?.remainingByKind,
+        remainingByKind,
+        `${label} quota ${key}`,
+      );
+    }
   };
 }
 
@@ -1252,8 +1276,12 @@ function verifyProblems(api, catalogs, responsesByCode) {
 }
 
 const officialReferences = {
-  "docs.oracle.com": ["/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm"],
-  "www.oracle.com": ["/cloud/free/", "/cloud/compute/pricing/"],
+  "docs.oracle.com": [
+    "/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm",
+    "/en-us/iaas/Content/Compute/Tasks/terminatinginstance.htm",
+    "/en-us/iaas/Content/Compute/Tasks/resource-billing-stopped-instances.htm",
+  ],
+  "www.oracle.com": ["/cloud/networking/"],
   "docs.docker.com": [
     "/sandboxes/",
     "/sandboxes/local-and-cloud/",
@@ -1334,16 +1362,24 @@ function verifyReadme(readme, reasonOrder, fixtureNames) {
     new Map(providerIds.map((id) => [id, deletionProofs.has(id) ? "Supported" : "Candidate"])),
     "README supported/candidate table",
   );
+  const normalizedReadme = readme.replace(/\s+/gu, " ");
   for (const phrase of [
     "zero paid allowance",
     'paidAllowanceCostUnits: "0"',
     "Future OMP smoke protocol and separate authorization",
-    "The official Oracle pages were inaccessible in both the authoring and review",
-    "No fixed numeric Always Free allowance is asserted",
-    "re-verified against official pages during contract review before integration or activation",
+    "Official Oracle terms cited as of 2026-12-26",
+    "A1 home-region shape limits (excluding Chuncheon)",
+    "1,500 OCPU-hours and 9,000 GB-hours monthly",
+    "200 GB of combined home-region boot/block volume storage",
+    "five combined backups",
+    "possible idle reclamation",
+    "actual billable volume size",
+    "public egress limits",
+    "official published contract citations, not live verification",
+    "Published limits do not establish tenant entitlement, remaining allowance, regional capacity, or settlement.",
     "node docs/contracts/worker-capacity/v1/compute/verify.mjs",
   ]) {
-    requireThat(readme.includes(phrase), `README is missing ${phrase}`);
+    requireThat(normalizedReadme.includes(phrase), `README is missing ${phrase}`);
   }
   const local = new Set();
   const external = new Set();
