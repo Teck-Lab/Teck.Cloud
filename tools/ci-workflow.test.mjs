@@ -316,6 +316,25 @@ test("unit tests start immediately and every integration project gets an indepen
   }
 });
 
+test("Kubeconform caches schemas for the installed Kubernetes version and always validates", () => {
+  const { jobs } = parse(
+    fs.readFileSync(new URL("../.github/workflows/security.yml", import.meta.url), "utf8"),
+  );
+  const { steps, env } = jobs["kubernetes-manifests"];
+  const cache = steps.find((step) => step.uses?.startsWith("actions/cache@"));
+  const scan = steps.find((step) => step.run?.includes('kubeconform" -strict'));
+  const install = steps.find((step) => step.name === "Install pinned Kubernetes scanners");
+  assert.ok(cache && steps.indexOf(cache) < steps.indexOf(scan));
+  assert.equal(scan.if, "needs.scope.outputs.manifests == 'true'");
+  assert.equal(cache.if, scan.if);
+  assert.match(env.KUBERNETES_VERSION, /^\d+\.\d+\.\d+$/);
+  assert.ok(install.run.includes(`release/v\${KUBERNETES_VERSION}/`));
+  assert.ok(cache.with.key.includes("env.KUBERNETES_VERSION"));
+  assert.ok(scan.run.includes('-kubernetes-version "$KUBERNETES_VERSION"'));
+  assert.ok(scan.run.includes('-cache "$RUNNER_TEMP/kubeconform-schemas"'));
+  assert.doesNotMatch(scan.run, /-ignore-missing-schemas|\|\|\s*true/);
+});
+
 test("native Security gate still requires the separate non-cluster manifest proof", () => {
   const { jobs } = parse(
     fs.readFileSync(new URL("../.github/workflows/security.yml", import.meta.url), "utf8"),

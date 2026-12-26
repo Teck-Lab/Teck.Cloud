@@ -6,6 +6,18 @@ context: |
   AGENTS.md and the scoped instructions for each affected area. Verify existing
   contracts, callers, registrations, tests, and CI targets before choosing a design.
 
+  In planning, review, handoffs and execution, limit initial checks to tools the next
+  step needs and the working branch declares. Read .NET SDK selection and roll-forward
+  from global.json, Node and package manager constraints from package.json and the
+  lockfile. Allow compatible newer patches within those constraints. Do not copy local
+  versions into plans, add patch pins or downgrade tools to match an example. Check
+  Docker only for work that needs containers.
+
+  Do not preflight agent access, permissions, Multica or OMP versions, model routes,
+  credentials or the host environment. Test integrations through the required behavior.
+  Keep required security checks and explicit approvals. Diagnose only a concrete failure,
+  using the narrowest relevant evidence. Never dump environment variables or secrets.
+
   Use docs/architecture/overview.md for ownership and dependency boundaries,
   docs/testing/strategy.md for real test layers, and docs/delivery/ci.md for CI and publication.
   For frontend work, follow docs/architecture/frontend-structure.md. Check
@@ -51,8 +63,8 @@ rules:
     - For each acceptance criterion, identify existing evidence, the smallest useful test at the smallest real boundary, and the defect it catches. Reuse existing framework fixtures. Distinguish component, contract, integration, assembled app and deployed behavior; justify E2E by what narrower layers cannot prove. Use the actual target branch policy in docs/delivery/ci.md and name the tests that prove the behavior.
     - Explain the current boundary, chosen approach, alternatives rejected, dependencies, migration, rollback, and material risks. Trace each acceptance criterion to the proposed implementation and proof.
     - For cross-service boundaries, authorization, tenant scope, persistence, concurrency, migrations, or public contracts, record the governing repository paths and the architecture decision before implementation. Resolve contradictions with existing instructions and contracts in this design.
-    - Add a Verification plan section. For each acceptance criterion, name the check, execution surface (local, CI runner, deployed environment, or GitHub), candidate revision or artifact to test and how to identify it when available, prerequisites and access, expected evidence, and when the check runs. Do not silently substitute weaker evidence for an unmet requirement.
-    - Verify on the selected execution surface that each proposed command, target, service, artifact, and environment exists and that the assigned owner and tools can access the proof. If evidence will be produced later, verify its producer and the path to retrieve the result; do not treat producer availability as evidence that the later gate passed. Distinguish tests of source, tests using locally built candidate images, CI checks, GitHub-native evidence, and checks against a real deployment.
+    - Add a Verification plan section. For each acceptance criterion, name the check, execution surface (local, CI runner, deployed environment, or GitHub), candidate revision or artifact to test and how to identify it when available, necessary repository prerequisites, expected evidence, and when the check runs. Do not silently substitute weaker evidence for an unmet requirement.
+    - Identify commands, targets and evidence producers from the working branch. For later evidence, name where the result will appear. Do not probe a runner or account during planning or treat a configured producer as a passing result. Distinguish source checks, local candidate images, CI, GitHub evidence and real deployments.
     - CI-built images are runner-local unless a workflow actually publishes them. Do not prescribe pulling them from a registry or another machine without a published digest and working credentials. Use the existing CI result and artifacts for CI evidence; use a local build or an existing E2E lane for runtime proof where applicable.
     - >-
       Follow docs/delivery/ci.md and live rules for the target branch. Record the planning base as context.
@@ -67,8 +79,8 @@ rules:
       Keep distinct assembled acceptance, required final PR checks and merge group CI. Do not
       add routine post-merge comparisons or landing, actor or signature audits.
     - >-
-      Require only evidence called for by acceptance criteria or repository policy, and confirm the assigned
-      tools can actually return it. Do not add a manual Verified badge or historical no-bypass audit as a
+      Require only evidence called for by acceptance criteria or repository policy.
+      Do not add a manual Verified badge or historical no-bypass audit as a
       routine gate. A missing field or denied read is not proof of compliance or of no rules. When required
       evidence is due but unavailable, keep the dependent gate pending. Name the failed call or missing field,
       propose the narrowest authorized access or tooling fix, and assign an agent to own recovery. Keep
@@ -94,7 +106,7 @@ operations:
         Keep the approved plan revision for routine fixes.
       - >-
         Treat local Lefthook failures like CI failures. For Gitleaks, inspect redacted results, replace proven synthetic fixtures with generated test data and rerun the hook. Keep suspected real secrets out of commits and logs, pause affected publication and escalate privately. Never bypass checks. Run affected tests and scans and obtain fresh review and required CI on each changed PR head.
-      - Check the actual branch, available dependencies, baseline failures, and target commands before running the plan. Record which planned checks ran and any unavailable evidence. Name the missing prerequisite, affected proof and recovery owner rather than substituting source, static or readiness evidence for runtime verification.
+      - Confirm the intended checkout and reuse relevant baseline evidence. Allow one brief check of repository requirements needed now, then run the planned operation. Do not schedule discovery tasks or repeat checks at handoff. If an operation fails, record the failure, affected proof and recovery owner. Keep runtime evidence requirements intact.
   archive:
     guidance:
       - Sync only accepted behavior into main specs; keep implementation-only details and transient CI evidence out of the behavior contract.
