@@ -316,7 +316,19 @@ function storagePricedThrough(lines, boundMinutes) {
   );
 }
 
-function evaluate(input, label, checkOrder, pricing = price(input.provider, label)) {
+function evaluate(
+  input,
+  label,
+  checkOrder,
+  pricing = price(input.provider, label),
+  taskExposureCostUnits,
+) {
+  // Fail closed: callers must supply demonstrated cumulative gross for the scoped task,
+  // never assume zero when prior allocation accounting is absent.
+  requireThat(
+    typeof taskExposureCostUnits === "bigint" && taskExposureCostUnits >= 0n,
+    `${label}: cumulative task exposure must be demonstrated`,
+  );
   const { request, policy, provider, usage, evaluatedAt, existingQuoteExpiresAt } = input;
   const { includedQuota, rateStatus, optIns, runtimeDeadlineMinutes, cleanupDeadlineMinutes } =
     provider;
@@ -365,7 +377,8 @@ function evaluate(input, label, checkOrder, pricing = price(input.provider, labe
     volume_cleanup_unverified:
       provider.ownedPersistentVolumes > 0 && provider.volumeDisposalControl !== "verified",
     per_task_duration_exceeded: durationMinutes > policy.perTask.maxDurationMinutes,
-    per_task_budget_exceeded: gross !== null && gross > BigInt(policy.perTask.maxCostUnits),
+    per_task_budget_exceeded:
+      gross !== null && taskExposureCostUnits + gross > BigInt(policy.perTask.maxCostUnits),
     workspace_concurrency_exceeded: concurrencyExceeded("workspace"),
     tenant_concurrency_exceeded: concurrencyExceeded("tenant"),
     workspace_period_cap_exceeded: periodExceeded("workspace"),
@@ -561,6 +574,18 @@ function lifecycle(input, foreignQuotes = []) {
   let clock = input.evaluatedAt;
   const counters = { vendorAllocateCalls: 0, vendorCleanupCalls: 0, ledgerReleases: 0 };
 
+  // Each target models a separate intent on this one scoped lease. Prior released
+  // allocations retain their final settled gross for cumulative task-budget accounting.
+  function releasedTaskCostUnits(label) {
+    let total = 0n;
+    for (const { snapshot: prior } of store.allocations.values()) {
+      if (prior.reservation !== "released") continue;
+      compare(typeof prior.settledCostUnits, "string", `${label}: released task settled gross`);
+      total += BigInt(prior.settledCostUnits);
+    }
+    return total;
+  }
+
   function post(activeDelta, reservedDelta, settledDelta) {
     for (const scope of scopes) {
       const usageScope = store.usage[scope];
@@ -729,6 +754,7 @@ function lifecycle(input, foreignQuotes = []) {
         label,
         undefined,
         pricing,
+        releasedTaskCostUnits(label),
       );
     if (action === "consumeSharedQuota") {
       requireThat(
@@ -776,10 +802,12 @@ function lifecycle(input, foreignQuotes = []) {
     }
     if (action === "allocate") {
       requireThat(quoteId, `${label}: allocate requires quoteId`);
-      if (record)
-        return record.quoteId === quoteId
-          ? result("accepted", snapshot)
-          : result("INTENT_CONFLICT");
+      if (record) {
+        if (record.quoteId !== quoteId) return result("INTENT_CONFLICT");
+        if (snapshot.state === "reserved" && reached(at, snapshot.expiresAt))
+          requestRelease(record, label);
+        return result("accepted", snapshot);
+      }
       const quote = quotes.get(quoteId);
       if (quote?.target !== target) return result("QUOTE_MISMATCH");
       if ([...allocations.values()].some((item) => item.snapshot.state !== "released")) {
@@ -1469,7 +1497,7 @@ function main() {
       const label = `${name} ${id}`;
       const resolved = resolve(input, label);
       validate(api, schemas.QuoteRequest, resolved.request, `${label} wire request`);
-      const actual = evaluate(resolved, label, checkOrder);
+      const actual = evaluate(resolved, label, checkOrder, undefined, 0n);
       if (name === "example-decisions-allowed.json") compare(actual.allowed, true, label);
       if (name === "example-decisions-denied.json") compare(actual.allowed, false, label);
       compare(actual, expected, label);

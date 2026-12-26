@@ -15,6 +15,10 @@ paths:
         Before a fresh quote, apply due cleanup-deadline suspensions for held allocations
         that may have been dispatched and lack confirmed cleanup. A provably unsent hold
         does not trigger suspension but still counts against admission limits until cancelled.
+        Evaluate per-task budget against cumulative gross: final settled gross from prior
+        released allocations on the same scoped issue and lease plus incoming gross. If durable
+        cumulative accounting cannot demonstrate that exposure, deny sequential replacement
+        under the same task budget.
       requestBody:
         required: true
         content:
@@ -38,10 +42,13 @@ paths:
       x-required-permission: worker-capacity.compute.allocate
       summary: Revalidate a quote and durably reserve before any vendor allocation call.
       description: >-
-        After scope authorization, check the accepted intent first: replay matching parameters
-        without holding or returning quota again, or return INTENT_CONFLICT before any quote
-        lookup. For a first allocation, look up quotes only in the authorized scope. Missing,
-        foreign, or different-intent or different-lease
+        After scope authorization, check the accepted intent first: return INTENT_CONFLICT for
+        different parameters before any quote lookup. A matching accepted replay of a
+        provably unsent reserved allocation at or after expiresAt first applies the due
+        zero-settlement cancellation and returns the released snapshot; repeats do not hold or
+        return quota again. For a first allocation, revalidate cumulative per-task gross
+        against prior released settled gross plus incoming gross. Look up quotes only in the
+        authorized scope. Missing, foreign, or different-intent or different-lease
         quotes return the same QUOTE_MISMATCH before any live-lease conflict. A matching quote
         for a second live allocation returns INTENT_CONFLICT. Apply due cleanup-deadline
         suspensions only for held allocations that may have been dispatched and lack confirmed

@@ -64,8 +64,13 @@ Kickoff has **zero paid allowance** (`paidAllowanceCostUnits: "0"`). Separate se
 limits are `perTask.maxDurationMinutes` and `perTask.maxCostUnits`,
 `workspace.maxConcurrentLeases` and `workspace.periodCapCostUnits`, and
 `tenant.maxConcurrentLeases` and `tenant.periodCapCostUnits`. Use gross, not billable,
-for task and period caps, even for included capacity. Count each held lease once in
-each applicable scope; evaluate period reserved + period settled + the new gross.
+for task and period caps, even for included capacity. For `perTask.maxCostUnits`,
+cumulative task exposure is the final settled gross of prior released allocations on
+the same scoped `(issueId, leaseId)` plus incoming gross; exceeding the cap denies
+`per_task_budget_exceeded`. Durable cumulative task accounting must demonstrate that
+exposure; if it cannot, deny sequential replacement under the same task budget instead
+of treating prior exposure as zero. Count each held lease once in each applicable
+scope; evaluate period reserved + period settled + the new gross.
 Allocate atomically against both scopes' counters and any shared entitlement. Record
 the applicable accounting periods on the hold; time or period rollover does not clear
 ownership, concurrency, unresolved exposure, or a scope suspension. Each scope also
@@ -94,7 +99,7 @@ no quote or reservation:
 | 11    | `execution_deadline_unbounded`   | Invalid or absent runtime/cleanup bound, unverified deletion control, or verified price lacking storage coverage through deletion |
 | 12    | `volume_cleanup_unverified`      | Allocation-owned persistent volumes have no verified disposal control                                                             |
 | 13    | `per_task_duration_exceeded`     | Request exceeds `perTask.maxDurationMinutes`                                                                                      |
-| 14    | `per_task_budget_exceeded`       | Gross exceeds `perTask.maxCostUnits`                                                                                              |
+| 14    | `per_task_budget_exceeded`       | Cumulative task gross exceeds `perTask.maxCostUnits`                                                                              |
 | 15    | `workspace_concurrency_exceeded` | Workspace active/held leases + 1 exceeds its limit                                                                                |
 | 16    | `tenant_concurrency_exceeded`    | Tenant active/held leases + 1 exceeds its limit                                                                                   |
 | 17    | `workspace_period_cap_exceeded`  | Workspace period reserved + period settled + gross exceeds its cap                                                                |
@@ -120,7 +125,10 @@ After scope authorization, `allocate` uses this precedence:
 
 1. If this scoped intent already has an accepted allocation, matching accepted
    `quoteId` and parameters replay its current snapshot, even after expiry, release,
-   or restart. Any difference returns `INTENT_CONFLICT` without looking up the quote.
+   or restart. For a provably never-dispatched `reserved` hold, a matching replay at or
+   after `expiresAt` first applies the due cancellation and returns the released snapshot;
+   repeats neither return quota again nor hold it. Any difference returns
+   `INTENT_CONFLICT` without looking up the quote.
 2. Otherwise resolve the quote only inside the authorized scope. Missing and foreign
    quotes, and local quotes bound to a different lease or intent, return the same
    generic `QUOTE_MISMATCH` before testing for a live-lease conflict. Never query
@@ -142,7 +150,8 @@ scopes. Do not silently substitute another account, mode, or entitlement. A deni
 or conflicting request creates no reservation and makes no vendor call. Return
 provably unused native quota once to the admitted billing binding, never to a
 replacement entitlement. Do not return consumed quota without authoritative quota
-evidence. Replaying an accepted intent neither holds nor returns quota again.
+evidence. A replay that applies due expiry cancellation returns unused quota once;
+every other accepted replay neither holds nor returns quota again.
 
 Persist the canonical fingerprint, scoped idempotency record, initial `reserved`
 allocation, and gross hold in one durable commit before any vendor allocation call.
@@ -190,8 +199,10 @@ continue reconciling. Process all such due suspensions before fresh quote or all
 admission, including on another intent and even if no expiry or recovery sweep has run.
 A provably never-dispatched `reserved` hold does not trigger deletion-deadline
 suspension; it still counts against admission limits until cancelled. The first
-recovery at or after `expiresAt`, including at `cleanupDeadlineAt`, cancels it with
-zero settlement and releases the hold and quota without vendor calls or suspension.
+recovery at or after `expiresAt` cancels it with zero settlement and releases the hold
+and quota without vendor calls or suspension. This includes recovery at
+`cleanupDeadlineAt` and a matching accepted `allocate` replay; repeated replays do not
+return quota again.
 For possible vendor exposure, the deadline never proves deletion, ends vendor
 charges, releases a hold, or clears a suspension.
 
@@ -199,8 +210,10 @@ charges, releases a hold, or clears a suspension.
 
 `observe` returns the current durable allocation without mutation. It neither
 processes deadlines nor sends queued cleanup, including after a crash. Revisions
-are monotonically increasing decimal strings, compared as integers. Replay, timeout
-without new facts, and observation of unchanged state do not advance revision.
+are monotonically increasing decimal strings, compared as integers. Replay that does
+not apply a due transition, timeout without new facts, and observation of unchanged
+state do not advance revision; a matching replay that cancels an expired unsent hold
+advances it once for that release.
 Reconcile and release optionally compare `expectedRevision` to the current durable
 revision before any mutation or provider effect; mismatch is `STALE_REVISION`.
 Without that guard, duplicate release returns current state without a second cleanup
