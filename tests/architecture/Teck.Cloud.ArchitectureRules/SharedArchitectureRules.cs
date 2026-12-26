@@ -59,5 +59,6 @@ public static class SharedArchitectureRules
         DomainEventRules.DomainEventsShouldBeSealed(architecture, domainAssembly);
         ValidationRules.ValidatorsShouldBeSealed(architecture, applicationAssembly);
         ReadModelRules.ReadModelsShouldHaveExplicitNames(infrastructureAssembly);
+        ReadModelRules.ConfigurationsShouldMatchTheirContext(infrastructureAssembly);
     }
 }

@@ -1,0 +1,13 @@
+{
+  "targets": {
+    "container:build": {
+      "executor": "nx:run-commands",
+      "dependsOn": [],
+      "cache": false,
+      "inputs": ["default", "^default", "{workspaceRoot}/tools/build-service-image.mjs"],
+      "options": {
+        "command": "node tools/build-service-image.mjs SampleService.Host"
+      }
+    }
+  }
+}

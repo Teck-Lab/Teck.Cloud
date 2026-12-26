@@ -1,64 +1,132 @@
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { documentationOnly } from "./documentation-only.mjs";
 
 const documentation = /^(?:docs\/|openspec\/|\.github\/(?!workflows\/ci\.yml$))|\.mdx?$/;
+const contract = /^contracts\/.*\.(?:proto|json|yaml)$/;
+const nonDoc = (file) => !documentation.test(file);
 const web =
   /^src\/(?:apps\/keycloak-theme\/(?:src\/|public\/|tailwind\.)|packages\/(?:ui|styles|design-tokens)\/)/;
+const deployed = new Set(["keycloak-theme", "Identity.TestHost", "Identity.ClusterProbe"]);
 const platform =
-  /^(?:deployment\/|src\/aspire\/|src\/apps\/keycloak-theme\/image\/|tests\/(?:e2e\/kubernetes|fixtures\/Identity\.)|\.github\/workflows\/ci\.yml$|nx\.json$)/;
-// Exercise the second configuration when the paths that distinguish the modes change.
+  /^(?:deployment\/|tests\/e2e\/kubernetes\/|src\/aspire\/Teck\.Cloud\.AppHost\/|src\/apps\/keycloak-theme\/|tests\/fixtures\/Identity\.(?:TestHost|ClusterProbe)\/|tests\/e2e\/web\/Identity\.E2ETests\/IdentityProvisioner\.cs$)/;
+const sharedBuild =
+  /^(?:\.dockerignore|\.editorconfig|\.node-version|\.nxignore|Directory\.(?:Build|Packages|Solution)\.(?:props|targets)|Teck\.Cloud\.slnx|bun\.lock|(?:global|nx|package|stylecop|tsconfig(?:\.base)?)\.json|nuget\.config)$/;
 const modeSelection =
-  /^(?:src\/aspire\/Teck\.Cloud\.AppHost\/(?:KindHostingExtensions|KindIdentityHostingExtensions|StartupPreflight)\.cs|tests\/e2e\/kubernetes\/Kind\.E2ETests\/ClusterTests\.cs)$/;
+  /^(?:tools\/ci-scope\.mjs|\.github\/workflows\/ci\.yml|deployment\/local\/identity\/ambient\.yaml|src\/aspire\/Teck\.Cloud\.AppHost\/(?:KindHostingExtensions|KindIdentityHostingExtensions|StartupPreflight)\.cs|tests\/e2e\/kubernetes\/Kind\.E2ETests\/(?:(?:ClusterTests|KindProtectedPathProof|IdentityDeploymentProof|PlatformProof)\.cs|ProtectedPathManifests\/ambient\.yaml))$/;
 
-export function selectLanes(files, targets, baseRef) {
-  const child = baseRef.startsWith("integration/");
-  const changed = files.filter((file) => !documentation.test(file));
-  const backend = changed.some((file) => !web.test(file) && !file.startsWith("deployment/"));
-  const kubernetes = changed.some((file) => platform.test(file));
-  const modes = [];
-  if (kubernetes && !child) modes.push("full");
-  if (kubernetes && (child || changed.some((file) => modeSelection.test(file)))) {
-    modes.push("sandbox");
+// A removed project can disappear from the head graph. Only exempt ordinary application
+// files whose owning project survives, not shared, linked or unowned build inputs.
+export function uncertainDeletion(files, before, after) {
+  const current = new Set(after);
+  const stableApps = before
+    .filter(
+      (file) =>
+        /^src\/(?:apps|services)\/.*\/(?:[^/]+\.csproj|package\.json|project\.json)$/.test(file) &&
+        current.has(file),
+    )
+    .map((file) => `${path.posix.dirname(file)}/`);
+  const previous = new Set(before);
+  return files.some(
+    (file) =>
+      previous.has(file) &&
+      !current.has(file) &&
+      nonDoc(file) &&
+      !contract.test(file) &&
+      !stableApps.some((root) => file.startsWith(root)),
+  );
+}
+
+function kindModes(changed, images, child, eventName, manualKindMode, uncertainPlatformImpact) {
+  if (eventName === "workflow_dispatch") {
+    assert(["sandbox", "full", "both"].includes(manualKindMode), "Invalid or missing kind_mode");
+    return manualKindMode === "both" ? ["full", "sandbox"] : [manualKindMode];
   }
-  const aspire = targets.aspire.length > 0;
+  assert(manualKindMode === undefined || manualKindMode === "", "kind_mode requires dispatch");
+  assert(["pull_request", "merge_group", "push"].includes(eventName), "Unknown CI event");
+  if (child || !changed.length) return [];
+  if (
+    changed.some(
+      (file) => modeSelection.test(file) || (platform.test(file) && /sandbox/i.test(file)),
+    )
+  )
+    return ["full", "sandbox"];
+  return uncertainPlatformImpact ||
+    images.some((name) => deployed.has(name)) ||
+    changed.some((file) => platform.test(file) || sharedBuild.test(file))
+    ? ["full"]
+    : [];
+}
+
+/** @param {{eventName: string, manualKindMode?: string, uncertainPlatformImpact?: boolean}} options */
+export function selectLanes(
+  files,
+  targets,
+  baseRef,
+  { eventName, manualKindMode, uncertainPlatformImpact = false },
+) {
+  const child = eventName === "pull_request" && baseRef.startsWith("integration/");
+  const docsOnly = eventName !== "workflow_dispatch" && documentationOnly(files);
+  const changed = docsOnly ? [] : files.filter(nonDoc);
+  const backend = changed.some((file) => !web.test(file) && !file.startsWith("deployment/"));
+  const modes = kindModes(
+    changed,
+    targets.images,
+    child,
+    eventName,
+    manualKindMode,
+    uncertainPlatformImpact,
+  );
+  const kubernetes = modes.length > 0;
+  const aspire = !docsOnly && targets.aspire.length > 0;
   const staticHandlers = backend && targets.static.length > 0;
-  const theme = targets.images.includes("keycloak-theme");
+  const theme = !docsOnly && targets.images.includes("keycloak-theme");
+  const imageProjects = docsOnly ? [] : targets.images.filter((name) => name !== "keycloak-theme");
+  for (const project of imageProjects) assert.match(project, /^[A-Za-z0-9][\w.-]*$/);
   return {
     child,
-    incremental: child && backend,
+    docsOnly,
     web:
       changed.length > 0 &&
       changed.every((file) => web.test(file)) &&
       targets.aspire.includes("Identity.E2ETests"),
-    coverage: backend,
+    backend,
     static: staticHandlers,
     aspire,
     kubernetes,
     modes,
     theme,
     identity: backend || aspire || kubernetes || theme,
-    images: targets.images.some((name) => name !== "keycloak-theme"),
+    images: imageProjects.length > 0,
+    image_projects: imageProjects,
   };
 }
 
-if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const files = execFileSync(
-    "git",
-    ["diff", "--no-renames", "--name-only", "-z", process.env.NX_BASE, process.env.NX_HEAD],
-    { encoding: "utf8" },
-  )
-    .split("\0")
-    .filter(Boolean);
-  const affected = (target) =>
-    JSON.parse(
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const { NX_BASE, NX_HEAD, GITHUB_EVENT_NAME, GITHUB_BASE_REF, TECK_CI_KIND_MODE } = process.env;
+  const paths = (...args) =>
+    execFileSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 })
+      .split("\0")
+      .filter(Boolean);
+  const files = paths("diff", "--no-renames", "--name-only", "-z", NX_BASE, NX_HEAD);
+  const snapshot = (ref) => paths("ls-tree", "-r", "--name-only", "-z", ref);
+  const affected = (target) => {
+    const names = JSON.parse(
       execFileSync(
         "bun",
         ["run", "nx", "show", "projects", "--affected", `--with-target=${target}`, "--json"],
         { encoding: "utf8" },
       ),
     );
+    assert(
+      Array.isArray(names) && names.every((name) => typeof name === "string" && name),
+      "Invalid Nx project list",
+    );
+    return names;
+  };
   const plan = selectLanes(
     files,
     {
@@ -66,7 +134,12 @@ if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
       aspire: affected("test:e2e"),
       static: affected("verify:static"),
     },
-    process.env.GITHUB_BASE_REF ?? "",
+    GITHUB_BASE_REF ?? "",
+    {
+      eventName: GITHUB_EVENT_NAME,
+      manualKindMode: TECK_CI_KIND_MODE,
+      uncertainPlatformImpact: uncertainDeletion(files, snapshot(NX_BASE), snapshot(NX_HEAD)),
+    },
   );
   console.table(plan);
   fs.appendFileSync(

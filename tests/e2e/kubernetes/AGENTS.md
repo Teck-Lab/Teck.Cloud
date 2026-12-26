@@ -1,6 +1,6 @@
 # Kubernetes deployment E2E
 
-Read [local development](../../../docs/local-development.md) and
+Read [local development](../../../docs/development/local-development.md) and
 [deployment guidance](../../../deployment/README.md).
 
 - Aspire/KIND creates a unique disposable cluster with its own kubeconfig. Never

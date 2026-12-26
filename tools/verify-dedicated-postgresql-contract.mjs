@@ -6,14 +6,13 @@ import { parse } from "yaml";
 
 const root =
   process.env.TECK_CONTRACT_ROOT ??
-  path.resolve(
-    path.dirname(fileURLToPath(import.meta.url)),
-    "../docs/contracts/dedicated-postgresql/v1",
-  );
-const openApi = parse(fs.readFileSync(path.join(root, "openapi.yaml"), "utf8"));
-const signalR = JSON.parse(fs.readFileSync(path.join(root, "signalr-events.schema.json"), "utf8"));
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../contracts/dedicated-postgresql");
+const openApi = parse(fs.readFileSync(path.join(root, "http/v1", "openapi.yaml"), "utf8"));
+const signalR = JSON.parse(
+  fs.readFileSync(path.join(root, "events/v1", "signalr-events.schema.json"), "utf8"),
+);
 const realtimeSubscription = JSON.parse(
-  fs.readFileSync(path.join(root, "realtime-subscription.schema.json"), "utf8"),
+  fs.readFileSync(path.join(root, "events/v1", "realtime-subscription.schema.json"), "utf8"),
 );
 
 function schemaErrors(schema, value, path = "$", seen = new Set(), document = openApi) {
@@ -286,7 +285,7 @@ const catalogExamples = [
 ];
 const catalogItems = [];
 for (const [fileName, expectedKind] of catalogExamples) {
-  const catalog = JSON.parse(fs.readFileSync(path.join(root, fileName), "utf8"));
+  const catalog = JSON.parse(fs.readFileSync(path.join(root, "examples/v1", fileName), "utf8"));
   assertMatches({ $ref: "#/components/schemas/OfferingCatalogResponse" }, catalog, fileName);
   assert.equal(catalog.items.length, 1, `${fileName} has one tier fixture`);
   const [offering] = catalog.items;
@@ -335,7 +334,7 @@ assert.ok(
   "authoritative offerings route is required",
 );
 const exampleFiles = fs
-  .readdirSync(root)
+  .readdirSync(path.join(root, "examples/v1"))
   .filter((name) => name.endsWith(".json") && name.startsWith("example-"));
 const requiredFixtures = [
   "example-payment-pending.json",
@@ -359,7 +358,7 @@ for (const [name, example] of Object.entries(openApi.components.examples)) {
 }
 
 for (const file of exampleFiles) {
-  const example = JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
+  const example = JSON.parse(fs.readFileSync(path.join(root, "examples/v1", file), "utf8"));
   if (example.kind === "paymentPendingOrder") {
     assertMatches({ $ref: "#/components/schemas/CustomerOrder" }, example.order, file);
     assert.equal(example.order.status, "paymentPending");
@@ -498,17 +497,17 @@ for (const file of exampleFiles) {
 }
 
 const pending = JSON.parse(
-  fs.readFileSync(path.join(root, "example-payment-pending.json"), "utf8"),
+  fs.readFileSync(path.join(root, "examples/v1", "example-payment-pending.json"), "utf8"),
 );
 assert.match(pending.order.priceSnapshot.capturedAt, /Z$/, "payment price snapshot uses UTC");
 const progress = JSON.parse(
-  fs.readFileSync(path.join(root, "example-migration-progress.json"), "utf8"),
+  fs.readFileSync(path.join(root, "examples/v1", "example-migration-progress.json"), "utf8"),
 );
 assert.equal(progress.snapshot.requiredStepCount, 10);
 assert.equal(progress.snapshot.succeededStepCount, 3);
 assert.equal(progress.snapshot.failedStepCount, 1);
 const manualException = JSON.parse(
-  fs.readFileSync(path.join(root, "example-manual-exception.json"), "utf8"),
+  fs.readFileSync(path.join(root, "examples/v1", "example-manual-exception.json"), "utf8"),
 );
 assert.equal(
   manualException.snapshot.manualException.activationRequired,
@@ -521,12 +520,15 @@ assert.equal(
   "example does not imply activation authorization",
 );
 const problemFixture = JSON.parse(
-  fs.readFileSync(path.join(root, "example-problems.json"), "utf8"),
+  fs.readFileSync(path.join(root, "examples/v1", "example-problems.json"), "utf8"),
 );
 for (const problem of problemFixture.examples)
   assertMatches({ $ref: "#/components/schemas/Problem" }, problem, "problem fixture");
 const signalRFixture = JSON.parse(
-  fs.readFileSync(path.join(root, "example-stale-overlapping-notifications.json"), "utf8"),
+  fs.readFileSync(
+    path.join(root, "examples/v1", "example-stale-overlapping-notifications.json"),
+    "utf8",
+  ),
 );
 for (const hint of [signalRFixture.stale, signalRFixture.overlapping])
   assert.deepEqual(

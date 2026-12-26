@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const contractRoot = path.join(repoRoot, "docs/contracts/dedicated-postgresql/v1");
+const contractRoot = path.join(repoRoot, "contracts/dedicated-postgresql");
 const verifier = path.join(repoRoot, "tools/verify-dedicated-postgresql-contract.mjs");
 
 function verify(mutator) {
@@ -66,7 +66,7 @@ test("checker rejects catalog claims that contradict launch-tier capabilities", 
   ];
   for (const [label, fileName, mutate] of cases) {
     const result = verify((directory) => {
-      const fixturePath = path.join(directory, fileName);
+      const fixturePath = path.join(directory, "examples/v1", fileName);
       const fixture = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
       mutate(fixture.items[0]);
       fs.writeFileSync(fixturePath, JSON.stringify(fixture));
@@ -77,7 +77,7 @@ test("checker rejects catalog claims that contradict launch-tier capabilities", 
 
 test("checker rejects tenant-supplied scope in customer order requests", () => {
   const result = verify((directory) => {
-    const specPath = path.join(directory, "openapi.yaml");
+    const specPath = path.join(directory, "http/v1", "openapi.yaml");
     const spec = fs
       .readFileSync(specPath, "utf8")
       .replace(
@@ -92,7 +92,7 @@ test("checker rejects tenant-supplied scope in customer order requests", () => {
 
 test("checker rejects wrong progress totals in a fixture", () => {
   const result = verify((directory) => {
-    const fixturePath = path.join(directory, "example-migration-progress.json");
+    const fixturePath = path.join(directory, "examples/v1", "example-migration-progress.json");
     const fixture = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
     fixture.snapshot.failedStepCount = 2;
     fs.writeFileSync(fixturePath, JSON.stringify(fixture));
@@ -103,7 +103,11 @@ test("checker rejects wrong progress totals in a fixture", () => {
 
 test("checker rejects SignalR payloads that carry more than an opaque hint", () => {
   const result = verify((directory) => {
-    const fixturePath = path.join(directory, "example-stale-overlapping-notifications.json");
+    const fixturePath = path.join(
+      directory,
+      "examples/v1",
+      "example-stale-overlapping-notifications.json",
+    );
     const fixture = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
     fixture.stale.arguments[0].status = "complete";
     fs.writeFileSync(fixturePath, JSON.stringify(fixture));
@@ -114,7 +118,7 @@ test("checker rejects SignalR payloads that carry more than an opaque hint", () 
 
 test("checker rejects examples that imply manual activation", () => {
   const result = verify((directory) => {
-    const fixturePath = path.join(directory, "example-manual-exception.json");
+    const fixturePath = path.join(directory, "examples/v1", "example-manual-exception.json");
     const fixture = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
     fixture.snapshot.manualException.activatedAt = "2026-11-20T12:00:00Z";
     fs.writeFileSync(fixturePath, JSON.stringify(fixture));
@@ -124,7 +128,11 @@ test("checker rejects examples that imply manual activation", () => {
 });
 test("checker rejects reconnect snapshots fetched before resubscription completion", () => {
   const result = verify((directory) => {
-    const fixturePath = path.join(directory, "example-stale-overlapping-notifications.json");
+    const fixturePath = path.join(
+      directory,
+      "examples/v1",
+      "example-stale-overlapping-notifications.json",
+    );
     const fixture = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
     fixture.reconnect.completion.invocationId = "999";
     fs.writeFileSync(fixturePath, JSON.stringify(fixture));
@@ -134,7 +142,11 @@ test("checker rejects reconnect snapshots fetched before resubscription completi
 });
 test("checker rejects void success completions with result or error fields", () => {
   const result = verify((directory) => {
-    const fixturePath = path.join(directory, "example-stale-overlapping-notifications.json");
+    const fixturePath = path.join(
+      directory,
+      "examples/v1",
+      "example-stale-overlapping-notifications.json",
+    );
     const fixture = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
     fixture.reconnect.completion.error = "RESOURCE_NOT_VISIBLE";
     fs.writeFileSync(fixturePath, JSON.stringify(fixture));
@@ -144,7 +156,7 @@ test("checker rejects void success completions with result or error fields", () 
 });
 test("checker rejects SignalR schema without normative failure recovery text", () => {
   const result = verify((directory) => {
-    const schemaPath = path.join(directory, "signalr-events.schema.json");
+    const schemaPath = path.join(directory, "events/v1", "signalr-events.schema.json");
     const schema = JSON.parse(fs.readFileSync(schemaPath, "utf8"));
     schema.description = "OperationChanged notifications are hints only.";
     fs.writeFileSync(schemaPath, JSON.stringify(schema));
@@ -155,7 +167,11 @@ test("checker rejects SignalR schema without normative failure recovery text", (
 
 test("checker rejects unknown subscription failure codes", () => {
   const result = verify((directory) => {
-    const fixturePath = path.join(directory, "example-stale-overlapping-notifications.json");
+    const fixturePath = path.join(
+      directory,
+      "examples/v1",
+      "example-stale-overlapping-notifications.json",
+    );
     const fixture = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
     fixture.subscriptionFailureExamples.unavailable.error = "INTERNAL_ERROR";
     fs.writeFileSync(fixturePath, JSON.stringify(fixture));
@@ -169,7 +185,11 @@ test("checker rejects unknown subscription failure codes", () => {
 
 test("checker rejects subscription failures with result payloads", () => {
   const result = verify((directory) => {
-    const fixturePath = path.join(directory, "example-stale-overlapping-notifications.json");
+    const fixturePath = path.join(
+      directory,
+      "examples/v1",
+      "example-stale-overlapping-notifications.json",
+    );
     const fixture = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
     fixture.subscriptionFailureExamples.notVisible.result = null;
     fs.writeFileSync(fixturePath, JSON.stringify(fixture));
@@ -183,7 +203,7 @@ test("checker rejects subscription failures with result payloads", () => {
 
 test("checker rejects client subscription requests that supply tenant or group scope", () => {
   const result = verify((directory) => {
-    const schemaPath = path.join(directory, "realtime-subscription.schema.json");
+    const schemaPath = path.join(directory, "events/v1", "realtime-subscription.schema.json");
     const schema = JSON.parse(fs.readFileSync(schemaPath, "utf8"));
     schema.$defs.subscribeToOrder.properties.arguments.prefixItems[0].properties.tenantId = {
       type: "string",

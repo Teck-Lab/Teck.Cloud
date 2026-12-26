@@ -12,7 +12,13 @@ const technicalDomainFolders = new Set([
   "errors",
   "services",
 ]);
-const applicationSupportFolders = new Set(["Responses", "ReadModels", "Mapping", "EventHandlers"]);
+const applicationSupportFolders = new Set([
+  "Ports",
+  "Responses",
+  "ReadModels",
+  "Mapping",
+  "EventHandlers",
+]);
 const applicationUseCaseFolders = new Set(["Commands", "Queries", "Handlers", "Validators"]);
 const applicationRootFiles = new Set([
   "DependencyInjection.cs",

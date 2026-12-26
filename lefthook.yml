@@ -1,0 +1,32 @@
+glob_matcher: doublestar
+
+pre-commit:
+  parallel: true
+  jobs:
+    - name: Gitleaks
+      run: gitleaks git --pre-commit --staged --redact --no-banner
+    - name: Biome
+      run: bun run biome check --staged --no-errors-on-unmatched
+    - name: C# formatting
+      glob: "**/*.cs"
+      run: dotnet format whitespace . --folder --verify-no-changes --include {staged_files}
+    - name: Terraform formatting
+      glob: "**/*.{tf,tfvars,tftest.hcl,tfmock.hcl}"
+      run: terraform fmt -check {staged_files}
+    - name: YAML
+      glob: "**/*.{yaml,yml}"
+      run: node tools/check-yaml.mjs {staged_files}
+    - name: Actionlint
+      glob: ".github/workflows/*.{yaml,yml}"
+      run: actionlint {staged_files}
+
+commit-msg:
+  jobs:
+    - name: Commitlint
+      run: node tools/check-pr-title.mjs --commit-msg {1}
+
+pre-push:
+  jobs:
+    - name: Affected builds, type checks and unit tests
+      use_stdin: true
+      run: node tools/pre-push.mjs

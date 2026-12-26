@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Teck.Cloud.Commerce.Orders.Host</RootNamespace>
+    <GenerateSerializerContexts>true</GenerateSerializerContexts>
+    <GeneratorCliVersion>9.0.0</GeneratorCliVersion>
+    <SerializerContextOutputPath>$(BaseIntermediateOutputPath)$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/FastEndpoints</SerializerContextOutputPath>
+    <!-- The alternate lockfile is a restore input only; never an SDK default item. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);packages.codegen.lock.json</DefaultItemExcludes>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(CommerceWolverineCodegen)' == 'true'">
+    <DefineConstants>$(DefineConstants);COMMERCE_WOLVERINE_CODEGEN</DefineConstants>
+    <NuGetLockFilePath>packages.codegen.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Include both generated inputs even on a clean build, before the files exist. -->
+    <Compile Include="$(SerializerContextOutputPath)/SerializerContexts.g.cs" />
+    <Compile Include="$(SerializerContextOutputPath)/SerializerContextExtensions.g.cs" />
+    <Content Remove="dotnet-tools.json" />
+    <PackageReference Include="ErrorOr" />
+    <PackageReference Include="FastEndpoints.Generator" PrivateAssets="all" />
+    <PackageReference Include="Grpc.AspNetCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Riok.Mapperly" PrivateAssets="all" />
+    <PackageReference Include="WolverineFx" />
+    <PackageReference Include="WolverineFx.RabbitMQ" />
+    <PackageReference Include="ZiggyCreatures.FusionCache" />
+    <ProjectReference Include="../Orders.Application/Orders.Application.csproj" />
+    <ProjectReference Include="../Orders.Domain/Orders.Domain.csproj" />
+    <ProjectReference Include="../Orders.Infrastructure/Orders.Infrastructure.csproj" />
+    <ProjectReference Include="../../../../shared/Commerce.Contracts/Commerce.Contracts.csproj" />
+    <ProjectReference Include="../../../../shared/SharedKernel.Infrastructure/SharedKernel.Infrastructure.csproj" />
+    <ProjectReference Include="../../../../shared/SharedKernel.Persistence/SharedKernel.Persistence.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(CommerceWolverineCodegen)' == 'true'">
+    <PackageReference Include="WolverineFx.RuntimeCompilation" PrivateAssets="all" />
+    <Compile Remove="Internal/Generated/**/*.cs" />
+  </ItemGroup>
+  <Target Name="RejectCommerceCodegenPublish"
+          BeforeTargets="PrepareForPublish"
+          Condition="'$(CommerceWolverineCodegen)' == 'true'">
+    <Error Code="TECKCOMMERCE001" Text="Commerce handler generation build cannot be published." />
+  </Target>
+</Project>

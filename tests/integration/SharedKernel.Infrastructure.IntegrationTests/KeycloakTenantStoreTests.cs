@@ -1,8 +1,8 @@
 using System.Text.Json.Nodes;
+using Integration.Containers;
 using Microsoft.Extensions.DependencyInjection;
 using SharedKernel.Persistence.Caching;
 using Shouldly;
-using Testcontainers.Redis;
 using Xunit;
 using ZiggyCreatures.Caching.Fusion;
 
@@ -18,7 +18,7 @@ public sealed partial class KeycloakTenantStoreTests(KeycloakFixture fixture) : 
     public async Task IndependentHostsShareRedisCacheAndKeepCanonicalIdentity()
     {
         var cancellation = TestContext.Current.CancellationToken;
-        await using var redis = new RedisBuilder("redis:8-alpine").Build();
+        await using var redis = new TestRedis();
         await redis.StartAsync(cancellation).ConfigureAwait(true);
         var services = new ServiceCollection();
         _ = services.AddFoundationStandaloneRedis(redis.GetConnectionString());
@@ -34,12 +34,12 @@ public sealed partial class KeycloakTenantStoreTests(KeycloakFixture fixture) : 
         tenant.Identifier.ShouldBe(fixture.OrganizationId);
         tenant.Name.ShouldBe("Fixture tenant");
         left.Handler.Count.ShouldBe(1);
-        (await left.Store.GetByIdentifierAsync(fixture.OrganizationId).ConfigureAwait(true)).ShouldNotBeNull().Id.ShouldBe(tenant.Id);
+        (await left.Store.GetByIdentifierAsync(fixture.OrganizationId, cancellation).ConfigureAwait(true)).ShouldNotBeNull().Id.ShouldBe(tenant.Id);
         left.Handler.Count.ShouldBe(1);
         right.Handler.Unavailable = true;
         (await right.Store.GetAsync(fixture.OrganizationId, cancellation).ConfigureAwait(true)).ShouldNotBeNull().Id.ShouldBe(tenant.Id);
         right.Handler.Count.ShouldBe(0);
-        (await right.Store.GetByIdentifierAsync("fixture").ConfigureAwait(true)).ShouldBeNull();
+        (await right.Store.GetByIdentifierAsync("fixture", cancellation).ConfigureAwait(true)).ShouldBeNull();
         right.Handler.Count.ShouldBe(0);
         await VerifyBackplaneInvalidationAsync(left, right, cancellation).ConfigureAwait(true);
         using var third = new KeycloakStoreClient(fixture.ServerAddress, credentials, second.GetRequiredService<IFusionCache>(), TimeProvider.System, resource: "different-client");
@@ -86,7 +86,7 @@ public sealed partial class KeycloakTenantStoreTests(KeycloakFixture fixture) : 
     public async Task ExpiredRedisSnapshotRechecksProviderBeforeGrantingTenant()
     {
         var cancellation = TestContext.Current.CancellationToken;
-        await using var redis = new RedisBuilder("redis:8-alpine").Build();
+        await using var redis = new TestRedis();
         await redis.StartAsync(cancellation).ConfigureAwait(true);
         var services = new ServiceCollection();
         _ = services.AddFoundationStandaloneRedis(redis.GetConnectionString());

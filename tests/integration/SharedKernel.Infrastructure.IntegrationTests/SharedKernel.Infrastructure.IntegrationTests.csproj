@@ -26,6 +26,8 @@
     <PackageReference Include="Testcontainers.PostgreSql" />
     <PackageReference Include="Testcontainers.RabbitMq" />
     <PackageReference Include="Testcontainers.Redis" />
+    <Compile Include="../../fixtures/Containers/TestRedis.cs" Link="TestRedis.cs" />
+    <Compile Include="../../fixtures/Containers/TestBroker.cs" Link="TestBroker.cs" />
     <PackageReference Include="Testcontainers.Keycloak" />
     <PackageReference Include="Microsoft.Playwright" />
     <ProjectReference Include="../../../src/shared/SharedKernel.Infrastructure/SharedKernel.Infrastructure.csproj" />

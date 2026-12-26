@@ -1,8 +1,10 @@
 # Documentation and instruction maintenance
 
+- Add guides to the [topic index](README.md). Treat archive material as history.
+  Versioned wire formats and fixtures live under [contracts](../contracts/AGENTS.md).
 - Keep one canonical document per responsibility; scoped AGENTS.md files give the
   small set of invariants and links needed at that boundary, not copies of manuals.
-- Read [the instruction map](agent-instructions.md) when adding or moving guidance.
+- Read [the instruction map](development/agent-instructions.md) when adding or moving guidance.
   Paths in AGENTS.md links are relative to that file. Verify all local links.
 - Keep documented behavior aligned with implementation/tests. Distinguish current
   foundations, future service requirements and unverified external configuration.

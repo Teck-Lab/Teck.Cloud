@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.7/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -34,6 +34,14 @@
     }
   },
   "overrides": [
+    {
+      "includes": [
+        "src/apps/admin/src/app/globals.css",
+        "src/apps/storefront/src/app/globals.css",
+        "src/packages/styles/web.css"
+      ],
+      "css": { "parser": { "tailwindDirectives": true } }
+    },
     {
       "includes": ["**/packages.lock.json", "**/packages.static.lock.json"],
       "formatter": {

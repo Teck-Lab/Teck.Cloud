@@ -1,8 +1,8 @@
 # Aspire composition
 
-Read [local development](../../docs/local-development.md) before profile/lifecycle
-changes, [KIND platform](../../docs/kind-platform.md) for operator composition,
-and [Redis Sentinel](../../docs/redis-sentinel.md) before Redis networking.
+Read [local development](../../docs/development/local-development.md) before profile/lifecycle
+changes, [KIND platform](../../docs/platform/kind.md) for operator composition,
+and [Redis Sentinel](../../docs/platform/redis-sentinel.md) before Redis networking.
 
 - AppHost owns the development, sentinel and kind profiles. Add real projects with
   WithReference/WaitFor and explicit Nx runtime dependencies.
@@ -23,5 +23,5 @@ and [Redis Sentinel](../../docs/redis-sentinel.md) before Redis networking.
   duplicated AppHost-specific implementations.
 
 - KIND uses TECK_KIND_MODE: full by default, sandbox only when explicitly selected
-  (the Orca VM supplies it). Keep reduced mode free of Cilium/Istio ambient and
+  in the AppHost environment. Keep reduced mode free of Cilium/Istio ambient and
   never silently downgrade a full-mode failure. Verify both modes after changes.
