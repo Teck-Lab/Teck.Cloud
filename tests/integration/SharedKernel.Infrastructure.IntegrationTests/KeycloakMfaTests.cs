@@ -211,6 +211,114 @@ public sealed class KeycloakMfaTests(KeycloakFixture fixture) : IClassFixture<Ke
         browser.AssertNoScriptErrors();
     }
 
+    /// <summary>A native-error timeout reports sanitized page evidence without raw identifiers or values.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+    public async Task NativeErrorTimeoutReportsSafePageDiagnostics()
+    {
+        await using var browser = await KeycloakBrowser.CreateAsync(fixture).ConfigureAwait(true);
+        _ = await browser.AuthorizeAsync("teck-web").ConfigureAwait(true);
+        var marker = "native-error-sentinel-" + Guid.NewGuid().ToString("N");
+        _ = await browser.Page.EvaluateAsync(
+            "marker => {" +
+            "const node = document.createElement('div');" +
+            "node.id = 'native-error-sentinel';" +
+            "node.hidden = true;" +
+            "node.textContent = marker;" +
+            "document.body.appendChild(node);" +
+            "history.replaceState(null, '', location.pathname + '?sentinel=' + encodeURIComponent(marker) + '#fragment-' + marker);" +
+            "}",
+            marker).ConfigureAwait(true);
+        browser.Page.SetDefaultTimeout(250);
+        var expectedPageId = "missing-" + marker + ".ftl";
+
+        var failure = await Should.ThrowAsync<TimeoutException>(() => browser.AssertNativeErrorAsync(expectedPageId)).ConfigureAwait(true);
+
+        failure.Message.ShouldBe("Keycloak browser failure: stage=native-error; browserError=unavailable; navigationStatus=200; navigationPath=keycloak-realm-path; navigationHasQuery=true; callbackTargeted=false; finalPath=keycloak-realm-path; callbackListener=unknown");
+        failure.Message.ShouldNotContain(marker);
+        failure.Message.ShouldNotContain(expectedPageId);
+        failure.InnerException.ShouldBeNull();
+    }
+
+    /// <summary>A native-error wait on a closed page reports unavailable evidence without a cached classification.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+    public async Task NativeErrorClosedPageReportsUnavailableEvidence()
+    {
+        await using var browser = await KeycloakBrowser.CreateAsync(fixture).ConfigureAwait(true);
+        await browser.Page.CloseAsync().ConfigureAwait(true);
+
+        var failure = await Should.ThrowAsync<Microsoft.Playwright.PlaywrightException>(() => browser.AssertNativeErrorAsync("error.ftl")).ConfigureAwait(true);
+
+        failure.Message.ShouldBe("Keycloak browser failure: stage=native-error; browserError=unavailable; navigationStatus=unavailable; navigationPath=unavailable; navigationHasQuery=unavailable; callbackTargeted=unavailable; finalPath=unavailable; callbackListener=unknown");
+        failure.InnerException.ShouldBeNull();
+    }
+
+    /// <summary>A closed page does not report its cached URL as current final-path evidence.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+    public async Task NativeErrorClosedPageDoesNotReuseCachedUrl()
+    {
+        await using var browser = await KeycloakBrowser.CreateAsync(fixture).ConfigureAwait(true);
+        _ = await browser.AuthorizeAsync("teck-web").ConfigureAwait(true);
+        await browser.Page.CloseAsync().ConfigureAwait(true);
+
+        var failure = await Should.ThrowAsync<Microsoft.Playwright.PlaywrightException>(() => browser.AssertNativeErrorAsync("error.ftl")).ConfigureAwait(true);
+
+        failure.Message.ShouldBe("Keycloak browser failure: stage=native-error; browserError=unavailable; navigationStatus=200; navigationPath=keycloak-realm-path; navigationHasQuery=true; callbackTargeted=false; finalPath=unavailable; callbackListener=unknown");
+        failure.InnerException.ShouldBeNull();
+    }
+
+    /// <summary>An already-canceled caller token stops the native-error wait without closing the page.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+    public async Task NativeErrorWaitHonorsPreCanceledCallerToken()
+    {
+        await using var browser = await KeycloakBrowser.CreateAsync(fixture).ConfigureAwait(true);
+        browser.Page.SetDefaultTimeout(250);
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync().ConfigureAwait(true);
+        browser.CallerCancellation = cancellation.Token;
+
+        _ = await Should.ThrowAsync<OperationCanceledException>(() => browser.AssertNativeErrorAsync("error.ftl")).ConfigureAwait(true);
+
+        browser.Page.IsClosed.ShouldBeFalse();
+    }
+
+    /// <summary>Caller cancellation during the native-error wait closes the page and drains pending browser work.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+    public async Task NativeErrorWaitClosesPageAndDrainsWhenCanceledInFlight()
+    {
+        await using var browser = await KeycloakBrowser.CreateAsync(fixture).ConfigureAwait(true);
+        _ = await browser.AuthorizeAsync("teck-web").ConfigureAwait(true);
+        _ = await browser.Page.EvaluateAsync(
+            "() => {" +
+            "const context = window.kcContext;" +
+            "const currentPageId = context.pageId;" +
+            "window.__nativeErrorProbeReads = 0;" +
+            "Object.defineProperty(context, 'pageId', {" +
+            "configurable: true," +
+            "enumerable: true," +
+            "get() { window.__nativeErrorProbeReads += 1; return currentPageId; }" +
+            "});" +
+            "}").ConfigureAwait(true);
+        using var cancellation = new CancellationTokenSource();
+        browser.CallerCancellation = cancellation.Token;
+        var pending = browser.AssertNativeErrorAsync("error.ftl");
+
+        var observed = await browser.Page.WaitForFunctionAsync(
+            "() => window.__nativeErrorProbeReads > 0",
+            null,
+            new Microsoft.Playwright.PageWaitForFunctionOptions { Timeout = 10000 }).ConfigureAwait(true);
+        await observed.DisposeAsync().ConfigureAwait(true);
+        await cancellation.CancelAsync().ConfigureAwait(true);
+
+        var failure = await Should.ThrowAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken)).ConfigureAwait(true);
+        failure.CancellationToken.IsCancellationRequested.ShouldBeTrue();
+        browser.Page.IsClosed.ShouldBeTrue();
+    }
+
     private async Task AssertRemovedCredentialFailsAsync(KeycloakBrowser browser)
     {
         using var credentials = await fixture.AdminAsync(HttpMethod.Get, "users/" + browser.UserId + "/credentials", body: null, TestContext.Current.CancellationToken).ConfigureAwait(true);

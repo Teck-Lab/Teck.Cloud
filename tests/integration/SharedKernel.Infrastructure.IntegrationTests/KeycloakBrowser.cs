@@ -285,8 +285,25 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
 
     internal async Task AssertNativeErrorAsync(string pageId)
     {
-        var handle = await Page.WaitForFunctionAsync("expected => window.kcContext?.pageId === expected && window.kcContext?.message?.type === 'error'", pageId).ConfigureAwait(false);
-        await handle.DisposeAsync().ConfigureAwait(false);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_runnerCancellation, CallerCancellation);
+        var cancellationToken = cancellation.Token;
+        cancellationToken.ThrowIfCancellationRequested();
+        var boundary = CurrentNavigationBoundary();
+        try
+        {
+            var handle = await RunBrowserActionAsync(
+                () => Page.WaitForFunctionAsync(
+                    "expected => window.kcContext?.pageId === expected && window.kcContext?.message?.type === 'error'",
+                    pageId),
+                cancellationToken).ConfigureAwait(false);
+            await handle.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception exception) when (IsBrowserFailure(exception))
+        {
+            throw await BrowserFailureAsync("native-error", boundary, exception, cancellationToken, probeReadiness: false).ConfigureAwait(false);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
         string.Equals(new Uri(Page.Url).AbsolutePath, "/mfa-callback", StringComparison.Ordinal).ShouldBeFalse();
     }
 
@@ -428,6 +445,11 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
 
     private string ReadFinalPath()
     {
+        if (Page.IsClosed)
+        {
+            return "unavailable";
+        }
+
         string url;
         try
         {
@@ -564,7 +586,7 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         }
     }
 
-    private async Task<Exception> BrowserFailureAsync(string stage, NavigationBoundary boundary, Exception exception, CancellationToken cancellationToken)
+    private async Task<Exception> BrowserFailureAsync(string stage, NavigationBoundary boundary, Exception exception, CancellationToken cancellationToken, bool probeReadiness = true)
     {
         string? browserError = null;
         int? navigationStatus = null;
@@ -588,16 +610,19 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
 
         cancellationToken.ThrowIfCancellationRequested();
         var finalPath = ReadFinalPath();
-        IdentityCallback.Readiness readiness;
-        try
+        var readiness = IdentityCallback.Readiness.Unknown;
+        if (probeReadiness)
         {
-            readiness = await _callback.ProbeReadinessAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception probeException)
-        {
-            _ = probeException;
-            cancellationToken.ThrowIfCancellationRequested();
-            readiness = IdentityCallback.Readiness.Unknown;
+            try
+            {
+                readiness = await _callback.ProbeReadinessAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception probeException)
+            {
+                _ = probeException;
+                cancellationToken.ThrowIfCancellationRequested();
+                readiness = IdentityCallback.Readiness.Unknown;
+            }
         }
 
         cancellationToken.ThrowIfCancellationRequested();
