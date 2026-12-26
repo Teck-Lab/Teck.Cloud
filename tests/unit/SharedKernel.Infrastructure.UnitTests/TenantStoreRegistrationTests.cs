@@ -22,7 +22,7 @@ public sealed class TenantStoreRegistrationTests
         _ = services.AddLogging();
         _ = services.AddSingleton(Substitute.For<IFusionCache>());
         _ = services.AddSingleton(Substitute.For<ITenantDirectory>());
-        _ = services.AddSingleton(Substitute.For<IMultiTenantStore<KeycloakTenantInfo>>());
+        _ = services.AddSingleton(Substitute.For<IMultiTenantStore<KeycloakTenantInfo, string>>());
         _ = services.AddFoundationKeycloakAdmin(new KeycloakAdminClientOptions
         {
             AuthServerUrl = "https://identity.test/",
@@ -36,8 +36,8 @@ public sealed class TenantStoreRegistrationTests
         using var scope = provider.CreateScope();
         var expected = scope.ServiceProvider.GetRequiredService<KeycloakTenantStore>();
         scope.ServiceProvider.GetRequiredService<ITenantDirectory>().ShouldBeSameAs(expected);
-        scope.ServiceProvider.GetRequiredService<IMultiTenantStore<KeycloakTenantInfo>>().ShouldBeSameAs(expected);
+        scope.ServiceProvider.GetRequiredService<IMultiTenantStore<KeycloakTenantInfo, string>>().ShouldBeSameAs(expected);
         scope.ServiceProvider.GetServices<ITenantDirectory>().Count().ShouldBe(1);
-        scope.ServiceProvider.GetServices<IMultiTenantStore<KeycloakTenantInfo>>().Count().ShouldBe(1);
+        scope.ServiceProvider.GetServices<IMultiTenantStore<KeycloakTenantInfo, string>>().Count().ShouldBe(1);
     }
 }

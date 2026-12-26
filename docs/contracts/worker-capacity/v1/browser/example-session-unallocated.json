@@ -1,0 +1,39 @@
+{
+  "kind": "createBrowserSessionResult",
+  "body": {
+    "version": 1,
+    "outcome": "ok",
+    "session": {
+      "sessionId": "bsess_demo_04",
+      "revision": "2",
+      "state": "unallocated",
+      "createdAt": "2026-12-17T12:00:00Z",
+      "updatedAt": "2026-12-17T12:00:01Z",
+      "expiresAt": "2026-12-17T12:15:00Z",
+      "stoppedAt": "2026-12-17T12:00:01Z",
+      "providerId": null,
+      "allocationOutcome": "none",
+      "cleanupOutcome": "notRequired",
+      "budgetReservation": {
+        "reservationId": "bres_demo_04",
+        "currency": "USD",
+        "maxSpendMinor": 0,
+        "reservedDurationSeconds": 900,
+        "state": "releasedUnallocated"
+      },
+      "network": {
+        "mode": "privateDevOrigin",
+        "originRef": "devorigin_demo_01"
+      },
+      "downloads": "deny",
+      "stopReasonCode": "operatorRevoked",
+      "diagnostics": [
+        {
+          "code": "NO_ALLOCATION_CONFIRMED",
+          "severity": "info",
+          "occurredAt": "2026-12-17T12:00:01Z"
+        }
+      ]
+    }
+  }
+}

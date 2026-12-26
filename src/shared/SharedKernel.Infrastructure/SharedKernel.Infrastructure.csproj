@@ -12,7 +12,7 @@
   <ItemGroup>
 
     <PackageReference Include="AspNetCore.HealthChecks.NpgSql" />
-    <PackageReference Include="AspNetCore.HealthChecks.RabbitMQ" />
+    <PackageReference Include="AspNetCore.HealthChecks.Rabbitmq" />
     <PackageReference Include="AspNetCore.HealthChecks.Redis" />
     <PackageReference Include="AspNetCore.HealthChecks.ApplicationStatus" />
     <PackageReference Include="AspNetCore.HealthChecks.OpenIdConnectServer" />
@@ -21,10 +21,13 @@
     <PackageReference Include="WolverineFx.FluentValidation" />
     <PackageReference Include="FastEndpoints" />
     <PackageReference Include="FastEndpoints.Swagger" />
+    <!-- Direct floor for the NSwag/NJsonSchema.Yaml transitive YamlDotNet advisory. -->
+    <PackageReference Include="YamlDotNet" />
     <PackageReference Include="Scalar.AspNetCore" />
     <PackageReference Include="ErrorOr" />
     <PackageReference Include="WolverineFx.RabbitMQ" />
     <PackageReference Include="WolverineFx.Postgresql" />
+    <PackageReference Include="WolverineFx.MemoryPack" />
     <PackageReference Include="Grpc.Net.ClientFactory" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
     <PackageReference Include="Microsoft.Bcl.Cryptography" />

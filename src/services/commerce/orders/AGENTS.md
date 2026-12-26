@@ -1,0 +1,15 @@
+# Commerce Orders
+
+Follow the [service layout](../../../../docs/architecture/service-structure.md#layout) and
+[commerce contract](../../../../contracts/commerce/README.md).
+Orders owns baskets, catalog offers, checkout, payment, placement and entitlement
+eligibility. Licensing owns signed license documents.
+
+- [Domain](Orders.Domain/AGENTS.md) owns invariants.
+- [Application](Orders.Application/AGENTS.md) coordinates the use cases.
+- [Infrastructure](Orders.Infrastructure/AGENTS.md) implements storage and outbound calls.
+- [Host](Orders.Host/AGENTS.md) receives requests and runs workers.
+
+Run `tests/architecture/Commerce.ArchitectureTests` for service boundaries and
+`tests/integration/Orders.IntegrationTests` for the Orders host. Use
+`tests/integration/Commerce.IntegrationTests` for cross-service behavior.

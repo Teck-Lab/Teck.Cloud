@@ -1,0 +1,102 @@
+{
+  "allowRemoteResourceManagement": false,
+  "policyEnforcementMode": "ENFORCING",
+  "decisionStrategy": "UNANIMOUS",
+  "scopes": [
+    {
+      "name": "read"
+    },
+    {
+      "name": "decide"
+    },
+    {
+      "name": "record"
+    }
+  ],
+  "resources": [
+    {
+      "name": "admin-orders",
+      "scopes": [
+        {
+          "name": "read"
+        },
+        {
+          "name": "decide"
+        }
+      ]
+    },
+    {
+      "name": "placement-evidence",
+      "scopes": [
+        {
+          "name": "record"
+        }
+      ]
+    }
+  ],
+  "policies": [
+    {
+      "name": "CommerceOrdersRead",
+      "type": "role",
+      "logic": "POSITIVE",
+      "decisionStrategy": "UNANIMOUS",
+      "config": {
+        "roles": "[{\"id\":\"CommerceOrdersRead\",\"required\":true}]",
+        "fetchRoles": "true"
+      }
+    },
+    {
+      "name": "CommerceOrdersDecide",
+      "type": "role",
+      "logic": "POSITIVE",
+      "decisionStrategy": "UNANIMOUS",
+      "config": {
+        "roles": "[{\"id\":\"CommerceOrdersDecide\",\"required\":true}]",
+        "fetchRoles": "true"
+      }
+    },
+    {
+      "name": "CommercePlacementRecord",
+      "type": "role",
+      "logic": "POSITIVE",
+      "decisionStrategy": "UNANIMOUS",
+      "config": {
+        "roles": "[{\"id\":\"CommercePlacementRecord\",\"required\":true}]",
+        "fetchRoles": "true"
+      }
+    },
+    {
+      "name": "admin-orders-read",
+      "type": "scope",
+      "logic": "POSITIVE",
+      "decisionStrategy": "UNANIMOUS",
+      "config": {
+        "resources": "[\"admin-orders\"]",
+        "scopes": "[\"read\"]",
+        "applyPolicies": "[\"CommerceOrdersRead\"]"
+      }
+    },
+    {
+      "name": "admin-orders-decide",
+      "type": "scope",
+      "logic": "POSITIVE",
+      "decisionStrategy": "UNANIMOUS",
+      "config": {
+        "resources": "[\"admin-orders\"]",
+        "scopes": "[\"decide\"]",
+        "applyPolicies": "[\"CommerceOrdersDecide\"]"
+      }
+    },
+    {
+      "name": "placement-evidence-record",
+      "type": "scope",
+      "logic": "POSITIVE",
+      "decisionStrategy": "UNANIMOUS",
+      "config": {
+        "resources": "[\"placement-evidence\"]",
+        "scopes": "[\"record\"]",
+        "applyPolicies": "[\"CommercePlacementRecord\"]"
+      }
+    }
+  ]
+}

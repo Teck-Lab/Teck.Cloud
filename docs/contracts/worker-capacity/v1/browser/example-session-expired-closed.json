@@ -1,0 +1,39 @@
+{
+  "kind": "releaseBrowserSessionResult",
+  "body": {
+    "version": 1,
+    "outcome": "ok",
+    "session": {
+      "sessionId": "bsess_demo_03",
+      "revision": "5",
+      "state": "closed",
+      "createdAt": "2026-12-17T12:00:00Z",
+      "updatedAt": "2026-12-17T12:15:02Z",
+      "expiresAt": "2026-12-17T12:15:00Z",
+      "stoppedAt": "2026-12-17T12:15:02Z",
+      "providerId": "local-chromium",
+      "allocationOutcome": "allocated",
+      "cleanupOutcome": "confirmed",
+      "budgetReservation": {
+        "reservationId": "bres_demo_03",
+        "currency": "USD",
+        "maxSpendMinor": 0,
+        "reservedDurationSeconds": 900,
+        "state": "settled"
+      },
+      "network": {
+        "mode": "privateDevOrigin",
+        "originRef": "devorigin_demo_01"
+      },
+      "downloads": "deny",
+      "stopReasonCode": "expiry",
+      "diagnostics": [
+        {
+          "code": "CLEANUP_CONFIRMED",
+          "severity": "info",
+          "occurredAt": "2026-12-17T12:15:02Z"
+        }
+      ]
+    }
+  }
+}

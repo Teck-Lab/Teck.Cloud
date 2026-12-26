@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
-import { once } from "node:events";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { cachedReport, coverageFiles, saveReport } from "./coverage-cache.mjs";
+import { cachedReport, coverageFiles, saveReport, validateReport } from "./coverage-cache.mjs";
 import { mergeReports, percentages, verifyBaseline } from "./coverage-lib.mjs";
+import { dotnet, prepareCoverage, rerun } from "./coverage-process.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 process.chdir(root);
@@ -15,7 +15,10 @@ function files(directory, suffix) {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     if (["bin", "obj"].includes(entry.name)) return [];
     const full = path.join(directory, entry.name);
-    return entry.isDirectory() ? files(full, suffix) : full.endsWith(suffix) ? [full] : [];
+    if (entry.isDirectory()) return files(full, suffix);
+    if (!full.endsWith(suffix)) return [];
+    if (!entry.isFile()) throw Error("Coverage requires regular project and report files");
+    return [full];
   });
 }
 const projects = ["tests/unit", "tests/integration"].flatMap((dir) => files(dir, ".csproj")).sort();
@@ -34,85 +37,160 @@ const assemblies = sourceProjects.map(({ name }) => name).sort();
 assert(projects.length && assemblies.length, "Coverage scope must not be empty");
 const incremental = process.argv.includes("--incremental");
 const writeCache = incremental || process.argv.includes("--seed-cache");
-assert(
-  !(incremental && process.argv.includes("--reports-only")),
-  "Incremental coverage requires test execution",
-);
+const reportsOnly = process.argv.includes("--reports-only");
+assert(!(incremental && reportsOnly), "Incremental coverage requires test execution");
+if (reportsOnly) fs.rmSync(path.join(output, "summary.json"), { force: true });
+else fs.rmSync(output, { recursive: true, force: true });
 const inputs = writeCache ? coverageFiles(root) : [];
 const projectFiles = projects.map((file) => path.relative(root, file).replaceAll("\\", "/"));
+const directories = projectFiles.map((file) => path.join(output, path.basename(file, ".csproj")));
+assert.equal(new Set(directories).size, projects.length, "Coverage project names must be unique");
 const dotnetVersion = writeCache
   ? execFileSync("dotnet", ["--version"], { encoding: "utf8" }).trim()
   : "";
+
+// AppHost.UnitTests references only Aspire. Require real instrumentation for that suite,
+// without adding orchestration to the src/shared + src/services baseline below.
+function instrumentation(project) {
+  return project === "tests/unit/AppHost.UnitTests/AppHost.UnitTests.csproj"
+    ? [
+        ...sourceProjects,
+        {
+          name: "Teck.Cloud.AppHost",
+          file: "src/aspire/Teck.Cloud.AppHost/Teck.Cloud.AppHost.csproj",
+        },
+      ]
+    : sourceProjects;
+}
+
 function cacheReport(relative, report) {
   try {
-    saveReport(root, relative, report, sourceProjects, projectFiles, inputs, dotnetVersion);
-  } catch (error) {
-    console.warn(`Coverage cache unavailable for ${relative}: ${error.message}`);
-  }
-}
-if (!process.argv.includes("--reports-only")) {
-  // Fixed, repository-owned output directory, never a user-supplied deletion path.
-  fs.rmSync(output, { recursive: true, force: true });
-  fs.mkdirSync(output, { recursive: true });
-  execFileSync("dotnet", ["build", "Teck.Cloud.slnx", "-c", "Release"], { stdio: "inherit" });
-  // The solution is built once. Each test process instruments its own bin directory.
-  const pending = projects.values();
-  const workers = await Promise.allSettled([runProjects(pending), runProjects(pending)]);
-  for (const worker of workers) {
-    if (worker.status === "rejected") throw worker.reason;
-  }
-}
-async function runProjects(pending) {
-  for (const project of pending) {
-    const relative = path.relative(root, project).replaceAll("\\", "/");
-    const cached = incremental
-      ? cachedReport(root, relative, sourceProjects, projectFiles, inputs, dotnetVersion)
-      : null;
-    if (cached) {
-      const directory = path.join(output, path.basename(project, ".csproj"));
-      fs.mkdirSync(directory, { recursive: true });
-      fs.writeFileSync(path.join(directory, "coverage.cached.json"), JSON.stringify(cached));
-      console.log(`Reused coverage report for ${relative}`);
-      continue;
-    }
-    console.log(`Running coverage for ${relative}`);
-    const child = spawn(
-      "dotnet",
-      [
-        "run",
-        "--no-build",
-        "-c",
-        "Release",
-        "--project",
-        project,
-        "--",
-        "--coverlet",
-        "--coverlet-output-format",
-        "json",
-        ...assemblies.flatMap((name) => ["--coverlet-include", `[${name}]*`]),
-        "--results-directory",
-        path.join(output, path.basename(project, ".csproj")),
-      ],
-      { stdio: "inherit", timeout: 600_000 },
+    saveReport(
+      root,
+      relative,
+      report,
+      instrumentation(relative),
+      projectFiles,
+      inputs,
+      dotnetVersion,
     );
-    const [code, signal] = await once(child, "close");
-    assert.equal(code, 0, `Coverage failed for ${relative} (${signal ?? code})`);
-    if (writeCache) {
-      const directory = path.join(output, path.basename(project, ".csproj"));
-      const reports = files(directory, ".json").filter((file) =>
-        path.basename(file).startsWith("coverage."),
-      );
-      assert.equal(reports.length, 1, `Expected exactly one fresh coverage report for ${relative}`);
-      cacheReport(relative, JSON.parse(fs.readFileSync(reports[0], "utf8")));
+  } catch (error) {
+    console.warn(`${relative}: Coverage cache unavailable (${error.code ?? error.name})`);
+  }
+}
+
+function readReport(directory, sources) {
+  const matches = fs.existsSync(directory)
+    ? files(directory, ".json").filter((file) => /^coverage\..+\.json$/.test(path.basename(file)))
+    : [];
+  if (matches.length !== 1) throw Error(`Expected one coverage report, found ${matches.length}`);
+  const report = JSON.parse(fs.readFileSync(matches[0], "utf8"));
+  validateReport(report, sources);
+  return report;
+}
+
+const cancellation = new AbortController();
+const cancel = (signal) => {
+  process.exitCode = signal === "SIGINT" ? 130 : 143;
+  cancellation.abort(new Error(`Coverage cancelled (${signal})`));
+};
+process.on("SIGINT", cancel);
+process.on("SIGTERM", cancel);
+const { signal } = cancellation;
+
+async function collect(index, project, failures) {
+  const directory = directories[index];
+  const sources = instrumentation(project);
+  if (reportsOnly) return readReport(directory, sources);
+  const cached =
+    incremental && cachedReport(root, project, sources, projectFiles, inputs, dotnetVersion);
+  if (cached) {
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, "coverage.cached.json"), JSON.stringify(cached));
+    console.log(`${project}: Reused coverage report`);
+    return cached;
+  }
+  console.log(`${project}: Running coverage`);
+  const staging = path.join(output, ".pending", path.basename(directory));
+  await dotnet(
+    [
+      "run",
+      "--no-build",
+      "-c",
+      "Release",
+      "--project",
+      projects[index],
+      "--",
+      "--coverlet",
+      "--coverlet-output-format",
+      "json",
+      ...sources
+        .map(({ name }) => name)
+        .sort()
+        .flatMap((name) => ["--coverlet-include", `[${name}]*`]),
+      "--results-directory",
+      staging,
+    ],
+    signal,
+    {
+      project,
+      failures,
+      timeout: path.basename(project) === "Commerce.IntegrationTests.csproj" ? 1_200_000 : 600_000,
+    },
+  );
+  signal.throwIfAborted();
+  const report = readReport(staging, sources);
+  // Only successful, validated runs can supply a report for later --reports-only imports.
+  fs.renameSync(staging, directory);
+  if (writeCache) cacheReport(project, report);
+  return report;
+}
+
+const results = projectFiles.map(() => ({ status: "NOT RUN" }));
+async function runProjects(pending) {
+  while (!signal.aborted) {
+    const next = pending.next();
+    if (next.done) return;
+    const [index, project] = next.value;
+    const failures = new Set();
+    try {
+      const report = await collect(index, project, failures);
+      results[index] = { status: "PASS", report };
+    } catch (error) {
+      if (signal.aborted) {
+        results[index] = { status: "CANCELLED" };
+        return;
+      }
+      const detail =
+        error instanceof SyntaxError
+          ? "Invalid coverage report: malformed JSON"
+          : (error.code ?? error.message);
+      const names = failures.size ? `; failed: ${[...failures].join(", ")}` : "";
+      results[index] = { status: `FAIL (${detail}${names})` };
+      console.error(`${project}: ${detail}${names}\n${project}: ${rerun(project, failures)}`);
     }
   }
 }
-const reports = projects.flatMap((project) => {
-  const dir = path.join(output, path.basename(project, ".csproj"));
-  const reports = files(dir, ".json").filter((file) => path.basename(file).startsWith("coverage."));
-  assert.equal(reports.length, 1, `Expected exactly one fresh coverage report for ${project}`);
-  return reports.map((file) => JSON.parse(fs.readFileSync(file, "utf8")));
-});
+
+try {
+  if (!reportsOnly) {
+    fs.mkdirSync(output, { recursive: true });
+    await prepareCoverage(signal, { restored: process.argv.includes("--no-restore") });
+  }
+  const pending = projectFiles.entries();
+  await Promise.all([runProjects(pending), runProjects(pending)]);
+} finally {
+  process.off("SIGINT", cancel);
+  process.off("SIGTERM", cancel);
+  for (const [index, result] of results.entries())
+    console.log(`${projectFiles[index]}: ${result.status}`);
+}
+signal.throwIfAborted();
+assert(
+  results.every(({ report }) => report),
+  "Coverage incomplete; refusing partial aggregation",
+);
+const reports = results.map(({ report }) => report);
 const result = percentages(mergeReports(reports), assemblies);
 fs.writeFileSync(path.join(output, "summary.json"), `${JSON.stringify(result, null, 2)}\n`);
 let previous;
@@ -127,10 +205,28 @@ if (process.env.NX_BASE) {
     );
 }
 if (process.argv.includes("--update-baseline")) {
-  if (fs.existsSync(baselinePath))
-    verifyBaseline(result, JSON.parse(fs.readFileSync(baselinePath, "utf8")));
-  if (previous) verifyBaseline(result, previous);
-  fs.writeFileSync(baselinePath, `${JSON.stringify(result, null, 2)}\n`);
+  // Serialize baseline updates and publish only a complete, validated replacement.
+  const lockPath = `${baselinePath}.lock`;
+  const lock = fs.openSync(lockPath, "wx");
+  try {
+    try {
+      let current;
+      try {
+        current = fs.readFileSync(baselinePath, "utf8");
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      if (current !== undefined) verifyBaseline(result, JSON.parse(current));
+      if (previous) verifyBaseline(result, previous);
+      fs.writeFileSync(lock, `${JSON.stringify(result, null, 2)}\n`);
+    } finally {
+      fs.closeSync(lock);
+    }
+    fs.renameSync(lockPath, baselinePath);
+  } catch (error) {
+    fs.rmSync(lockPath, { force: true });
+    throw error;
+  }
 } else {
   const baseline = JSON.parse(fs.readFileSync(baselinePath, "utf8"));
   if (previous) verifyBaseline(baseline, previous);
@@ -141,7 +237,7 @@ if (process.argv.includes("--update-baseline")) {
     "Coverage improved or scope changed: run bun run coverage:update and include the raised baseline",
   );
 }
-if (writeCache && process.argv.includes("--reports-only")) {
+if (writeCache && reportsOnly) {
   // Imported reports must pass the complete current and previous baselines before caching.
   for (const [index, report] of reports.entries()) cacheReport(projectFiles[index], report);
 }

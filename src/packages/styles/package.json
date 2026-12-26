@@ -8,7 +8,8 @@
       "types": "./theme.css.d.ts",
       "default": "./theme.css"
     },
-    "./tailwind": "./tailwind.js"
+    "./tailwind": "./tailwind.js",
+    "./web.css": "./web.css"
   },
   "dependencies": {
     "@teck/design-tokens": "workspace:*"

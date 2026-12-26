@@ -1,14 +1,14 @@
 # Repository tooling
 
-Read [CI](../docs/ci.md) for workflow contracts, [coverage](../docs/coverage.md)
-for coverage tools and [quality](../docs/dotnet-quality.md) for .NET policy validation.
+Read [CI](../docs/delivery/ci.md) for workflow contracts, [coverage](../docs/testing/coverage.md)
+for coverage tools and [quality](../docs/development/dotnet-quality.md) for .NET policy validation.
 
 - Prefer native Nx/language tooling over another build system. Keep commands
   compatible with Windows development and Linux CI; handle paths/quoting explicitly.
 - Treat external inputs as data. Do not leak credentials or invoke a shell with
   untrusted interpolated text. Use bounded operations and meaningful failure codes.
-- Coverage merges hits across suites, rejects missing assemblies/regressions and
-  compares baseline revisions. Do not average percentages or narrow measurement.
+- Coverage reporting is optional. Keep real test failures blocking and never
+  substitute a cached report for required test execution.
 - Security tooling fails on actual findings and operational errors; an unavailable
   scanner is not a clean result.
 - Test behavioral changes, including rejection/error paths, with node:test in

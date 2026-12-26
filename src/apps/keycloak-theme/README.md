@@ -1,6 +1,6 @@
 # Keycloak theme
 
-Pinned keycloak-shadcn starter, built with Bun, Nx and Keycloakify for the shared Keycloak 26.8.2 image. Login, organization selection, MFA/passkey/recovery and legacy multi-page account pages are retained. This is a browser theme served by Keycloak, not a standalone authentication authority.
+Pinned keycloak-shadcn starter, built with Bun, Nx and Keycloakify for the shared Keycloak 26.8.4 image. Login, organization selection, MFA/passkey/recovery and legacy multi-page account pages are retained. This is a browser theme served by Keycloak, not a standalone authentication authority.
 
 ## Build and use
 
@@ -13,13 +13,18 @@ From the repository root:
 
 The image target follows Aspire's `ASPIRE_CONTAINER_RUNTIME`: `docker` by default, or `podman`. Only those two executable names are accepted; the builder launches the selected engine directly without a shell. Run it against the same engine used by Aspire/Testcontainers so the local candidate image is available.
 
-The image target builds the theme from source using the root frozen Bun lock and Maven inside the builder. It produces `localhost/teck/keycloak:26.8.2-theme-local` with one `teck-keycloak-theme.jar`, then runs Keycloak's optimized PostgreSQL build. The pinned 26.8.2 base digest includes the updated Java 21 package. The image replaces Keycloak's bundled Guava 33.6.0-jre with checksum-verified 33.7.2-jre for CVE-2026-102554; remove this override once a Keycloak release includes the fix. Maven/Java/Node build tools are not included in the final image. Run with PostgreSQL and normal Keycloak configuration; set realm `loginTheme` and `accountTheme` to `teck`. Do not use this image tag as a published immutable release. The release workflow publishes successful main builds by digest to GHCR, and CI verifies provenance before reuse. Locally, run the image builder without `--if-changed` to force a rebuild. The shared AppHost identity runtime descriptor then lets Testcontainers, Aspire and Kubernetes select the same image. Consumers must depend on the `keycloak-theme` Nx project.
+The image target builds the theme from source using the root frozen Bun lock and Maven inside the builder. It produces `localhost/teck/keycloak:26.8.4-dhi-theme-local` with one `teck-keycloak-theme.jar`, then runs Keycloak's optimized PostgreSQL build. The digest-pinned DHI Debian 13 base includes Guava 33.7.2-jre. It runs as UID and GID 65532. Authenticate to dhi.io with your container runtime before building. Maven/Java/Node build tools are not included in the final image. Run with PostgreSQL and normal Keycloak configuration; set realm `loginTheme` and `accountTheme` to `teck`. Do not use this image tag as a published immutable release. The release workflow publishes successful main builds by digest to GHCR, and CI verifies provenance before reuse. Locally, run the image builder without `--if-changed` to force a rebuild. The shared AppHost identity runtime descriptor then lets Testcontainers, Aspire and Kubernetes select the same image. Consumers must depend on the `keycloak-theme` Nx project.
 
 For a host-only JAR build, `bun nx run keycloak-theme:build:theme` additionally needs Java and Maven on PATH. Keycloakify internally invokes local npm/npx tooling; Bun remains the dependency owner. No global or floating Keycloakify install is used.
 
 The theme build regenerates the semantic palette from `src/packages/design-tokens/tokens.json`. The app imports `@teck/styles/css` after the starter stylesheet and uses the shared Tailwind preset. The starter's button, input and card modules forward to `@teck/ui`. Preserve these three adaptations when refreshing the snapshot. Realm behavior and Keycloak-specific layout stay here.
 
 ## Ownership and upstream updates
+
+The theme uses React 19 and React DOM 19 alongside Admin and Storefront.
+When refreshing the starter, preserve the explicit message props in the login
+and account `utils/i18n.ts` helpers. React 19 treats the props of an unspecified
+`ReactElement` as `unknown`.
 
 `upstream.json` pins provenance; `LICENSE` retains upstream MIT attribution. Source under `src/vendor/keycloak-theme` and static assets under `vendor/keycloak-shadcn` are imported third-party code, excluded only from Biome's rewriting/linting. They remain in strict TypeScript checking and application builds. Authored entry point, branding, build configuration and tests remain linted. Keep security pages when updating the snapshot.
 
@@ -46,4 +51,4 @@ recovery confirmation and server error handling are part of the authentication
 contract, not optional presentation details.
 
 The shared realm's built-in MFA policy and test boundaries are documented in
-[identity MFA](../../../docs/identity-mfa.md).
+[identity MFA](../../../docs/identity/mfa.md).

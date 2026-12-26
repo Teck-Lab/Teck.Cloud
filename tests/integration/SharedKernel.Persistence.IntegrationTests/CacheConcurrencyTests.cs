@@ -1,7 +1,7 @@
+using Integration.Containers;
 using Microsoft.Extensions.DependencyInjection;
 using SharedKernel.Persistence.Caching;
 using Shouldly;
-using Testcontainers.Redis;
 using Xunit;
 using ZiggyCreatures.Caching.Fusion;
 
@@ -24,7 +24,7 @@ public sealed class CacheConcurrencyTests
     public async Task ColdFillRunsOneFactoryAcrossHosts()
     {
         var cancellation = TestContext.Current.CancellationToken;
-        await using var redis = new RedisBuilder("redis:8-alpine").Build();
+        await using var redis = new TestRedis();
         await redis.StartAsync(cancellation).ConfigureAwait(true);
         var services = new ServiceCollection();
         _ = services.AddFoundationStandaloneRedis(redis.GetConnectionString());
