@@ -13,7 +13,7 @@ A squad leader needs to know that the intended worker can accept a run before ha
 
 ## Remaining kickoff scope
 
-A1/A2 still require the accepted v1 lease/handoff contract, demonstrated private fixture access, and the service, plugin and assembled proof. During K1 execution, Teck Lab Remote operates and installs a separate disposable Multica v0.16.1 instance on the assigned Coolify Worker - OMP. K1 uses a test-only companion, not K2 product code or a pre-existing shared registration. K2 remains held until K1 closes both gates. A3 (#87) remains an offline contract closure, with separate delivery and evidence holds. A4 (#89) is already delivered on integration; reuse the reviewed browser contract and check shared identity compatibility with final K1 without reopening browser implementation or provider qualification.
+A1/A2 still require the accepted v1 lease/handoff contract, private fixture behavior, and the service, plugin and assembled proof. During K1 execution, Teck Lab Remote uses an isolated disposable Multica instance on the assigned Coolify Worker - OMP. K1 uses a test-only companion, not K2 product code or a pre-existing shared registration. K2 remains held until K1 closes both gates. A3 (#87) remains an offline contract closure, with separate delivery and evidence holds. A4 (#89) is already delivered on integration; reuse the reviewed browser contract and check shared identity compatibility with final K1 without reopening browser implementation or provider qualification.
 
 ## Capabilities
 
@@ -27,4 +27,4 @@ None. A3 and A4 are reviewed contract deliverables in this kickoff, not claims o
 
 ## Impact
 
-Teck.Cloud owns the stateful service, plugin, service-owned PostgreSQL schema, and local proof. Multica remains the authority for assignment, run identity, execution and results; v0.16.1 stays unchanged, and there is no `task.queued` hook. Scope and provider credentials remain server-side. The kickoff is local only: no purchases, paid resources, public ingress or merge to `main`. The local capability contract must be accepted before runtime implementation; provider contracts do not authorize any commercial activation.
+Teck.Cloud owns the stateful service, plugin, service-owned PostgreSQL schema, and local proof. Multica remains the authority for assignment, run identity, execution and results; leave the host unchanged and do not depend on a `task.queued` hook. Scope and provider credentials remain server-side. The kickoff is local only: no purchases, paid resources, public ingress or merge to `main`. The local capability contract must be accepted before runtime implementation; provider contracts do not authorize any commercial activation.

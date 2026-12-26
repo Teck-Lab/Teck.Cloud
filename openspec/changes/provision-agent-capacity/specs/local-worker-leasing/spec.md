@@ -37,7 +37,7 @@ A managed handoff SHALL require fresh authoritative admission evidence, an exclu
 #### Scenario: Native handoff is verified on a private fixture
 
 - **WHEN** kickoff verification exercises native handoff on the assigned OMP worker
-- **THEN** it uses a disposable private Multica v0.16.1 instance, with fixture identities, credentials, data and runtime registrations isolated from shared installations. The installed surface and native evidence are verified before durable service acceptance, without changing shared settings or other runs.
+- **THEN** it uses a disposable private Multica instance selected by required capabilities, independent of host release, with fixture identities, credentials, data and runtime registrations isolated from shared installations. The installed surface and native evidence are verified before durable service acceptance, without changing shared settings or other runs.
 
 #### Scenario: Runtime becomes available
 
