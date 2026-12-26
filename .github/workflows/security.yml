@@ -300,6 +300,8 @@ jobs:
     needs: scope
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      KUBERNETES_VERSION: "1.37.2"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -311,8 +313,8 @@ jobs:
       - name: Install pinned Kubernetes scanners
         if: needs.scope.outputs.manifests == 'true'
         run: |
-          curl --fail --silent --show-error --location https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubectl -o "$RUNNER_TEMP/kubectl"
-          curl --fail --silent --show-error --location https://dl.k8s.io/release/v1.37.2/bin/linux/amd64/kubectl.sha256 -o "$RUNNER_TEMP/kubectl.sha256"
+          curl --fail --silent --show-error --location "https://dl.k8s.io/release/v${KUBERNETES_VERSION}/bin/linux/amd64/kubectl" -o "$RUNNER_TEMP/kubectl"
+          curl --fail --silent --show-error --location "https://dl.k8s.io/release/v${KUBERNETES_VERSION}/bin/linux/amd64/kubectl.sha256" -o "$RUNNER_TEMP/kubectl.sha256"
           echo "$(cat "$RUNNER_TEMP/kubectl.sha256")  $RUNNER_TEMP/kubectl" | sha256sum --check
           curl --fail --silent --show-error --location https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz -o "$RUNNER_TEMP/kubeconform.tar.gz"
           echo "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  $RUNNER_TEMP/kubeconform.tar.gz" | sha256sum --check
@@ -330,11 +332,22 @@ jobs:
           "$RUNNER_TEMP/kubectl" kustomize deployment/local/identity > .artifacts/security/identity-rendered.yaml
           printf '\n---\n' >> .artifacts/security/identity-rendered.yaml
           cat deployment/local/identity/ambient.yaml >> .artifacts/security/identity-rendered.yaml
+      - name: Cache downloaded Kubernetes schemas
+        if: needs.scope.outputs.manifests == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/kubeconform-schemas
+          key: kubeconform-${{ env.KUBERNETES_VERSION }}-${{ hashFiles('.artifacts/security/identity-rendered.yaml') }}
+          restore-keys: kubeconform-${{ env.KUBERNETES_VERSION }}-
       - name: Validate built-in Kubernetes resource schemas
         if: needs.scope.outputs.manifests == 'true'
         run: |
           # Operator and Gateway API CRDs are applied and checked in the KIND E2E lane.
-          "$RUNNER_TEMP/kubeconform" -strict -summary -skip Cluster,Certificate,GatewayParameters,Gateway,HTTPRoute,KeycloakInstance,KeycloakRealm,PeerAuthentication,AuthorizationPolicy .artifacts/security/identity-rendered.yaml
+          mkdir -p "$RUNNER_TEMP/kubeconform-schemas"
+          "$RUNNER_TEMP/kubeconform" -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
+            -cache "$RUNNER_TEMP/kubeconform-schemas" \
+            -skip Cluster,Certificate,GatewayParameters,Gateway,HTTPRoute,KeycloakInstance,KeycloakRealm,PeerAuthentication,AuthorizationPolicy \
+            .artifacts/security/identity-rendered.yaml
       - name: Scan Kubernetes posture
         if: needs.scope.outputs.manifests == 'true'
         run: |
