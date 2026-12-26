@@ -178,11 +178,15 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         var step = "form";
         try
         {
-            var username = Page.Locator("input[name=username]");
-            var password = Page.Locator("input[name=password]");
-            var submit = Page.Locator("button[type=submit]").First;
-            await RunBrowserActionAsync(() => Page.Locator("input[name=username], input[name=password]").First.WaitForAsync(), cancellationToken).ConfigureAwait(false);
-            if (await RunBrowserActionAsync(password.CountAsync, cancellationToken).ConfigureAwait(false) == 0)
+            var form = Page.Locator("#kc-form-login");
+            var username = form.Locator("input[name=username]");
+            var password = form.Locator("input[name=password]");
+            var submit = form.Locator("button[type=submit]");
+
+            // Only the identifier-first template permits a submission without a credential.
+            var template = await RunBrowserActionAsync(
+                () => form.EvaluateAsync<string>("() => window.kcContext.pageId"), cancellationToken).ConfigureAwait(false);
+            if (string.Equals(template, "login-username.ftl", StringComparison.Ordinal))
             {
                 boundary = StartNavigationBoundary(newAttempt: false);
                 step = "identify";
@@ -204,15 +208,15 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
             }
 
             step = "credential";
-            await RunBrowserActionAsync(() => password.WaitForAsync(), cancellationToken).ConfigureAwait(false);
-            boundary = StartNavigationBoundary(newAttempt: false);
-            if (await RunBrowserActionAsync(username.CountAsync, cancellationToken).ConfigureAwait(false) > 0)
+            if (string.Equals(template, "login.ftl", StringComparison.Ordinal) && await RunBrowserActionAsync(
+                () => form.EvaluateAsync<bool>("() => !window.kcContext.usernameHidden"), cancellationToken).ConfigureAwait(false))
             {
                 await RunBrowserActionAsync(() => username.FillAsync(_username), cancellationToken).ConfigureAwait(false);
             }
 
             await RunBrowserActionAsync(() => password.FillAsync(_password), cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
+            boundary = StartNavigationBoundary(newAttempt: false);
             step = "submit";
             await RunBrowserActionAsync(() => submit.ClickAsync(), cancellationToken).ConfigureAwait(false);
         }
