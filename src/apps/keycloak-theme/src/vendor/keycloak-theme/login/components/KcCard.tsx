@@ -32,7 +32,7 @@ export function KcCard({
     const isHtmlTitle = typeof title === 'string' && (title.includes('<') || title.includes('&'));
 
     return (
-        <Card className={cn("shadow-lg", className)} {...props}>
+        <Card className={cn("teck-login-card shadow-lg", className)} {...props}>
             {(title || description || realmName) && (
                 <CardHeader className="space-y-0.5 pb-2">
                     {title && (
@@ -42,7 +42,7 @@ export function KcCard({
                         />
                     )}
                     {description && <CardDescription className="text-sm">{description}</CardDescription>}
-                    {realmName && (
+                    {realmName && !title?.includes(realmName) && (
                         <CardDescription className="text-xs text-muted-foreground mt-1">
                             {realmName}
                         </CardDescription>

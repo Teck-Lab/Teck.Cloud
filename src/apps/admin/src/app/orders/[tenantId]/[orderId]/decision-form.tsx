@@ -3,6 +3,7 @@
 import { Notice } from "@teck/ui/blocks/notice";
 import { Button } from "@teck/ui/components/button";
 import { Field } from "@teck/ui/components/field";
+import { useTranslations } from "next-intl";
 import { useActionState, useEffect, useState } from "react";
 import { idleMutationState, type MutationAction } from "./action-state";
 import { MutationNotice } from "./mutation-notice";
@@ -34,6 +35,8 @@ function DecisionFormFields({
   canDecide,
   notice,
 }: DecisionFormProps) {
+  const t = useTranslations();
+
   const [state, formAction, pending] = useActionState(action, idleMutationState);
   const [reason, setReason] = useState("");
 
@@ -47,18 +50,11 @@ function DecisionFormFields({
     return (
       <>
         {notice === "unknown" ? (
-          <Notice tone="info">
-            This order uses a state this console version does not recognise. It is shown read-only;
-            reconcile it through the commerce gateway before acting.
-          </Notice>
+          <Notice tone="info">{t("unknownState")}</Notice>
         ) : notice === "final" ? (
-          <Notice tone="info">
-            A final staff decision is recorded. This page cannot change it.
-          </Notice>
+          <Notice tone="info">{t("finalDecision")}</Notice>
         ) : notice === "pendingPayment" ? (
-          <Notice tone="info">
-            A staff decision becomes available after payment is confirmed.
-          </Notice>
+          <Notice tone="info">{t("awaitPayment")}</Notice>
         ) : null}
         {state.status !== "idle" ? (
           <div aria-live="polite">
@@ -71,16 +67,16 @@ function DecisionFormFields({
 
   return (
     <article className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
-      <h2 className="text-sm font-medium text-foreground">Record decision</h2>
+      <h2 className="text-sm font-medium text-foreground">{t("recordDecision")}</h2>
       <p className="text-xs text-muted-foreground">
-        Approve or reject this paid order using its current revision {revision}.
+        {t("decisionHelp")} {revision}.
       </p>
       <form action={formAction} className="flex flex-col gap-3">
         <input type="hidden" name="tenantId" value={tenantId} />
         <input type="hidden" name="orderId" value={orderId} />
         <input type="hidden" name="expectedRevision" value={revision} />
 
-        <Field label="Decision reason" htmlFor="decision-reason">
+        <Field label={t("decisionReason")} htmlFor="decision-reason">
           <textarea
             id="decision-reason"
             name="reason"
@@ -94,16 +90,15 @@ function DecisionFormFields({
           />
         </Field>
         <p id="decision-reason-help" className="text-xs text-muted-foreground">
-          A trimmed reason is required and becomes part of the audit record. The first decision is
-          final.
+          {t("reasonHelp")}
         </p>
 
         <div className="flex flex-wrap items-center gap-2">
           <Button type="submit" name="decision" value="approve" disabled={pending}>
-            Approve
+            {t("approve")}
           </Button>
           <Button type="submit" name="decision" value="reject" disabled={pending}>
-            Reject
+            {t("reject")}
           </Button>
         </div>
 

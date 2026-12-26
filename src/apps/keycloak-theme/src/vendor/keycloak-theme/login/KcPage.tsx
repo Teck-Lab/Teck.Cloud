@@ -103,7 +103,7 @@ export default function KcPage(props: { kcContext: KcContext }) {
                         return (
                             <DefaultPage
                                 kcContext={kcContext}
-                                i18n={i18n}
+                                i18n={{ ...i18n, enabledLanguages: [] }}
                                 classes={securityClasses}
                                 Template={Template}
                                 doUseDefaultCss={false}

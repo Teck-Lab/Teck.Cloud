@@ -103,7 +103,7 @@ describe("safeReturnTo final destination", () => {
       baseURL: BASE,
       headers: new Headers({ origin: ORIGIN }),
       returnTo: "/.//attacker.example",
-      organization: "alpha",
+      organization: null,
     });
     expect(callbackURL).toBe("/");
     expect(target).toBe("https://identity.example.test/authorize");

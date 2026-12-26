@@ -1,6 +1,12 @@
 import { createHmac } from "node:crypto";
 
-import { canonicalOrganizationId, readJwtClaims, singleOrganizationId } from "./auth-claims";
+import {
+  canonicalOrganizationId,
+  type Membership,
+  membershipsFromClaim,
+  readJwtClaims,
+  singleOrganizationId,
+} from "./auth-claims";
 import type { AppKind, AuthEnv } from "./auth-env";
 
 /**
@@ -43,6 +49,8 @@ export interface SessionGrant {
   readonly issuer: string;
   readonly subject: string;
   readonly organizationId: string | null;
+  readonly memberships?: Membership[];
+  readonly selectedOrganizationId?: string;
   readonly accessToken: string;
   readonly refreshToken: string | null;
   readonly accessTokenExpiresAt: string | null;
@@ -55,6 +63,8 @@ export interface CapturedGrant {
   readonly issuer: string;
   readonly subject: string;
   readonly organizationId: string | null;
+  readonly memberships?: Membership[];
+  readonly selectedOrganizationId?: string;
   readonly accessToken: string;
   readonly refreshToken: string | null;
   readonly accessTokenExpiresAt: string | null;
@@ -160,7 +170,7 @@ export interface CaptureGrantInput {
  * carry the configured issuer and client audience, and agree with the provider
  * subject. The access token must be the encrypted token exchanged by that
  * callback, with the same issuer and subject; Storefront also requires the
- * single organization claim. The ID token is never returned for persistence.
+ * membership claim. Multi-tenant grants are narrowed before storage. The ID token is never returned for persistence.
  */
 export async function captureVerifiedGrant(
   input: CaptureGrantInput,
@@ -192,8 +202,14 @@ export async function captureVerifiedGrant(
   }
 
   let organizationId: string | null = null;
+  const memberships =
+    app === "storefront" &&
+    typeof accessClaims.scope === "string" &&
+    accessClaims.scope.split(" ").includes("organization:*")
+      ? membershipsFromClaim(accessClaims.organization)
+      : null;
   if (app === "storefront") {
-    organizationId = singleOrganizationId(accessClaims);
+    organizationId = memberships?.[0]?.id ?? singleOrganizationId(accessClaims);
     if (!organizationId) return null;
   }
 
@@ -208,6 +224,7 @@ export async function captureVerifiedGrant(
     issuer: env.issuer,
     subject,
     organizationId,
+    ...(memberships ? { memberships } : {}),
     accessToken,
     refreshToken: refreshToken ?? null,
     accessTokenExpiresAt: tokenExpiry(account.accessTokenExpiresAt, accessClaims),
@@ -279,6 +296,27 @@ export function parseSessionGrant(value: unknown): SessionGrant | null {
   const organizationId =
     data.organizationId === null ? null : canonicalOrganizationId(data.organizationId);
   if (data.organizationId !== null && !organizationId) return null;
+
+  let selection = {};
+  if (data.memberships !== undefined || data.selectedOrganizationId !== undefined) {
+    if (!Array.isArray(data.memberships)) return null;
+    const entries = data.memberships.map((m: unknown) =>
+      m && typeof m === "object" && "alias" in m && typeof m.alias === "string"
+        ? [m.alias, m]
+        : ["", null],
+    );
+    const memberships = membershipsFromClaim(Object.fromEntries(entries));
+    const selectedOrganizationId = canonicalOrganizationId(data.selectedOrganizationId);
+    if (
+      !memberships ||
+      memberships.length !== entries.length ||
+      memberships[0]?.id !== organizationId ||
+      !selectedOrganizationId ||
+      !memberships.some((m) => m.id === selectedOrganizationId)
+    )
+      return null;
+    selection = { memberships, selectedOrganizationId };
+  }
   const accessTokenExpiresAt =
     data.accessTokenExpiresAt === null ? null : isoDate(data.accessTokenExpiresAt);
   if (data.accessTokenExpiresAt !== null && !accessTokenExpiresAt) return null;
@@ -292,6 +330,7 @@ export function parseSessionGrant(value: unknown): SessionGrant | null {
     issuer,
     subject,
     organizationId,
+    ...selection,
     accessToken,
     refreshToken,
     accessTokenExpiresAt,
@@ -308,6 +347,8 @@ export function serializeSessionGrant(grant: SessionGrant): string {
     issuer: grant.issuer,
     subject: grant.subject,
     organizationId: grant.organizationId,
+    memberships: grant.memberships,
+    selectedOrganizationId: grant.selectedOrganizationId,
     accessToken: grant.accessToken,
     refreshToken: grant.refreshToken,
     accessTokenExpiresAt: grant.accessTokenExpiresAt,
@@ -348,7 +389,13 @@ export function grantAccessTokenMatches(input: {
   if (claims.iss !== env.issuer) return false;
   if (claims.sub !== grant.subject) return false;
   if (app === "storefront") {
-    return singleOrganizationId(claims) === grant.organizationId;
+    if (!grant.memberships) return singleOrganizationId(claims) === grant.organizationId;
+    const member = grant.memberships.find((m) => m.id === grant.selectedOrganizationId);
+    return (
+      !!member &&
+      singleOrganizationId(claims) === member.id &&
+      membershipsFromClaim(claims.organization)?.[0]?.alias === member.alias
+    );
   }
   return true;
 }
@@ -422,12 +469,7 @@ export async function buildRefreshedGrant(input: {
   }
 
   return {
-    version: SESSION_GRANT_VERSION,
-    sessionId: input.previous.sessionId,
-    userId: input.previous.userId,
-    issuer: input.previous.issuer,
-    subject: input.previous.subject,
-    organizationId: input.previous.organizationId,
+    ...input.previous,
     accessToken,
     refreshToken,
     accessTokenExpiresAt: tokenExpiry(input.tokens.accessTokenExpiresAt, claims),

@@ -15,6 +15,8 @@
     <Content Include="../../../src/aspire/Teck.Cloud.AppHost/Identity/Authorization/orders-*.json" Link="Identity/Authorization/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../src/aspire/Teck.Cloud.AppHost/Identity/runtime.json" Link="Identity/runtime.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../src/aspire/Teck.Cloud.AppHost/Identity/Realms/teck-local-realm.json" Link="Identity/realm.json" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../../../src/aspire/Teck.Cloud.AppHost/Commerce/CommerceInfrastructure.cs" />
+    <Content Include="../../../src/aspire/Teck.Cloud.AppHost/Commerce/placement.sh" Link="placement.sh" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="*.sh" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

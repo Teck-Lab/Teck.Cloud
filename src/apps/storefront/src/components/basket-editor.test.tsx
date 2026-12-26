@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import type {
   BasketActionResult,
   BasketSubmission,
   BasketView,
   OfferView,
 } from "@/commerce/contracts";
+import { render } from "@/testing/render";
 import { BasketEditor } from "./basket-editor";
 
 afterEach(cleanup);

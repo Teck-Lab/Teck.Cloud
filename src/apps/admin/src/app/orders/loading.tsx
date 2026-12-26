@@ -1,6 +1,9 @@
 import { Notice } from "@teck/ui/blocks/notice";
+import { useTranslations } from "next-intl";
 
 export default function OrdersLoading() {
+  const t = useTranslations();
+
   return (
     <section
       aria-busy="true"
@@ -11,7 +14,7 @@ export default function OrdersLoading() {
         <div className="h-3 w-40 rounded-sm bg-muted" />
         <div className="h-7 w-48 rounded-md bg-muted" />
       </div>
-      <Notice tone="info">Loading orders…</Notice>
+      <Notice tone="info">{t("loadingOrders")}</Notice>
       <div className="h-40 rounded-lg border border-border bg-card" />
     </section>
   );

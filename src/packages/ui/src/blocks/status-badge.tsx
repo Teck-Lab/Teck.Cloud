@@ -16,15 +16,16 @@ const statuses: Readonly<Record<string, StatusDescriptor>> = {
 
 export interface StatusBadgeProps {
   status: string;
+  labels?: import("../lib/preferences").SharedMessages["statuses"];
   className?: string;
 }
 
-export function StatusBadge({ status, className }: StatusBadgeProps) {
+export function StatusBadge({ status, className, labels }: StatusBadgeProps) {
   const known = Object.hasOwn(statuses, status) ? statuses[status] : undefined;
   const descriptor: StatusDescriptor = known ?? { label: "Unknown", variant: "outline" };
   return (
     <Badge className={className} variant={descriptor.variant}>
-      {descriptor.label}
+      {labels ? (known ? labels[status as keyof typeof labels] : labels.unknown) : descriptor.label}
     </Badge>
   );
 }

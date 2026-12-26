@@ -2,6 +2,7 @@
 
 import { Notice } from "@teck/ui/blocks/notice";
 import { Button } from "@teck/ui/components/button";
+import { useTranslations } from "next-intl";
 
 type RootErrorProps = {
   error: Error & { digest?: string };
@@ -9,18 +10,20 @@ type RootErrorProps = {
 };
 
 export default function RootError({ reset }: RootErrorProps) {
+  const t = useTranslations();
+
   return (
     <section className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-6 py-12">
       <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-        Commerce administration
+        {t("administration")}
       </h1>
-      <Notice tone="error">We could not load this page. Try again.</Notice>
+      <Notice tone="error">{t("pageFailed")}</Notice>
       <div className="flex items-center gap-3">
         <Button type="button" onClick={reset}>
-          Try again
+          {t("retry")}
         </Button>
         <a className="text-sm underline" href="/orders">
-          Back to orders
+          {t("backToOrders")}
         </a>
       </div>
     </section>

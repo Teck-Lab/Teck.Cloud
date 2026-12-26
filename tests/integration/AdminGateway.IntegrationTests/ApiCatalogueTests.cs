@@ -26,12 +26,11 @@ using AdminGatewayHostApi = Teck.Cloud.Commerce.AdminGateway.Host.AdminGatewayHo
 
 namespace AdminGateway.IntegrationTests;
 
-/// <summary>Verifies the isolated Admin catalogue surface, its Basic challenge and its allowlist-only fetch.</summary>
+/// <summary>Verifies the isolated Admin catalogue surface, anonymous access and its allowlist-only fetch.</summary>
 public sealed class ApiCatalogueTests
 {
     private const string CataloguePassword = "fixture-catalogue-password";
     private const string WrongCataloguePassword = "not-the-configured-password";
-    private const string BasicChallenge = "Basic realm=\"commerce-api-catalogue\"";
     private const string CertificatePassword = "fixture-certificate-password";
     private const string TrustFingerprint = "fixture-upstream-trust";
     private const string RotatedTrustFingerprint = "fixture-upstream-trust-rotated";
@@ -146,7 +145,7 @@ public sealed class ApiCatalogueTests
 
     private static readonly TimeSpan StaleWindow = TimeSpan.FromMinutes(10);
 
-    /// <summary>Only the allowlisted documents, Scalar and the exact Basic challenge are reachable.</summary>
+    /// <summary>Only the allowlisted documents, Scalar without a login prompt are reachable.</summary>
     /// <returns>The verification task.</returns>
     [Fact]
     public async Task ServesOnlyTheAllowlistedCatalogueSurface()
@@ -162,7 +161,6 @@ public sealed class ApiCatalogueTests
             stub.Address,
             certificate.Path,
             enabled: true,
-            CataloguePassword,
             configure: builder =>
             {
                 _ = builder.Services.AddSingleton<ILoggerFactory>(_ => LoggerFactory.Create(logging => logging
@@ -173,7 +171,7 @@ public sealed class ApiCatalogueTests
         {
             await application.StartAsync(cancellationToken);
             using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
-            await AssertRejectedCredentialsAsync(client, cancellationToken);
+            await AssertAnonymousAccessAsync(client, cancellationToken);
             await AssertAcceptedDocumentsAsync(client, cancellationToken);
             await AssertScalarSurfaceAsync(client, cancellationToken);
             await AssertUnknownSurfaceAsync(client, cancellationToken);
@@ -209,10 +207,10 @@ public sealed class ApiCatalogueTests
             new("inventory-items-v3", "inventory-items", 3, "inventory-items-v3", origin, ["readStockV3", "listLocations"]),
             new("inventory-items-v1", "inventory-items", 1, "inventory-items-v1", origin, ["readStock", "listLocations"]),
         };
-        await using var gateway = BuildCatalogueHost("Development", origin, certificate.Path, enabled: true, CataloguePassword, documents);
+        await using var gateway = BuildCatalogueHost("Development", origin, certificate.Path, enabled: true, documents);
         await gateway.StartAsync(ct);
         using var client = CreateClient(CatalogueBoundAddress.Read(gateway), certificate.Thumbprint);
-        using var scalar = await SendAuthorizedAsync(client, HttpMethod.Get, "/scalar", ct);
+        using var scalar = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/scalar", ct);
         scalar.StatusCode.ShouldBe(HttpStatusCode.OK);
         var html = await scalar.Content.ReadAsStringAsync(ct);
         html.ShouldContain("openapi/inventory-items-v1.json");
@@ -230,7 +228,7 @@ public sealed class ApiCatalogueTests
             paths.ShouldBe(["/v1/locations", "/v" + version + "/stock"]);
         }
 
-        using var missing = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/inventory-items-v2.json", ct);
+        using var missing = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/inventory-items-v2.json", ct);
         missing.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         await gateway.StopAsync(ct);
         await service.StopAsync(ct);
@@ -257,7 +255,6 @@ public sealed class ApiCatalogueTests
             ordersV1Stub.Address,
             certificate.Path,
             enabled: true,
-            CataloguePassword,
             documents);
         try
         {
@@ -275,7 +272,7 @@ public sealed class ApiCatalogueTests
             ordersV2Body.ShouldContain("\"x-teck-document-id\":\"orders-v2\"");
             ordersV2Body.ShouldNotContain("\"servers\"");
             ordersV2Body.ShouldNotContain("orders-v1");
-            using var scalar = await SendAuthorizedAsync(client, HttpMethod.Get, "/scalar", cancellationToken);
+            using var scalar = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/scalar", cancellationToken);
             scalar.StatusCode.ShouldBe(HttpStatusCode.OK);
             var html = await scalar.Content.ReadAsStringAsync(cancellationToken);
             html.ShouldContain("""{"title":"orders-v1","url":"openapi/orders-v1.json"},{"title":"orders-v2","url":"openapi/orders-v2.json"}""");
@@ -310,7 +307,6 @@ public sealed class ApiCatalogueTests
             stub.Address,
             certificate.Path,
             enabled: true,
-            CataloguePassword,
             DefaultDocuments(stub.Address),
             timeProvider: clock);
         try
@@ -356,7 +352,6 @@ public sealed class ApiCatalogueTests
             stub.Address,
             certificate.Path,
             enabled: true,
-            CataloguePassword,
             DefaultDocuments(stub.Address),
             timeProvider: clock);
         try
@@ -367,7 +362,7 @@ public sealed class ApiCatalogueTests
 
             clock.Advance(FreshWindow + TimeSpan.FromSeconds(1));
             stub.Fail("orders-v1");
-            using var stale = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            using var stale = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             stale.StatusCode.ShouldBe(HttpStatusCode.OK);
             var staleBytes = await stale.Content.ReadAsByteArrayAsync(cancellationToken);
             staleBytes.AsSpan().SequenceEqual(firstBytes).ShouldBeTrue();
@@ -375,14 +370,14 @@ public sealed class ApiCatalogueTests
             Encoding.UTF8.GetString(staleBytes).ShouldNotContain(UpstreamFailureMarker);
 
             clock.Advance(StaleWindow - FreshWindow - TimeSpan.FromSeconds(2));
-            using var nearLimit = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            using var nearLimit = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             nearLimit.StatusCode.ShouldBe(HttpStatusCode.OK);
             var nearLimitBytes = await nearLimit.Content.ReadAsByteArrayAsync(cancellationToken);
             nearLimitBytes.AsSpan().SequenceEqual(firstBytes).ShouldBeTrue();
             nearLimit.Headers.GetValues("Warning").ShouldHaveSingleItem().ShouldBe(StaleWarning);
 
             clock.Advance(TimeSpan.FromSeconds(2));
-            using var unavailable = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            using var unavailable = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             unavailable.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
             var unavailableBody = await unavailable.Content.ReadAsStringAsync(cancellationToken);
             unavailableBody.ShouldContain("dependency_unavailable");
@@ -419,7 +414,6 @@ public sealed class ApiCatalogueTests
             stub.Address,
             certificate.Path,
             enabled: true,
-            CataloguePassword,
             documents: [],
             timeProvider: clock,
             configure: builder =>
@@ -465,13 +459,12 @@ public sealed class ApiCatalogueTests
             stub.Address,
             certificate.Path,
             enabled: true,
-            CataloguePassword,
             timeProvider: clock);
         try
         {
             await application.StartAsync(cancellationToken);
             using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
-            using var cold = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            using var cold = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             cold.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
             var coldBody = await cold.Content.ReadAsStringAsync(cancellationToken);
             coldBody.ShouldContain("dependency_unavailable");
@@ -483,7 +476,7 @@ public sealed class ApiCatalogueTests
 
             clock.Advance(FreshWindow + TimeSpan.FromSeconds(1));
             stub.Serve("orders-v1", document);
-            using var warm = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            using var warm = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             warm.StatusCode.ShouldBe(HttpStatusCode.OK);
             warm.Headers.GetValues("Warning").ShouldHaveSingleItem().ShouldBe(StaleWarning);
             var warmBytes = await warm.Content.ReadAsByteArrayAsync(cancellationToken);
@@ -505,7 +498,7 @@ public sealed class ApiCatalogueTests
         try
         {
             var exception = Should.Throw<InvalidOperationException>(() =>
-                BuildCatalogueHost("Production", new Uri("http://127.0.0.1:1"), certificate.Path, enabled: true, CataloguePassword));
+                BuildCatalogueHost("Production", new Uri("http://127.0.0.1:1"), certificate.Path, enabled: true));
             exception.Message.ShouldContain("Development");
         }
         finally
@@ -514,21 +507,14 @@ public sealed class ApiCatalogueTests
         }
     }
 
-    /// <summary>An enabled catalogue with no password fails startup.</summary>
+    /// <summary>A catalogue password is unnecessary.</summary>
+    /// <returns>The verification task.</returns>
     [Fact]
-    public void RefusesCatalogueWithoutPassword()
+    public async Task AcceptsCatalogueWithoutPassword()
     {
-        var certificate = CreateCertificate();
-        try
-        {
-            var exception = Should.Throw<InvalidOperationException>(() =>
-                BuildCatalogueHost("Testing", new Uri("http://127.0.0.1:1"), certificate.Path, enabled: true, password: null));
-            exception.Message.ShouldContain("Password");
-        }
-        finally
-        {
-            certificate.Dispose();
-        }
+        using var certificate = CreateCertificate();
+        await using var application = BuildCatalogueHost("Testing", new Uri("http://127.0.0.1:1"), certificate.Path, enabled: true);
+        _ = application.ShouldNotBeNull();
     }
 
     /// <summary>A catalogue listener that is not loopback-bound fails startup.</summary>
@@ -542,7 +528,6 @@ public sealed class ApiCatalogueTests
             {
                 var options = BaseArguments("Testing", new Uri("http://127.0.0.1:1"));
                 options.Add("--Commerce:ApiCatalog:Enabled=true");
-                options.Add("--Commerce:ApiCatalog:Password=" + CataloguePassword);
                 options.Add("--Commerce:ApiCatalog:ListenUrl=https://0.0.0.0:443");
                 options.Add("--Commerce:ApiCatalog:Certificate:Path=" + certificate.Path);
                 options.Add("--Commerce:ApiCatalog:Certificate:Password=" + CertificatePassword);
@@ -601,7 +586,6 @@ public sealed class ApiCatalogueTests
                     new Uri("http://127.0.0.1:1"),
                     certificate.Path,
                     enabled: true,
-                    CataloguePassword,
                     [document]));
             exception.Message.ShouldContain("Documents");
         }
@@ -627,7 +611,6 @@ public sealed class ApiCatalogueTests
                     origin,
                     certificate.Path,
                     enabled: true,
-                    CataloguePassword,
                     [v1, v2]));
             exception.Message.ShouldContain("ClusterId");
         }
@@ -648,7 +631,6 @@ public sealed class ApiCatalogueTests
             {
                 var options = BaseArguments("Testing", new Uri("http://127.0.0.1:1"));
                 options.Add("--Commerce:ApiCatalog:Enabled=true");
-                options.Add("--Commerce:ApiCatalog:Password=" + CataloguePassword);
                 options.Add("--Commerce:ApiCatalog:ListenUrl=https://127.0.0.1:0");
                 options.Add("--Commerce:ApiCatalog:Certificate:Path=" + certificate.Path);
                 options.Add("--Commerce:ApiCatalog:Certificate:Password=" + CertificatePassword);
@@ -687,7 +669,6 @@ public sealed class ApiCatalogueTests
                     new Uri("http://127.0.0.1:1"),
                     certificate.Path,
                     enabled: true,
-                    CataloguePassword,
                     [document, document]));
             exception.Message.ShouldContain("duplicate");
         }
@@ -712,13 +693,12 @@ public sealed class ApiCatalogueTests
             stub.Address,
             certificate.Path,
             enabled: true,
-            CataloguePassword,
             timeProvider: clock);
         try
         {
             await application.StartAsync(cancellationToken);
             using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
-            using var cold = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            using var cold = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             cold.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
             var coldBody = await cold.Content.ReadAsStringAsync(cancellationToken);
             coldBody.ShouldContain("dependency_unavailable");
@@ -732,7 +712,7 @@ public sealed class ApiCatalogueTests
 
             clock.Advance(FreshWindow + TimeSpan.FromSeconds(1));
             stub.Serve("orders-v1", ExtraOperationDocument);
-            using var warm = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            using var warm = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             warm.StatusCode.ShouldBe(HttpStatusCode.OK);
             var warmBytes = await warm.Content.ReadAsByteArrayAsync(cancellationToken);
             warmBytes.AsSpan().SequenceEqual(goodBytes).ShouldBeTrue();
@@ -766,15 +746,14 @@ public sealed class ApiCatalogueTests
             "Testing",
             stub.Address,
             certificate.Path,
-            enabled: true,
-            CataloguePassword);
+            enabled: true);
         try
         {
             await application.StartAsync(cancellationToken);
             using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             for (var attempt = 0; attempt < 2; attempt++)
             {
-                using var rejected = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+                using var rejected = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
                 rejected.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
                 var rejectedBody = await rejected.Content.ReadAsStringAsync(cancellationToken);
                 rejectedBody.ShouldContain("dependency_unavailable");
@@ -802,8 +781,7 @@ public sealed class ApiCatalogueTests
             "Testing",
             stub.Address,
             certificate.Path,
-            enabled: true,
-            CataloguePassword);
+            enabled: true);
         try
         {
             await application.StartAsync(cancellationToken);
@@ -849,7 +827,6 @@ public sealed class ApiCatalogueTests
             stub.Address,
             certificate.Path,
             enabled: true,
-            CataloguePassword,
             documents: [],
             timeProvider: clock,
             configure: builder =>
@@ -869,7 +846,7 @@ public sealed class ApiCatalogueTests
             clock.Advance(FreshWindow + TimeSpan.FromSeconds(1));
             var holdStarted = stub.HoldNextAsync("orders-v1");
             stub.Serve("orders-v1", HeldRefreshOrdersDocument);
-            var retiredRefresh = SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            var retiredRefresh = SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
 #pragma warning disable VSTHRD003 // The stub-owned hold is a test signal awaited under a bounded deadline.
             _ = await holdStarted.WaitAsync(TimeSpan.FromSeconds(10), TimeProvider.System, cancellationToken);
 #pragma warning restore VSTHRD003
@@ -895,7 +872,7 @@ public sealed class ApiCatalogueTests
             string.Equals(established[2].ConnectionId, established[1].ConnectionId, StringComparison.Ordinal)
                 .ShouldBeFalse("the active generation must fetch on a new trusted connection");
 
-            using (var scalar = await SendAuthorizedAsync(client, HttpMethod.Get, "/scalar", cancellationToken))
+            using (var scalar = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/scalar", cancellationToken))
             {
                 scalar.StatusCode.ShouldBe(HttpStatusCode.OK);
                 var scalarHtml = await scalar.Content.ReadAsStringAsync(cancellationToken);
@@ -918,7 +895,7 @@ public sealed class ApiCatalogueTests
             retiredBody.ShouldNotContain(HeldRefreshOrderMarker);
             stub.BodyWrites.ShouldBe(3);
 
-            using var cached = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            using var cached = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             cached.StatusCode.ShouldBe(HttpStatusCode.OK);
             cached.Headers.Contains("Warning").ShouldBeFalse();
             var afterRelease = await cached.Content.ReadAsByteArrayAsync(cancellationToken);
@@ -930,7 +907,7 @@ public sealed class ApiCatalogueTests
             // The active entry will be 61 seconds old; a retired completion timestamped 30 seconds after the
             // active fetch would still be fresh.
             clock.Advance(FreshWindow - timeHeldAfterRotation + TimeSpan.FromSeconds(1));
-            using var refreshed = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            using var refreshed = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             refreshed.StatusCode.ShouldBe(HttpStatusCode.OK);
             refreshed.Headers.Contains("Warning").ShouldBeFalse();
             var refreshedBytes = await refreshed.Content.ReadAsByteArrayAsync(cancellationToken);
@@ -950,7 +927,7 @@ public sealed class ApiCatalogueTests
 #pragma warning restore MA0051
 
     /// <summary>
-    /// Through the authenticated staff catalogue surface, a permitted local reference is served while an external
+    /// Through the isolated diagnostic catalogue surface, a permitted local reference is served while an external
     /// reference and a schema base change are rejected before they can be rendered or cached, with no egress.
     /// </summary>
     /// <returns>The verification task.</returns>
@@ -974,14 +951,13 @@ public sealed class ApiCatalogueTests
             stub.Address,
             certificate.Path,
             enabled: true,
-            CataloguePassword,
             documents);
         try
         {
             await application.StartAsync(cancellationToken);
             using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
 
-            using var scalar = await SendAuthorizedAsync(client, HttpMethod.Get, "/scalar", cancellationToken);
+            using var scalar = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/scalar", cancellationToken);
             scalar.StatusCode.ShouldBe(HttpStatusCode.OK);
             var scalarHtml = await scalar.Content.ReadAsStringAsync(cancellationToken);
             scalarHtml.ShouldContain("orders-v1");
@@ -996,7 +972,7 @@ public sealed class ApiCatalogueTests
 
             for (var attempt = 0; attempt < 2; attempt++)
             {
-                using var rejected = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/licensing-v1.json", cancellationToken);
+                using var rejected = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/licensing-v1.json", cancellationToken);
                 rejected.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
                 var rejectedBody = await rejected.Content.ReadAsStringAsync(cancellationToken);
                 rejectedBody.ShouldContain("dependency_unavailable");
@@ -1007,7 +983,7 @@ public sealed class ApiCatalogueTests
             stub.Serve("licensing-v1", BaseChangeLicensingDocument(egress.Address));
             for (var attempt = 0; attempt < 2; attempt++)
             {
-                using var rejected = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/licensing-v1.json", cancellationToken);
+                using var rejected = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/licensing-v1.json", cancellationToken);
                 rejected.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
                 var rejectedBody = await rejected.Content.ReadAsStringAsync(cancellationToken);
                 rejectedBody.ShouldContain("dependency_unavailable");
@@ -1015,7 +991,7 @@ public sealed class ApiCatalogueTests
                 rejectedBody.ShouldNotContain(egress.Address.AbsoluteUri);
             }
 
-            using var renderedAgain = await SendAuthorizedAsync(client, HttpMethod.Get, "/scalar", cancellationToken);
+            using var renderedAgain = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/scalar", cancellationToken);
             renderedAgain.StatusCode.ShouldBe(HttpStatusCode.OK);
             var renderedAgainHtml = await renderedAgain.Content.ReadAsStringAsync(cancellationToken);
             renderedAgainHtml.ShouldNotContain(ExternalReferenceMarker);
@@ -1055,14 +1031,13 @@ public sealed class ApiCatalogueTests
             "Testing",
             stub.Address,
             certificate.Path,
-            enabled: true,
-            CataloguePassword);
+            enabled: true);
         try
         {
             await application.StartAsync(cancellationToken);
             using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
-            using var response = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken).ConfigureAwait(true);
+            using var response = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken).ConfigureAwait(true);
             var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started);
             response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
             elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(2.5));
@@ -1095,7 +1070,6 @@ public sealed class ApiCatalogueTests
             stub.Address,
             certificate.Path,
             enabled: true,
-            CataloguePassword,
             documents: [],
             timeProvider: clock,
             configure: builder =>
@@ -1113,7 +1087,7 @@ public sealed class ApiCatalogueTests
             clock.Advance(FreshWindow + TimeSpan.FromSeconds(1));
             var holdStarted = stub.HoldNextAsync("orders-v1");
             stub.Serve("orders-v1", HeldRefreshOrdersDocument);
-            var heldRefresh = SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            var heldRefresh = SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
 #pragma warning disable VSTHRD003 // The stub-owned hold is a test signal awaited under a bounded deadline.
             _ = await holdStarted.WaitAsync(TimeSpan.FromSeconds(10), TimeProvider.System, cancellationToken);
 #pragma warning restore VSTHRD003
@@ -1170,7 +1144,6 @@ public sealed class ApiCatalogueTests
                     new Uri("http://127.0.0.1:1"),
                     certificate.Path,
                     enabled: true,
-                    CataloguePassword,
                     [document]));
             exception.Message.ShouldContain("OperationIds");
         }
@@ -1200,7 +1173,6 @@ public sealed class ApiCatalogueTests
                     new Uri("http://127.0.0.1:1"),
                     certificate.Path,
                     enabled: true,
-                    CataloguePassword,
                     [document]));
             exception.Message.ShouldContain("duplicate");
         }
@@ -1221,7 +1193,6 @@ public sealed class ApiCatalogueTests
             {
                 var options = BaseArguments("Testing", new Uri("http://127.0.0.1:1"));
                 options.Add("--Commerce:ApiCatalog:Enabled=true");
-                options.Add("--Commerce:ApiCatalog:Password=" + CataloguePassword);
                 options.Add("--Commerce:ApiCatalog:ListenUrl=https://127.0.0.1:0");
                 options.Add("--Commerce:ApiCatalog:Certificate:Path=" + certificate.Path);
                 options.Add("--Commerce:ApiCatalog:Certificate:Password=" + CertificatePassword);
@@ -1270,7 +1241,6 @@ public sealed class ApiCatalogueTests
                 trustedStub.Address,
                 certificate.Path,
                 enabled: true,
-                CataloguePassword,
                 OrdersDocuments(trustedStub.Address),
                 caCertificatePath: tls.AuthorityPath);
             try
@@ -1296,14 +1266,13 @@ public sealed class ApiCatalogueTests
                 untrustedStub.Address,
                 certificate.Path,
                 enabled: true,
-                CataloguePassword,
                 OrdersDocuments(untrustedStub.Address),
                 caCertificatePath: tls.WrongAuthorityPath);
             try
             {
                 await untrustedApplication.StartAsync(cancellationToken);
                 using var client = CreateClient(CatalogueBoundAddress.Read(untrustedApplication), certificate.Thumbprint);
-                using var response = await SendAuthorizedAsync(
+                using var response = await SendCatalogueRequestAsync(
                     client,
                     HttpMethod.Get,
                     "/openapi/orders-v1.json",
@@ -1343,14 +1312,13 @@ public sealed class ApiCatalogueTests
             stub.Address,
             certificate.Path,
             enabled: true,
-            CataloguePassword,
             OrdersDocuments(stub.Address),
             caCertificatePath: tls.AuthorityPath);
         try
         {
             await application.StartAsync(cancellationToken);
             using var client = CreateClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
-            using var response = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            using var response = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
             AssertSanitizedDependencyUnavailable(body, stub.Address);
@@ -1430,7 +1398,6 @@ public sealed class ApiCatalogueTests
                 stub.Address,
                 certificate.Path,
                 enabled: true,
-                CataloguePassword,
                 OrdersDocuments(stub.Address),
                 caCertificatePath: tls.AuthorityPath,
                 clientCertificatePath: tls.ClientPath,
@@ -1452,14 +1419,13 @@ public sealed class ApiCatalogueTests
                 stub.Address,
                 certificate.Path,
                 enabled: true,
-                CataloguePassword,
                 OrdersDocuments(stub.Address),
                 caCertificatePath: tls.AuthorityPath);
             try
             {
                 await withoutClientCertificate.StartAsync(cancellationToken);
                 using var client = CreateClient(CatalogueBoundAddress.Read(withoutClientCertificate), certificate.Thumbprint);
-                using var response = await SendAuthorizedAsync(
+                using var response = await SendCatalogueRequestAsync(
                     client,
                     HttpMethod.Get,
                     "/openapi/orders-v1.json",
@@ -1503,29 +1469,29 @@ public sealed class ApiCatalogueTests
             && !message.Contains(wrongBasicCredential, StringComparison.Ordinal));
     }
 
-    private static async Task AssertRejectedCredentialsAsync(HttpClient client, CancellationToken cancellationToken)
+    private static async Task AssertAnonymousAccessAsync(HttpClient client, CancellationToken cancellationToken)
     {
         using var missing = new HttpRequestMessage(HttpMethod.Get, "/openapi/orders-v1.json");
         using var missingResponse = await client.SendAsync(missing, cancellationToken);
-        missingResponse.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-        missingResponse.Headers.WwwAuthenticate.ToString().ShouldBe(BasicChallenge);
+        missingResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        missingResponse.Headers.WwwAuthenticate.ShouldBeEmpty();
 
         using var wrong = new HttpRequestMessage(HttpMethod.Get, "/openapi/orders-v1.json");
         AddBasic(wrong, WrongCataloguePassword);
         using var wrongResponse = await client.SendAsync(wrong, cancellationToken);
-        wrongResponse.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-        wrongResponse.Headers.WwwAuthenticate.ToString().ShouldBe(BasicChallenge);
+        wrongResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        wrongResponse.Headers.WwwAuthenticate.ShouldBeEmpty();
     }
 
     private static async Task AssertAcceptedDocumentsAsync(HttpClient client, CancellationToken cancellationToken)
     {
-        using var orders = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+        using var orders = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
         orders.StatusCode.ShouldBe(HttpStatusCode.OK);
         var ordersBody = await orders.Content.ReadAsStringAsync(cancellationToken);
         ordersBody.ShouldContain("\"x-teck-document-id\":\"orders-v1\"");
         ordersBody.ShouldNotContain("\"servers\"");
 
-        using var licensing = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/licensing-v1.json", cancellationToken);
+        using var licensing = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/licensing-v1.json", cancellationToken);
         licensing.StatusCode.ShouldBe(HttpStatusCode.OK);
         var licensingBody = await licensing.Content.ReadAsStringAsync(cancellationToken);
         licensingBody.ShouldContain("\"x-teck-document-id\":\"licensing-v1\"");
@@ -1534,25 +1500,25 @@ public sealed class ApiCatalogueTests
 
     private static async Task AssertScalarSurfaceAsync(HttpClient client, CancellationToken cancellationToken)
     {
-        using var scalar = await SendAuthorizedAsync(client, HttpMethod.Get, "/scalar", cancellationToken);
+        using var scalar = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/scalar", cancellationToken);
         scalar.StatusCode.ShouldBe(HttpStatusCode.OK);
         var html = await scalar.Content.ReadAsStringAsync(cancellationToken);
         html.ShouldContain("orders-v1");
         html.ShouldContain("licensing-v1");
 
-        using var asset = await SendAuthorizedAsync(client, HttpMethod.Get, "/scalar/scalar.js", cancellationToken);
+        using var asset = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/scalar/scalar.js", cancellationToken);
         asset.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
     private static async Task AssertUnknownSurfaceAsync(HttpClient client, CancellationToken cancellationToken)
     {
-        using var unknownDocument = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v2.json", cancellationToken);
+        using var unknownDocument = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v2.json", cancellationToken);
         unknownDocument.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 
-        using var unsupportedMethod = await SendAuthorizedAsync(client, HttpMethod.Post, "/openapi/orders-v1.json", cancellationToken);
+        using var unsupportedMethod = await SendCatalogueRequestAsync(client, HttpMethod.Post, "/openapi/orders-v1.json", cancellationToken);
         unsupportedMethod.StatusCode.ShouldBe(HttpStatusCode.MethodNotAllowed);
 
-        using var unknownPath = await SendAuthorizedAsync(client, HttpMethod.Get, "/not-catalogue", cancellationToken);
+        using var unknownPath = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/not-catalogue", cancellationToken);
         unknownPath.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 
         using var wrongHost = new HttpRequestMessage(HttpMethod.Get, "/openapi/orders-v1.json");
@@ -1588,12 +1554,12 @@ public sealed class ApiCatalogueTests
         ]);
         configuration.Reload();
 
-        using var removed = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+        using var removed = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
         removed.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         stub.BodyWrites.ShouldBe(1);
         stub.Observations.Count.ShouldBe(1);
 
-        using var scalar = await SendAuthorizedAsync(client, HttpMethod.Get, "/scalar", cancellationToken);
+        using var scalar = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/scalar", cancellationToken);
         scalar.StatusCode.ShouldBe(HttpStatusCode.OK);
         var html = await scalar.Content.ReadAsStringAsync(cancellationToken);
         html.ShouldContain("licensing-v1");
@@ -1629,7 +1595,7 @@ public sealed class ApiCatalogueTests
         string path,
         CancellationToken cancellationToken)
     {
-        using var response = await SendAuthorizedAsync(client, HttpMethod.Get, path, cancellationToken);
+        using var response = await SendCatalogueRequestAsync(client, HttpMethod.Get, path, cancellationToken);
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         return await response.Content.ReadAsByteArrayAsync(cancellationToken);
     }
@@ -1640,14 +1606,13 @@ public sealed class ApiCatalogueTests
         CancellationToken cancellationToken) =>
         Encoding.UTF8.GetString(await GetDocumentBytesAsync(client, path, cancellationToken));
 
-    private static async Task<HttpResponseMessage> SendAuthorizedAsync(
+    private static async Task<HttpResponseMessage> SendCatalogueRequestAsync(
         HttpClient client,
         HttpMethod method,
         string path,
         CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(method, path);
-        AddBasic(request);
         return await client.SendAsync(request, cancellationToken);
     }
 
@@ -1681,7 +1646,6 @@ public sealed class ApiCatalogueTests
         Uri stubAddress,
         string certificatePath,
         bool enabled,
-        string? password,
         IReadOnlyList<CatalogueDocument>? documents = null,
         TimeProvider? timeProvider = null,
         Action<WebApplicationBuilder>? configure = null,
@@ -1691,11 +1655,6 @@ public sealed class ApiCatalogueTests
     {
         var arguments = BaseArguments(environment, stubAddress);
         arguments.Add("--Commerce:ApiCatalog:Enabled=" + (enabled ? "true" : "false"));
-        if (password is not null)
-        {
-            arguments.Add("--Commerce:ApiCatalog:Password=" + password);
-        }
-
         if (enabled)
         {
             arguments.Add("--Commerce:ApiCatalog:ListenUrl=https://127.0.0.1:0");
@@ -2250,7 +2209,7 @@ public sealed class ApiCatalogueTests
                 notBefore,
                 notAfter,
                 RandomNumberGenerator.GetBytes(16));
-            return publicCertificate.CopyWithPrivateKey(key);
+            return CommerceEdgeTls.ForServer(publicCertificate.CopyWithPrivateKey(key));
         }
 
         private static X509Certificate2 CreateClientCertificate(X509Certificate2 authority)

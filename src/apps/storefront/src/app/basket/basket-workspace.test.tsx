@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import type { CheckoutControlsProps } from "@/checkout/controls";
 import { CHECKOUT_RECOVERY_UNCONFIRMED, CHECKOUT_SET_ASIDE_CONFIRMATION } from "@/checkout/copy";
 import {
@@ -21,6 +21,7 @@ import type {
   OfferView,
 } from "@/commerce/contracts";
 import type { BasketSave } from "@/components/basket-editor";
+import { render } from "@/testing/render";
 import { type BasketCatalog, BasketWorkspace } from "./basket-workspace";
 
 const TEMPORARY_UNAVAILABLE = "Checkout is temporarily unavailable. Try again.";

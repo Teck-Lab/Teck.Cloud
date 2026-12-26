@@ -7,6 +7,20 @@ own cookies. Neither app connects to commerce service databases, the broker or a
 gateway store. Business data is reached only through the matching customer/admin
 gateway with a Keycloak bearer token.
 
+## Language and appearance
+
+Both web apps use next-intl without locale prefixes. The sign-in page and
+sidebar offer English and Danish plus a light or dark theme. The server reads
+`teck-locale` and `teck-theme` on each request. These host-only preferences last
+one year, default to English and light, and are independent of authentication.
+The local apps share preferences because both use the same host on different ports.
+The sign-in action passes the locale to Keycloak with `ui_locales`.
+
+Each app owns `src/i18n/en.json` and `src/i18n/da.json`. Shared component labels
+live in `@teck/ui/lib/preferences`. Keep message keys and placeholders in sync.
+Format prices in the selected locale without converting currencies. Keep tenant
+aliases, IDs and user-entered values unchanged.
+
 ## Runtime configuration and initialization
 
 The server reads these process variables only when authentication is first used
@@ -44,13 +58,14 @@ host and no external traffic is admitted.
 - The authorization-code flow always uses PKCE. The redirect URI is exactly
   `${BETTER_AUTH_URL}/api/auth/callback/keycloak`; the client registrations are
   separate and confidential.
-- Both apps request exactly `openid profile email`. Storefront additionally
-  sends `organization:<alias>` from its sign-in form. The alias is one nonempty
-  value of at most 128 characters from `[A-Za-z0-9._-]`; there is no default or
-  omitted tenant. The alias is a Keycloak scope hint only. The gateway validates
-  the real organization claim and membership; a tenant header, URL parameter,
-  email or client context is never authority.
-- Admin never sends an organization scope. A tenant UUID chosen later in the UI
+- Both apps request `openid profile email`. Storefront adds `organization:*`.
+  The sidebar lists memberships from the verified login, initially sorted by alias.
+  Before calling the gateway, Storefront obtains a single-tenant token. On a
+  switch, it verifies the submitted UUID against those memberships, refreshes
+  with `organization:<alias>` and checks the returned subject, issuer, alias and
+  UUID before rotating the session grant. The gateway still enforces membership. No tenant hint, header,
+  URL parameter or email is trusted.
+- Admin never sends an organization scope. A tenant UUID chosen inside Orders
   identifies only the gateway operation target.
 - Sign-in and sign-out are same-origin server actions. The action checks the
   configured app origin (`Origin`, else `Sec-Fetch-Site: same-origin`) and allows
@@ -91,8 +106,8 @@ no session.
 
 Both apps capture the tokens of the verified callback in request-local state. The
 session-create hooks bind that grant to the new session and user, and Storefront
-sets its server-only `commerceOrganizationId` from the access token's single
-organization claim:
+binds `commerceOrganizationId` to the initial membership. The server-side grant
+holds the active selection separately. Each downstream access token has one claim entry:
 
 ```json
 { "organization": { "<alias>": { "id": "<organization-uuid>" } } }
@@ -132,7 +147,7 @@ Only opaque HMAC values reach browser storage.
 - Checkout intents, Storefront only:
   `base64url(HMAC-SHA-256(BETTER_AUTH_SECRET, JSON.stringify(["checkout-intents:v1", issuer, subject, organizationId])))`.
   The issuer and subject come from the callback grant; the organization is the
-  session-bound UUID. This scope is independent of pagination.
+  active membership UUID. This scope is independent of pagination.
 - Pagination cursor history, both apps:
   `base64url(HMAC-SHA-256(BETTER_AUTH_SECRET, JSON.stringify(["pagination-session-scope:v1", app, issuer, userId, sessionId, organizationId ?? ""])))`.
   Cursor history is keyed by this opaque value plus the current `baseHref`.

@@ -220,38 +220,38 @@ async function refetchAfterConflict(
 
 function validateDecision(input: DecisionInput): string | null {
   if (input.decision !== "approve" && input.decision !== "reject") {
-    return "Choose approve or reject.";
+    return "chooseDecision";
   }
   const reason = input.reason.trim();
-  if (reason.length === 0) return "A reason is required.";
+  if (reason.length === 0) return "requiredReason";
   if (reason.length > MAX_REASON_LENGTH) {
-    return `The reason must be at most ${MAX_REASON_LENGTH} characters.`;
+    return "reasonLimit";
   }
   if (
     !Number.isInteger(input.expectedRevision) ||
     input.expectedRevision < 1 ||
     input.expectedRevision > MAX_REVISION
   ) {
-    return "The order revision is not valid.";
+    return "invalidRevision";
   }
   return null;
 }
 
 function validateEvidence(input: PlacementEvidenceInput): string | null {
   if (!UUID_PATTERN.test(input.placementId)) {
-    return "Enter the placement UUID.";
+    return "placementMissing";
   }
   const reference = input.evidenceReference.trim();
-  if (reference.length === 0) return "A manual evidence reference is required.";
+  if (reference.length === 0) return "requiredReference";
   if (reference.length > MAX_EVIDENCE_REFERENCE_LENGTH) {
-    return `The evidence reference must be at most ${MAX_EVIDENCE_REFERENCE_LENGTH} characters.`;
+    return "referenceLimit";
   }
   if (
     !Number.isInteger(input.expectedRevision) ||
     input.expectedRevision < 1 ||
     input.expectedRevision > MAX_REVISION
   ) {
-    return "The order revision is not valid.";
+    return "invalidRevision";
   }
   return null;
 }
@@ -268,7 +268,7 @@ async function mutate(
   },
 ): Promise<MutationResult> {
   if (!isUuid(input.tenantId) || !isUuid(input.orderId)) {
-    return { kind: "invalid", message: input.invalidMessage ?? "The order link is not valid." };
+    return { kind: "invalid", message: input.invalidMessage ?? "invalidLink" };
   }
   if (input.invalidMessage !== null) {
     return { kind: "invalid", message: input.invalidMessage };

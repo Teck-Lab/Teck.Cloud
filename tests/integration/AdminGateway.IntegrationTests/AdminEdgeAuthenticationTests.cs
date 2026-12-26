@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using SharedKernel.Infrastructure.Auth;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
 using Xunit;
@@ -14,6 +16,26 @@ public sealed class AdminEdgeAuthenticationTests
 {
     private const string ProviderMarker = "fixture-provider-detail";
     private static readonly string OrdersPath = AdminStaffRoutes.Expand(AdminStaffRoutes.OrdersTemplate, Guid.NewGuid(), Guid.NewGuid());
+
+    /// <summary>Local password login cannot be enabled on a deployed or non-loopback realm.</summary>
+    /// <param name="environment">The host environment.</param>
+    /// <param name="host">The configured realm host.</param>
+    [Theory]
+    [InlineData("Production", "127.0.0.1")]
+    [InlineData("Development", "identity.example")]
+    public void PasswordLoginFailsClosed(string environment, string host)
+    {
+        var options = new CommerceAuthOptions
+        {
+            Realm = "commerce-admin",
+            ServerUrl = new Uri("https://" + host),
+            Transport = IdentityTransport.IsolatedDevelopment,
+            LocalPasswordSignIn = true,
+        };
+        var services = new ServiceCollection();
+        var exception = Should.Throw<InvalidOperationException>(() => services.AddCommerceAdminGatewayAuth(options, environment));
+        exception.Message.ShouldContain("Password-only staff login");
+    }
 
     /// <summary>Both ingress and exchanged credentials must bear the configured realm signature.</summary>
     /// <returns>The authentication and token-exchange assertions.</returns>

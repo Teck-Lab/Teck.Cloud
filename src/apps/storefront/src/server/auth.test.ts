@@ -591,7 +591,11 @@ describe("storefront verified callback grant", () => {
     const expectedScope = createHmac("sha256", SECRET)
       .update(JSON.stringify(["checkout-intents:v1", ISSUER, SUBJECT, ORG]))
       .digest("base64url");
-    expect(identity).toEqual({ accessToken: plain, scope: expectedScope });
+    expect(identity).toEqual({
+      accessToken: plain,
+      scope: expectedScope,
+      paginationScope: expect.any(String),
+    });
   });
 
   test("session scope is deterministic and bound to the session organization", async () => {
@@ -942,15 +946,15 @@ describe("sign-in", () => {
     returnTo: "/orders?cursor=abc",
   };
 
-  test("Storefront adds one validated organization scope", () => {
-    expect(buildSignInScopes("storefront", "alpha.team_1-x")).toEqual([
+  test("Keycloak selects exactly one membership and Admin requests none", () => {
+    expect(buildSignInScopes("storefront", null)).toEqual([
       "openid",
       "profile",
       "email",
-      "organization:alpha.team_1-x",
+      "organization:*",
     ]);
-    expect(buildSignInScopes("admin", "ignored")).toEqual(["openid", "profile", "email"]);
-    for (const value of ["", "two words", "a/b", "a".repeat(129)]) {
+    expect(buildSignInScopes("admin", null)).toEqual(["openid", "profile", "email"]);
+    for (const value of ["alpha", "*", "organization:*", "bad alias"]) {
       expect(() => buildSignInScopes("storefront", value)).toThrow(SignInInputError);
     }
   });
@@ -959,7 +963,7 @@ describe("sign-in", () => {
     const calls: unknown[] = [];
     const url = await performSignIn({
       ...baseRequest,
-      organization: "alpha",
+      organization: null,
       api: {
         async signInSocial(input) {
           calls.push(input.body);
@@ -973,7 +977,7 @@ describe("sign-in", () => {
         provider: "keycloak",
         callbackURL: "/orders?cursor=abc",
         errorCallbackURL: "/sign-in?error=sign-in",
-        scopes: ["openid", "profile", "email", "organization:alpha"],
+        scopes: ["openid", "profile", "email", "organization:*"],
       },
     ]);
   });
@@ -993,7 +997,7 @@ describe("sign-in", () => {
       performSignIn({
         ...baseRequest,
         headers: new Headers({ origin: "https://evil.example" }),
-        organization: "alpha",
+        organization: null,
         api,
       }),
     ).rejects.toBeInstanceOf(CrossOriginActionError);
@@ -1005,7 +1009,7 @@ describe("sign-in", () => {
     await performSignIn({
       ...baseRequest,
       returnTo: "https://evil.example/orders",
-      organization: "alpha",
+      organization: null,
       api: {
         async signInSocial(input) {
           callbackURL = input.body.callbackURL;
@@ -1089,5 +1093,76 @@ describe("configuration", () => {
 
     const pool = options.database as Pool;
     await pool.end();
+  });
+});
+
+describe("Storefront sidebar membership switching", () => {
+  const members = [
+    { alias: "alpha", id: ORG },
+    { alias: "beta", id: OTHER_ORG },
+  ];
+  const initial = grantFixture({ memberships: members, selectedOrganizationId: ORG });
+  const headers = new Headers();
+  test("accepts multiple memberships only from the wildcard sign-in scope", async () => {
+    const organization = { beta: { id: OTHER_ORG }, alpha: { id: ORG } };
+    const grant = await captureVerifiedGrant(
+      captureInput({ accessPlain: plainAccess({ scope: "openid organization:*", organization }) }),
+    );
+    expect(grant?.memberships).toEqual(members);
+    expect(grant?.organizationId).toBe(ORG);
+    expect(
+      await captureVerifiedGrant(captureInput({ accessPlain: plainAccess({ organization }) })),
+    ).toBeNull();
+    expect(
+      parseSessionGrant(serializeSessionGrant({ ...initial, selectedOrganizationId: USER_ID })),
+    ).toBeNull();
+  });
+  test("switches with a scoped grant and separates checkout and pagination", async () => {
+    const { store } = await storeHarness(initial);
+    const next = plainAccess({ organization: { beta: { id: OTHER_ORG } } });
+    const tokens = tokensFor(
+      {
+        [initial.accessToken]: plainAccess(),
+        [encrypted(next)]: next,
+        [encrypted("refresh-token-1")]: "refresh-token-1",
+      },
+      null,
+    );
+    const aliases: (string | undefined)[] = [];
+    tokens.refresh = async (_, alias) => {
+      aliases.push(alias);
+      return { accessToken: next };
+    };
+    const auth = accessFor(store, tokens);
+    const cursor = await auth.appSessionScope(headers);
+    const checkout = await auth.getCommerceIdentity(headers);
+    expect(checkout?.accessToken).toBe(plainAccess());
+    expect(checkout?.paginationScope).toBe(cursor ?? undefined);
+    expect(await auth.switchOrganization(headers, USER_ID)).toBe(false);
+    expect(await auth.switchOrganization(headers, OTHER_ORG)).toBe(true);
+    expect(await auth.getCommerceIdentity(headers, ORG)).toBeNull();
+    expect(aliases).toEqual(["beta"]);
+    expect((await auth.getAuthSession(headers))?.organizationId).toBe(OTHER_ORG);
+    expect(await auth.getGatewayAccessToken(headers)).toBe(next);
+    expect(await auth.appSessionScope(headers)).not.toBe(cursor);
+    expect((await auth.getCommerceIdentity(headers))?.scope).not.toBe(checkout?.scope);
+  });
+  test("refuses a wrong alias, wrong tenant or ambiguous refresh without changing the selection", async () => {
+    for (const organization of [
+      { alpha: { id: ORG } },
+      { gamma: { id: OTHER_ORG } },
+      { alpha: { id: ORG }, beta: { id: OTHER_ORG } },
+    ]) {
+      const { store } = await storeHarness(initial);
+      const auth = accessFor(
+        store,
+        tokensFor(
+          { [encrypted("refresh-token-1")]: "refresh-token-1" },
+          { accessToken: plainAccess({ organization }) },
+        ),
+      );
+      expect(await auth.switchOrganization(headers, OTHER_ORG)).toBe(false);
+      expect((await auth.getAuthSession(headers))?.organizationId).toBe(ORG);
+    }
   });
 });

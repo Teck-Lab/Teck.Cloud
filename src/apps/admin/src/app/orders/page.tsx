@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import { type OrderSearchParams, readOrdersQuery } from "@/server/commerce/query";
 import { adminCommerce } from "@/server/commerce/runtime";
 import { MESSAGES, type OrdersLoadResult } from "@/server/commerce/types";
+import { requireStaff } from "@/server/require-staff";
 import { OrdersView } from "./orders-view";
 
 type OrdersPageProps = {
@@ -17,6 +18,7 @@ function rejectedCursorResult(tenantId: string): OrdersLoadResult {
 }
 
 export default async function OrdersPage({ searchParams }: OrdersPageProps) {
+  await requireStaff();
   const query = readOrdersQuery(await searchParams);
 
   if (query.kind === "noTenant") {

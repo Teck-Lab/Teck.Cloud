@@ -3,7 +3,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace Commerce.Lifecycle;
+namespace Teck.Cloud.AppHost.Commerce;
 
 internal static class Realms
 {
@@ -56,23 +56,7 @@ internal static class Realms
                 exchange["defaultClientScopes"]!.AsArray().Add("organization");
             }
 
-            var app = AddClient(model, run, name, edge, browser: true);
-            if (admin)
-            {
-                AddStaff(model, run, app);
-            }
-            else
-            {
-                app["optionalClientScopes"] = new JsonArray("organization");
-                foreach (var tier in run.Placements.Keys)
-                {
-                    AddUser(model, run, tier, CustomerEdge, Customer);
-                    AddUser(model, run, tier + "-peer", CustomerEdge, Customer);
-                }
-            }
-
-            // Separate scope maps prevent Keycloak's roles resolver from leaking the Orders audience at ingress.
-            Scope(model, edge, name, roles);
+            AddInteractiveClients(model, run, name, admin, edge, roles);
             Scope(model, OrdersHttp, edge, roles);
             model["scopeMappings"] = JsonSerializer.SerializeToNode(new[] { new { client = edge, roles } });
             File.WriteAllText(Path.Combine(folder, realm + "-realm.json"), model.ToJsonString());
@@ -93,7 +77,17 @@ internal static class Realms
         http.DefaultRequestHeaders.Authorization = await GrantAsync(http, "master", grant, token).ConfigureAwait(false);
         await RedirectAsync(http, RunSettings.CustomerRealm, "storefront", run.Origin("storefront") + "/api/auth/callback/keycloak", direct: false, token).ConfigureAwait(false);
         await RedirectAsync(http, RunSettings.AdminRealm, "admin", run.Origin("admin") + "/api/auth/callback/keycloak", direct: false, token).ConfigureAwait(false);
-        await RedirectAsync(http, RunSettings.AdminRealm, "admin-enrollment", run.Control + "/enrolled", direct: false, token).ConfigureAwait(false);
+        if (run.RequireMfa)
+        {
+            await RedirectAsync(http, RunSettings.AdminRealm, "admin-enrollment", run.Control + "/enrolled", direct: false, token).ConfigureAwait(false);
+        }
+
+        if (run.Interactive)
+        {
+            await RedirectAsync(http, RunSettings.CustomerRealm, "storefront-scalar", run.Origin("customer-gateway", "https") + "/scalar/", direct: false, token).ConfigureAwait(false);
+            await RedirectAsync(http, RunSettings.AdminRealm, "admin-scalar", run.Origin("admin-gateway", "https") + "/scalar/", direct: false, token).ConfigureAwait(false);
+        }
+
         const string root = "/admin/realms/" + RunSettings.CustomerRealm + "/";
         foreach (var tier in run.Placements.Keys)
         {
@@ -102,7 +96,7 @@ internal static class Realms
             var organizations = await http.GetFromJsonAsync<JsonElement>(root + "organizations", token).ConfigureAwait(false);
             var tenant = organizations.EnumerateArray().Single(org => org.GetProperty("alias").GetString()!.Equals(tier, StringComparison.Ordinal)).GetProperty("id").GetGuid();
             run.Tenants.Add(tier, tenant);
-            foreach (var name in new[] { tier, tier + "-peer" })
+            foreach (var name in run.Interactive ? new[] { tier, tier + "-peer", "multi" } : [tier, tier + "-peer"])
             {
                 var users = await http.GetFromJsonAsync<JsonElement>(root + "users?exact=true&username=" + name, token).ConfigureAwait(false);
                 using var member = await http.PostAsJsonAsync(root + "organizations/" + tenant.ToString("D") + "/members", users[0].GetProperty("id").GetString(), token).ConfigureAwait(false);
@@ -145,6 +139,49 @@ internal static class Realms
         }
     }
 
+    private static void AddInteractiveClients(JsonObject model, RunSettings run, string name, bool admin, string edge, string[] roles)
+    {
+        var app = AddClient(model, run, name, edge, browser: true);
+        if (admin)
+        {
+            AddStaff(model, run, app);
+        }
+        else
+        {
+            if (run.Interactive)
+            {
+                AddUser(model, run, "multi", CustomerEdge, Customer);
+            }
+
+            app["optionalClientScopes"] = new JsonArray("organization");
+            foreach (var tier in run.Placements.Keys)
+            {
+                AddUser(model, run, tier, CustomerEdge, Customer);
+                AddUser(model, run, tier + "-peer", CustomerEdge, Customer);
+            }
+        }
+
+        // Separate scope maps prevent Keycloak's roles resolver from leaking the Orders audience at ingress.
+        Scope(model, edge, name, roles);
+        if (run.Interactive)
+        {
+            var scalarId = name + "-scalar";
+            var scalar = AddClient(model, run, scalarId, edge, browser: true);
+            scalar["publicClient"] = true;
+            _ = scalar.Remove("secret");
+            if (admin)
+            {
+                ConfigureStaffLogin(run, scalar);
+            }
+            else
+            {
+                scalar["optionalClientScopes"] = new JsonArray("organization");
+            }
+
+            model["clientScopeMappings"]![edge]!.AsArray().Add(JsonSerializer.SerializeToNode(new { client = scalarId, roles }));
+        }
+    }
+
     private static void AddOrdersResourceServer(JsonObject model, RunSettings run, bool admin)
     {
         var orders = AddClient(model, run, OrdersHttp);
@@ -184,13 +221,25 @@ internal static class Realms
         return client;
     }
 
+    private static void ConfigureStaffLogin(RunSettings run, JsonObject client)
+    {
+        if (run.RequireMfa)
+        {
+            client["attributes"]!["minimum.acr.value"] = "2";
+            client["authenticationFlowBindingOverrides"] = new JsonObject { ["browser"] = "teck-admin-step-up" };
+        }
+    }
+
     private static void AddStaff(JsonObject model, RunSettings run, JsonObject client)
     {
-        client["attributes"]!["minimum.acr.value"] = "2";
-        client["authenticationFlowBindingOverrides"] = new JsonObject { ["browser"] = "teck-admin-step-up" };
-        var enrollment = AddClient(model, run, "admin-enrollment", browser: true);
-        enrollment["publicClient"] = true;
-        _ = enrollment.Remove("secret");
+        ConfigureStaffLogin(run, client);
+        if (run.RequireMfa)
+        {
+            var enrollment = AddClient(model, run, "admin-enrollment", browser: true);
+            enrollment["publicClient"] = true;
+            _ = enrollment.Remove("secret");
+        }
+
         _ = AddClient(model, run, OrdersGrpc);
         _ = AddClient(model, run, LicensingGrpc);
         Workload(model, run, OrdersWorkload, LicensingGrpc, ["CommerceLicenseRead", "CommerceLicenseVerify"]);
@@ -198,8 +247,8 @@ internal static class Realms
         AddUser(model, run, "password-only", AdminEdge, Staff);
         foreach (var tier in run.Placements.Keys)
         {
-            AddUser(model, run, tier + "-staff", AdminEdge, Staff, enroll: true);
-            AddUser(model, run, tier + "-reader", AdminEdge, [Staff[0]], enroll: true);
+            AddUser(model, run, tier + "-staff", AdminEdge, Staff, enroll: run.RequireMfa);
+            AddUser(model, run, tier + "-reader", AdminEdge, [Staff[0]], enroll: run.RequireMfa);
         }
     }
 
@@ -254,7 +303,8 @@ internal static class Realms
         var path = "/admin/realms/" + realm + "/clients";
         var clients = await http.GetFromJsonAsync<JsonElement>(path + "?clientId=" + name, token).ConfigureAwait(false);
         var id = clients.EnumerateArray().Single(item => item.GetProperty("clientId").GetString()!.Equals(name, StringComparison.Ordinal)).GetProperty("id").GetString();
-        using var updated = await http.PutAsJsonAsync($"{path}/{id}", new { redirectUris = new[] { callback }, directAccessGrantsEnabled = direct }, token).ConfigureAwait(false);
+        string[] webOrigins = name.EndsWith("-scalar", StringComparison.Ordinal) ? [new Uri(callback).GetLeftPart(UriPartial.Authority)] : [];
+        using var updated = await http.PutAsJsonAsync($"{path}/{id}", new { redirectUris = new[] { callback }, webOrigins, directAccessGrantsEnabled = direct }, token).ConfigureAwait(false);
         _ = updated.EnsureSuccessStatusCode();
     }
 }

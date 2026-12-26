@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Net;
-using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -17,12 +16,11 @@ using AdminGatewayHostApi = Teck.Cloud.Commerce.AdminGateway.Host.AdminGatewayHo
 
 namespace Commerce.IntegrationTests.Tests;
 
-/// <summary>Verifies the isolated Admin catalogue surface, its Basic challenge and its allowlist-only fetch.</summary>
+/// <summary>Verifies the isolated Admin catalogue surface, anonymous reads and its allowlist-only fetch.</summary>
 /// <param name="keycloak">The shared identity fixture that owns the real commerce stack.</param>
 [Collection(CommerceIntegrationSuite.Name)]
 public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
 {
-    private const string CataloguePassword = "fixture-catalogue-password";
     private const string CertificatePassword = "fixture-certificate-password";
     private const string TrustFingerprint = "fixture-upstream-trust";
 
@@ -48,7 +46,6 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             stack.OrdersHttpAddress,
             certificate.Path,
             enabled: true,
-            CataloguePassword,
             documents);
         try
         {
@@ -61,7 +58,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             var licensing = await GetDocumentTextAsync(client, "/openapi/licensing-v1.json", cancellationToken).ConfigureAwait(true);
             licensing.ShouldContain("\"x-teck-document-id\":\"licensing-v1\"");
 
-            using var scalar = await SendAuthorizedAsync(client, HttpMethod.Get, "/scalar", cancellationToken).ConfigureAwait(true);
+            using var scalar = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/scalar", cancellationToken).ConfigureAwait(true);
             scalar.StatusCode.ShouldBe(HttpStatusCode.OK);
             var html = await scalar.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(true);
             html.ShouldContain("orders-v1");
@@ -78,7 +75,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         string path,
         CancellationToken cancellationToken)
     {
-        using var response = await SendAuthorizedAsync(client, HttpMethod.Get, path, cancellationToken);
+        using var response = await SendCatalogueRequestAsync(client, HttpMethod.Get, path, cancellationToken);
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         return await response.Content.ReadAsByteArrayAsync(cancellationToken);
     }
@@ -89,23 +86,14 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         CancellationToken cancellationToken) =>
         Encoding.UTF8.GetString(await GetDocumentBytesAsync(client, path, cancellationToken));
 
-    private static async Task<HttpResponseMessage> SendAuthorizedAsync(
+    private static async Task<HttpResponseMessage> SendCatalogueRequestAsync(
         HttpClient client,
         HttpMethod method,
         string path,
         CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(method, path);
-        AddBasic(request);
         return await client.SendAsync(request, cancellationToken);
-    }
-
-    private static void AddBasic(HttpRequestMessage request) => AddBasic(request, CataloguePassword);
-
-    private static void AddBasic(HttpRequestMessage request, string password)
-    {
-        var credential = Convert.ToBase64String(Encoding.UTF8.GetBytes("catalogue:" + password));
-        request.Headers.Authorization = new AuthenticationHeaderValue("Basic", credential);
     }
 
     private static HttpClient CreateClient(Uri address, string thumbprint)
@@ -130,7 +118,6 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         Uri stubAddress,
         string certificatePath,
         bool enabled,
-        string? password,
         IReadOnlyList<CatalogueDocument>? documents = null,
         TimeProvider? timeProvider = null,
         Action<WebApplicationBuilder>? configure = null,
@@ -140,11 +127,6 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     {
         var arguments = BaseArguments(environment, stubAddress);
         arguments.Add("--Commerce:ApiCatalog:Enabled=" + (enabled ? "true" : "false"));
-        if (password is not null)
-        {
-            arguments.Add("--Commerce:ApiCatalog:Password=" + password);
-        }
-
         if (enabled)
         {
             arguments.Add("--Commerce:ApiCatalog:ListenUrl=https://127.0.0.1:0");

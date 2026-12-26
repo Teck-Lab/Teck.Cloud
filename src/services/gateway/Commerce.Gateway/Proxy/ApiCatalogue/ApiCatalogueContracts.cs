@@ -9,15 +9,6 @@ internal static class ApiCatalogueContracts
     /// <summary>The trusted configuration section that owns the isolated catalogue.</summary>
     internal const string SectionName = "Commerce:ApiCatalog";
 
-    /// <summary>The exact HTTP Basic realm required by the contract.</summary>
-    internal const string BasicRealm = "commerce-api-catalogue";
-
-    /// <summary>The exact HTTP Basic user required by the contract.</summary>
-    internal const string BasicUser = "catalogue";
-
-    /// <summary>The exact challenge sent with every rejected Basic credential.</summary>
-    internal const string BasicChallenge = "Basic realm=\"" + BasicRealm + "\"";
-
     /// <summary>The only Scalar UI path served by the listener.</summary>
     internal const string ScalarPath = "/scalar";
 

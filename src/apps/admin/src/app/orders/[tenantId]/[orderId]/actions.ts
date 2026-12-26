@@ -23,8 +23,7 @@ function toState(result: MutationResult, successMessage: string): MutationState 
     case "conflict":
       return {
         status: "conflict",
-        message:
-          "This order changed while you were reviewing it. The current state has been read again; review it before trying again.",
+        message: "concurrentChange",
         current:
           result.order === null
             ? null
@@ -60,15 +59,15 @@ export async function decideOrderAction(
   const expectedRevision = Number(field(formData, "expectedRevision"));
 
   if (decision !== "approve" && decision !== "reject") {
-    return { status: "error", message: "Choose approve or reject." };
+    return { status: "error", message: "chooseDecision" };
   }
   if (reason.length === 0) {
-    return { status: "error", message: "Enter a reason before recording a decision." };
+    return { status: "error", message: "reasonMissing" };
   }
   if (reason.length > MAX_REASON_LENGTH) {
     return {
       status: "error",
-      message: `The reason must be at most ${MAX_REASON_LENGTH} characters.`,
+      message: "reasonLimit",
     };
   }
 
@@ -82,7 +81,7 @@ export async function decideOrderAction(
   if (result.kind === "updated" || result.kind === "conflict") {
     revalidatePath(`/orders/${tenantId}/${orderId}`);
   }
-  return toState(result, "Decision recorded.");
+  return toState(result, "decisionSaved");
 }
 
 export async function recordPlacementEvidenceAction(
@@ -96,15 +95,15 @@ export async function recordPlacementEvidenceAction(
   const expectedRevision = Number(field(formData, "expectedRevision"));
 
   if (placementId.length === 0) {
-    return { status: "error", message: "Enter the placement UUID." };
+    return { status: "error", message: "placementMissing" };
   }
   if (evidenceReference.length === 0) {
-    return { status: "error", message: "Enter a manual evidence reference." };
+    return { status: "error", message: "referenceMissing" };
   }
   if (evidenceReference.length > MAX_EVIDENCE_REFERENCE_LENGTH) {
     return {
       status: "error",
-      message: `The evidence reference must be at most ${MAX_EVIDENCE_REFERENCE_LENGTH} characters.`,
+      message: "referenceLimit",
     };
   }
 
@@ -118,5 +117,5 @@ export async function recordPlacementEvidenceAction(
   if (result.kind === "updated" || result.kind === "conflict") {
     revalidatePath(`/orders/${tenantId}/${orderId}`);
   }
-  return toState(result, "Placement evidence recorded.");
+  return toState(result, "evidenceSaved");
 }

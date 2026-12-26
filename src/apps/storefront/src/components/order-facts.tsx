@@ -1,5 +1,6 @@
 import { Notice } from "@teck/ui/blocks/notice";
 import { StatusBadge } from "@teck/ui/blocks/status-badge";
+import { useLocale, useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 import type { OrderDetailView } from "@/commerce/contracts";
 import {
@@ -7,7 +8,6 @@ import {
   canDownloadLicense,
   formatMoney,
   formatTimestamp,
-  tierLabel,
 } from "@/commerce/contracts";
 import { ActionLink } from "@/components/text-link";
 
@@ -27,6 +27,9 @@ export function OrderFacts({
   order: OrderDetailView;
   checkoutNotice?: string | null;
 }) {
+  const locale = useLocale();
+  const t = useTranslations();
+
   const licenseAvailable = canDownloadLicense(order);
 
   return (
@@ -36,7 +39,9 @@ export function OrderFacts({
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Order</p>
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            {t("order")}
+          </p>
           <h2
             id="order-summary-heading"
             className="mt-1 break-all text-lg font-semibold text-card-foreground"
@@ -44,7 +49,7 @@ export function OrderFacts({
             {order.id}
           </h2>
         </div>
-        <StatusBadge status={order.status} />
+        <StatusBadge labels={t.raw("ui.statuses")} status={order.status} />
       </div>
 
       {checkoutNotice === undefined || checkoutNotice === null ? null : (
@@ -54,39 +59,47 @@ export function OrderFacts({
       )}
 
       <dl className="mt-4 grid gap-4 sm:grid-cols-3">
-        <Fact label="Plan">{tierLabel(order.tier)}</Fact>
-        <Fact label="Add-ons">{addOnsLabel(order.addOnCodes)}</Fact>
-        <Fact label="Total">{formatMoney(order.total)}</Fact>
-        <Fact label="Order revision">{order.revision}</Fact>
-        <Fact label="Created">
-          <time dateTime={order.createdAt}>{formatTimestamp(order.createdAt)}</time>
+        <Fact label={t("plan")}>
+          {t(order.tier === "dedicated" || order.tier === "shared" ? order.tier : "other")}
         </Fact>
-        <Fact label="Updated">
-          <time dateTime={order.updatedAt}>{formatTimestamp(order.updatedAt)}</time>
+        <Fact label={t("addons")}>
+          {order.addOnCodes.length
+            ? addOnsLabel(
+                order.addOnCodes.map((code) =>
+                  code === "replicaReadAccess" ? t("replica") : code,
+                ),
+              )
+            : t("none")}
+        </Fact>
+        <Fact label={t("total")}>{formatMoney(order.total, locale)}</Fact>
+        <Fact label={t("orderRevision")}>{order.revision}</Fact>
+        <Fact label={t("created")}>
+          <time dateTime={order.createdAt}>{formatTimestamp(order.createdAt, locale)}</time>
+        </Fact>
+        <Fact label={t("updated")}>
+          <time dateTime={order.updatedAt}>{formatTimestamp(order.updatedAt, locale)}</time>
         </Fact>
       </dl>
 
       <div className="mt-5 border-t border-border pt-4">
-        <h3 className="text-sm font-semibold text-foreground">License</h3>
+        <h3 className="text-sm font-semibold text-foreground">{t("license")}</h3>
         {licenseAvailable && order.license !== null ? (
           <div className="mt-2 space-y-3">
             <dl className="grid gap-4 sm:grid-cols-3">
-              <Fact label="Signing key">{order.license.keyId}</Fact>
-              <Fact label="License revision">{order.license.revision}</Fact>
-              <Fact label="Expires">
+              <Fact label={t("signingKey")}>{order.license.keyId}</Fact>
+              <Fact label={t("licenseRevision")}>{order.license.revision}</Fact>
+              <Fact label={t("expires")}>
                 <time dateTime={order.license.expiresAt}>
-                  {formatTimestamp(order.license.expiresAt)}
+                  {formatTimestamp(order.license.expiresAt, locale)}
                 </time>
               </Fact>
             </dl>
             <ActionLink href={`/orders/${encodeURIComponent(order.id)}/license`}>
-              Download license
+              {t("download")}
             </ActionLink>
           </div>
         ) : (
-          <p className="mt-2 text-sm text-muted-foreground">
-            A license download appears after this order becomes active.
-          </p>
+          <p className="mt-2 text-sm text-muted-foreground">{t("licenseHelp")}</p>
         )}
       </div>
     </section>

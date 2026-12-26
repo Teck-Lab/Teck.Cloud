@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { ORDER_ID, REJECTED_ORDER_ID, TENANT_ID } from "@/server/commerce/fixtures.testing";
+import { render } from "@/testing/render";
 import type { MutationAction, MutationState } from "./action-state";
 import { DecisionForm } from "./decision-form";
 
@@ -25,7 +26,7 @@ describe("DecisionForm", () => {
   test("keeps the submitted reason on a recoverable error without replaying the request", async () => {
     const { action, calls } = recordingAction({
       status: "error",
-      message: "Enter a reason before recording a decision.",
+      message: "reasonMissing",
     });
 
     render(
@@ -59,7 +60,7 @@ describe("DecisionForm", () => {
   test("drops the recovered draft and result when the order changes", async () => {
     const { action, calls } = recordingAction({
       status: "error",
-      message: "Enter a reason before recording a decision.",
+      message: "reasonMissing",
     });
 
     const { rerender } = render(
@@ -99,7 +100,7 @@ describe("DecisionForm", () => {
   test("keeps a conflict notice visible when the order becomes final", async () => {
     const { action, calls } = recordingAction({
       status: "conflict",
-      message: "This order changed while you were reviewing it.",
+      message: "concurrentChange",
       current: {
         revision: 5,
         status: "pendingReadiness",
@@ -134,7 +135,11 @@ describe("DecisionForm", () => {
       />,
     );
 
-    expect(screen.getByText("This order changed while you were reviewing it.")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "This order changed while you were reviewing it. The current state has been read again; review it before trying again.",
+      ),
+    ).toBeTruthy();
     expect(screen.getByText(/Current revision 5/)).toBeTruthy();
     expect(screen.getByText(/A final staff decision is recorded/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();

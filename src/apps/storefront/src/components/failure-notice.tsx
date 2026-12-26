@@ -1,4 +1,5 @@
 import { Notice } from "@teck/ui/blocks/notice";
+import { useTranslations } from "next-intl";
 import { TextLink } from "@/components/text-link";
 
 export function FailureNotice({
@@ -10,16 +11,18 @@ export function FailureNotice({
   actionHref?: string | null;
   actionLabel?: string | null;
 }) {
+  const t = useTranslations();
+
   const message =
     kind === "forbidden"
-      ? "You do not have access to this part of the commerce console."
+      ? t("forbidden")
       : kind === "not_found"
-        ? "We couldn't find that item in your organization."
+        ? t("missing")
         : kind === "conflict"
-          ? "This view is out of date. Start again to load the current data."
+          ? t("stale")
           : kind === "unavailable"
-            ? "Commerce is temporarily unavailable. Try again shortly."
-            : "Something went wrong while loading commerce.";
+            ? t("unavailable")
+            : t("failure");
 
   return (
     <Notice tone={kind === "not_found" ? "info" : "error"}>
@@ -27,7 +30,7 @@ export function FailureNotice({
       {actionHref === null ? null : (
         <>
           {" "}
-          <TextLink href={actionHref}>{actionLabel ?? "Try again"}</TextLink>
+          <TextLink href={actionHref}>{actionLabel ?? t("retry")}</TextLink>
         </>
       )}
     </Notice>

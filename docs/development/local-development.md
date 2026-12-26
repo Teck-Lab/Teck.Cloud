@@ -2,14 +2,15 @@
 
 Sign into dhi.io before starting containers. The [KIND registry setup](../platform/kind.md#registry-login) covers the separate Helm and node pull configuration.
 
-The AppHost now has three explicit profiles. Run it from your IDE or use the Bun
+The AppHost has four profiles. Run it from your IDE or use the Bun
 shortcuts below. Bun remains the JavaScript package manager and Nx owns test selection.
 
-| Profile               | Command                               | Purpose                                                                        |
-| --------------------- | ------------------------------------- | ------------------------------------------------------------------------------ |
-| development (default) | `bun run dev`                         | PostgreSQL, RabbitMQ management, Keycloak and Redis Sentinel                   |
-| kind                  | `bun run dev:kind`                    | Reusable local Kubernetes cluster through the upstream Aspire KIND integration |
-| sentinel              | AppHost argument `--Profile=sentinel` | Focused Sentinel failover testing                                              |
+| Profile          | Command                               | Purpose                                                                        |
+| ---------------- | ------------------------------------- | ------------------------------------------------------------------------------ |
+| commerce (HTTPS) | `bun run dev`                         | Storefront, Admin, both gateways, Orders, Licensing and local dependencies     |
+| development      | `bun run dev:infra`                   | PostgreSQL, RabbitMQ management, Keycloak and Redis Sentinel                   |
+| kind             | `bun run dev:kind`                    | Reusable local Kubernetes cluster through the upstream Aspire KIND integration |
+| sentinel         | AppHost argument `--Profile=sentinel` | Focused Sentinel failover testing                                              |
 
 ## Development prerequisites
 
@@ -27,6 +28,23 @@ processes and containers. See [Sentinel networking](../platform/redis-sentinel.m
 `TECK_REDIS_ADVERTISED_HOST` for the same address. CI uses its Docker bridge address.
 Do not use loopback for Sentinel when containers and clients are on different hosts.
 
+For a Windows Podman machine using WSL2 with a routable eth0 address, this
+PowerShell example selects the machine IP for the current terminal only.
+Run it again if the machine address changes.
+
+```powershell
+$env:ASPIRE_CONTAINER_RUNTIME = 'podman'
+$interface = podman machine ssh ip -4 -o addr show dev eth0 scope global
+if ($interface -notmatch 'inet ([0-9.]+)/') { throw 'No IPv4 address on eth0' }
+[Environment]::SetEnvironmentVariable('Parameters__redis-advertised-host', $Matches[1])
+bun run dev
+```
+
+If both services report an unhealthy Redis dependency, check the Sentinel
+logs for `+sdown`. Test the advertised address and published primary port
+from Windows with `Test-NetConnection` and from a sibling container. A
+successful localhost connection alone does not establish that route.
+
 The normal HTTPS launch profile opens the authenticated Aspire dashboard. Aspire
 generates dependency credentials; never commit them. The dashboard exposes endpoints,
 logs and resource state. Resources are session-owned and disposable, with no persistent
@@ -36,12 +54,12 @@ containers and local test data. This is deliberately a development/test foundati
 ## Early startup diagnostics
 
 Before resources start, run mode checks the selected engine's API with a bounded,
-noninteractive probe. Development and Sentinel profiles on Windows/macOS also
+noninteractive probe. Commerce, Development and Sentinel profiles on Windows/macOS also
 check the current Podman machine's SSH connection: a working engine API alone
 cannot prove Aspire's file-copy path works. KIND does not require that unrelated
 machine-copy connection. Its preflight requires KIND, kubectl and Helm in both modes. Docker is not required when Podman is selected.
 
-Development/Sentinel reject missing, malformed, loopback and wildcard advertised
+Commerce, development and sentinel reject missing, malformed, loopback and wildcard advertised
 addresses, and DNS names without a usable IPv4 resolution. This validates host-side
 prerequisites; it cannot prove container-to-host routing before the topology exists.
 The actual Sentinel E2E remains the proof of cross-host discovery and failover.
@@ -50,7 +68,48 @@ not copied into error messages because runtime configuration may contain credent
 The checks neither start a runtime nor rewrite connections or machine configuration;
 publish mode does not run local infrastructure probes.
 
-## Resource contract
+## Try the Commerce stack
+
+Use `dotnet dev-certs https --trust` with a current ASP.NET Core development
+certificate valid for 127.0.0.1. Start with `bun run dev` to prepare the themed
+Keycloak image and launch the HTTPS profile. IDE users should run
+`bun run nx run keycloak-theme:container:build` before the first launch or after
+theme changes. Allow the four migration processes to finish. The Next.js apps
+run in development mode with hot reload. Use their exact dashboard URLs for
+the registered Keycloak callbacks. Ports, organization IDs and passwords are
+session specific.
+
+1. In Aspire, reveal the secret parameter `commerce-password` for the seeded
+   development users. Use `keycloak-password` only for the Keycloak console
+   account `admin`.
+2. Open **storefront**. Continue to Keycloak as `shared` or `dedicated`.
+   Sign in as `multi` to switch between both tenants from the sidebar after login.
+   Storefront starts with the first alias in alphabetical order.
+   Checkout uses the local payment simulator. No real charge is made.
+3. For staff access open **admin**. Use `shared-staff` or `dedicated-staff`,
+   or the corresponding `-reader` account for read-only access. The interactive
+   profile defaults to password-only login. To test MFA, start
+   with `bun run dev:mfa` (equivalent to `Commerce__RequireMfa=true`). Use **Enroll staff MFA** on **admin** first, set up an
+   authenticator, then use the next code to sign in. Enrollment expires with
+   this run. Start with `bun run dev` again for password-only login.
+   The dashboard opens without a tenant. In **Orders**, choose the tenant by name.
+   Both applications show the signed-in profile and **Log out** in the sidebar.
+4. After payment and staff approval, use **Bind approved local placements**
+   on **orders** in Aspire. The command simulates the operator's database
+   binding. Record the matching placement UUID and evidence in Admin.
+5. Open **Scalar** on **customer-gateway** for partner APIs or **admin-gateway**
+   for staff APIs. Browse without credentials. Use the Keycloak authorization
+   button to try a protected request. Use the 127.0.0.1 links from Aspire for
+   the registered OAuth redirects.
+
+The Commerce profile imports `commerce-customer` and `commerce-admin`,
+configures authorization code + PKCE, and provisions separate auth and
+service databases, placement databases and a standby. Keep the dashboard
+private. Use only a trusted local container engine. The local Keycloak
+container receives the development certificate and its private key for HTTPS.
+Stop the stack with Ctrl+C or `aspire stop` before restarting it.
+
+## Infrastructure-only resource contract (`bun run dev:infra`)
 
 - `postgres` hosts `application-db`, the initial database connection resource.
   Add separate `AddDatabase` resources for actual services as they are introduced;

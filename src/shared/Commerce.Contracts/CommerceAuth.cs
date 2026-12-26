@@ -183,6 +183,8 @@ public static class CommerceAuth
         return new CommerceAuthOptions
         {
             ServerUrl = serverUrl,
+            LocalPasswordSignIn = section.GetValue<bool>(nameof(CommerceAuthOptions.LocalPasswordSignIn)),
+            EnableScalarClient = configuration.GetValue<bool>("Commerce:ApiCatalog:Enabled") && configuration["Commerce:ApiCatalog:ListenUrl"] is null,
             Realm = realm,
             PublicIssuer = publicIssuer,
             Transport = OptionalTransport(section),
@@ -222,7 +224,7 @@ public static class CommerceAuth
         services.TryAddScoped<OperationContext>();
         _ = services.AddSingleton(options);
         _ = services.AddFoundationKeycloakAuthentication(Keycloak(options, CommerceCustomerGatewayAudience, options.CustomerBoundary));
-        EnforceEdgeIngressValidation(services, CommerceCustomerGatewayAudience, CustomerWebClientId, environmentName);
+        EnforceEdgeIngressValidation(services, CommerceCustomerGatewayAudience, CustomerWebClientId, options.EnableScalarClient, environmentName);
         AddIssuerBoundJwtScheme(services, CommerceCustomerHttpAuthenticationScheme, options.CustomerBoundary, OrdersHttpAudience, options.Transport);
         AddDelegatedTokenValidation(services, CommerceCustomerHttpAuthenticationScheme);
         _ = services.AddAuthorizationBuilder().AddPolicy(CustomerPolicy, policy => policy
@@ -239,6 +241,7 @@ public static class CommerceAuth
     /// <param name="options">Trusted identity and this gateway's OAuth client.</param>
     /// <param name="environmentName">Host environment; Testing keeps the fixture's Orders audience profile.</param>
     /// <returns>The service collection.</returns>
+    /// <exception cref="InvalidOperationException">Password-only login was requested outside local development.</exception>
     public static IServiceCollection AddCommerceAdminGatewayAuth(
         this IServiceCollection services,
         CommerceAuthOptions options,
@@ -246,10 +249,17 @@ public static class CommerceAuth
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(options);
+        if (options.LocalPasswordSignIn && (!string.Equals(environmentName, "Development", StringComparison.OrdinalIgnoreCase)
+            || options.Transport != IdentityTransport.IsolatedDevelopment
+            || !options.AdminBoundary.Issuer.IsLoopback || !options.AdminBoundary.ServerUrl.IsLoopback || !options.ServerUrl.IsLoopback))
+        {
+            throw new InvalidOperationException("Password-only staff login requires the isolated Development loopback realm.");
+        }
+
         services.TryAddScoped<OperationContext>();
         _ = services.AddSingleton(options);
         _ = services.AddFoundationKeycloakAuthentication(Keycloak(options, CommerceAdminGatewayAudience, options.AdminBoundary));
-        EnforceEdgeIngressValidation(services, CommerceAdminGatewayAudience, AdminWebClientId, environmentName);
+        EnforceEdgeIngressValidation(services, CommerceAdminGatewayAudience, AdminWebClientId, options.EnableScalarClient, environmentName);
         AddIssuerBoundJwtScheme(services, CommerceAdminHttpAuthenticationScheme, options.AdminBoundary, OrdersHttpAudience, options.Transport);
         AddDelegatedTokenValidation(services, CommerceAdminHttpAuthenticationScheme);
         _ = services.AddKeycloakAssurance();
@@ -262,7 +272,7 @@ public static class CommerceAuth
         AddStaffPolicies(
             services.AddAuthorizationBuilder(),
             CommerceAdminGatewayAudience,
-            requireAssurance: !IsTestingFixture(environmentName));
+            requireAssurance: !IsTestingFixture(environmentName) && !options.LocalPasswordSignIn);
         AddOutboundCredentials(services, options);
         _ = services.AddScoped<IAccessTokenProvider, AdminGatewayTokenProvider>();
         return services;
@@ -869,6 +879,7 @@ public static class CommerceAuth
         IServiceCollection services,
         string audience,
         string webClientId,
+        bool enableScalarClient,
         string? environmentName)
     {
         var fixtureProfile = IsTestingFixture(environmentName);
@@ -905,7 +916,8 @@ public static class CommerceAuth
                 if (identities.Length != 1
                     || claims.Length != 1
                     || !identities[0].HasClaim(claims[0].Type, claims[0].Value)
-                    || !string.Equals(claims[0].Value, webClientId, StringComparison.Ordinal)
+                    || !(string.Equals(claims[0].Value, webClientId, StringComparison.Ordinal)
+                        || (enableScalarClient && string.Equals(claims[0].Value, webClientId + "-scalar", StringComparison.Ordinal)))
                     || subjects.Length != 1
                     || string.IsNullOrWhiteSpace(subjects[0].Value)
                     || !identities[0].HasClaim(subjects[0].Type, subjects[0].Value))

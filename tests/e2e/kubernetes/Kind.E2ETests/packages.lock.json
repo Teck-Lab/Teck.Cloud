@@ -196,6 +196,11 @@
           "Microsoft.Extensions.Http": "8.0.0"
         }
       },
+      "BouncyCastle.Cryptography": {
+        "type": "Transitive",
+        "resolved": "2.7.0",
+        "contentHash": "U+12df8UEWHgBi04YVf/Lgi2dy3SItlIYvHjjEVa/BngCQIzDCDRBk50DDByCfDvSbe5pRNFr3b7UrVK2kMcLw=="
+      },
       "DiffEngine": {
         "type": "Transitive",
         "resolved": "11.3.0",
@@ -656,8 +661,8 @@
       },
       "Npgsql": {
         "type": "Transitive",
-        "resolved": "8.0.3",
-        "contentHash": "6WEmzsQJCZAlUG1pThKg/RmeF6V+I0DmBBBE/8YzpRtEzhyZzKcK7ulMANDm5CkxrALBEC8H+5plxHWtIL7xnA=="
+        "resolved": "11.0.0",
+        "contentHash": "ozQ8GJcEAiW6XSKz2RUpdJDvM4l380BdHx/MRB7QJHL2cTH/0js7f/cisCaYMrZvVUj4/HIW80UjXxI+ikQQzQ=="
       },
       "OpenTelemetry": {
         "type": "Transitive",
@@ -853,6 +858,9 @@
           "Aspire.Hosting.PostgreSQL": "[17.0.2, )",
           "Aspire.Hosting.RabbitMQ": "[17.0.2, )",
           "CommunityToolkit.Aspire.Hosting.Kind": "[17.0.1-beta.1239, )",
+          "Npgsql": "[11.0.0, )",
+          "RabbitMQ.Client": "[7.2.2, )",
+          "Standard.Licensing": "[1.3.1, )",
           "YamlDotNet": "[18.1.2, )"
         }
       },
@@ -1126,6 +1134,15 @@
         "contentHash": "u+JMA82H65MKwMvd2qUpL8C2qE4Jux2nvX9hmy036UK/Apv2YyIRYCttF/vlX6nMPcAKI8BXkscmL4QG3C69fw==",
         "dependencies": {
           "OpenTelemetry": "1.18.0"
+        }
+      },
+      "Standard.Licensing": {
+        "type": "CentralTransitive",
+        "requested": "[1.3.1, )",
+        "resolved": "1.3.1",
+        "contentHash": "cb6X477TIe1V1e4VxZPDf6w4b4WkHl1C9GsxE6XmtxDyJNLLbNcUkL33koACg2Iv274Apwq4zSGPjjee+SXVbA==",
+        "dependencies": {
+          "BouncyCastle.Cryptography": "2.7.0"
         }
       },
       "xunit.v3.extensibility.core": {

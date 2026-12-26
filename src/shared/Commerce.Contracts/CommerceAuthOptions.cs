@@ -38,6 +38,12 @@ public sealed class CommerceAuthOptions
     /// <summary>Gets the explicit transport trust boundary.</summary>
     public IdentityTransport Transport { get; init; }
 
+    /// <summary>Gets a value indicating whether the local, isolated Aspire staff realm uses password-only login.</summary>
+    public bool LocalPasswordSignIn { get; init; }
+
+    /// <summary>Gets a value indicating whether the gateway accepts its dedicated public PKCE client.</summary>
+    public bool EnableScalarClient { get; init; }
+
     /// <summary>Gets the customer realm's backchannel server URL; defaults to <see cref="ServerUrl"/>.</summary>
     public Uri? CustomerServerUrl { get; init; }
 

@@ -1,6 +1,7 @@
 import { OrderTable } from "@teck/ui/blocks/order-table";
 import { Pagination } from "@teck/ui/blocks/pagination";
 import { redirect } from "next/navigation";
+import { getLocale, getTranslations } from "next-intl/server";
 import { FailureNotice } from "@/components/failure-notice";
 import { PageFrame, PageHeading } from "@/components/page-frame";
 import { TextLink } from "@/components/text-link";
@@ -18,6 +19,8 @@ export default async function OrdersPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  const t = await getTranslations();
+
   const { identity, paginationScope } = await requireCommerceSession("/orders");
   const query = await searchParams;
   const cursor = readCursor(query.cursor);
@@ -25,12 +28,8 @@ export default async function OrdersPage({
   if (cursor.kind === "invalid") {
     return (
       <PageFrame>
-        <PageHeading
-          eyebrow="Commerce"
-          title="Order history"
-          description="Recent purchases for your organization."
-        />
-        <FailureNotice kind="conflict" actionHref="/orders" actionLabel="First page" />
+        <PageHeading eyebrow={t("commerce")} title={t("history")} description={t("recent")} />
+        <FailureNotice kind="conflict" actionHref="/orders" actionLabel={t("firstPage")} />
       </PageFrame>
     );
   }
@@ -47,43 +46,35 @@ export default async function OrdersPage({
     }
     return (
       <PageFrame>
-        <PageHeading
-          eyebrow="Commerce"
-          title="Order history"
-          description="Recent purchases for your organization."
-        />
-        <FailureNotice kind={result.kind} actionHref="/orders" actionLabel="First page" />
+        <PageHeading eyebrow={t("commerce")} title={t("history")} description={t("recent")} />
+        <FailureNotice kind={result.kind} actionHref="/orders" actionLabel={t("firstPage")} />
       </PageFrame>
     );
   }
 
-  const rows = toOrderTableRows(result.value.items);
+  const rows = toOrderTableRows(result.value.items, await getLocale(), (tier) =>
+    t(tier === "dedicated" || tier === "shared" ? tier : "other"),
+  );
   const currentCursor = cursor.kind === "cursor" ? cursor.value : null;
 
   return (
     <PageFrame>
-      <PageHeading
-        eyebrow="Commerce"
-        title="Order history"
-        description="At most 25 orders per page. Page links use opaque cursors supplied by the gateway."
-        aside={<TextLink href="/basket">Basket</TextLink>}
-      />
+      <PageHeading eyebrow={t("commerce")} title={t("history")} description={t("paginationHelp")} />
 
       {rows.length === 0 ? (
         <div className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
-          <p className="text-sm text-muted-foreground">
-            No orders are available for your organization yet.
-          </p>
+          <p className="text-sm text-muted-foreground">{t("noPurchases")}</p>
           <p className="mt-2 text-sm">
-            <TextLink href="/catalog">Choose a database plan</TextLink>
+            <TextLink href="/catalog">{t("chooseDatabase")}</TextLink>
           </p>
         </div>
       ) : (
-        <OrderTable rows={rows} />
+        <OrderTable labels={t.raw("ui")} rows={rows} />
       )}
 
       <div className="mt-4">
         <Pagination
+          labels={t.raw("ui.pagination")}
           baseHref="/orders"
           scope={paginationScope}
           cursor={currentCursor}

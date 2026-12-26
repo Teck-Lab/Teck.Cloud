@@ -8,5 +8,5 @@ Location and Retry-After. Generate errors only for gateway-owned failures.
 Use a separate FastEndpoints slice for an approved BFF aggregation. Consume
 service contracts and keep service implementations and persistence out of
 both hosts and the shared gateway library. Keep gRPC private and
-expose only approved generated documents through the Admin catalogue.
+expose only generated operations and schemas matching each gateway. Keep staff documentation on loopback.
 Run the affected CustomerGateway or AdminGateway integration project.

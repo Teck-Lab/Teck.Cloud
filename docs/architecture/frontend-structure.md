@@ -17,6 +17,12 @@ Each app and package declares its own dependencies in `package.json`. Use
 - `@teck/ui-native` provides React Native components and blocks using the
   same neutral tokens. Keep native dependencies out of web bundles.
 
+For Storefront and Admin, reuse the components in `@teck/ui` first. When a
+control is missing, add the shadcn/ui `base-nova` component to the shared
+package and use its built-in variants, tokens and Lucide icons. Keep layout
+spacing in the consuming view. Add custom controls or style overrides only
+for behavior or design requirements the shared components cannot express.
+
 The Keycloak theme's Docker build context and source fingerprint include
 `design-tokens`, `styles` and `ui`. Declare workspace dependencies for each
 consumer and check Nx affected selection for each shared input.

@@ -36,6 +36,11 @@ internal sealed record ApiCatalogueTrustPolicy(
         CaCertificateBytes: null,
         ClientCertificateBytes: null);
 
+    /// <summary>Gets the TLS key storage supported by Schannel on Windows and OpenSSL elsewhere.</summary>
+    internal static X509KeyStorageFlags KeyStorage => OperatingSystem.IsWindows()
+        ? X509KeyStorageFlags.DefaultKeySet
+        : X509KeyStorageFlags.EphemeralKeySet;
+
     /// <inheritdoc/>
     public override string ToString() =>
         "ApiCatalogueTrustPolicy { TrustFingerprint = " + TrustFingerprint + " }";
@@ -153,7 +158,7 @@ internal sealed record ApiCatalogueTrustPolicy(
                 : X509CertificateLoader.LoadPkcs12(
                     bytes,
                     ClientCertificatePassword,
-                    X509KeyStorageFlags.EphemeralKeySet);
+                    ApiCatalogueTrustPolicy.KeyStorage);
         }
         catch (Exception error) when (error is CryptographicException
             or IOException

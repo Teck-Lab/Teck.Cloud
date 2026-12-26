@@ -39,9 +39,9 @@ internal static class StartupPreflight
             throw new InvalidOperationException("ASPIRE_CONTAINER_RUNTIME must be docker or podman.");
         }
 
-        if (profile is not ("development" or "sentinel" or "kind"))
+        if (profile is not ("commerce" or "development" or "sentinel" or "kind"))
         {
-            throw new InvalidOperationException("Profile must be development, sentinel or kind.");
+            throw new InvalidOperationException("Profile must be commerce, development, sentinel or kind.");
         }
 
         if (!string.Equals(profile, "kind", StringComparison.Ordinal))

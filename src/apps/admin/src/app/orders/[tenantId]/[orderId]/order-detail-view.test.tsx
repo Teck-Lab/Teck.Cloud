@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import {
   EVIDENCE_REFERENCE,
   makeAdminOrder,
@@ -12,6 +12,7 @@ import {
 import type { OrderDetailResult } from "@/server/commerce/orders";
 import type { OrderLoadResult } from "@/server/commerce/types";
 import type { AdminOrderView } from "@/server/commerce/validate";
+import { render } from "@/testing/render";
 import type { MutationAction, MutationState } from "./action-state";
 import { MutationNotice } from "./mutation-notice";
 import {
@@ -117,7 +118,7 @@ describe("OrderDetailView", () => {
   it("keeps a decision conflict notice after the order is finalized", async () => {
     const conflictAction: MutationAction = async () => ({
       status: "conflict",
-      message: "This order changed while you were reviewing it.",
+      message: "concurrentChange",
       current: {
         revision: 5,
         status: "pendingReadiness",
@@ -134,7 +135,11 @@ describe("OrderDetailView", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
     await waitFor(() =>
-      expect(screen.getByText("This order changed while you were reviewing it.")).toBeDefined(),
+      expect(
+        screen.getByText(
+          "This order changed while you were reviewing it. The current state has been read again; review it before trying again.",
+        ),
+      ).toBeDefined(),
     );
     expect(screen.getByText(/Current revision 5/)).toBeDefined();
 
@@ -145,7 +150,11 @@ describe("OrderDetailView", () => {
       />,
     );
 
-    expect(screen.getByText("This order changed while you were reviewing it.")).toBeDefined();
+    expect(
+      screen.getByText(
+        "This order changed while you were reviewing it. The current state has been read again; review it before trying again.",
+      ),
+    ).toBeDefined();
     expect(screen.getByText(/Current revision 5/)).toBeDefined();
     expect(screen.getByText(/A final staff decision is recorded/)).toBeDefined();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
@@ -242,7 +251,7 @@ describe("OrderDetailView", () => {
   it("reports a conflict with the freshly read revision and no success claim", () => {
     const state: MutationState = {
       status: "conflict",
-      message: "This order changed while you were reviewing it.",
+      message: "concurrentChange",
       current: {
         revision: 6,
         status: "pendingReadiness",
@@ -258,7 +267,7 @@ describe("OrderDetailView", () => {
   it("reports a recorded decision once", () => {
     const state: MutationState = {
       status: "success",
-      message: "Decision recorded.",
+      message: "decisionSaved",
     };
     render(<MutationNotice state={state} />);
 

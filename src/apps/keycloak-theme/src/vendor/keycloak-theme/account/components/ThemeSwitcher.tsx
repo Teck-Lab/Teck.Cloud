@@ -8,12 +8,11 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import type { KcContext } from "../KcContext";
 
 type Theme = "light" | "dark" | "system";
 
-export function ThemeSwitcher({ kcContext }: { kcContext: KcContext }) {
-    const labels = accountControlLabels(kcContext.locale?.currentLanguageTag);
+export function ThemeSwitcher({ languageTag }: { languageTag: string | undefined }) {
+    const labels = accountControlLabels(languageTag);
     const [theme, setTheme] = useState<Theme>("system");
     const [mounted, setMounted] = useState(false);
 

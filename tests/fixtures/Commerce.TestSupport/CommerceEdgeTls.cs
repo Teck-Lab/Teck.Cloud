@@ -34,6 +34,20 @@ internal static class CommerceEdgeTls
         };
     }
 
+    internal static X509Certificate2 ForServer(X509Certificate2 certificate)
+    {
+        // Schannel needs a key container for server credentials on Windows.
+        if (!OperatingSystem.IsWindows())
+        {
+            return certificate;
+        }
+
+        using (certificate)
+        {
+            return X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pfx), password: null);
+        }
+    }
+
     private static X509Certificate2 CreateCertificate()
     {
         using var key = RSA.Create(2048);
@@ -43,6 +57,6 @@ internal static class CommerceEdgeTls
         names.AddDnsName(AlternateHost);
         names.AddDnsName(LoopbackHost);
         request.CertificateExtensions.Add(names.Build());
-        return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1));
+        return ForServer(request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1)));
     }
 }

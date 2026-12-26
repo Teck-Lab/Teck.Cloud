@@ -3,6 +3,7 @@ using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Gateway.Composition;
 using Teck.Cloud.Commerce.Gateway.Http;
 using Teck.Cloud.Commerce.Gateway.Proxy;
+using Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 
 namespace Teck.Cloud.Commerce.CustomerGateway.Host;
 
@@ -26,6 +27,7 @@ public static class CustomerGatewayHost
         var gateway = CommerceGatewayOptions.Load(builder.Configuration, builder.Environment);
         _ = builder.Services.AddCommerceCustomerGatewayAuth(authentication, builder.Environment.EnvironmentName);
         _ = builder.Services.AddCustomerCommerceEdge(gateway);
+        _ = builder.Services.AddCommerceApiCatalogue(builder.Configuration, builder.Environment, admin: false);
         configure?.Invoke(builder);
 
         builder.Services.AddCommerceEdgeHealth();
@@ -34,6 +36,7 @@ public static class CustomerGatewayHost
         _ = app.UseCommerceProblemStatusPages();
         _ = app.UseAuthentication();
         _ = app.UseAuthorization();
+        app.MapCommerceApiCatalogue();
         _ = app.UseCommerceEdgeProxy();
         _ = app.MapReverseProxy();
         _ = app.MapCommerceEdgeHealth();

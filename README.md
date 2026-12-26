@@ -40,7 +40,7 @@ Before starting the default development profile, you also need:
   wildcard, URL, `host:port` and IPv6-only values are rejected. See
   [Sentinel networking](docs/platform/redis-sentinel.md).
 - A working local **HTTPS development certificate** for the default `https` launch profile
-  (`dotnet dev-certs https --check`).
+  valid for `127.0.0.1` (`dotnet dev-certs https --trust`).
 
 Gitleaks and Git hooks are for contributors making commits, not prerequisites to start the
 app; see [local commit checks](docs/delivery/ci.md#local-commit-checks).
@@ -72,9 +72,12 @@ From the repository root:
 
    Open the authenticated Aspire dashboard with the `Dashboard:` sign-in URL printed by
    `bun run dev`; it contains a session token, so do not share or commit it. The bare
-   <https://localhost:17000> URL redirects to sign-in. The profile starts PostgreSQL, RabbitMQ,
-   Keycloak and Redis Sentinel. Press `Ctrl+C` in the terminal to stop; stopping the AppHost
-   removes its containers and local test data. See
+   <https://localhost:17000> URL redirects to sign-in. Open **storefront** and **admin** in the dashboard.
+   Both apps run with their gateways, Orders, Licensing, PostgreSQL, RabbitMQ, Keycloak,
+   Redis Sentinel and a simulated checkout. See the [sign-in and MFA guide](docs/development/local-development.md#try-the-commerce-stack).
+   Staff sign in with a password locally. Use `bun run dev:mfa` to test authenticator enrollment and step-up.
+   Use `bun run dev:infra` for dependencies only or `bun run dev:kind` for the Kubernetes
+   cluster. Stopping the AppHost removes the Commerce containers and local data. See
    [local Aspire and KIND setup](docs/development/local-development.md) for profiles, KIND,
    optional tooling and troubleshooting.
 

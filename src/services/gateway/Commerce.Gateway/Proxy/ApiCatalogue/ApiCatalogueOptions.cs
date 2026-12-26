@@ -7,11 +7,10 @@ using Teck.Cloud.Commerce.Gateway.Composition;
 
 namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 
-/// <summary>The validated <c lang="text">Commerce:ApiCatalog</c> settings for the Admin edge only.</summary>
+/// <summary>The validated <c lang="text">Commerce:ApiCatalog</c> settings for the gateway.</summary>
 internal sealed class ApiCatalogueOptions
 {
     private const string ListenUrlKey = ApiCatalogueContracts.SectionName + ":ListenUrl";
-    private const string PasswordKey = ApiCatalogueContracts.SectionName + ":Password";
     private const string CertificatePathKey = ApiCatalogueContracts.SectionName + ":Certificate:Path";
     private const string ClustersKey = ApiCatalogueContracts.SectionName + ":Clusters";
     private const string DocumentsKey = ApiCatalogueContracts.SectionName + ":Documents";
@@ -23,9 +22,6 @@ internal sealed class ApiCatalogueOptions
 
     /// <summary>Gets a value indicating whether the isolated catalogue listener is enabled.</summary>
     internal bool Enabled { get; init; }
-
-    /// <summary>Gets the one-time Basic password; never logged or forwarded.</summary>
-    internal string? Password { get; init; }
 
     /// <summary>Gets the loopback HTTPS listener address.</summary>
     internal Uri? ListenUrl { get; init; }
@@ -44,7 +40,7 @@ internal sealed class ApiCatalogueOptions
 
     /// <summary>Loads and validates the catalogue settings; every defect fails startup.</summary>
     /// <param name="configuration">Host configuration.</param>
-    /// <param name="environment">Host environment; the catalogue is refused outside Development and Testing.</param>
+    /// <param name="environment">Host environment; the separate diagnostic listener is refused outside Development and Testing.</param>
     /// <returns>The validated settings, or the disabled settings when the feature is off.</returns>
     /// <exception cref="InvalidOperationException">The feature is enabled with unsafe or incomplete settings.</exception>
     internal static ApiCatalogueOptions Load(IConfiguration configuration, IHostEnvironment environment)
@@ -57,16 +53,33 @@ internal sealed class ApiCatalogueOptions
             return Disabled;
         }
 
+        var trust = ApiCatalogueTrustPolicy.Load(section.GetSection("Trust"));
+        var topology = CommerceGatewayOptions.Load(configuration, environment);
+        if (section["ListenUrl"] is null)
+        {
+            var routes = CustomerCommerceRoutes.PublicRoutes.Concat(AdminCommerceRoutes.PublicRoutes);
+            return new ApiCatalogueOptions
+            {
+                Enabled = true,
+                Trust = trust,
+                Documents =
+                [
+                    new ApiCatalogueDocumentBinding(
+                        CommerceEdgeRouteTable.OrdersClusterId,
+                        "orders",
+                        1,
+                        CommerceEdgeRouteTable.OrdersClusterId,
+                        topology.OrdersHttpAddress,
+                        trust,
+                        routes.Select(route => route.RouteId).ToFrozenSet(StringComparer.Ordinal)),
+                ],
+            };
+        }
+
         if (!IsDevelopmentOrTesting(environment.EnvironmentName))
         {
             throw new InvalidOperationException(
                 ApiCatalogueContracts.SectionName + ":Enabled is refused outside Development and Testing.");
-        }
-
-        var password = section["Password"];
-        if (string.IsNullOrWhiteSpace(password))
-        {
-            throw new InvalidOperationException(PasswordKey + " is required and must be non-empty when the catalogue is enabled.");
         }
 
         var certificatePath = section["Certificate:Path"];
@@ -77,12 +90,9 @@ internal sealed class ApiCatalogueOptions
         }
 
         var transport = ParseTransport(configuration["Commerce:ServiceTransport"] ?? configuration["Commerce:Transport"]);
-        var trust = ApiCatalogueTrustPolicy.Load(section.GetSection("Trust"));
-        var topology = CommerceGatewayOptions.Load(configuration, environment);
         return new ApiCatalogueOptions
         {
             Enabled = true,
-            Password = password,
             ListenUrl = ParseListenUrl(section["ListenUrl"]),
             CertificatePath = string.IsNullOrEmpty(certificatePath) ? null : certificatePath,
             CertificatePassword = string.IsNullOrEmpty(certificatePassword) ? null : certificatePassword,

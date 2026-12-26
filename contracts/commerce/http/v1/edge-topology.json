@@ -159,9 +159,9 @@
     }
   ],
   "catalogue": {
-    "edge": "admin",
-    "listener": "loopback",
     "scheme": "https",
-    "auth": "basic"
+    "auth": "anonymous",
+    "customer": { "listener": "gateway", "client": "storefront-scalar" },
+    "admin": { "listener": "loopback", "client": "admin-scalar" }
   }
 }

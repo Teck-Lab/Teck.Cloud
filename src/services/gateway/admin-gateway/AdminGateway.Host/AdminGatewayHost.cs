@@ -38,6 +38,7 @@ public static class AdminGatewayHost
         _ = app.UseAuthentication();
         _ = app.UseAuthorization();
         _ = app.Use(ValidateAdminTenantPathAsync);
+        app.MapCommerceApiCatalogue();
         _ = app.UseCommerceEdgeProxy();
         _ = app.MapReverseProxy();
         _ = app.MapCommerceEdgeHealth();

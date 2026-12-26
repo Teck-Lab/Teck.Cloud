@@ -147,9 +147,9 @@ is fixed by the OpenAPI `x-required-permission` extension:
   if route configuration is wrong.
 - There is no public proxy route to Orders or Licensing gRPC, to the Stripe
   webhook ingress, to service management or admin endpoints, or to any
-  provisioning, deletion or readiness-override operation. Neither edge exposes
-  `/openapi`, `/scalar`, health, metrics, diagnostics, reflection or
-  service-to-service endpoints on its public listener.
+  provisioning, deletion or readiness-override operation. Neither edge proxies a service's raw
+  document, management surface, reflection or service-to-service endpoint.
+  Section 9 describes the gateway's own route-filtered documentation.
 - These ten v1 routes each proxy a single Orders operation. Orders owns the
   customer license lookup and confirmation in section 5.7. A new gateway
   operation that combines multiple services needs its own FastEndpoints route,
@@ -293,8 +293,8 @@ validate, using only its configured realm handler:
   `commerce-customer-gateway` or `commerce-admin-gateway`; the Orders audience
   `commerce-orders-http` is only the exchange target, never an ingress
   audience;
-- the fixed web-client authorized party: `storefront` in `commerce-customer`,
-  `admin` in `commerce-admin`;
+- the matching web client (`storefront` or `admin`) or its dedicated
+  `-scalar` client when gateway documentation is enabled (section 9.3),
 - the token is an access token for that realm and client, not an ID token or a
   token for another client.
 
@@ -420,6 +420,12 @@ the issuer comparison, the token is fully validated; a handler match alone is
 not authentication.
 
 ### 4.7 Administrative MFA assurance
+
+The interactive Commerce AppHost can opt into password-only staff access for
+an isolated Development realm on loopback. This is the default for local
+development. Set `Commerce__RequireMfa=true` to exercise the assurance
+requirement below. Non-interactive Commerce browser tests retain MFA.
+The local option does not change role, realm, audience or delegation checks.
 
 Administrative API requests are admitted only through the assurance boundary
 fixed by [Identity MFA and session assurance](../../../../docs/identity/mfa.md). The
@@ -959,8 +965,9 @@ gateway. A cluster is a contract identity, not a deployment inventory: two
 deployments of the same version may differ in build or replica count only if
 they serve the same compatible document identity, version and operation set.
 
-For each published release, configure a matching entry in
-`Commerce:ApiCatalog:Documents` and `Commerce:ApiCatalog:Clusters`. The ID is
+The gateway uses its own versioned route table. The separate diagnostic
+listener accepts explicit `Commerce:ApiCatalog:Documents` and
+`Commerce:ApiCatalog:Clusters` bindings for testing multiple contracts. The ID is
 `<service>-v<major>`. Service names start with a lowercase ASCII letter and
 use lowercase ASCII letters, digits and single hyphens between segments.
 Major versions are positive integers without leading zeros. Each document
@@ -976,9 +983,8 @@ The v1 documents are:
 | `licensing-v1`        | `licensing` | 1             | `/openapi/licensing-v1.json` |
 
 `orders-v1` is the only business cluster for the public routes and is used by
-both edges. The Customer gateway maps only `orders-v1`; the Admin gateway maps
-`orders-v1` for business routes and `licensing-v1` only as a catalogue-only
-cluster with no business routes. A future `orders-v2` must have a distinct
+both edges. Only isolated diagnostics can list Licensing, which has no public
+business routes. A future `orders-v2` must have a distinct
 cluster ID, distinct routes and a distinct document identity; replicas of
 `orders-v1` and `orders-v2` are never mixed behind one cluster.
 
@@ -986,16 +992,9 @@ cluster ID, distinct routes and a distinct document identity; replicas of
 
 The owning service publishes its own versioned document from its owning host at
 the fixed path `/openapi/{id}.json`, served only on the service's private
-listener/cluster network. The path is never served on a public edge listener,
-public ingress or any listener reachable by a browser. Only the Admin gateway's
-server-side catalogue fetch may retrieve the document, using the trusted
-per-version cluster origin from section 9.4 over the validated private
-transport. That fetch carries only configured workload/server authentication if
-the cluster requires it, and never a user token, cookie, incoming Basic
-credential or forwarded user `Authorization`. The only browser-facing catalogue
-surface remains the Admin gateway's loopback-bound section 9.3 listener, which
-never forwards its Basic credential. The loopback listener alone does not prove
-private access; the publication boundary above is required independently.
+listener/cluster network. The raw document stays private. A gateway retrieves it from the
+trusted origin over the validated service transport and never forwards
+browser credentials. It exposes only the projection described below.
 
 The document must declare:
 
@@ -1003,43 +1002,31 @@ The document must declare:
 - `info.version` whose major matches the document's `majorVersion`;
 - `x-teck-document-id` exactly equal to the document ID.
 
-The gateway never composes this document and never accepts a caller-supplied
-URL. A service that cannot publish the exact identity/version must not be
-placed in the cluster.
+The service owns the source document. The gateway never accepts a
+caller-supplied URL.
 
 ### 9.3 Exposure and listener
 
-The catalogue exists only on the Admin gateway's isolated test/development
-surface. `Commerce:ApiCatalog:Enabled` defaults to `false`. Enabling it is
-refused outside `Development` and `Testing`; `enabled=true` in `Production` is
-rejected before any listener starts.
+Set `Commerce:ApiCatalog:Enabled=true` and configure the trust fingerprint
+to serve `/scalar/` and `/openapi/orders-v1.json` over gateway HTTPS.
+The feature defaults off. The Customer gateway exposes the six partner
+operations. The Admin gateway limits the four staff operations to loopback.
+Neither surface challenges readers for a password. The gateway selects
+operations by exact path, verb and ID, then includes only referenced schemas.
+It never serves an unfiltered document when projection fails.
 
-When enabled, the catalogue uses a distinct, loopback-bound Admin HTTPS
-listener. It is never mounted on the public Admin listener, on the Customer
-gateway, or on a wildcard or externally reachable address. The listener serves
-only:
+Try It uses the corresponding Keycloak realm's authorization-code flow with
+S256 PKCE. Register a public `storefront-scalar` or `admin-scalar` client
+with the exact gateway `/scalar/` redirect and web origin. Use the same
+audience, role mappings and staff assurance as the matching web client.
+Storefront requests `openid organization`, Admin requests `openid`.
+Only an enabled gateway catalogue admits its additional Scalar client as
+an authorized party. Protected operations retain their full API policies.
 
-- `GET /openapi/{id}.json` for an allowlisted document ID;
-- `GET /scalar` and its same-origin static assets.
-
-The listener requires HTTP Basic:
-
-- realm exactly `commerce-api-catalogue`;
-- user exactly `catalogue`;
-- password exactly `Commerce:ApiCatalog:Password`, supplied per run by the
-  fixture or local secret provider; it is never checked in and has no default;
-- a missing/empty password fails startup while enabled;
-- username and password are compared in constant time, with malformed or
-  repeated `Authorization` headers rejected.
-
-The challenge is `Basic realm="commerce-api-catalogue"`. Scalar's same-origin
-document fetches reuse the same Basic credential after the browser challenge;
-there is no query token, cookie token or separate Scalar login. Scalar's
-test-request/try-it controls and authentication UI are disabled: the surface is
-read-only documentation. The Basic header and password are never logged and
-never forwarded to a backend service. Any request to another path, another
-method or another host returns `404` (or `405` for an unsupported method on a
-known path); there is no directory listing.
+An explicit `Commerce:ApiCatalog:ListenUrl` instead selects the Admin
+diagnostic listener in Development or Testing. It requires a separate
+loopback HTTPS socket, configured document bindings and server certificate.
+It is read-only and has no Try It or public gateway surface.
 
 ### 9.4 Allowlist and fetch
 
@@ -1047,8 +1034,7 @@ The gateway loads an allowlist of document metadata from trusted configuration:
 document ID, owning service, major version, cluster origin and expected cluster.
 It fetches only the fixed path `/openapi/{id}.json` on that origin. It never
 accepts a user URL, user `$ref`, user token or request-selected origin, and it
-does not follow redirects. The incoming Basic credential and any user
-`Authorization` are never forwarded.
+does not follow redirects. Incoming credentials are never forwarded.
 
 The fetched document is validated before use:
 
@@ -1164,8 +1150,7 @@ Orders v2 route or cluster. The fixture must prove:
 - a mis-versioned document is rejected;
 - a removed key returns `404`, is evicted and is not served from last-good
   cache;
-- a missing or wrong Basic credential returns `401` with the exact challenge,
-  and a valid credential returns the document;
+- anonymous reads succeed without a browser login challenge,
 - non-document paths return `404` and unsupported methods return `405`;
 - the backend server origin is stripped and no Basic header or password reaches
   the stub or a log.
@@ -1484,23 +1469,11 @@ merely because it was issued in `commerce-admin`.
 
 ### 11.4 Catalogue
 
-The following credentials are fixture-only placeholders, not a user,
-administrator or production credential.
+A reader requests the partner document without credentials.
 
 ```http
 GET /openapi/orders-v1.json HTTP/1.1
 Host: 127.0.0.1:8443
-```
-
-```http
-HTTP/1.1 401 Unauthorized
-WWW-Authenticate: Basic realm="commerce-api-catalogue"
-```
-
-```http
-GET /openapi/orders-v1.json HTTP/1.1
-Host: 127.0.0.1:8443
-Authorization: Basic <base64-fixture-credential>
 ```
 
 ```http
@@ -1517,17 +1490,9 @@ A stale but still valid cached document is served with:
 Warning: 110 "Response is stale"
 ```
 
-Scalar is available on the same loopback listener:
-
-```http
-GET /scalar HTTP/1.1
-Host: 127.0.0.1:8443
-Authorization: Basic <base64-fixture-credential>
-```
-
-The document is served without upstream `servers` and with no external `$ref`;
-the incoming Basic header is not forwarded. The catalogue credentials are never
-sent to the Orders or Licensing host.
+Scalar is available at `/scalar/` on the same gateway. It uses the current
+gateway as the API origin. No service origin or external reference is
+published.
 
 ## 12. Negative fixtures and verification
 
@@ -1547,7 +1512,7 @@ the non-zero exit and the named diagnostic.
 | A token profile puts `storefront` in `commerce-admin`, or an admin/workload principal in `commerce-customer` | `cross-realm` and the realm/requester                          |
 | A document's `documentId`, `clusterId` and `${service}-v${major}` disagree (`orders-v2`, version 1)          | `documentId`, `clusterId` or `version` and the offending value |
 | A transport profile changes `protectedScheme` from `https` to `http`                                         | `protectedScheme` and the `(from, to)` pair                    |
-| `catalogue.listener` is not `loopback`                                                                       | `catalogue.listener`                                           |
+| `catalogue.admin.listener` is not `loopback`                                                                 | `catalogue.admin.listener`                                     |
 | Orders v2 gains an extra RPC such as `GetCatalog`                                                            | `Orders v2`, `rpc` or the offending RPC name                   |
 | Orders v2 changes `desired_revision` from field `4` to `5`                                                   | `desired_revision must use field number 4`                     |
 | Orders v2 changes `csharp_namespace` to `Teck.Cloud.Commerce.Orders.V1`                                      | `csharp_namespace` or `V2`                                     |
@@ -1556,8 +1521,8 @@ the non-zero exit and the named diagnostic.
 The verifier also rejects unknown top-level topology keys, unknown route or
 document fields, duplicate `(method, path)` pairs, a non-uppercase method, a
 wildcard path, a missing `clusterId`/`documentPath`/`documentId`, a wrong
-`documentPath`, a duplicate document ID or path, a non-loopback catalogue
-listener, a non-`admin` catalogue edge, a non-`basic` catalogue auth value, a
+`documentPath`, a duplicate document ID or path, a non-loopback Admin catalogue
+listener, a mismatched PKCE client, a non-`anonymous` catalogue auth value, a
 missing v2 proto, an unparseable v2 proto, a v2 `proto2` syntax, a missing
 `GrpcServices="None"` harness entry, and a v1 package/namespace or message
 drift that the v2 files copy.

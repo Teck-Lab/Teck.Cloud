@@ -2,23 +2,24 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
-namespace Commerce.Lifecycle;
+namespace Teck.Cloud.AppHost.Commerce;
 
 internal static class RunCertificates
 {
-    internal static X509Certificate2 Create(string directory)
+    internal static X509Certificate2 Create(string directory, X509Certificate2? developmentCertificate = null)
     {
         using var key = RSA.Create(3072);
         var root = new CertificateRequest("CN=Commerce Run " + Guid.NewGuid().ToString("N"), key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         root.CertificateExtensions.Add(new X509BasicConstraintsExtension(certificateAuthority: true, hasPathLengthConstraint: true, 0, critical: true));
         root.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, critical: true));
         var now = DateTimeOffset.UtcNow;
-        using var authority = root.CreateSelfSigned(now.AddMinutes(-5), now.AddHours(2));
+        using var authority = root.CreateSelfSigned(now.AddMinutes(-5), now.AddDays(2));
         File.WriteAllText(Path.Combine(directory, "ca.crt"), authority.ExportCertificatePem());
         foreach (var name in new[] { "keycloak", "postgres", "gateway" })
         {
             var folder = Directory.CreateDirectory(Path.Combine(directory, name)).FullName;
-            using var leaf = Issue(authority, now);
+            using var generated = Issue(authority, now);
+            var leaf = string.Equals(name, "keycloak", StringComparison.Ordinal) ? developmentCertificate ?? generated : generated;
             using var privateKey = leaf.GetRSAPrivateKey()!;
             File.WriteAllText(Path.Combine(folder, "server.key"), privateKey.ExportPkcs8PrivateKeyPem());
             File.WriteAllText(Path.Combine(folder, "server.crt"), leaf.ExportCertificatePem());
@@ -40,7 +41,7 @@ internal static class RunCertificates
         names.AddDnsName("localhost");
         names.AddDnsName("dedicated");
         request.CertificateExtensions.Add(names.Build());
-        using var certificate = request.Create(authority, now.AddMinutes(-1), now.AddHours(1), RandomNumberGenerator.GetBytes(16));
+        using var certificate = request.Create(authority, now.AddMinutes(-1), now.AddDays(1), RandomNumberGenerator.GetBytes(16));
         return certificate.CopyWithPrivateKey(key);
     }
 }

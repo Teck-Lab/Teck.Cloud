@@ -2,12 +2,9 @@
 
 import { Notice } from "@teck/ui/blocks/notice";
 import { Button } from "@teck/ui/components/button";
+import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  CHECKOUT_RECOVERY_UNCONFIRMED,
-  CHECKOUT_SET_ASIDE_CONFIRMATION,
-  CHECKOUT_STORAGE_UNAVAILABLE,
-} from "./copy";
+
 import {
   applyCheckoutResult,
   beginCheckoutIntent,
@@ -22,17 +19,19 @@ import {
 } from "./journal";
 import type { CheckoutResult } from "./types";
 
-const TEMPORARY_UNAVAILABLE = "Checkout is temporarily unavailable. Try again.";
-const UNAUTHORIZED = "Sign in to continue checkout.";
-const FORBIDDEN = "You don't have access to checkout.";
-const DENIED = "Checkout could not be opened safely. Try again.";
-const CONFLICT = "Checkout could not be completed. Review your basket and try again.";
-const MALFORMED = "We couldn't confirm this checkout. Try again.";
-const UNRESOLVED = "Checkout could not be started. Try again.";
-const BLOCKED = "An earlier checkout needs attention before you can start another one.";
-const SET_ASIDE_DONE = "Previous checkout set aside. You can start a new checkout.";
+const TEMPORARY_UNAVAILABLE = "checkoutUnavailable";
+const UNAUTHORIZED = "checkoutLogin";
+const FORBIDDEN = "checkoutForbidden";
+const DENIED = "checkoutUnsafe";
+const CONFLICT = "checkoutConflict";
+const MALFORMED = "checkoutUnconfirmed";
+const UNRESOLVED = "checkoutFailed";
+
+const SET_ASIDE_DONE = "checkoutPaused";
 
 export interface CheckoutControlsProps {
+  placement?: "page" | "drawer";
+  onBusyChange?: (busy: boolean) => void;
   scope: string;
   basket?: { revision: number; populated: boolean };
   order?: { id: string; status: string };
@@ -80,29 +79,38 @@ function rowKey(row: CheckoutIntentRow): string {
 }
 
 function RecoveryNotice() {
+  const t = useTranslations();
+
   return (
     <Notice tone="info">
-      <span>{CHECKOUT_RECOVERY_UNCONFIRMED}</span>{" "}
+      <span>{t("unconfirmed")}</span>{" "}
       <a className="underline underline-offset-2" href="/orders">
-        View order history
+        {t("viewHistory")}
       </a>
     </Notice>
   );
 }
 
 export function CheckoutControls({
+  placement = "page",
+  onBusyChange,
   scope,
   basket,
   order,
   submit,
   navigate,
 }: CheckoutControlsProps) {
+  const t = useTranslations();
+
   const [journal, setJournal] = useState<{
     scope: string;
     rows: CheckoutIntentRow[];
   } | null>(null);
   const [storageErrorScope, setStorageErrorScope] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
   const [message, setMessage] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const mounted = useRef(true);
@@ -369,7 +377,7 @@ export function CheckoutControls({
     if (storageUnavailable) {
       return (
         <div aria-busy={false}>
-          <Notice tone="error">{CHECKOUT_STORAGE_UNAVAILABLE}</Notice>
+          <Notice tone="error">{t("storageError")}</Notice>
         </div>
       );
     }
@@ -389,16 +397,16 @@ export function CheckoutControls({
             }}
             type="button"
           >
-            Resume checkout
+            {t("resumeCheckout")}
           </Button>
           {resumeRow.recoveryState === "notFound" ? (
             <a className="text-sm underline underline-offset-2" href="/basket">
-              Back to basket
+              {t("backToBasket")}
             </a>
           ) : null}
         </div>
-        <p aria-live="polite" className="text-sm text-muted-foreground" role="status">
-          {message}
+        <p aria-live="polite" className="text-sm text-muted-foreground empty:hidden" role="status">
+          {message && t(message)}
         </p>
       </div>
     );
@@ -430,21 +438,23 @@ export function CheckoutControls({
 
   return (
     <div aria-busy={!ready && !storageUnavailable} className="flex flex-col gap-3">
-      {storageUnavailable ? <Notice tone="error">{CHECKOUT_STORAGE_UNAVAILABLE}</Notice> : null}
+      {storageUnavailable ? <Notice tone="error">{t("storageError")}</Notice> : null}
       {!storageUnavailable && hasRecoveredRow ? <RecoveryNotice /> : null}
       {!storageUnavailable && basket.populated && blockingRow ? (
-        <p className="text-sm text-muted-foreground">{BLOCKED}</p>
+        <p className="text-sm text-muted-foreground">{t("checkoutBlocked")}</p>
       ) : null}
       {!storageUnavailable && basket.populated && currentRow === null ? (
         <div>
           <Button
+            size={placement === "drawer" ? "lg" : "default"}
+            className={placement === "drawer" ? "w-full" : undefined}
             disabled={busy || !ready || blockingRow !== null}
             onClick={() => {
               void proceedCheckout(basketRevision);
             }}
             type="button"
           >
-            Proceed to checkout
+            {placement === "drawer" ? t("drawerCheckout") : t("proceed")}
           </Button>
         </div>
       ) : null}
@@ -460,7 +470,7 @@ export function CheckoutControls({
             return (
               <li className="flex flex-col gap-2 rounded-md border border-border p-3" key={key}>
                 <p className="text-sm text-muted-foreground">
-                  Basket revision {row.basketRevision}
+                  {t("basketRevision")} {row.basketRevision}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <Button
@@ -470,7 +480,7 @@ export function CheckoutControls({
                     }}
                     type="button"
                   >
-                    Retry checkout
+                    {t("retryCheckout")}
                   </Button>
                   {canSetAside && confirming !== key ? (
                     <Button
@@ -481,14 +491,14 @@ export function CheckoutControls({
                       }}
                       type="button"
                     >
-                      Set aside previous checkout
+                      {t("setAside")}
                     </Button>
                   ) : null}
                 </div>
                 {canSetAside && confirming === key ? (
                   <div className="flex flex-col gap-2">
                     <p aria-live="polite" className="text-sm" role="status">
-                      {CHECKOUT_SET_ASIDE_CONFIRMATION}
+                      {t("confirmHelp")}
                     </p>
                     <div className="flex flex-wrap gap-2">
                       <Button
@@ -498,7 +508,7 @@ export function CheckoutControls({
                         }}
                         type="button"
                       >
-                        Confirm set aside
+                        {t("confirmAside")}
                       </Button>
                       <Button
                         disabled={busy}
@@ -507,7 +517,7 @@ export function CheckoutControls({
                         }}
                         type="button"
                       >
-                        Cancel
+                        {t("cancel")}
                       </Button>
                     </div>
                   </div>
@@ -517,8 +527,8 @@ export function CheckoutControls({
           })}
         </ul>
       ) : null}
-      <p aria-live="polite" className="text-sm text-muted-foreground" role="status">
-        {message}
+      <p aria-live="polite" className="text-sm text-muted-foreground empty:hidden" role="status">
+        {message && t(message)}
       </p>
     </div>
   );

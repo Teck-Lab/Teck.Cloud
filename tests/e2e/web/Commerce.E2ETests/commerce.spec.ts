@@ -93,7 +93,7 @@ async function login(
   const app = tier ? run.storefront : run.admin;
   const target = tier ? "/catalog" : "/orders";
   await page.goto(`${app}/sign-in?returnTo=${target}`);
-  if (tier) await page.getByLabel("Organization alias").fill(tier);
+  if (tier) await expect(page.getByLabel("Organization alias")).toHaveCount(0);
   await button(page, "Continue with Keycloak").click();
   await credentials(page, username, tier ? "customer" : "admin");
   if (otp) {
@@ -106,6 +106,19 @@ async function login(
     await page.locator("#kc-login").click();
   }
   await page.waitForURL((url) => url.origin === app && url.pathname === target);
+  const sidebar = page.getByRole("complementary");
+  await expect(button(page, "Toggle navigation")).toHaveAttribute("aria-expanded", "true");
+  await expect(sidebar.getByRole("link", { name: tier ? "Catalog" : "Orders" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(sidebar.getByRole("separator")).toBeVisible();
+  await expect(sidebar.getByPlaceholder("Search", { exact: true })).toHaveCount(tier ? 0 : 1);
+  await expect(sidebar.getByRole("region", { name: "Profile" })).toBeVisible();
+  await sidebar.getByRole("button", { name: "Profile" }).click();
+  await expect(page.getByRole("menuitem", { name: "Log out" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sidebar.getByLabel("Tenant", { exact: true })).toHaveCount(tier ? 1 : 0);
   const prefix = tier ? "teck-storefront" : "teck-admin";
   expect(
     (await page.context().cookies(app)).some(
@@ -283,8 +296,20 @@ for (const tier of ["shared", "dedicated"] as const) {
         const total = tier === "shared" ? "$10.00" : "$35.00";
         await expect(status(page, `Basket saved. Current total ${total}.`)).toBeVisible();
         await noOperatorActions(page);
-        await page.getByRole("link", { name: "Go to basket" }).click();
-        await button(page, "Proceed to checkout").click();
+        await button(page, "Basket").click();
+        const drawer = page.getByRole("dialog", { name: "Basket" });
+        await expect(drawer.getByText(total, { exact: true }).last()).toBeVisible();
+        await expect(drawer.getByText("Read replica access")).toHaveCount(
+          tier === "dedicated" ? 1 : 0,
+        );
+        const checkout = drawer.getByRole("button", { name: "Checkout", exact: true });
+        await expect(checkout).toBeEnabled();
+        if (tier === "dedicated") {
+          await checkout.click();
+        } else {
+          await drawer.getByRole("link", { name: "Go to basket" }).click();
+          await button(page, "Proceed to checkout").click();
+        }
       });
       const order = await test.step("checkout replay and signed payment", () => openCheckout(page));
       test.info().annotations.push({ type: "commerce-correlation", description: order });

@@ -3,14 +3,17 @@
 import { Notice } from "@teck/ui/blocks/notice";
 import { Badge } from "@teck/ui/components/badge";
 import { Button } from "@teck/ui/components/button";
+import { useLocale, useTranslations } from "next-intl";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useBasketStore } from "@/commerce/basket-store";
+import { addonName, offerName } from "@/commerce/catalog-labels";
 import type {
   BasketActionResult,
   BasketSubmission,
   BasketView,
   OfferView,
 } from "@/commerce/contracts";
-import { formatMoney, tierLabel } from "@/commerce/contracts";
+import { formatMoney } from "@/commerce/contracts";
 import { TextLink } from "@/components/text-link";
 
 export type BasketSave = (input: BasketSubmission) => Promise<BasketActionResult>;
@@ -47,11 +50,16 @@ export function useBasketAuthority({
   save: BasketSave;
   refreshHref: string;
 }): BasketAuthority {
-  const [basket, setBasket] = useState<BasketView>(snapshot);
+  const { basket: confirmed, confirm } = useBasketStore();
+  const initial = confirmed && confirmed.revision > snapshot.revision ? confirmed : snapshot;
+  const [basket, setBasket] = useState(initial);
+  useEffect(() => {
+    confirm(basket);
+  }, [confirm, basket]);
   const [pending, setPending] = useState(false);
   const [readOnly, setReadOnly] = useState(false);
   const [feedback, setFeedback] = useState<BasketFeedback | null>(null);
-  const basketRef = useRef<BasketView>(snapshot);
+  const basketRef = useRef<BasketView>(initial);
   const pendingRef = useRef(false);
   const deferredSnapshot = useRef<BasketView | null>(null);
 
@@ -67,11 +75,11 @@ export function useBasketAuthority({
 
   useEffect(() => {
     if (pendingRef.current) {
-      deferredSnapshot.current = snapshot;
+      deferredSnapshot.current = initial;
       return;
     }
-    adoptSnapshot(snapshot);
-  }, [snapshot, adoptSnapshot]);
+    adoptSnapshot(initial);
+  }, [initial, adoptSnapshot]);
 
   const showFailure = useCallback(
     (status: number, code?: string) => {
@@ -79,9 +87,9 @@ export function useBasketAuthority({
         setReadOnly(true);
         setFeedback({
           tone: "error",
-          message: "Your session expired. Sign in again to change the basket.",
+          message: "basketExpired",
           href: "/sign-in",
-          linkLabel: "Sign in",
+          linkLabel: "signIn",
         });
         return;
       }
@@ -89,7 +97,7 @@ export function useBasketAuthority({
         setReadOnly(true);
         setFeedback({
           tone: "error",
-          message: "You do not have access to change this basket.",
+          message: "basketForbidden",
         });
         return;
       }
@@ -97,12 +105,9 @@ export function useBasketAuthority({
         setReadOnly(true);
         setFeedback({
           tone: "error",
-          message:
-            code === "idempotency_conflict"
-              ? "This basket request conflicts with another checkout. Refresh before changing the basket."
-              : "This basket changed in another tab. Refresh to see the current selection before changing it.",
+          message: code === "idempotency_conflict" ? "basketConflict" : "basketStale",
           href: refreshHref,
-          linkLabel: "Refresh",
+          linkLabel: "refresh",
         });
         return;
       }
@@ -110,31 +115,31 @@ export function useBasketAuthority({
         setReadOnly(true);
         setFeedback({
           tone: "error",
-          message: "One of these options is no longer offered. Refresh to see the current catalog.",
+          message: "optionUnavailable",
           href: refreshHref,
-          linkLabel: "Refresh",
+          linkLabel: "refresh",
         });
         return;
       }
       if (status === 400) {
         setFeedback({
           tone: "error",
-          message: "That selection was not valid. Review the plan and try again.",
+          message: "invalidSelection",
         });
         return;
       }
       if (status === 503) {
         setFeedback({
           tone: "error",
-          message: "The commerce service is temporarily unavailable. Try again shortly.",
+          message: "serviceUnavailable",
         });
         return;
       }
       setFeedback({
         tone: "error",
-        message: "The basket could not be saved. Refresh and try again.",
+        message: "basketRefresh",
         href: refreshHref,
-        linkLabel: "Refresh",
+        linkLabel: "refresh",
       });
     },
     [refreshHref],
@@ -158,9 +163,10 @@ export function useBasketAuthority({
           const saved = result.basket;
           basketRef.current = saved;
           setBasket(saved);
+          confirm(saved);
           setFeedback({
             tone: "info",
-            message: `Basket saved. Current total ${formatMoney(saved.total)}.`,
+            message: "basketSaved",
           });
           return result;
         }
@@ -169,7 +175,7 @@ export function useBasketAuthority({
       } catch {
         setFeedback({
           tone: "error",
-          message: "The basket could not be saved. Try again.",
+          message: "basketFailed",
         });
         return null;
       } finally {
@@ -182,7 +188,7 @@ export function useBasketAuthority({
         }
       }
     },
-    [adoptSnapshot, save, showFailure],
+    [adoptSnapshot, confirm, save, showFailure],
   );
 
   return { basket, pending, readOnly, feedback, saveSelection, clearFeedback };
@@ -197,6 +203,9 @@ export function BasketEditorView({
   scope: string;
   authority: BasketAuthority;
 }) {
+  const t = useTranslations();
+  const locale = useLocale();
+
   const { basket, pending, readOnly, feedback } = authority;
   const [offerId, setOfferId] = useState<string | null>(
     basket.selection?.offerId ?? catalog[0]?.offerId ?? null,
@@ -271,22 +280,22 @@ export function BasketEditorView({
       <div className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="basket-editor-heading" className="text-base font-semibold text-card-foreground">
-            Plan selection
+            {t("planSelection")}
           </h2>
           <p className="text-sm text-muted-foreground">
-            Saved total{" "}
-            <span className="font-medium text-foreground">{formatMoney(basket.total)}</span> ·
-            revision {basket.revision}
+            {t("savedTotal")}{" "}
+            <span className="font-medium text-foreground">
+              {basket.total ? formatMoney(basket.total, locale) : t("notSet")}
+            </span>{" "}
+            {t("version")} {basket.revision}
           </p>
         </div>
 
         <form className="mt-4 space-y-5" onSubmit={handleSubmit} aria-busy={pending}>
           <fieldset disabled={disabled}>
-            <legend className="text-sm font-medium text-foreground">Database tier</legend>
+            <legend className="text-sm font-medium text-foreground">{t("databaseTier")}</legend>
             {catalog.length === 0 ? (
-              <p className="mt-2 text-sm text-muted-foreground">
-                No plans are currently available for your organization.
-              </p>
+              <p className="mt-2 text-sm text-muted-foreground">{t("noPlans")}</p>
             ) : (
               <div className="mt-2 grid gap-2 sm:grid-cols-2">
                 {catalog.map((offer) => {
@@ -310,11 +319,19 @@ export function BasketEditorView({
                       />
                       <span className="min-w-0 flex-1">
                         <span className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-medium">{offer.displayName}</span>
-                          <Badge>{tierLabel(offer.tier)}</Badge>
+                          <span className="text-sm font-medium">
+                            {offerName(offer.offerId, offer.displayName, t)}
+                          </span>
+                          <Badge>
+                            {t(
+                              offer.tier === "shared" || offer.tier === "dedicated"
+                                ? offer.tier
+                                : "other",
+                            )}
+                          </Badge>
                         </span>
                         <span className="mt-1 block text-sm text-muted-foreground">
-                          {formatMoney(offer.basePrice)} per month
+                          {formatMoney(offer.basePrice, locale)} {t("monthly")}
                         </span>
                       </span>
                     </label>
@@ -327,7 +344,7 @@ export function BasketEditorView({
           {selectedOffer !== null && eligibleAddOns.length > 0 ? (
             <fieldset disabled={disabled}>
               <legend className="text-sm font-medium text-foreground">
-                Add-ons for {selectedOffer.displayName}
+                {t("addonsFor")} {offerName(selectedOffer.offerId, selectedOffer.displayName, t)}
               </legend>
               <div className="mt-2 grid gap-2 sm:grid-cols-2">
                 {eligibleAddOns.map((addOn) => {
@@ -344,9 +361,11 @@ export function BasketEditorView({
                         className="mt-0.5 h-4 w-4 shrink-0 rounded border-input text-primary focus-visible:outline-none"
                       />
                       <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-medium">{addOn.displayName}</span>
+                        <span className="block text-sm font-medium">
+                          {addonName(addOn.code, addOn.displayName, t)}
+                        </span>
                         <span className="mt-1 block text-sm text-muted-foreground">
-                          {formatMoney(addOn.price)} per month
+                          {formatMoney(addOn.price, locale)} {t("monthly")}
                         </span>
                       </span>
                     </label>
@@ -357,21 +376,19 @@ export function BasketEditorView({
           ) : null}
 
           {hasUnavailableAddOns ? (
-            <p className="text-sm text-muted-foreground">
-              Add-ons that are no longer offered will be removed when you save.
-            </p>
+            <p className="text-sm text-muted-foreground">{t("addonsRemoved")}</p>
           ) : null}
 
           <div className="flex flex-wrap items-center gap-2">
             <Button type="submit" disabled={disabled || offerId === null}>
-              Save selection
+              {t("save")}
             </Button>
             <Button
               type="button"
               onClick={handleClear}
               disabled={disabled || basket.selection === null}
             >
-              Clear basket
+              {t("clearBasket")}
             </Button>
           </div>
         </form>
@@ -379,11 +396,15 @@ export function BasketEditorView({
         <div aria-live="polite" className="mt-4">
           {feedback === null ? null : (
             <Notice tone={feedback.tone}>
-              <span>{feedback.message}</span>
+              <span>
+                {feedback.message === "basketSaved"
+                  ? t("basketSaved", { total: formatMoney(basket.total, locale) })
+                  : t(feedback.message)}
+              </span>
               {feedback.href === undefined ? null : (
                 <>
                   {" "}
-                  <TextLink href={feedback.href}>{feedback.linkLabel ?? "Continue"}</TextLink>
+                  <TextLink href={feedback.href}>{t(feedback.linkLabel ?? "continue")}</TextLink>
                 </>
               )}
             </Notice>

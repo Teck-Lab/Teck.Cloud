@@ -77,12 +77,16 @@ export function toOrderDetailView(order: CustomerOrder): OrderDetailView {
   };
 }
 
-export function toOrderTableRows(orders: readonly CustomerOrder[]): OrderTableRow[] {
+export function toOrderTableRows(
+  orders: readonly CustomerOrder[],
+  locale = "en",
+  tierName = tierLabel,
+): OrderTableRow[] {
   return orders.map((order) => ({
     id: order.orderId,
     href: orderHref(order.orderId),
-    tier: tierLabel(order.tier),
+    tier: tierName(order.tier),
     status: order.status,
-    total: formatMoney(toMoneyView(order.total)),
+    total: formatMoney(toMoneyView(order.total), locale),
   }));
 }

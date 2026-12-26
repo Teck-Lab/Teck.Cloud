@@ -82,8 +82,8 @@ export type OrderTableRow = {
  * amount with BigInt so the minor-to-major ratio stays exact up to the
  * contract's safe-integer bound instead of accumulating binary float error.
  */
-function formatMinorUnits(amountMinor: number, currency: string): string {
-  const formatter = new Intl.NumberFormat("en-US", {
+function formatMinorUnits(amountMinor: number, currency: string, locale: string): string {
+  const formatter = new Intl.NumberFormat(locale, {
     style: "currency",
     currency,
   });
@@ -103,13 +103,13 @@ function formatMinorUnits(amountMinor: number, currency: string): string {
     .join("");
 }
 
-export function formatMoney(money: MoneyView | null): string {
+export function formatMoney(money: MoneyView | null, locale = "en-US"): string {
   if (money === null) {
     return "Not set";
   }
 
   try {
-    return formatMinorUnits(money.amountMinor, money.currency);
+    return formatMinorUnits(money.amountMinor, money.currency, locale);
   } catch {
     return `${money.amountMinor} ${money.currency}`;
   }
@@ -130,12 +130,12 @@ export function addOnsLabel(codes: readonly string[]): string {
   return codes.length === 0 ? "None" : codes.join(", ");
 }
 
-export function formatTimestamp(value: string): string {
+export function formatTimestamp(value: string, locale = "en"): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
     return value;
   }
-  return new Intl.DateTimeFormat("en-US", {
+  return new Intl.DateTimeFormat(locale === "da" ? "da-DK" : "en-US", {
     year: "numeric",
     month: "short",
     day: "numeric",

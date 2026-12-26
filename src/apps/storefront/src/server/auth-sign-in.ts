@@ -1,4 +1,4 @@
-import { assertSameOrigin, parseOrganizationAlias, safeReturnTo } from "./auth-claims";
+import { assertSameOrigin, safeReturnTo } from "./auth-claims";
 import { BASE_AUTH_SCOPES } from "./auth-config";
 import type { AppKind } from "./auth-env";
 
@@ -21,18 +21,11 @@ export interface SignInApi {
   }): Promise<{ url?: string }>;
 }
 
-/** Base scopes in both apps; Storefront adds exactly one validated organization hint. */
+/** Request the membership list without forcing a choice during authentication. */
 export function buildSignInScopes(app: AppKind, organization: unknown): string[] {
-  const scopes: string[] = [...BASE_AUTH_SCOPES];
-  if (app === "admin") return scopes;
-  const alias = parseOrganizationAlias(organization);
-  if (!alias) {
-    throw new SignInInputError(
-      "Enter a single organization alias using letters, digits, dots, hyphens or underscores.",
-    );
-  }
-  scopes.push(`organization:${alias}`);
-  return scopes;
+  if (organization !== null)
+    throw new SignInInputError("Tenant selection requires an authenticated session.");
+  return app === "storefront" ? [...BASE_AUTH_SCOPES, "organization:*"] : [...BASE_AUTH_SCOPES];
 }
 
 export interface SignInRequest {

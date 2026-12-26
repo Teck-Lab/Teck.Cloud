@@ -1,14 +1,11 @@
 using System.Globalization;
 using System.Security.Cryptography;
-using Aspire.Hosting;
-using Aspire.Hosting.ApplicationModel;
-using Aspire.Hosting.Testing;
 using Npgsql;
 using Standard.Licensing.Security.Cryptography;
 
-namespace Commerce.Lifecycle;
+namespace Teck.Cloud.AppHost.Commerce;
 
-internal sealed class RunSettings(string directory, string advertised, bool omitTrust)
+internal sealed class RunSettings(string directory, string advertised, bool omitTrust, bool interactive = false, bool requireMfa = true)
 {
     internal const string CustomerRealm = "commerce-customer";
     internal const string AdminRealm = "commerce-admin";
@@ -16,9 +13,13 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
     internal const string OrdersMessagingSchema = "orders_messaging";
     private const string Transport = "IsolatedDevelopment";
     private const string Token = "/protocol/openid-connect/token";
-    private readonly Dictionary<string, string> _secrets = InitialSecrets();
+    private readonly Dictionary<string, string> _secrets = interactive ? [with(StringComparer.Ordinal)] : InitialSecrets();
     private readonly Dictionary<string, Dictionary<string, string>> _settings = [with(StringComparer.Ordinal)];
     private readonly Dictionary<string, int> _ports = [with(StringComparer.Ordinal)];
+
+    internal bool Interactive => interactive;
+
+    internal bool RequireMfa => !interactive || requireMfa;
 
     internal string Ca => Path.Combine(directory, "ca.crt");
 
@@ -80,10 +81,9 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         _settings["keycloak"]["KC_DB_PASSWORD"] = Secret("database");
         _settings["keycloak"]["KC_BOOTSTRAP_ADMIN_PASSWORD"] = Secret("bootstrap");
         _settings["rabbitmq"]["RABBITMQ_DEFAULT_PASS"] = Secret("rabbitmq");
-        foreach (var node in new[] { "redis-primary", "redis-replica", "sentinel-1", "sentinel-2", "sentinel-3" })
+        if (!interactive)
         {
-            _settings[node]["REDIS_PASSWORD"] = Secret("redis");
-            _settings[node]["REDIS_ADVERTISED_HOST"] = advertised;
+            AttachRedis();
         }
 
         foreach (var node in new[] { "shared", "dedicated", "standby" })
@@ -94,35 +94,42 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         }
     }
 
-    internal void Resolve(DistributedApplication app)
+    internal void Resolve(Func<string, string, int> port)
     {
-        foreach (var name in new[] { "database", "shared", "dedicated", "standby", "rabbitmq", "sentinel-1", "sentinel-2", "sentinel-3" })
+        string[] dependencies = interactive
+            ? ["database", "shared", "dedicated", "standby", "rabbitmq"]
+            : ["database", "shared", "dedicated", "standby", "rabbitmq", "sentinel-1", "sentinel-2", "sentinel-3"];
+        foreach (var name in dependencies)
         {
-            _ports[name] = app.GetEndpoint(name, "tcp").Port;
+            _ports[name] = port(name, "tcp");
         }
 
         foreach (var name in new[] { "storefront", "admin", "orders" })
         {
-            _ports[name + "http"] = app.GetEndpoint(name, "http").Port;
+            _ports[name + "http"] = port(name, "http");
         }
 
         foreach (var name in new[] { "customer-gateway", "admin-gateway", "keycloak" })
         {
-            _ports[name + "https"] = app.GetEndpoint(name, "https").Port;
+            _ports[name + "https"] = port(name, "https");
         }
 
-        _ports["ordersgrpc"] = app.GetEndpoint("orders", "grpc").Port;
-        _ports["licensinggrpc"] = app.GetEndpoint("licensing", "grpc").Port;
+        _ports["ordersgrpc"] = port("orders", "grpc");
+        _ports["licensinggrpc"] = port("licensing", "grpc");
     }
 
     internal void Configure()
     {
         var orders = _settings["orders"];
         var licensing = _settings["licensing"];
-        var nodes = string.Join(',', Enumerable.Range(1, 3).Select(i => string.Create(CultureInfo.InvariantCulture, $"{advertised}:{_ports["sentinel-" + i.ToString(CultureInfo.InvariantCulture)]}")));
+        var nodes = interactive ? null : string.Join(',', Enumerable.Range(1, 3).Select(i => string.Create(CultureInfo.InvariantCulture, $"{advertised}:{_ports["sentinel-" + i.ToString(CultureInfo.InvariantCulture)]}")));
         foreach (var service in new[] { orders, licensing })
         {
-            service["ConnectionStrings__redis"] = nodes + ",serviceName=teck,password=" + Secret("redis") + ",sentinelPassword=" + Secret("redis") + ",abortConnect=false";
+            if (nodes is not null)
+            {
+                service["ConnectionStrings__redis"] = nodes + ",serviceName=teck,password=" + Secret("redis") + ",sentinelPassword=" + Secret("redis") + ",abortConnect=false";
+            }
+
             service["ConnectionStrings__rabbitmq"] = Broker;
             var prefix = service == orders ? "CommerceOrders__Identity__" : "Commerce__Identity__";
             Identity(service, prefix, CustomerRealm);
@@ -135,6 +142,13 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
 
         ConfigureOrders(orders);
         ConfigureLicensing(licensing);
+        if (interactive)
+        {
+            _settings["orders-migrate"]["ConnectionStrings__orders"] = Database("orders");
+            _settings["orders-migrate"]["CommerceOrders__MessagingSchema"] = OrdersMessagingSchema;
+            _settings["licensing-migrate"]["ConnectionStrings__LicensingWrite"] = Database("licensing");
+        }
+
         ConfigureEdge("storefront", "customer-gateway", CustomerRealm);
         ConfigureEdge("admin", "admin-gateway", AdminRealm);
     }
@@ -156,13 +170,26 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         }
     }
 
+    private void AttachRedis()
+    {
+        foreach (var node in new[] { "redis-primary", "redis-replica", "sentinel-1", "sentinel-2", "sentinel-3" })
+        {
+            _settings[node]["REDIS_PASSWORD"] = Secret("redis");
+            _settings[node]["REDIS_ADVERTISED_HOST"] = advertised;
+        }
+    }
+
     private string DatabaseSecret(string target) => Secret(string.Equals(target, "standby", StringComparison.Ordinal) ? "dedicated" : target);
 
     private void Identity(Dictionary<string, string> service, string prefix, string realm)
     {
         service["ASPNETCORE_ENVIRONMENT"] = "Development";
         service["DOTNET_ENVIRONMENT"] = "Development";
-        service["SSL_CERT_FILE"] = Ca;
+        if (!interactive)
+        {
+            service["SSL_CERT_FILE"] = Ca;
+        }
+
         service["Commerce__ServiceTransport"] = Transport;
         service[prefix + "ServerUrl"] = Keycloak;
         service[prefix + "Realm"] = realm;
@@ -263,9 +290,23 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         var client = "commerce-" + gateway;
         var edge = _settings[gateway];
         Identity(edge, "Commerce__Identity__", realm);
+        if (interactive)
+        {
+            edge["Commerce__ApiCatalog__Enabled"] = "true";
+            edge["Commerce__ApiCatalog__Trust__Fingerprint"] = "local-commerce-loopback";
+            if (!RequireMfa && string.Equals(name, "admin", StringComparison.Ordinal))
+            {
+                edge["Commerce__Identity__LocalPasswordSignIn"] = "true";
+            }
+        }
+
         edge["ASPNETCORE_URLS"] = Origin(gateway, "https");
-        edge["ASPNETCORE_Kestrel__Certificates__Default__Path"] = Path.Combine(directory, "gateway", "server.crt");
-        edge["ASPNETCORE_Kestrel__Certificates__Default__KeyPath"] = Path.Combine(directory, "gateway", "server.key");
+        if (!interactive)
+        {
+            edge["ASPNETCORE_Kestrel__Certificates__Default__Path"] = Path.Combine(directory, "gateway", "server.crt");
+            edge["ASPNETCORE_Kestrel__Certificates__Default__KeyPath"] = Path.Combine(directory, "gateway", "server.key");
+        }
+
         edge["Commerce__Orders__HttpAddress"] = Origin("orders");
         edge["Commerce__Identity__TokenEndpoint"] = Keycloak + "/realms/" + realm + Token;
         edge["Commerce__Identity__ClientId"] = client;
@@ -274,7 +315,16 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         var auth = name + "_auth";
         foreach (var executable in new[] { name, name + "-migrate", name + "-repeat" })
         {
-            var app = _settings[executable];
+            if (!_settings.TryGetValue(executable, out var app))
+            {
+                continue;
+            }
+
+            if (interactive && string.Equals(name, "admin", StringComparison.Ordinal))
+            {
+                app["COMMERCE_ADMIN_TENANTS"] = System.Text.Json.JsonSerializer.Serialize(Tenants);
+            }
+
             app["BETTER_AUTH_URL"] = Origin(name);
             app["BETTER_AUTH_SECRET"] = Secret(auth + "-session");
             app["AUTH_DATABASE_URL"] = string.Create(CultureInfo.InvariantCulture, $"postgresql://{auth}:{Secret(auth)}@127.0.0.1:{_ports["database"]}/{auth}");
@@ -282,8 +332,12 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
             app["KEYCLOAK_CLIENT_ID"] = name;
             app["KEYCLOAK_CLIENT_SECRET"] = Secret(name);
             app["COMMERCE_GATEWAY_URL"] = Origin(gateway, "https");
-            app["NODE_EXTRA_CA_CERTS"] = Ca;
-            app["NODE_ENV"] = "production";
+            app["NODE_EXTRA_CA_CERTS"] = interactive ? Path.Combine(directory, "keycloak", "server.crt") : Ca;
+            if (!interactive)
+            {
+                app["NODE_ENV"] = "production";
+            }
+
             app["NEXT_TELEMETRY_DISABLED"] = "1";
             if (string.Equals(name, "storefront", StringComparison.Ordinal))
             {
