@@ -1,0 +1,33 @@
+{
+  "occurredAt": "2026-12-01T12:00:13Z",
+  "request": {
+    "issueId": "10000000-0000-4000-8000-000000000003",
+    "leaseId": "10000000-0000-4000-8000-000000000009",
+    "generation": 2,
+    "submissionId": "10000000-0000-4000-8000-000000000010",
+    "invocationId": "10000000-0000-4000-8000-000000000020",
+    "proof": {
+      "version": 1,
+      "audience": "worker-capacity-hook-v1",
+      "operation": "lease_consume_send",
+      "enrollmentId": "10000000-0000-4000-8000-000000000007",
+      "installationId": "10000000-0000-4000-8000-000000000001",
+      "workspaceId": "10000000-0000-4000-8000-000000000002",
+      "issueId": "10000000-0000-4000-8000-000000000003",
+      "agentId": "10000000-0000-4000-8000-000000000004",
+      "runId": "10000000-0000-4000-8000-000000000005",
+      "keyId": "test-only-leader-1",
+      "nonce": "669833f9355789f2a53a31da6d3b704b",
+      "issuedAt": "2026-12-01T12:00:12Z",
+      "expiresAt": "2026-12-01T12:01:05Z",
+      "argumentsDigest": "sha256:49f4abf989c3aa9c9485457aa31467ad1d085016c43dee6ba46ec4ebf4a88dd5",
+      "signature": "gnjVwmf6lLnySWyLXbCwXwnvvFMj2UZa73qP8sCyUTLOw2-pE52qTJiA5Ud9YPL8_koxSzrJelNeoDC3TW8kCg"
+    }
+  },
+  "response": {
+    "status": 403,
+    "body": {
+      "error": "request_failed"
+    }
+  }
+}

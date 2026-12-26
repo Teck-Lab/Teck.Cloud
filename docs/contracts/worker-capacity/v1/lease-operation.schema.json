@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://api.teck.cloud/contracts/worker-capacity/v1/lease-operation.schema.json",
-  "title": "Closed operation arguments and agent-delivered inputs",
-  "description": "Select by hook key and trigger, not shape: inspect and release share arguments. Only the trusted helper appends proof.",
+  "title": "Closed operation arguments and agent/helper-delivered inputs",
+  "description": "Select by route or hook key and trigger, not shape: inspect and release share arguments. Only the trusted helper appends proof. lease_consume_send is a private helper-only operation, not an advertised hook.",
   "anyOf": [
     {
       "$ref": "#/$defs/lease_request"
@@ -33,6 +33,12 @@
     },
     {
       "$ref": "#/$defs/lease_record_receipt_agent"
+    },
+    {
+      "$ref": "#/$defs/lease_consume_send"
+    },
+    {
+      "$ref": "#/$defs/lease_consume_send_helper"
     }
   ],
   "$defs": {
@@ -262,6 +268,70 @@
           "properties": {
             "operation": {
               "const": "lease_record_receipt"
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "lease_consume_send": {
+      "type": "object",
+      "required": ["issueId", "leaseId", "generation", "submissionId", "invocationId"],
+      "properties": {
+        "issueId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "leaseId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "submissionId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "invocationId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "additionalProperties": false
+    },
+    "lease_consume_send_helper": {
+      "type": "object",
+      "required": ["issueId", "leaseId", "generation", "submissionId", "invocationId", "proof"],
+      "properties": {
+        "issueId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "leaseId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "submissionId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "invocationId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "proof": {
+          "$ref": "launch-proof.schema.json",
+          "properties": {
+            "operation": {
+              "const": "lease_consume_send"
             }
           }
         }

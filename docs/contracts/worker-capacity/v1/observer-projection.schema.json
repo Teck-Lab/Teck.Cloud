@@ -14,14 +14,10 @@
   "$defs": {
     "request": {
       "type": "object",
-      "required": ["version", "enrollmentId", "purpose", "scope"],
+      "required": ["version", "purpose", "scope"],
       "properties": {
         "version": {
           "const": 1
-        },
-        "enrollmentId": {
-          "type": "string",
-          "format": "uuid"
         },
         "purpose": {
           "enum": ["admission", "lineage"]
@@ -30,13 +26,17 @@
           "$ref": "#/$defs/scope"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "$ref": "#/$defs/purposeScope"
+        }
+      ]
     },
     "response": {
       "type": "object",
       "required": [
         "version",
-        "enrollmentId",
         "purpose",
         "scope",
         "observedAt",
@@ -48,10 +48,6 @@
       "properties": {
         "version": {
           "const": 1
-        },
-        "enrollmentId": {
-          "type": "string",
-          "format": "uuid"
         },
         "purpose": {
           "enum": ["admission", "lineage"]
@@ -86,6 +82,11 @@
         }
       },
       "additionalProperties": false,
+      "allOf": [
+        {
+          "$ref": "#/$defs/purposeScope"
+        }
+      ],
       "oneOf": [
         {
           "required": ["admission"],
@@ -107,6 +108,35 @@
         }
       ]
     },
+    "purposeScope": {
+      "if": {
+        "properties": {
+          "purpose": {
+            "const": "admission"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "scope": {
+            "required": ["leaseId", "generation"],
+            "properties": {
+              "leaderRunId": false,
+              "submissionId": false,
+              "commentId": false,
+              "marker": false
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "scope": {
+            "required": ["leaseId", "generation", "submissionId", "marker", "leaderRunId"]
+          }
+        }
+      }
+    },
     "scope": {
       "type": "object",
       "required": ["installationId", "workspaceId", "issueId", "agentId", "runtimeId"],
@@ -124,10 +154,17 @@
           "format": "uuid"
         },
         "agentId": {
+          "description": "Authorized worker agent, not the leader.",
           "type": "string",
           "format": "uuid"
         },
         "runtimeId": {
+          "description": "Authorized worker runtime.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "leaderRunId": {
+          "description": "Recorded original claimant leader run; required only for read-only lineage correlation.",
           "type": "string",
           "format": "uuid"
         },
@@ -252,6 +289,17 @@
       }
     },
     "lineage": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/closedLineage"
+        },
+        {
+          "$ref": "#/$defs/nonClosure"
+        }
+      ]
+    },
+    "closedLineage": {
+      "description": "Full projection is permitted only when every native descendant is inside the authorized fixture target tuple. Every projected attempt must match the authorized worker scope; any out-of-scope or unprovable closure returns only nonClosure.",
       "type": "object",
       "required": [
         "leaderRunId",
@@ -300,65 +348,33 @@
           }
         },
         "unresolvedRetryProducer": {
-          "type": "boolean"
+          "const": false
         },
         "quarantined": {
-          "type": "boolean"
+          "const": false
         },
         "promotionClosed": {
-          "type": "boolean"
+          "const": true
         },
         "followUpClosed": {
-          "type": "boolean"
+          "const": true
         },
         "closed": {
-          "type": "boolean"
+          "const": true
         }
       },
-      "additionalProperties": false,
-      "if": {
-        "properties": {
-          "closed": {
-            "const": true
-          }
+      "additionalProperties": false
+    },
+    "nonClosure": {
+      "description": "Generic scoped non-closure; indistinguishable from any other case where closure cannot be certified. No foreign identifiers, bindings, attempts, counts, states, reasons or topology.",
+      "type": "object",
+      "required": ["closed"],
+      "properties": {
+        "closed": {
+          "const": false
         }
       },
-      "then": {
-        "properties": {
-          "unresolvedRetryProducer": {
-            "const": false
-          },
-          "quarantined": {
-            "const": false
-          },
-          "promotionClosed": {
-            "const": true
-          },
-          "followUpClosed": {
-            "const": true
-          },
-          "attempts": {
-            "items": {
-              "properties": {
-                "state": {
-                  "enum": ["failed", "completed", "cancelled"]
-                },
-                "completedAt": {
-                  "type": "string",
-                  "format": "date-time",
-                  "pattern": "Z$"
-                },
-                "deliveryClosed": {
-                  "const": true
-                },
-                "cleanupClosed": {
-                  "const": true
-                }
-              }
-            }
-          }
-        }
-      }
+      "additionalProperties": false
     },
     "attempt": {
       "type": "object",
@@ -380,7 +396,7 @@
           "format": "uuid"
         },
         "binding": {
-          "description": "Native binding of this attempt, including descendants with unexpected bindings. Never substitute the requested scope.",
+          "description": "Native binding of this attempt. Project only when it matches the authorized worker scope; never substitute the requested binding.",
           "type": "object",
           "required": ["workspaceId", "issueId", "agentId", "runtimeId"],
           "properties": {
@@ -412,8 +428,7 @@
           "minimum": 1
         },
         "state": {
-          "type": "string",
-          "minLength": 1
+          "enum": ["failed", "completed", "cancelled"]
         },
         "retryOfTaskId": {
           "type": ["string", "null"],
@@ -429,15 +444,15 @@
           "pattern": "Z$"
         },
         "completedAt": {
-          "type": ["string", "null"],
+          "type": "string",
           "format": "date-time",
           "pattern": "Z$"
         },
         "deliveryClosed": {
-          "type": "boolean"
+          "const": true
         },
         "cleanupClosed": {
-          "type": "boolean"
+          "const": true
         }
       },
       "additionalProperties": false

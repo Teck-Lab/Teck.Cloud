@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://api.teck.cloud/contracts/worker-capacity/v1/launch-proof.schema.json",
   "title": "Single-use task-helper proof (not a model argument)",
-  "description": "Ed25519 over the v1 LF transcript in README.md. Verify the JCS arguments digest, active enrollment and durable nonce before lookup. Lifetime greater than zero and at most 120 seconds.",
+  "description": "Ed25519 over the v1 LF transcript in README.md. Verify the JCS arguments digest, active enrollment and durable nonce before lookup. Lifetime greater than zero and at most 120 seconds. The helper-only lease_consume_send operation uses operation-bound proof on its private route and is never an advertised hook.",
   "type": "object",
   "required": [
     "version",
@@ -34,7 +34,8 @@
         "lease_inspect",
         "lease_release",
         "lease_claim",
-        "lease_record_receipt"
+        "lease_record_receipt",
+        "lease_consume_send"
       ]
     },
     "enrollmentId": {
@@ -176,7 +177,8 @@
               "lease_inspect",
               "lease_release",
               "lease_claim",
-              "lease_record_receipt"
+              "lease_record_receipt",
+              "lease_consume_send"
             ]
           }
         },

@@ -16,6 +16,7 @@
     "intentId": "10000000-0000-4000-8000-000000000008",
     "nativeIdempotencyKey": "fixture-idem-ok",
     "correlationMarker": "fixture-m-3u7JhLRhR5L0",
+    "sendDeadlineAt": "2026-12-01T12:01:05Z",
     "target": {
       "agentId": "10000000-0000-4000-8000-000000000012",
       "runtimeId": "10000000-0000-4000-8000-000000000006",

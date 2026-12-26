@@ -18,6 +18,9 @@
     },
     {
       "$ref": "#/$defs/lease_record_receipt"
+    },
+    {
+      "$ref": "#/$defs/lease_consume_send"
     }
   ],
   "$defs": {
@@ -112,6 +115,7 @@
         "proof": false,
         "callback_token": false,
         "callback_url": false,
+        "sendDeadlineAt": false,
         "version": {
           "const": 1
         },
@@ -145,6 +149,7 @@
         "proof": false,
         "callback_token": false,
         "callback_url": false,
+        "sendDeadlineAt": false,
         "version": {
           "const": 1
         },
@@ -181,6 +186,7 @@
         "proof": false,
         "callback_token": false,
         "callback_url": false,
+        "sendDeadlineAt": false,
         "version": {
           "const": 1
         },
@@ -228,6 +234,7 @@
         "proof": false,
         "callback_token": false,
         "callback_url": false,
+        "sendDeadlineAt": false,
         "leaseId": {
           "type": "string",
           "format": "uuid"
@@ -302,10 +309,17 @@
         "intentId",
         "nativeIdempotencyKey",
         "correlationMarker",
-        "target"
+        "target",
+        "sendDeadlineAt"
       ],
       "properties": {
         "handoff": false,
+        "sendDeadlineAt": {
+          "description": "Nonextendable managed-send deadline set at claim issuance, bounded by the original enrollment and claim authorization window.",
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
         "target": {
           "$ref": "#/$defs/target"
         },
@@ -362,6 +376,7 @@
         "proof": false,
         "callback_token": false,
         "callback_url": false,
+        "sendDeadlineAt": false,
         "issueId": {
           "type": "string",
           "format": "uuid"
@@ -388,7 +403,8 @@
         "tenantId": false,
         "proof": false,
         "callback_token": false,
-        "callback_url": false
+        "callback_url": false,
+        "sendDeadlineAt": false
       },
       "additionalProperties": {
         "$ref": "#/$defs/extension"
@@ -406,6 +422,81 @@
         }
       },
       "additionalProperties": false
+    },
+    "lease_consume_send": {
+      "$ref": "#/$defs/sendConsumeOk"
+    },
+    "sendConsumeOk": {
+      "description": "Definite one-time managed-send consumption for the trusted helper's fresh invocation only. Not a lease, handoff grant or reissuable permit.",
+      "type": "object",
+      "required": ["version", "outcome", "invocationId", "leaseId", "generation", "submissionId"],
+      "properties": {
+        "handoff": false,
+        "target": false,
+        "nativeIdempotencyKey": false,
+        "correlationMarker": false,
+        "agentId": false,
+        "runtimeId": false,
+        "workspaceId": false,
+        "tenantId": false,
+        "proof": false,
+        "callback_token": false,
+        "callback_url": false,
+        "sendDeadlineAt": false,
+        "lease": false,
+        "code": false,
+        "version": {
+          "const": 1
+        },
+        "outcome": {
+          "const": "ok"
+        },
+        "invocationId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "leaseId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "submissionId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/sendConsumeExtension"
+      }
+    },
+    "sendConsumeExtension": {
+      "description": "Additive data must never smuggle a second lease, code, authority or grant material, including inside arrays.",
+      "properties": {
+        "handoff": false,
+        "target": false,
+        "nativeIdempotencyKey": false,
+        "correlationMarker": false,
+        "agentId": false,
+        "runtimeId": false,
+        "workspaceId": false,
+        "tenantId": false,
+        "proof": false,
+        "callback_token": false,
+        "callback_url": false,
+        "sendDeadlineAt": false,
+        "lease": false,
+        "code": false
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/sendConsumeExtension"
+      },
+      "items": {
+        "$ref": "#/$defs/sendConsumeExtension"
+      }
     }
   }
 }

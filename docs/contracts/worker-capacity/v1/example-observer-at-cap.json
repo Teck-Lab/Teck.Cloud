@@ -2,7 +2,6 @@
   "checkedAt": "2026-12-01T12:00:04Z",
   "request": {
     "version": 1,
-    "enrollmentId": "10000000-0000-4000-8000-000000000007",
     "purpose": "admission",
     "scope": {
       "installationId": "10000000-0000-4000-8000-000000000001",
@@ -16,7 +15,6 @@
   },
   "response": {
     "version": 1,
-    "enrollmentId": "10000000-0000-4000-8000-000000000007",
     "purpose": "admission",
     "scope": {
       "installationId": "10000000-0000-4000-8000-000000000001",

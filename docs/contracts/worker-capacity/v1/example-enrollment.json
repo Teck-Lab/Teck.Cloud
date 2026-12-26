@@ -10,13 +10,14 @@
   "keyId": "test-only-leader-1",
   "workerAgentId": "10000000-0000-4000-8000-000000000012",
   "runtimeId": "10000000-0000-4000-8000-000000000006",
-  "publicKey": "Kag86CbWcYiBBk1l0tXGd56HwfPwbaMTh3CPHa6k4uA",
+  "publicKey": "1zzrnIzQgrcqFrNDwhLkbPacA2RosLzg14BN9mkmWLg",
   "allowedOperations": [
     "lease_request",
     "lease_inspect",
     "lease_release",
     "lease_claim",
-    "lease_record_receipt"
+    "lease_record_receipt",
+    "lease_consume_send"
   ],
   "approvedSquad": "fixture-squad",
   "approvedRole": "leader",

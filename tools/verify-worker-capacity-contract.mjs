@@ -115,6 +115,17 @@ const enrollment = example("enrollment");
 const pending = example("request-pending");
 const claim = example("claim-ok");
 const unauthorized = example("unauthorized");
+const consumeKey = "lease_consume_send";
+const consumeRoute = "/helper/v1/lease-consume-send";
+const proofTuple = [
+  "enrollmentId",
+  "installationId",
+  "workspaceId",
+  "issueId",
+  "agentId",
+  "runId",
+  "keyId",
+];
 const codes = {
   lease_request: ["intent_conflict"],
   lease_inspect: ["not_found"],
@@ -151,10 +162,46 @@ function checkRules() {
       "resolve the consumed claim on the scoped lease by validated tenant/workspace/issue/leaseId and authenticated original claimant leader run; do not include `submissionId` in the authorization lookup.",
     "issue-local intents": "Never consult another issue's lease or intent.",
     "distinct intent scope": "Reusing `intentId` on a different issue is distinct, not a conflict.",
+    "observer authority":
+      "Observer authority comes from an immutable operator-approved fixture target, never from `enrollmentId` or live task enrollment.",
+    "pre-claim admission":
+      "Pre-claim admission requires neither a leader turn nor a live enrollment.",
+    "historical readback":
+      "Scoped read-only lineage remains available after leader termination or enrollment revocation and cannot grant, renew or extend agent permissions.",
+    "receipt-independent recovery":
+      "Bind recovery to the recorded owner, target, submission, marker and native source and trigger, not to receipt availability.",
+    "optional comment selector":
+      "`commentId` is an optional selector; native correlation MUST work without a supplied receipt or comment selector.",
     "transitive retries":
-      "The observer MUST include every transitively linked `retry_of_task_id` row, including deferred rows and unexpected bindings.",
+      "The observer MUST traverse every transitively linked `retry_of_task_id` row internally, including deferred rows and unexpected bindings.",
     "native attempt binding":
-      "Each attempt projects its native `binding` (workspace, issue, agent and runtime).",
+      "Every projected attempt binding MUST equal the authorized worker scope.",
+    "scoped non-closure":
+      'An out-of-scope descendant or other unprovable closure returns only `{"closed":false}` as lineage, without foreign identifiers, bindings, attempts, counts, states, reasons or topology.',
+    "no pruning":
+      "Never export foreign lineage, prune a descendant into absence or certify closure from a visible subset.",
+    "managed adoption":
+      "Adopt a managed handoff only with persisted send consumption and unambiguous native provenance.",
+    "helper-only consume":
+      "`lease_consume_send` is a private helper-only operation, not an advertised hook or a panel or model-callable permit; keep the five advertised hooks unchanged.",
+    "send deadline":
+      "At claim issuance set a nonextendable `sendDeadlineAt` strictly after issuance and no later than either enrollment expiry or claim proof expiry.",
+    "send authority":
+      "Reject at the deadline, on revocation or when live claimant authority cannot be confirmed; readiness expiry and receipt are not substitutes.",
+    "send CAS":
+      "Atomically consume the unspent authorization on the still-held persisted claim using the original claim input generation and submission, without changing lease generation.",
+    "definite send":
+      "Only a definite HTTP 200 success bound to the fresh invocation ID permits that invocation to make one native call, with retries and redirect replay disabled.",
+    "grant replay":
+      "Reusing the original grant cannot spend it again, including after restart or through another sender instance.",
+    "send uncertainty":
+      "A lost consume reply or crash after consumption and before sending never permits rearming or release based on elapsed time or absence alone.",
+    "sender redaction":
+      "The trusted helper exposes only sanitized status to the model, never raw handoff material or native CLI retry guidance.",
+    "send denial":
+      'Any mismatched, consumed, expired, revoked or unprovable grant, or an ambiguous consume result, returns only generic non-2xx `{"error":"request_failed"}` and never authorizes a native call.',
+    "claim refusal precedence":
+      "Compare supplied generation first (`stale_generation`), then prior consumption (`claim_consumed`), then nonready, cancelled, released-unclaimed, expired or untrustworthy readiness (`not_ready`).",
     "MCP error redaction":
       "The task-isolated helper/client MUST replace all raw MCP transport, protocol and tool errors with one generic safe failure before exposing anything to the model.",
   };
@@ -197,7 +244,12 @@ function checkManifest() {
   assert.deepEqual(surfaces, [
     { key: "worker_capacity", type: "issue_panel", name: "Worker capacity", entry: "ui/main.js" },
   ]);
-  assert.deepEqual(hooks.map((hook) => hook.key).sort(), [...operations].sort());
+  assert.deepEqual(
+    hooks.map((hook) => hook.key).sort(),
+    [...operations].sort(),
+    "five advertised hooks only",
+  );
+  assert.ok(!hooks.some((hook) => hook.key === consumeKey), "consume not an advertised hook");
   const clean = (name) => name.replace(/[^a-zA-Z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
   const prefix = `${clean(manifest.key.split(".").at(-1))}_${sha256(manifest.key).slice(0, 6)}`;
   for (const hook of hooks) {
@@ -259,7 +311,11 @@ function checkApi() {
   assert.equal(api.openapi, "3.1.0");
   assert.equal(api.info.version, "1.0.0");
   assert.deepEqual(api.servers, [{ url: `https://${host}` }]);
-  keysAre(api.paths, operations.map(route));
+  assert.ok(
+    !Object.keys(api.paths).some((path) => path.startsWith("/hooks/") && path.includes("consume")),
+    "helper route not a hook",
+  );
+  keysAre(api.paths, [...operations.map(route), consumeRoute]);
   const headers = {
     Timestamp: ["X-Multica-Timestamp", { type: "string", pattern: "^[0-9]+$" }],
     Signature: ["X-Multica-Signature", { type: "string", pattern: "^v1=[0-9a-f]{64}$" }],
@@ -296,6 +352,14 @@ function checkApi() {
     keysAre(response, ["description", "content"]);
     assert.deepEqual(response.content, media(failure));
   }
+  const validConsume = {
+    version: 1,
+    outcome: "ok",
+    invocationId: "10000000-0000-4000-8000-000000000019",
+    leaseId: "10000000-0000-4000-8000-000000000009",
+    generation: 1,
+    submissionId: "10000000-0000-4000-8000-000000000010",
+  };
   const leaderAuthority = {
     lease_claim: "enrolled-assignment-leader",
     lease_record_receipt: "original-enrolled-assignment-leader-claim-owner",
@@ -336,7 +400,39 @@ function checkApi() {
     }
     assert.equal(matches(result(key), claim), key === "lease_claim", `${key} grant visibility`);
     assert.equal(matches(result(key), pending), key !== "lease_claim", `${key} grant requirement`);
+    assert.ok(!matches(result(key), validConsume), `${key} no consume result`);
   }
+  keysAre(api.paths[consumeRoute], ["post"]);
+  const helper = api.paths[consumeRoute].post;
+  assert.equal(helper.operationId, consumeKey);
+  assert.equal(helper["x-helper-only"], true, "helper route must be helper-only");
+  assert.deepEqual(helper["x-required-trigger"], ["helper"], "helper trigger");
+  assert.deepEqual(helper["x-required-actor"], ["helper"], "helper actor");
+  assert.equal(
+    helper["x-required-authority"],
+    "trusted-task-local-sender-enrolled-original-claimant",
+    "helper authority",
+  );
+  assert.equal(helper.parameters, undefined, "helper route has no host hook headers");
+  assert.deepEqual(helper.requestBody, {
+    required: true,
+    content: media(input(`${consumeKey}_helper`)),
+  });
+  keysAre(helper.responses, ["200", ...failures]);
+  assert.deepEqual(helper.responses[200].content, media(result(consumeKey)));
+  for (const status of failures)
+    assert.deepEqual(helper.responses[status], {
+      $ref: `#/components/responses/Failure${status}`,
+    });
+  for (const code of new Set([...Object.values(codes).flat(), "unknown"])) {
+    assert.ok(
+      !matches(result(consumeKey), { version: 1, outcome: "problem", code, future: true }),
+      `helper problem ${code}`,
+    );
+  }
+  assert.ok(!matches(result(consumeKey), claim), "helper cannot return claim grant");
+  assert.ok(!matches(result(consumeKey), pending), "helper cannot return a lease");
+  assert.ok(matches(result(consumeKey), validConsume), "helper ok result");
 }
 
 function checkHookSignature() {
@@ -375,27 +471,19 @@ function checkHookSignature() {
   assert.deepEqual(JSON.parse(rawBody), panel, "signed body matches validated panel envelope");
 }
 
-function checkProof(delivery, key) {
-  const { proof, ...args } = delivery.input;
-  assert.equal(delivery.actor.id, enrollment.agentId);
-  assert.equal(delivery.actor.type, "agent");
-  assert.equal(delivery.trigger, "agent");
-  assert.equal(proof.operation, delivery.hook_key);
+function verifyProof({ proof, args, occurredAt, operation, key }) {
+  assert.equal(proof.operation, operation);
   assert.equal(proof.audience, "worker-capacity-hook-v1");
-  assert.ok(enrollment.allowedOperations.includes(proof.operation));
-  const tuple = [
-    "enrollmentId",
-    "installationId",
-    "workspaceId",
-    "issueId",
-    "agentId",
-    "runId",
-    "keyId",
-  ];
-  for (const field of tuple) assert.equal(proof[field], enrollment[field], `enrolled ${field}`);
+  assert.ok(
+    enrollment.allowedOperations.includes(proof.operation),
+    `enrollment allows ${proof.operation}`,
+  );
+  assert.equal(args.issueId, proof.issueId, "proof argument issue");
+  for (const field of proofTuple)
+    assert.equal(proof[field], enrollment[field], `enrolled ${field}`);
   const issued = Date.parse(proof.issuedAt);
   const expires = Date.parse(proof.expiresAt);
-  const delivered = Date.parse(delivery.occurred_at);
+  const delivered = Date.parse(occurredAt);
   assert.ok(
     Date.parse(enrollment.issuedAt) <= issued &&
       issued <= delivered &&
@@ -412,7 +500,7 @@ function checkProof(delivery, key) {
     "worker-capacity-proof-v1",
     proof.audience,
     proof.operation,
-    ...tuple.map((field) => proof[field]),
+    ...proofTuple.map((field) => proof[field]),
     proof.nonce,
     proof.issuedAt,
     proof.expiresAt,
@@ -426,6 +514,15 @@ function checkProof(delivery, key) {
   );
 }
 
+function checkProof(delivery, key) {
+  const { proof, ...args } = delivery.input;
+  assert.equal(delivery.actor.id, enrollment.agentId);
+  assert.equal(delivery.actor.type, "agent");
+  assert.equal(delivery.trigger, "agent");
+  assert.equal(proof.operation, delivery.hook_key);
+  verifyProof({ proof, args, occurredAt: delivery.occurred_at, operation: delivery.hook_key, key });
+}
+
 function checkAuthority() {
   assert.ok(matches(envelope("lease_request"), panel), "panel envelope and selectors");
   assert.ok(matches(envelope("lease_claim"), agent), "agent envelope and launch proof");
@@ -437,6 +534,16 @@ function checkAuthority() {
   const broker = documents.get("launch-proof.schema.json").$defs.enrollment;
   assert.ok(broker.required.includes("workerAgentId"));
   assert.deepEqual(broker.properties.workerAgentId, uuidRule);
+  const launchProof = documents.get("launch-proof.schema.json");
+  assert.ok(launchProof.properties.operation.enum.includes(consumeKey), "proof consume operation");
+  assert.ok(
+    launchProof.$defs.enrollment.properties.allowedOperations.items.enum.includes(consumeKey),
+    "enrollment consume operation",
+  );
+  assert.ok(
+    enrollment.allowedOperations.includes(consumeKey),
+    "enrollment allows helper-only consume",
+  );
   assert.equal(panel.trigger, "ui");
   assert.equal(panel.actor.type, "member");
   assert.equal(panel.issue_id, panel.input.issueId, "signed panel issue");
@@ -482,6 +589,14 @@ function checkAuthority() {
   });
   checkProof(agent, publicKey);
   checkProof(receipt, publicKey);
+  assert.ok(
+    !matches(envelope(), {
+      ...agent,
+      hook_key: consumeKey,
+      input: example("send-consume-ok").request,
+    }),
+    "consume operation cannot be delivered as a hook",
+  );
 
   // Probe all wire branches separately from the cryptographic vectors above.
   const values = { ...receipt.input, ...panel.input };
@@ -516,6 +631,181 @@ function checkAuthority() {
       );
     }
   }
+}
+
+function checkManagedSend() {
+  const ok = example("send-consume-ok");
+  const replay = example("send-consume-replay-denied");
+  for (const [name, pair] of [
+    ["send-consume-ok", ok],
+    ["send-consume-replay-denied", replay],
+  ]) {
+    keysAre(pair, ["occurredAt", "request", "response"], `${name} pair`);
+    assert.ok(utc.test(pair.occurredAt), `${name} UTC clock`);
+    assert.ok(matches(input(`${consumeKey}_helper`), pair.request), `${name} helper input`);
+    const { proof, ...args } = pair.request;
+    assert.ok(matches(input(consumeKey), args), `${name} consume args`);
+    assert.ok(!matches(input(`${consumeKey}_helper`), args), `${name} consume proof required`);
+    assert.equal(args.issueId, agent.input.issueId, `${name} consume issue`);
+    assert.equal(args.leaseId, agent.input.leaseId, `${name} consume lease`);
+    assert.equal(args.generation, agent.input.generation, `${name} consume claim input generation`);
+    assert.notEqual(
+      args.generation,
+      claim.lease.generation,
+      `${name} consume not result generation`,
+    );
+    assert.equal(args.submissionId, claim.handoff.submissionId, `${name} consume submission`);
+    assert.ok(proof, `${name} consume proof`);
+    assert.equal(proof.operation, consumeKey, `${name} consume operation`);
+    assert.equal(proof.issueId, args.issueId, `${name} consume proof issue`);
+    assert.equal(proof.agentId, enrollment.agentId, `${name} consume enrolled agent`);
+    assert.equal(proof.runId, enrollment.runId, `${name} consume leader run`);
+  }
+  const issued = Date.parse(claim.lease.updatedAt);
+  assert.ok(utc.test(claim.handoff.sendDeadlineAt), "claim send deadline UTC");
+  const deadline = Date.parse(claim.handoff.sendDeadlineAt);
+  assert.ok(issued < deadline, "claim send deadline after issuance");
+  assert.ok(
+    deadline <= Date.parse(enrollment.expiresAt),
+    "claim send deadline bounded by enrollment expiry",
+  );
+  assert.ok(
+    deadline <= Date.parse(agent.input.proof.expiresAt),
+    "claim send deadline bounded by claim proof expiry",
+  );
+  assert.ok(
+    issued < Date.parse(ok.occurredAt) && Date.parse(ok.occurredAt) < deadline,
+    "consume success before send deadline",
+  );
+  assert.ok(
+    Date.parse(ok.occurredAt) < Date.parse(replay.occurredAt) &&
+      Date.parse(replay.occurredAt) < deadline,
+    "consume replay before send deadline",
+  );
+  assert.ok(
+    matches(result(consumeKey), ok.response) && matches(result(), ok.response),
+    "send-consume-ok result",
+  );
+  keysAre(
+    ok.response,
+    ["version", "outcome", "invocationId", "leaseId", "generation", "submissionId"],
+    "consume success shape",
+  );
+  assert.equal(ok.response.version, 1);
+  assert.equal(ok.response.outcome, "ok");
+  assert.equal(ok.response.invocationId, ok.request.invocationId, "consume invocation echo");
+  assert.equal(ok.response.leaseId, ok.request.leaseId, "consume lease echo");
+  assert.equal(ok.response.generation, ok.request.generation, "consume generation echo");
+  assert.equal(ok.response.submissionId, ok.request.submissionId, "consume submission echo");
+  assert.equal(
+    ok.response.generation,
+    agent.input.generation,
+    "consume preserves input generation",
+  );
+  assert.notEqual(
+    ok.response.generation,
+    claim.lease.generation,
+    "consume never changes lease generation",
+  );
+  const defs = documents.get("lease-result.schema.json").$defs;
+  const handoff = claim.handoff;
+  for (const field of [
+    "handoff",
+    "target",
+    "nativeIdempotencyKey",
+    "correlationMarker",
+    "agentId",
+    "runtimeId",
+    "workspaceId",
+    "tenantId",
+    "proof",
+    "callback_token",
+    "callback_url",
+    "lease",
+    "code",
+    "sendDeadlineAt",
+  ]) {
+    assert.equal(
+      defs.sendConsumeOk.properties[field],
+      false,
+      `consume success must forbid ${field}`,
+    );
+    assert.equal(
+      defs.sendConsumeExtension.properties[field],
+      false,
+      `consume extension must forbid ${field}`,
+    );
+    const leaked = claim[field] ?? handoff[field] ?? handoff.target[field] ?? true;
+    assert.ok(
+      !matches(result(consumeKey), { ...ok.response, [field]: leaked }) &&
+        !matches(result(consumeKey), { ...ok.response, future: [{ [field]: leaked }] }),
+      `no ${field} in consume success`,
+    );
+  }
+  assert.ok(
+    !matches(result(consumeKey), { ...ok.response, lease: pending.lease }),
+    "consume is not a lease",
+  );
+  assert.ok(
+    matches(result(consumeKey), { ...ok.response, future: [{ ok: true }] }),
+    "additive consume response",
+  );
+  assert.ok(
+    !matches(result("lease_claim"), ok.response),
+    "consume result is not a claim hook result",
+  );
+  keysAre(replay.response, ["status", "body"], "replay response wrapper");
+  assert.equal(replay.response.status, 403, "replay generic status");
+  assert.ok(matches(result("failure"), replay.response.body), "replay generic failure");
+  assert.ok(!matches(result(consumeKey), replay.response.body), "replay cannot be success");
+  assert.ok(!matches(result(), replay.response.body), "replay body is not a business result");
+  const proofs = [agent.input.proof, receipt.input.proof, ok.request.proof, replay.request.proof];
+  assert.equal(
+    new Set(proofs.map((proof) => proof.nonce)).size,
+    proofs.length,
+    "distinct proof nonces",
+  );
+  const invocations = [
+    panel.invocation_id,
+    agent.invocation_id,
+    receipt.invocation_id,
+    ok.request.invocationId,
+    replay.request.invocationId,
+  ];
+  assert.equal(new Set(invocations).size, invocations.length, "distinct invocation IDs");
+  assert.notEqual(
+    ok.request.invocationId,
+    replay.request.invocationId,
+    "fresh replay invocation ID",
+  );
+  const publicKey = createPublicKey({
+    format: "jwk",
+    key: { kty: "OKP", crv: "Ed25519", x: enrollment.publicKey },
+  });
+  for (const pair of [ok, replay]) {
+    const { proof, ...args } = pair.request;
+    verifyProof({
+      proof,
+      args,
+      occurredAt: pair.occurredAt,
+      operation: consumeKey,
+      key: publicKey,
+    });
+  }
+  const consumeExamples = [...examples.entries()].filter(([name]) =>
+    name.startsWith("send-consume-"),
+  );
+  const successes = consumeExamples.filter(([, pair]) =>
+    matches(result(consumeKey), pair.response),
+  );
+  assert.equal(successes.length, 1, "original grant replay cannot succeed");
+  assert.equal(successes[0][0], "send-consume-ok", "only send-consume-ok succeeds");
+  const { sendDeadlineAt, ...withoutDeadline } = handoff;
+  assert.ok(sendDeadlineAt, "claim handoff has sendDeadlineAt");
+  assert.ok(
+    !matches(result("lease_claim"), { ...claim, handoff: withoutDeadline }),
+    "claim success requires send deadline",
+  );
 }
 
 function checkResults() {
@@ -572,6 +862,16 @@ function checkResults() {
   assert.ok(Date.parse(agent.occurred_at) < Date.parse(ready.lease.readyExpiresAt));
   const { handoff, ...withoutGrant } = claim;
   assert.ok(!matches(result("lease_claim"), withoutGrant), "claim success requires handoff");
+  assert.ok(utc.test(handoff.sendDeadlineAt), "claim send deadline UTC");
+  assert.ok(
+    Date.parse(claim.lease.updatedAt) < Date.parse(handoff.sendDeadlineAt),
+    "claim send deadline after issuance",
+  );
+  const { sendDeadlineAt, ...withoutSendDeadline } = handoff;
+  assert.ok(
+    !matches(result("lease_claim"), { ...claim, handoff: withoutSendDeadline }),
+    "claim success requires send deadline",
+  );
   const { readyExpiresAt, ...withoutExpiry } = ready.lease;
   assert.ok(
     !matches(result("lease_request"), { ...ready, lease: withoutExpiry }),
@@ -624,8 +924,15 @@ function checkResults() {
     problem: [],
     lease: [],
     claimOk: ["handoff"],
-    handoff: ["target", "submissionId", "nativeIdempotencyKey", "correlationMarker"],
+    handoff: [
+      "target",
+      "submissionId",
+      "nativeIdempotencyKey",
+      "correlationMarker",
+      "sendDeadlineAt",
+    ],
     target: ["agentId", "runtimeId", "workspaceId"],
+    sendConsumeOk: ["submissionId"],
   };
   const protectedFields = [
     "handoff",
@@ -640,6 +947,7 @@ function checkResults() {
     "proof",
     "callback_token",
     "callback_url",
+    "sendDeadlineAt",
   ];
   const nonClaim = [pending, example("inspect-not-found")];
   for (const field of protectedFields) {
@@ -659,8 +967,42 @@ function checkResults() {
 }
 
 function checkObserverSchema() {
-  const { scope, attempt } = documents.get("observer-projection.schema.json").$defs;
+  const schema = documents.get("observer-projection.schema.json");
+  const { request, response, scope, closedLineage, nonClosure, attempt, purposeScope } =
+    schema.$defs;
+  for (const [label, node] of [
+    ["request", request],
+    ["response", response],
+  ]) {
+    assert.ok(
+      !("enrollmentId" in node.properties),
+      `${label} observer enrollmentId authority shortcut`,
+    );
+    assert.ok(
+      !node.required.includes("enrollmentId"),
+      `${label} observer enrollmentId authority shortcut`,
+    );
+  }
+  assert.ok(!("enrollmentId" in scope.properties), "observer enrollmentId authority shortcut");
+  assert.ok(
+    request.allOf?.some((entry) => entry.$ref === "#/$defs/purposeScope"),
+    "observer request purpose scope",
+  );
+  assert.ok(
+    response.allOf?.some((entry) => entry.$ref === "#/$defs/purposeScope"),
+    "observer response purpose scope",
+  );
+  assert.ok(purposeScope, "observer purpose scope");
   assert.deepEqual(scope.properties.generation, generationRule, "observer generation");
+  for (const field of [...bindingFields, "leaderRunId"]) {
+    assert.equal(scope.properties[field].type, "string", `observer scope ${field}`);
+    assert.equal(scope.properties[field].format, "uuid", `observer scope ${field}`);
+  }
+  assert.deepEqual(
+    [...scope.required].sort(),
+    ["installationId", ...bindingFields].sort(),
+    "observer scope required",
+  );
   assert.ok(attempt.required.includes("binding"), "required native attempt binding");
   const binding = attempt.properties.binding;
   assert.equal(binding.type, "object");
@@ -668,6 +1010,25 @@ function checkObserverSchema() {
   assert.deepEqual([...binding.required].sort(), [...bindingFields].sort());
   keysAre(binding.properties, bindingFields);
   for (const field of bindingFields) assert.deepEqual(binding.properties[field], uuidRule);
+  assert.equal(closedLineage.properties.closed.const, true, "closed lineage closed");
+  assert.equal(closedLineage.properties.quarantined.const, false, "closed lineage not quarantined");
+  assert.equal(
+    closedLineage.properties.unresolvedRetryProducer.const,
+    false,
+    "closed lineage settled producer",
+  );
+  assert.equal(closedLineage.properties.promotionClosed.const, true, "closed lineage promotion");
+  assert.equal(closedLineage.properties.followUpClosed.const, true, "closed lineage follow-up");
+  assert.ok(closedLineage.required.includes("attempts"), "closed lineage attempts");
+  keysAre(nonClosure.properties, ["closed"], "scoped non-closure only closed");
+  assert.deepEqual(nonClosure.required, ["closed"], "scoped non-closure required closed");
+  assert.equal(nonClosure.properties.closed.const, false, "scoped non-closure closed false");
+  assert.equal(nonClosure.additionalProperties, false, "scoped non-closure closed shape");
+  assert.deepEqual(
+    schema.$defs.lineage.oneOf.map((entry) => entry.$ref).sort(),
+    ["#/$defs/closedLineage", "#/$defs/nonClosure"].sort(),
+    "observer lineage variants",
+  );
 }
 
 function checkObserver(name, purpose) {
@@ -684,8 +1045,10 @@ function checkObserver(name, purpose) {
   );
   assert.equal(request.purpose, purpose);
   assert.equal(response.purpose, purpose);
-  assert.equal(request.enrollmentId, enrollment.enrollmentId);
-  assert.equal(response.enrollmentId, request.enrollmentId);
+  assert.ok(
+    !Object.hasOwn(request, "enrollmentId") && !Object.hasOwn(response, "enrollmentId"),
+    `${name} observer enrollmentId authority shortcut`,
+  );
   assert.deepEqual(response.scope, request.scope, `${name} exact observer scope`);
   const { scope } = response;
   for (const field of bindingFields)
@@ -706,6 +1069,13 @@ function checkObserver(name, purpose) {
   if (purpose === "admission") {
     const a = response.admission;
     const free = name === "free";
+    assert.ok(
+      !Object.hasOwn(scope, "leaderRunId") &&
+        !Object.hasOwn(scope, "submissionId") &&
+        !Object.hasOwn(scope, "commentId") &&
+        !Object.hasOwn(scope, "marker"),
+      "pre-claim fixture authority",
+    );
     assert.equal(scope.generation, free ? agent.input.generation : pending.lease.generation);
     assert.equal(a.eligible, free, "admission eligibility");
     assert.equal(a.reason, free ? "free" : "agent_at_capacity");
@@ -725,30 +1095,45 @@ function checkObserver(name, purpose) {
   assert.equal(scope.generation, claim.lease.generation);
   assert.equal(scope.submissionId, claim.handoff.submissionId);
   assert.equal(scope.marker, claim.handoff.correlationMarker);
+  assert.equal(scope.leaderRunId, agent.input.proof.runId, `${name} recorded owner run`);
+  if (name === "quarantined-late-retry") {
+    assert.deepEqual(lineage, { closed: false }, `${name} must return generic scoped non-closure`);
+    for (const foreign of ["attempts", "taskId", "binding", "state", "reason", "quarantined"])
+      assert.ok(!Object.hasOwn(lineage, foreign), `${name} scoped non-closure has no ${foreign}`);
+    if (Object.hasOwn(scope, "commentId"))
+      assert.equal(scope.commentId, receipt.input.commentId, `${name} supplied comment selector`);
+    return;
+  }
   assert.equal(lineage.marker, scope.marker);
+  assert.equal(lineage.leaderRunId, scope.leaderRunId);
   assert.equal(lineage.leaderRunId, enrollment.runId);
-  assert.equal(lineage.sourceTaskId, enrollment.runId, "native comment source task");
-  assert.equal(lineage.commentId, scope.commentId);
-  assert.equal(lineage.triggerCommentId, scope.commentId, "exact worker comment trigger");
-  const late = name === "quarantined-late-retry";
-  assert.equal(lineage.unresolvedRetryProducer, late);
-  assert.equal(lineage.quarantined, late);
-  assert.equal(lineage.closed, !late, "unresolved producer cannot close");
+  assert.equal(lineage.sourceTaskId, scope.leaderRunId, "native comment source task");
+  assert.equal(lineage.triggerCommentId, lineage.commentId, "exact worker comment trigger");
+  if (Object.hasOwn(scope, "commentId"))
+    assert.equal(scope.commentId, lineage.commentId, `${name} supplied comment selector`);
+  if (name === "closed-lineage")
+    assert.ok(
+      !Object.hasOwn(scope, "commentId"),
+      "positive native correlation without receipt or comment selector",
+    );
+  assert.equal(lineage.commentId, receipt.input.commentId, "receipt comment");
+  assert.equal(lineage.closed, true, "closed lineage must be closed");
   assert.ok(lineage.promotionClosed && lineage.followUpClosed);
-  assert.equal(lineage.attempts.length, 2);
+  assert.equal(lineage.unresolvedRetryProducer, false);
+  assert.equal(lineage.quarantined, false);
+  assert.equal(lineage.attempts.length, 2, "closed-lineage complete attempt lineage");
   const [first, child] = lineage.attempts;
   assert.equal(first.taskId, lineage.workerRunId);
   assert.equal(first.retryOfTaskId, null);
   assert.equal(first.attempt, 1);
   assert.equal(first.state, "failed");
-  assert.equal(first.reason, late ? "timeout" : "skill_bundle_unavailable");
-  if (!late) assert.equal(first.startedAt, null, "skill resolution precedes launch");
+  assert.equal(first.reason, "skill_bundle_unavailable");
+  assert.equal(first.startedAt, null, "skill resolution precedes launch");
   assert.equal(child.retryOfTaskId, first.taskId, "native retry link");
   assert.notEqual(child.taskId, first.taskId);
   assert.equal(child.attempt, 2);
   assert.equal(child.state, "completed");
   assert.ok(Date.parse(first.completedAt) <= Date.parse(child.startedAt));
-  // These two examples have same-binding retries; other native bindings must still be projected.
   const binding = Object.fromEntries(bindingFields.map((field) => [field, scope[field]]));
   for (const attempt of lineage.attempts) {
     assert.deepEqual(attempt.binding, binding, `${name} attempt ${attempt.attempt} binding`);
@@ -764,11 +1149,12 @@ checkRules();
 checkManifest();
 checkApi();
 checkAuthority();
+checkManagedSend();
 checkResults();
 checkObserverSchema();
 for (const name of ["free", "at-cap"]) checkObserver(name, "admission");
 for (const name of ["closed-lineage", "quarantined-late-retry"]) checkObserver(name, "lineage");
 assert.deepEqual(used, new Set(examples.keys()), "every example must have a validation case");
 console.log(
-  `Validated ${operations.length} hooks, ${documents.size} schemas, ${examples.size} fixtures, Ed25519 proofs, hook HMAC, observer invariants and v1 additive compatibility.`,
+  `Validated ${operations.length} hooks, ${documents.size} schemas, ${examples.size} fixtures, Ed25519 proofs, hook HMAC, helper-only consume and observer privacy invariants and v1 additive compatibility.`,
 );

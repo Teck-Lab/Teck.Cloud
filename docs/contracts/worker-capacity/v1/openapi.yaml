@@ -3,10 +3,14 @@ info:
   title: Worker Capacity signed HTTP hooks
   version: 1.0.0
   description:
-    Private Multica server ingress only. Require application/json, bound the raw body to 1
-    MiB, verify the host and authorize the managed issue and action before lookup. Panel
+    Private Multica hook ingress for the five advertised hooks plus a distinct helper-only
+    private ingress. Require application/json and bound the raw body to 1 MiB. Hook routes
+    verify the host and authorize the managed issue and action before lookup; panel
     visibility is not permission. Verify agent turn authority and, for receipts, original
-    claim ownership before any business result. The host discards non-2xx bodies.
+    claim ownership before any business result. The host discards non-2xx bodies. The
+    lease_consume_send helper route authenticates the trusted task-local sender through
+    fresh operation-bound proof, is not a Multica hook or panel or model-callable permit,
+    and returns either one definite invocation-bound success or generic non-2xx failure.
 servers:
   - url: https://worker-capacity.fixture.internal
 paths:
@@ -200,6 +204,46 @@ paths:
             application/json:
               schema:
                 $ref: lease-result.schema.json#/$defs/lease_record_receipt
+        "400":
+          $ref: "#/components/responses/Failure400"
+        "401":
+          $ref: "#/components/responses/Failure401"
+        "403":
+          $ref: "#/components/responses/Failure403"
+        "413":
+          $ref: "#/components/responses/Failure413"
+        "415":
+          $ref: "#/components/responses/Failure415"
+        "503":
+          $ref: "#/components/responses/Failure503"
+  /helper/v1/lease-consume-send:
+    post:
+      operationId: lease_consume_send
+      summary: Consume the original claimant's single managed send authorization
+      description:
+        Private helper-only operation for the trusted task-local sender. Not an advertised
+        Multica plugin hook and not a panel or model-callable send permit. Requires fresh
+        exact-turn proof; definite success is bound to the caller's fresh invocation ID.
+        Every refusal, mismatch, replay, deadline or revocation is generic non-2xx failure.
+      x-helper-only: true
+      x-required-trigger:
+        - helper
+      x-required-actor:
+        - helper
+      x-required-authority: trusted-task-local-sender-enrolled-original-claimant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: lease-operation.schema.json#/$defs/lease_consume_send_helper
+      responses:
+        "200":
+          description: Definite one-time consumption bound to this invocation only.
+          content:
+            application/json:
+              schema:
+                $ref: lease-result.schema.json#/$defs/lease_consume_send
         "400":
           $ref: "#/components/responses/Failure400"
         "401":
