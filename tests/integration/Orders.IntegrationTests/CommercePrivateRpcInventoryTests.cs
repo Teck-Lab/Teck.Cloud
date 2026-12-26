@@ -34,7 +34,7 @@ public sealed class CommercePrivateRpcInventoryTests(CommerceKeycloakFixture key
         var patterns = application.Services.GetRequiredService<EndpointDataSource>().Endpoints
             .OfType<RouteEndpoint>()
             .Select(endpoint => endpoint.RoutePattern.RawText)
-            .Where(pattern => pattern?.StartsWith('/') == true
+            .Where(pattern => pattern?.StartsWith('/', StringComparison.Ordinal) == true
                 && !pattern.Contains('{', StringComparison.Ordinal)
                 && (pattern.Contains(".v1.", StringComparison.Ordinal)
                     || pattern.Contains(".v2.", StringComparison.Ordinal)

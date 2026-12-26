@@ -149,7 +149,7 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         await database.MigrateAsync(searchPath: searchPath).ConfigureAwait(true);
         await AssertNoOpAsync(database, database.Owner, searchPath).ConfigureAwait(true);
         (await database.HistoryTableAsync().ConfigureAwait(true)).ShouldBeNull();
-        (await database.HistoryAsync(database.Owner).ConfigureAwait(true)).ShouldBe(history + "," + database.MigrationId + ":10.0.15");
+        (await database.HistoryAsync(database.Owner).ConfigureAwait(true)).ShouldBe(history + "," + database.HistoryEntry);
         (await database.BusinessRowsAsync().ConfigureAwait(true)).ShouldBe(business);
         (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(rows);
     }
@@ -436,7 +436,7 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         await database.MigrateAsync().ConfigureAwait(true);
         await AssertNoOpAsync(database).ConfigureAwait(true);
         (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(rows);
-        (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history + "," + database.MigrationId + ":10.0.15");
+        (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history + "," + database.HistoryEntry);
         (await database.CatalogAsync("reference").ConfigureAwait(true)).ShouldBe(unrelated);
     }
 
@@ -483,7 +483,7 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         await second.ExpectExitAsync(differentTargets ? Rejected : null, deadline.Token).ConfigureAwait(true);
         (await database.CatalogAsync("reference").ConfigureAwait(true)).ShouldBe(unrelated);
         await AssertNoOpAsync(database).ConfigureAwait(true);
-        (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history + "," + database.MigrationId + ":10.0.15");
+        (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history + "," + database.HistoryEntry);
         (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(rows);
         if (differentTargets)
         {

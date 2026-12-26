@@ -454,7 +454,7 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
             .WithDatabase(database)
             .WithUsername(User)
             .WithPassword(_password)
-            .WithResourceMapping(new DirectoryInfo(_tlsDirectory), "/tmp/commerce-tls")
+            .WithResourceMapping(DirectoryPath.Of(_tlsDirectory), DirectoryPath.Of("/tmp/commerce-tls"))
             .WithEntrypoint("bash")
             .WithCommand(new OverwriteEnumerable<string>(["-c", script ?? StartScript]))
 

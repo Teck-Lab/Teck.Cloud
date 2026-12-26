@@ -252,7 +252,7 @@ async function execute() {
   const helper = start(
     "dotnet",
     [
-      "tests/fixtures/Commerce.Lifecycle/bin/Debug/net10.0/Commerce.Lifecycle.dll",
+      "tests/fixtures/Commerce.Lifecycle/bin/Debug/net11.0/Commerce.Lifecycle.dll",
       ...(negative ? ["--verify-failed-setup"] : []),
     ],
     { ...env, HOME: helperHome, DOTNET_CLI_HOME: helperHome, SSL_CERT_FILE: ca },

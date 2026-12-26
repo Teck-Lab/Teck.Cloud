@@ -111,7 +111,7 @@ public sealed class TransportBoundaryTests
     {
         if (model.Assembly == host)
         {
-            var common = slice[..slice.LastIndexOf('.')] + ".Common";
+            var common = slice[..slice.LastIndexOf('.', StringComparison.Ordinal)] + ".Common";
             Assert.True(
                 string.Equals(model.Namespace, slice, StringComparison.Ordinal) || string.Equals(model.Namespace, common, StringComparison.Ordinal),
                 $"{model.FullName} belongs in {slice} or {common}");

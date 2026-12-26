@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using System.Text.Json;
 
 namespace Commerce.AppHost;
@@ -16,16 +17,25 @@ public static class Program
         var root = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..", "..", ".."));
         var directory = Path.GetDirectoryName(Environment.GetEnvironmentVariable("COMMERCE_E2E_DISCOVERY_FILE"))
             ?? throw new InvalidOperationException("Launch through the Commerce.E2ETests driver.");
+
+        // Build through project references before the driver switches to its private home and test CA.
+        var configuration = typeof(Program).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()!.Configuration;
+        IResourceBuilder<ExecutableResource> AddService(string name, string projectDirectory)
+        {
+            var cwd = Path.Combine(root, "src", "services", projectDirectory);
+            return builder.AddExecutable(name, "dotnet", cwd, "run", "--no-build", "--no-launch-profile", "--configuration", configuration);
+        }
+
         AddDependencies(builder, directory);
         AddRedis(builder);
-        _ = builder.AddProject<Projects.Orders_Host>("orders", launchProfileName: null)
+        _ = AddService("orders", "commerce/orders/Orders.Host")
             .WithHttpEndpoint(name: "http", isProxied: false)
             .WithHttpEndpoint(name: "grpc", isProxied: false).WithExplicitStart();
-        _ = builder.AddProject<Projects.Licensing_Host>("licensing", launchProfileName: null)
+        _ = AddService("licensing", "commerce/licensing/Licensing.Host")
             .WithHttpEndpoint(name: "grpc", isProxied: false).WithExplicitStart();
-        _ = builder.AddProject<Projects.CustomerGateway_Host>("customer-gateway", launchProfileName: null)
+        _ = AddService("customer-gateway", "gateway/customer-gateway/CustomerGateway.Host")
             .WithHttpsEndpoint(name: "https", isProxied: false).WithExplicitStart();
-        _ = builder.AddProject<Projects.AdminGateway_Host>("admin-gateway", launchProfileName: null)
+        _ = AddService("admin-gateway", "gateway/admin-gateway/AdminGateway.Host")
             .WithHttpsEndpoint(name: "https", isProxied: false).WithExplicitStart();
         foreach (var name in new[] { "storefront", "admin" })
         {

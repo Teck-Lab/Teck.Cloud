@@ -72,7 +72,7 @@ function fixture(t) {
     const raw = ${JSON.stringify(JSON.stringify(report(1)))};
     let active = 0;
     childProcess.execFileSync = (command, args) => command === 'git'
-      ? Buffer.from(${JSON.stringify(projects.join("\0"))}) : '10.0.401';
+      ? Buffer.from(${JSON.stringify(projects.join("\0"))}) : '11.0.101';
     childProcess.spawn = (command, args) => {
       const child = new EventEmitter();
       child.stdout = new PassThrough();

@@ -10,7 +10,7 @@ indent_size = 2
 
 [*.cs]
 indent_size = 4
-# Promote enabled third-party suggestions too; SDK CA rules use 10.0-recommended.
+# Promote enabled third-party suggestions too; SDK CA rules use 11.0-recommended.
 dotnet_analyzer_diagnostic.severity = warning
 csharp_style_namespace_declarations = file_scoped:warning
 csharp_using_directive_placement = outside_namespace:warning

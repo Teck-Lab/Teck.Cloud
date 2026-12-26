@@ -17,13 +17,13 @@ database or broker connection. A worker without HTTP can call
 | EF Core                      | Official EF Core instrumentation and `Microsoft.EntityFrameworkCore` meter. Npgsql EF command spans are filtered because Npgsql already traces the same command. Other providers need their own runtime validation. |
 | FusionCache                  | Published `ZiggyCreatures.FusionCache.OpenTelemetry` tracing and metrics, including memory, distributed cache and backplane levels.                                                                                 |
 | Redis                        | Official StackExchangeRedis instrumentation attached to the existing lazy shared multiplexer, with a one-second profiling flush. It does not create a second connection.                                            |
-| Runtime / networking         | .NET 10 built-in runtime, HTTP, DNS, TLS and socket meters plus Kestrel and gRPC meters. Meters only emit when the corresponding component is in use.                                                               |
+| Runtime / networking         | .NET 11 built-in runtime, HTTP, DNS, TLS and socket meters plus Kestrel and gRPC meters. Meters only emit when the corresponding component is in use.                                                               |
 | Application                  | ActivitySources and meters named after the host application or `Teck.Cloud`. Services can register additional explicit names.                                                                                       |
 
 Use published integrations rather than reflection-based tracing wrappers. The
 EF Core, gRPC-client and Redis instrumentation packages currently have beta
 versions; their exact pins are centralized in Directory.Packages.props. Tests
-exercise the pinned versions. The .NET 10 runtime meter needs no additional
+exercise the pinned versions. The .NET 11 runtime meter needs no additional
 runtime-instrumentation package.
 
 Wolverine owns context propagation through its envelopes; application code must
@@ -43,14 +43,15 @@ namespace and node metadata still belongs in platform resource enrichment.
 
 Process instrumentation adds virtual memory, OS thread count, uptime and Windows
 handle count where supported. The duplicate `process.cpu.time` and
-`process.memory.usage` streams are dropped: .NET 10's existing `System.Runtime`
+`process.memory.usage` streams are dropped: .NET 11's existing `System.Runtime`
 meter supplies `dotnet.process.cpu.time` and `dotnet.process.memory.working_set`.
 No additional EventCounters or Runtime instrumentation package is installed.
 Resource attributes describe the process; metrics measure its behavior.
 
-Pins: Container/ProcessRuntime/OperatingSystem 1.21.0-beta.1;
-Process resource detector and Process instrumentation 1.21.0-rc.1. These remain
-prerelease dependencies and should be upgraded together with telemetry tests.
+The container, process runtime and operating system resource detectors use beta
+packages. The process resource detector and process instrumentation use release
+candidates. Update their [central pins](../../Directory.Packages.props) together
+and run the telemetry tests.
 Do not promote process/container IDs into Loki indexed labels.
 
 ## Optional Pyroscope profiling

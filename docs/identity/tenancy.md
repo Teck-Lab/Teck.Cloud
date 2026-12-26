@@ -41,7 +41,7 @@ stack two EF tenant stamping/filter systems on the same context.
 
 Register the native Admin SDK, the existing Redis Sentinel/FusionCache foundation,
 and `AddKeycloakTenantStore()`. This registers one scoped `KeycloakTenantStore` as
-both `IMultiTenantStore<KeycloakTenantInfo>` and `ITenantDirectory`.
+both `IMultiTenantStore<KeycloakTenantInfo, string>` and `ITenantDirectory`.
 
 The store resolves a UUID using:
 
@@ -140,6 +140,6 @@ audiences, selected organization preservation, disabled/unknown tenants, cache
 expiry, Redis sharing and backend errors. Readiness alone is not authentication proof.
 
 References: [Keycloak Organizations](https://nikiforovall.blog/keycloak-authorization-services-dotnet/authorization/organizations.html),
-[Finbuckle stores](https://www.finbuckle.com/MultiTenant/Docs/v10.2.0/Stores),
+[Finbuckle stores](https://www.finbuckle.com/Docs/v11.0.3/Stores),
 [Wolverine HTTP tenancy](https://wolverinefx.net/guide/http/multi-tenancy),
 [Wolverine EF tenancy](https://wolverinefx.net/guide/durability/efcore/multi-tenancy).

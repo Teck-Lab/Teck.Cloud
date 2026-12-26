@@ -1838,7 +1838,7 @@ public sealed class ApiCatalogueTests
     {
         private readonly WebApplication _application;
         private readonly ServerCertificateSelection? _certificateSelection;
-        private readonly ConcurrentDictionary<string, StubResponse> _responses = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, StubResponse> _responses = [with(StringComparer.Ordinal)];
         private readonly ConcurrentQueue<StubObservation> _observations = new();
         private readonly Lock _holdGate = new();
         private string? _heldDocumentId;
@@ -2082,7 +2082,7 @@ public sealed class ApiCatalogueTests
     {
         private const string TrustCaCertificatePathKey = "Commerce:ApiCatalog:Trust:CaCertificatePath";
 
-        private readonly Dictionary<string, string?> _values = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string?> _values = [with(StringComparer.OrdinalIgnoreCase)];
         private string? _trustFingerprint;
 
         public override void Load()

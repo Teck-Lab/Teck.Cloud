@@ -14,9 +14,9 @@ public static class KeycloakTenantStoreExtensions
     public static IServiceCollection AddKeycloakTenantStore(this IServiceCollection services)
     {
         services.TryAddScoped<KeycloakTenantStore>();
-        _ = services.RemoveAll<IMultiTenantStore<KeycloakTenantInfo>>();
+        _ = services.RemoveAll<IMultiTenantStore<KeycloakTenantInfo, string>>();
         _ = services.RemoveAll<ITenantDirectory>();
-        _ = services.AddScoped<IMultiTenantStore<KeycloakTenantInfo>>(provider => provider.GetRequiredService<KeycloakTenantStore>());
+        _ = services.AddScoped<IMultiTenantStore<KeycloakTenantInfo, string>>(provider => provider.GetRequiredService<KeycloakTenantStore>());
         _ = services.AddScoped<ITenantDirectory>(provider => provider.GetRequiredService<KeycloakTenantStore>());
         return services;
     }

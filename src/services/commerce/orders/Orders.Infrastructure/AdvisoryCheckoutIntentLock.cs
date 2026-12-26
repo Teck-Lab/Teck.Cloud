@@ -20,7 +20,7 @@ public sealed class AdvisoryCheckoutIntentLock(OrdersWriteDbContext context) : A
         }
 
         var key = BitConverter.ToInt64(SHA256.HashData(Encoding.UTF8.GetBytes(tenantId + "\u001F" + subjectId)));
-        return context.Database.ExecuteSqlInterpolatedAsync(
+        return context.Database.ExecuteSqlAsync(
             $"SELECT pg_advisory_xact_lock({key})",
             cancellationToken);
     }

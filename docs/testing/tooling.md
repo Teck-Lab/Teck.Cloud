@@ -28,20 +28,20 @@ and [opaque pagination cursors](../../src/apps/storefront/src/server/commerce/pa
 | Mock misuse detection                        | NSubstitute.Analyzers.CSharp 1.0.17                            | Projects referencing NSubstitute; private analyzer dependency       |
 | Arbitrary object graphs and SUT construction | AutoFixture 5.0.0-rc.1                                         | Unit tests and Infrastructure integration tests                     |
 | Realistic data with explicit rules           | Bogus 35.6.5                                                   | Same test projects                                                  |
-| Automatic population of DTOs                 | Soenneker.Utils.AutoBogus 11.0.1011                            | Same test projects; compatible .NET 10 assets                       |
-| AutoBogus interface/abstract substitutes     | Soenneker.Utils.AutoBogus.NSubstitute 11.0.880                 | Same test projects                                                  |
+| Automatic population of DTOs                 | Soenneker.Utils.AutoBogus 11.0.1069                            | Same test projects using the .NET 11 assets                         |
+| AutoBogus interface/abstract substitutes     | Soenneker.Utils.AutoBogus.NSubstitute 11.0.921                 | Same test projects                                                  |
 | Endpoint fixtures                            | FastEndpoints.Testing 9.0.0                                    | Infrastructure endpoint integration tests                           |
 | Architecture rules                           | TngTech.ArchUnitNET and TngTech.ArchUnitNET.xUnitV3 0.13.5     | SharedKernel.ArchitectureTests                                      |
-| Coverage                                     | coverlet.MTP 10.1.0                                            | All executable test projects                                        |
-| Real dependencies                            | Testcontainers PostgreSql, Redis, RabbitMq and Keycloak 4.16.0 | Integration projects as needed                                      |
-| Whole-stack lifecycle                        | Aspire.Hosting.Testing 13.6.5                                  | Application E2E                                                     |
+| Coverage                                     | coverlet.MTP 10.1.1                                            | All executable test projects                                        |
+| Real dependencies                            | Testcontainers PostgreSql, Redis, RabbitMq and Keycloak 4.17.0 | Integration projects as needed                                      |
+| Whole-stack lifecycle                        | Aspire.Hosting.Testing 17.0.2                                  | Application E2E                                                     |
 
 The old repository pins Shouldly, AutoFixture and Bogus/AutoBogus, but its test projects do
 not actually reference all those pins. NSubstitute and ArchUnitNET are actively referenced.
 The new setup explicitly references the tools above, with examples in existing tests.
 
-FastEndpoints.Testing requires xunit.v3.extensibility.core 4.0.3, so the xunit.v3 package is
-aligned to 4.0.3 throughout the solution. Keep Testcontainers modules on the same version.
+Keep xunit.v3 and xunit.v3.extensibility.core aligned at 4.0.4 across the solution,
+including FastEndpoints.Testing projects. Keep Testcontainers modules on the same version.
 
 Do not copy the old VSTest adapter/SDK or coverlet.collector into MTP projects. coverlet.MTP
 provides the equivalent coverage integration for this runner. Projects that reference

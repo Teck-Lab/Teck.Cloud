@@ -7,6 +7,22 @@ so failed changes are not skipped. Without a successful baseline, select everyth
 The fast job runs [the template smoke test](../development/service-templates.md#verification)
 when the generators, shared kernel, architecture rules, CI workflow or build inputs change.
 
+## Automated PR feedback
+
+PR Agent summarizes and reviews same-repository pull requests opened, reopened or
+marked ready by people or `teck-agent[bot]`. Drafts and other bots skip automatic
+feedback. Owners, members and collaborators can comment `/review`, `/describe`,
+`/improve` (an alias for `/review`) or `/ask <question>` on a PR. Use `/review`
+for a fresh assessment after pushing corrections. A single summary comment explains
+the behavior change and includes a diagram when relevant. The workflow removes
+the repeated title from that comment and keeps the file walkthrough collapsed.
+The PR title, description and closing links stay intact.
+
+Grant Teck.Cloud access to the organization Actions secret `LITELLM_API_KEY`.
+Use a dedicated virtual key for `deepseek-v4.1-flash` and its gateway fallback
+`gpt-6-luna`. PR Agent sends the diff and relevant context to LiteLLM with a
+PR-specific session ID. Feedback is advisory and does not satisfy independent review.
+
 ## Independent PR reviews
 
 Review the diff against the intended target and check the evidence for the

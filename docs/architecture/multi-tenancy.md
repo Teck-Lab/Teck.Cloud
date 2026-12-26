@@ -138,7 +138,7 @@ Use two tenants with overlapping business identifiers:
 ## References
 
 Finbuckle documents shared, dedicated and hybrid database approaches and EF tenant
-validation in [its EF Core guide](https://www.finbuckle.com/MultiTenant/Docs/v10.1.6/EFCore).
+validation in [its EF Core guide](https://www.finbuckle.com/Docs/v11.0.3/EFCore).
 Wolverine documents its tenant-aware EF/message integration in
 [its multi-tenancy guide](https://wolverinefx.net/guide/durability/efcore/multi-tenancy).
 These capabilities must be verified against our package pins; they are not proof

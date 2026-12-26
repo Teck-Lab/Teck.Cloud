@@ -188,7 +188,7 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         AssertIngressOnlyProfile(ingress, delegated);
         var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
         var detail = OrdersFlow.AdminPath(keycloak.TenantOneId, checkout.OrderId);
-        var list = detail[..detail.LastIndexOf('/')];
+        var list = detail[..detail.LastIndexOf('/', StringComparison.Ordinal)];
         var target = new AdminTarget(harness, http, checkout.OrderId, delegated, staff);
         const string malformed = "/v1/admin/commerce/tenants/not-a-uuid/orders";
         await AssertDeniedBeforeBindingAsync(target, malformed, body: null, ct).ConfigureAwait(true);
@@ -400,7 +400,7 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         var start = harness.Store.Sequence;
         var directory = harness.Store.DirectoryCalls;
         var detail = OrdersFlow.AdminPath(keycloak.TenantOneId, orderId);
-        var list = detail[..detail.LastIndexOf('/')];
+        var list = detail[..detail.LastIndexOf('/', StringComparison.Ordinal)];
         (HttpMethod Method, string Path)[] operations = [(HttpMethod.Get, list), (HttpMethod.Get, detail),
             (HttpMethod.Post, detail + "/decision"), (HttpMethod.Post, detail + "/placement-evidence"),];
         foreach (var (method, path) in operations)

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { createElement } from "react";
 import {
   ensureFixtureImage,
   fingerprintTree,
@@ -15,8 +16,18 @@ import {
   accountProfileFields,
 } from "./src/account-presentation.ts";
 import { useThemeConfig } from "./src/branding.ts";
+import { i18nToString as accountMessage } from "./src/vendor/keycloak-theme/account/utils/i18n.ts";
 import { parseRealmLogoConfig } from "./src/vendor/keycloak-theme/lib/realmLogoConfig.ts";
 import { hexToHslTuple } from "./src/vendor/keycloak-theme/lib/themeColors.ts";
+import { i18nToString as loginMessage } from "./src/vendor/keycloak-theme/login/utils/i18n.ts";
+
+for (const [area, message] of Object.entries({ login: loginMessage, account: accountMessage })) {
+  test(`${area} messages extract nested React children and numeric labels`, () => {
+    const nested = createElement("span", null, "Welcome ", createElement("strong", null, "Ada"));
+    assert.equal(message({ msg: () => nested }, "welcome"), "Welcome Ada");
+    assert.equal(message({ msg: () => createElement("span", null, 0) }, "count"), "0");
+  });
+}
 
 test("static branding does not consult network or browser storage", () => {
   assert.deepEqual(useThemeConfig("tenant-a"), {});

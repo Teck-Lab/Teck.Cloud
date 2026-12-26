@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Teck.Cloud.AppHost;
 
@@ -17,12 +18,7 @@ internal static class KindIdentityHostingExtensions
     {
         var root = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..", "..", ".."));
         var overlay = Path.Combine(root, "deployment", "local", "identity");
-        var buildImage = builder.Configuration["Kind:IdentityBuild"] switch
-        {
-            null or "" or "true" => true,
-            "false" => false,
-            _ => throw new InvalidOperationException("Kind:IdentityBuild must be true or false."),
-        };
+        var buildImage = ShouldBuildImage(builder);
         using var identityDescriptor = JsonDocument.Parse(File.ReadAllText(Path.Combine(builder.AppHostDirectory, "Identity", "runtime.json")));
         var image = identityDescriptor.RootElement.GetProperty("image").GetString() ?? throw new InvalidOperationException("The shared Keycloak image is required.");
         var adminPassword = builder.AddParameter("kind-keycloak-admin-password", new GenerateParameterDefault { MinLength = 48, Special = false }, secret: true, persist: true);
@@ -34,7 +30,7 @@ internal static class KindIdentityHostingExtensions
         var prepared = cluster.AddManifestFromContent(
             "identity-prepared",
             "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: identity-prepared\n  namespace: identity\ndata:\n  owner: aspire\n").WithServerSideApply();
-        _ = prepared.OnBeforeResourceStarted(async (_, _, cancellationToken) =>
+        _ = prepared.OnBeforeResourceStarted(async (_, args, cancellationToken) =>
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(TimeSpan.FromMinutes(20));
@@ -56,6 +52,10 @@ internal static class KindIdentityHostingExtensions
                 readerSecret.Resource,
                 deadline.Token).ConfigureAwait(false);
             await RunAsync("kubectl", ["--kubeconfig", kubeconfig, "apply", "-f", "-"], root, bootstrap, deadline.Token).ConfigureAwait(false);
+
+            // The operator can finish rolling out before the API server can reach its webhook.
+            await KindHostingExtensions.WaitForPlatformAsync(args.Services.GetRequiredService<ResourceNotificationService>(), platform.Postgres.Resource, ["deployment/cnpg"], deadline.Token).ConfigureAwait(false);
+            await KindPlatformReadiness.WaitForDatabaseAdmissionAsync(kubeconfig, Path.Combine(overlay, "database.yaml"), deadline.Token).ConfigureAwait(false);
         });
 
         var resource = cluster.AddManifest("identity", overlay).WithServerSideApply();
@@ -75,6 +75,14 @@ internal static class KindIdentityHostingExtensions
 
         return AddReady(cluster, resource, root);
     }
+
+    private static bool ShouldBuildImage(IDistributedApplicationBuilder builder) =>
+        builder.Configuration["Kind:IdentityBuild"] switch
+        {
+            null or "" or "true" => true,
+            "false" => false,
+            _ => throw new InvalidOperationException("Kind:IdentityBuild must be true or false."),
+        };
 
     private static IResourceBuilder<K8sManifestResource> AddReady(
         IResourceBuilder<KindClusterResource> cluster,
@@ -104,7 +112,6 @@ internal static class KindIdentityHostingExtensions
     {
         _ = KindHostingExtensions.AfterDeployment(resource, platform.Certificates);
         _ = KindHostingExtensions.AfterDeployment(resource, platform.Gateway, "deployment/kgateway");
-        _ = KindHostingExtensions.AfterDeployment(resource, platform.Postgres, "deployment/cnpg");
         _ = KindHostingExtensions.AfterDeployment(resource, platform.KeycloakOperator, "deployment/keycloak-operator");
         if (network is not null)
         {
