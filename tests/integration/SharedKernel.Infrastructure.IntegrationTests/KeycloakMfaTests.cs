@@ -106,7 +106,19 @@ public sealed class KeycloakMfaTests(KeycloakFixture fixture) : IClassFixture<Ke
     public async Task WebAuthnEnrollmentAndFreshSessionStepUpWork()
     {
         await using var browser = await KeycloakBrowser.CreateAsync(fixture, "webauthn-register").ConfigureAwait(true);
-        _ = await browser.Page.AddInitScriptAsync("window.prompt = () => 'Fixture security key'").ConfigureAwait(true);
+
+        // Keycloakify mounts the input before its module imports finish. Observe the real
+        // one-shot handler on each new document so an early click cannot be lost.
+        _ = await browser.Page.AddInitScriptAsync(
+            "window.prompt = () => 'Fixture security key';" +
+            "const listen = HTMLInputElement.prototype.addEventListener;" +
+            "HTMLInputElement.prototype.addEventListener = function (type, handler, options) {" +
+            "  listen.call(this, type, handler, options);" +
+            "  if (this.id === 'authenticateWebAuthnButton' && type === 'click' && options?.once) {" +
+            "    this.dataset.webauthnReady = 'true';" +
+            "  }" +
+            "};").ConfigureAwait(true);
+        var webAuthnButton = browser.Page.Locator("#authenticateWebAuthnButton[data-webauthn-ready=true]");
         var cdp = await browser.Context.NewCDPSessionAsync(browser.Page).ConfigureAwait(true);
         _ = await cdp.SendAsync("WebAuthn.enable", new Dictionary<string, object>(StringComparer.Ordinal) { ["enableUI"] = false }).ConfigureAwait(true);
         var authenticator = await cdp.SendAsync("WebAuthn.addVirtualAuthenticator", new Dictionary<string, object>(StringComparer.Ordinal)
@@ -115,12 +127,12 @@ public sealed class KeycloakMfaTests(KeycloakFixture fixture) : IClassFixture<Ke
         }).ConfigureAwait(true);
         var enrollment = await browser.AuthorizeAsync("teck-web").ConfigureAwait(true);
         await browser.PasswordAsync().ConfigureAwait(true);
-        await browser.Page.Locator("#authenticateWebAuthnButton").ClickAsync().ConfigureAwait(true);
+        await webAuthnButton.ClickAsync().ConfigureAwait(true);
         using var enrolled = await browser.ClaimsAsync(enrollment).ConfigureAwait(true);
         await browser.Context.ClearCookiesAsync().ConfigureAwait(true);
         var login = await browser.AuthorizeAsync().ConfigureAwait(true);
         await browser.PasswordAsync().ConfigureAwait(true);
-        await browser.Page.Locator("#authenticateWebAuthnButton").ClickAsync().ConfigureAwait(true);
+        await webAuthnButton.ClickAsync().ConfigureAwait(true);
         using var accepted = await browser.ClaimsAsync(login).ConfigureAwait(true);
         accepted.RootElement.GetProperty("acr").GetString().ShouldBe("2");
         var authenticatedAt = accepted.RootElement.GetProperty("auth_time").GetInt64();
@@ -131,7 +143,7 @@ public sealed class KeycloakMfaTests(KeycloakFixture fixture) : IClassFixture<Ke
         await Task.Delay(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken).ConfigureAwait(true);
         var fresh = await browser.AuthorizeAsync(maximumAge: "0").ConfigureAwait(true);
         await browser.PasswordAsync().ConfigureAwait(true);
-        await browser.Page.Locator("#authenticateWebAuthnButton").ClickAsync().ConfigureAwait(true);
+        await webAuthnButton.ClickAsync().ConfigureAwait(true);
         using var refreshed = await browser.ClaimsAsync(fresh).ConfigureAwait(true);
         refreshed.RootElement.GetProperty("acr").GetString().ShouldBe("2");
         refreshed.RootElement.GetProperty("auth_time").GetInt64().ShouldBeGreaterThan(authenticatedAt);
@@ -143,7 +155,7 @@ public sealed class KeycloakMfaTests(KeycloakFixture fixture) : IClassFixture<Ke
             ["authenticatorId"] = authenticator!.Value.GetProperty("authenticatorId").GetString()!,
             ["isUserVerified"] = false,
         }).ConfigureAwait(true);
-        await browser.Page.Locator("#authenticateWebAuthnButton").ClickAsync().ConfigureAwait(true);
+        await webAuthnButton.ClickAsync().ConfigureAwait(true);
         var rejected = await browser.Page.WaitForFunctionAsync("() => window.kcContext?.pageId === 'webauthn-error.ftl'").ConfigureAwait(true);
         await rejected.DisposeAsync().ConfigureAwait(true);
         await AssertRemovedCredentialFailsAsync(browser).ConfigureAwait(true);

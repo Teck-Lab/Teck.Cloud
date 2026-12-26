@@ -27,13 +27,15 @@ export function scope({ event, target, base, head }, changed) {
     (event === "pull_request" || event === "merge_group") && documentationOnly(changed);
   if (docsOnly) return { full, manifests: false, config: false, docsOnly };
   const manifests =
-    full ||
+    (event !== "pull_request" && event !== "merge_group") ||
+    changed.length === 0 ||
     changed.some((name) =>
       /^(deployment\/|\.github\/workflows\/security\.yml$|tools\/security-scope\.mjs$|\.trivy|\.kubescape|src\/aspire\/Teck.Cloud.AppHost\/Identity\/)/.test(
         name,
       ),
     );
   const config =
+    full ||
     manifests ||
     changed.some((name) => {
       const file = posix.basename(name).toLowerCase();
