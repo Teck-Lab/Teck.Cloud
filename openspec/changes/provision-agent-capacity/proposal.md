@@ -11,6 +11,10 @@ A squad leader needs to know that the intended worker can accept a run before ha
 - A3: Document lifecycle, ownership, and enforceable spending limits for Oracle ARM, included/metered Docker Sandboxes, and repository-specific personal GitHub Codespaces. Cloudflare Sandboxes and Upstash remain candidates until separate OMP smoke tests pass.
 - A4: Document authenticated, task-bound CDP access for Cloudflare Browser Run, Browserbase, Kernel, Browserless, and local Chromium for private development servers, including expiry, cleanup, budget enforcement, and pre-allocation fallback.
 
+## Remaining kickoff scope
+
+A1/A2 still require the accepted v1 lease/handoff contract, private fixture feasibility on the existing OMP registration, and the service, plugin and assembled proof. K1 (#88) is a reviewed draft; K2 remains held until K1 closes both gates. A3 (#87) remains an offline contract closure, with separate delivery and evidence holds. A4 (#89) is already delivered on the integration branch; reuse the reviewed browser contract and check its shared identity boundary against final K1, without reopening browser implementation or provider qualification.
+
 ## Capabilities
 
 ### New Capabilities
