@@ -56,6 +56,13 @@ async function waitFor(file) {
 
 async function main() {
   event('start', { args, pid: process.pid });
+  if (mode === 'signin') {
+    console.log('Keycloak browser failure: stage=customer-signin-form; browserError=unavailable');
+    console.error('Keycloak browser failure: stage=admin-signin-submit; navigationStatus=400');
+    console.error('Keycloak browser failure: stage=admin-signin-submit; password=private-value');
+    process.exitCode = 1;
+    return;
+  }
   if ((mode === 'cancel' && ['A', 'B'].includes(name)) || (mode === 'timeout' && name === 'A')) {
     process.on('SIGTERM', () => {
       event('term');
@@ -119,6 +126,17 @@ function fixture(inventory, { mode = "pass", installDotnet = true } = {}) {
         : [],
   };
 }
+
+test("sign-in stages survive CI redaction while sensitive lines remain hidden", async (t) => {
+  const checkout = fixture([C], { mode: "signin" });
+  const { code, output } = await start(t, checkout, { nodeArgs: [fileURLToPath(runner), C] })
+    .result;
+  assert.equal(code, 1, output);
+  assert.match(output, /stage=customer-signin-form; browserError=unavailable/);
+  assert.match(output, /stage=admin-signin-submit; navigationStatus=400/);
+  assert.match(output, /\[redacted\]/);
+  assert.doesNotMatch(output, /private-value/);
+});
 
 test("matrix discovery covers each project and selection cannot run an arbitrary path", async (t) => {
   for (const [args, expected] of [

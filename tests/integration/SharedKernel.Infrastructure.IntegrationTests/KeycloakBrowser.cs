@@ -32,6 +32,7 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
     private IRequest? _latestNavigationRequest;
     private int? _navigationStatus;
     private string? _navigationPath;
+    private string _signInClient = "other";
     private bool? _navigationHasQuery;
     private string? _browserError;
     private bool _hasAttributableNavigationRequest;
@@ -120,6 +121,14 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         var cancellationToken = cancellation.Token;
         cancellationToken.ThrowIfCancellationRequested();
         var boundary = StartNavigationBoundary(newAttempt: true);
+
+        // Only fixed labels can appear in the sanitized CI diagnostics.
+        _signInClient = client switch
+        {
+            "teck-web" => "customer",
+            "teck-admin" => "admin",
+            _ => "other",
+        };
         var verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var redirect = _redirect.AbsoluteUri;
         var query = new Dictionary<string, string?>(StringComparer.Ordinal)
@@ -166,15 +175,21 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
         var cancellationToken = cancellation.Token;
         cancellationToken.ThrowIfCancellationRequested();
         var boundary = StartNavigationBoundary(newAttempt: false);
+        var step = "form";
         try
         {
-            var username = Page.Locator("input[name=username]");
-            var password = Page.Locator("input[name=password]");
-            var submit = Page.Locator("button[type=submit]").First;
-            await RunBrowserActionAsync(() => Page.Locator("input[name=username], input[name=password]").First.WaitForAsync(), cancellationToken).ConfigureAwait(false);
-            if (await RunBrowserActionAsync(password.CountAsync, cancellationToken).ConfigureAwait(false) == 0)
+            var form = Page.Locator("#kc-form-login");
+            var username = form.Locator("input[name=username]");
+            var password = form.Locator("input[name=password]");
+            var submit = form.Locator("button[type=submit]");
+
+            // Only the identifier-first template permits a submission without a credential.
+            var template = await RunBrowserActionAsync(
+                () => form.EvaluateAsync<string>("() => window.kcContext.pageId"), cancellationToken).ConfigureAwait(false);
+            if (string.Equals(template, "login-username.ftl", StringComparison.Ordinal))
             {
                 boundary = StartNavigationBoundary(newAttempt: false);
+                step = "identify";
                 await RunBrowserActionAsync(() => username.FillAsync(_username), cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 await RunBrowserActionAsync(() => submit.ClickAsync(), cancellationToken).ConfigureAwait(false);
@@ -182,6 +197,7 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
 
             if (organizationAlias is not null)
             {
+                step = "organization";
                 var chooser = await RunBrowserActionAsync(
                     () => Page.WaitForFunctionAsync("() => window.kcContext?.pageId === 'select-organization.ftl'"), cancellationToken).ConfigureAwait(false);
                 await chooser.DisposeAsync().ConfigureAwait(false);
@@ -191,20 +207,22 @@ internal sealed class KeycloakBrowser : IAsyncDisposable
                 await RunBrowserActionAsync(() => Page.GetByText(organizationAlias, new PageGetByTextOptions { Exact = true }).ClickAsync(), cancellationToken).ConfigureAwait(false);
             }
 
-            await RunBrowserActionAsync(() => password.WaitForAsync(), cancellationToken).ConfigureAwait(false);
-            boundary = StartNavigationBoundary(newAttempt: false);
-            if (await RunBrowserActionAsync(username.CountAsync, cancellationToken).ConfigureAwait(false) > 0)
+            step = "credential";
+            if (string.Equals(template, "login.ftl", StringComparison.Ordinal) && await RunBrowserActionAsync(
+                () => form.EvaluateAsync<bool>("() => !window.kcContext.usernameHidden"), cancellationToken).ConfigureAwait(false))
             {
                 await RunBrowserActionAsync(() => username.FillAsync(_username), cancellationToken).ConfigureAwait(false);
             }
 
             await RunBrowserActionAsync(() => password.FillAsync(_password), cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
+            boundary = StartNavigationBoundary(newAttempt: false);
+            step = "submit";
             await RunBrowserActionAsync(() => submit.ClickAsync(), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (IsBrowserFailure(exception))
         {
-            throw await BrowserFailureAsync("password", boundary, exception, cancellationToken).ConfigureAwait(false);
+            throw await BrowserFailureAsync($"{_signInClient}-signin-{step}", boundary, exception, cancellationToken).ConfigureAwait(false);
         }
 
         cancellationToken.ThrowIfCancellationRequested();

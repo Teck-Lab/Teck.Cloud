@@ -25,6 +25,47 @@ public sealed class KeycloakMfaTests(KeycloakFixture fixture) : IClassFixture<Ke
         browser.AssertNoScriptErrors();
     }
 
+    /// <summary>A combined form must not submit an identifier before the credential control is ready.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+    public async Task AdminSignInWaitsForTheCombinedForm()
+    {
+        await using var browser = await KeycloakBrowser.CreateAsync(fixture).ConfigureAwait(true);
+        _ = await browser.AuthorizeAsync().ConfigureAwait(true);
+        var form = browser.Page.Locator("#kc-form-login");
+        _ = await form.Locator("input[name=password]").EvaluateAsync(
+            "field => {" +
+            "const marker = document.createComment('deferred control');" +
+            "field.form.elements.username.addEventListener('input', () => marker.replaceWith(field), { once: true });" +
+            "field.replaceWith(marker);" +
+            "}").ConfigureAwait(true);
+
+        await browser.PasswordAsync().ConfigureAwait(true);
+        await browser.AssertNativeErrorAsync("error.ftl").ConfigureAwait(true);
+        var requests = await browser.Page.RequestsAsync().ConfigureAwait(true);
+        requests.Count(request => request.IsNavigationRequest && string.Equals(request.Method, "POST", StringComparison.Ordinal)).ShouldBe(1);
+        browser.AssertNoScriptErrors();
+    }
+
+    /// <summary>A lost sign-in page identifies the client and operation without printing the raw browser error.</summary>
+    /// <param name="client">The realm client requesting sign-in.</param>
+    /// <param name="stage">The safe label expected in CI.</param>
+    /// <returns>The verification task.</returns>
+    [Theory]
+    [InlineData("teck-web", "customer-signin-form")]
+    [InlineData("teck-admin", "admin-signin-form")]
+    public async Task SignInFailureIdentifiesTheClientAndStep(string client, string stage)
+    {
+        await using var browser = await KeycloakBrowser.CreateAsync(fixture).ConfigureAwait(true);
+        _ = await browser.AuthorizeAsync(client).ConfigureAwait(true);
+        await browser.Page.CloseAsync().ConfigureAwait(true);
+
+        var failure = await Should.ThrowAsync<Microsoft.Playwright.PlaywrightException>(() => browser.PasswordAsync()).ConfigureAwait(true);
+        failure.Message.ShouldContain($"stage={stage};");
+        failure.Message.ShouldNotContain(client);
+        failure.InnerException.ShouldBeNull();
+    }
+
     /// <summary>Invalid and reused OTPs fail, while a fresh OTP supplies native admin assurance.</summary>
     /// <returns>The verification task.</returns>
     [Fact]
