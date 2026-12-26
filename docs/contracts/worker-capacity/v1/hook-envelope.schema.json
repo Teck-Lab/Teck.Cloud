@@ -1,0 +1,382 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://api.teck.cloud/contracts/worker-capacity/v1/hook-envelope.schema.json",
+  "title": "Multica v1 signed Worker Capacity deliveries",
+  "description": "The host definition also describes disabled triggers. Only these operation branches are accepted. Match the panel issue or agent proof to input.issueId before lookup.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/lease_request"
+    },
+    {
+      "$ref": "#/$defs/lease_inspect"
+    },
+    {
+      "$ref": "#/$defs/lease_release"
+    },
+    {
+      "$ref": "#/$defs/lease_claim"
+    },
+    {
+      "$ref": "#/$defs/lease_record_receipt"
+    }
+  ],
+  "$defs": {
+    "host": {
+      "type": "object",
+      "required": [
+        "version",
+        "invocation_id",
+        "attempt",
+        "occurred_at",
+        "hook_key",
+        "trigger",
+        "workspace_id",
+        "installation_id",
+        "actor"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "invocation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "hook_key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "trigger": {
+          "enum": ["ui", "manual", "agent", "event", "schedule"]
+        },
+        "workspace_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "installation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "actor": {
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": {
+              "type": "string",
+              "minLength": 1
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "additionalProperties": false
+        },
+        "issue_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "input": {
+          "type": "object"
+        },
+        "config": {
+          "type": "object",
+          "description": "Non-secret host config only; never authority."
+        },
+        "callback_token": {
+          "type": "string",
+          "minLength": 1,
+          "writeOnly": true,
+          "description": "Discard; never use, persist or log."
+        },
+        "callback_url": {
+          "type": "string",
+          "minLength": 1,
+          "writeOnly": true,
+          "description": "Discard; never use, persist or log."
+        },
+        "event_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "delivery_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "schedule": {
+          "type": "object",
+          "required": ["planned_at"],
+          "properties": {
+            "planned_at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": ["issue_id"],
+          "properties": {
+            "trigger": {
+              "enum": ["ui", "manual"]
+            },
+            "actor": {
+              "type": "object",
+              "required": ["type", "id"],
+              "properties": {
+                "type": {
+                  "const": "member"
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "additionalProperties": false
+            },
+            "event_type": false,
+            "delivery_id": false,
+            "schedule": false
+          }
+        },
+        {
+          "properties": {
+            "trigger": {
+              "const": "agent"
+            },
+            "actor": {
+              "type": "object",
+              "required": ["type", "id"],
+              "properties": {
+                "type": {
+                  "const": "agent"
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "additionalProperties": false
+            },
+            "issue_id": false,
+            "event_type": false,
+            "delivery_id": false,
+            "schedule": false
+          }
+        },
+        {
+          "required": ["event_type"],
+          "properties": {
+            "trigger": {
+              "const": "event"
+            },
+            "schedule": false,
+            "delivery_id": false
+          }
+        },
+        {
+          "required": ["delivery_id", "schedule"],
+          "properties": {
+            "trigger": {
+              "const": "schedule"
+            },
+            "event_type": false
+          }
+        }
+      ]
+    },
+    "lease_request": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/host"
+        },
+        {
+          "required": ["input"],
+          "properties": {
+            "hook_key": {
+              "const": "lease_request"
+            },
+            "attempt": {
+              "const": 1
+            }
+          },
+          "oneOf": [
+            {
+              "properties": {
+                "trigger": {
+                  "const": "ui"
+                },
+                "input": {
+                  "$ref": "lease-operation.schema.json#/$defs/lease_request"
+                }
+              }
+            },
+            {
+              "properties": {
+                "trigger": {
+                  "const": "agent"
+                },
+                "input": {
+                  "$ref": "lease-operation.schema.json#/$defs/lease_request_agent"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "lease_inspect": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/host"
+        },
+        {
+          "required": ["input"],
+          "properties": {
+            "hook_key": {
+              "const": "lease_inspect"
+            },
+            "attempt": {
+              "const": 1
+            }
+          },
+          "oneOf": [
+            {
+              "properties": {
+                "trigger": {
+                  "const": "ui"
+                },
+                "input": {
+                  "$ref": "lease-operation.schema.json#/$defs/lease_inspect"
+                }
+              }
+            },
+            {
+              "properties": {
+                "trigger": {
+                  "const": "agent"
+                },
+                "input": {
+                  "$ref": "lease-operation.schema.json#/$defs/lease_inspect_agent"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "lease_release": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/host"
+        },
+        {
+          "required": ["input"],
+          "properties": {
+            "hook_key": {
+              "const": "lease_release"
+            },
+            "attempt": {
+              "const": 1
+            }
+          },
+          "oneOf": [
+            {
+              "properties": {
+                "trigger": {
+                  "const": "ui"
+                },
+                "input": {
+                  "$ref": "lease-operation.schema.json#/$defs/lease_release"
+                }
+              }
+            },
+            {
+              "properties": {
+                "trigger": {
+                  "const": "agent"
+                },
+                "input": {
+                  "$ref": "lease-operation.schema.json#/$defs/lease_release_agent"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "lease_claim": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/host"
+        },
+        {
+          "required": ["input"],
+          "properties": {
+            "hook_key": {
+              "const": "lease_claim"
+            },
+            "attempt": {
+              "const": 1
+            }
+          },
+          "oneOf": [
+            {
+              "properties": {
+                "trigger": {
+                  "const": "agent"
+                },
+                "input": {
+                  "$ref": "lease-operation.schema.json#/$defs/lease_claim_agent"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "lease_record_receipt": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/host"
+        },
+        {
+          "required": ["input"],
+          "properties": {
+            "hook_key": {
+              "const": "lease_record_receipt"
+            },
+            "attempt": {
+              "const": 1
+            }
+          },
+          "oneOf": [
+            {
+              "properties": {
+                "trigger": {
+                  "const": "agent"
+                },
+                "input": {
+                  "$ref": "lease-operation.schema.json#/$defs/lease_record_receipt_agent"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
