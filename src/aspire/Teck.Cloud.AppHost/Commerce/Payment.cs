@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Commerce.Lifecycle;
+namespace Teck.Cloud.AppHost.Commerce;
 
 internal sealed record Payment(Guid TenantId, Guid OrderId, Guid SubscriptionId, string Key, string[] Prices, DateTimeOffset Created, DateTimeOffset? PaidAt = null)
 {

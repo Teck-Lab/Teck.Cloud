@@ -1,0 +1,206 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Teck.Cloud.AppHost.Commerce;
+
+namespace Teck.Cloud.AppHost;
+
+internal static class CommerceDevelopment
+{
+    internal static void AddCommerceApplications(this IDistributedApplicationBuilder builder, IResourceBuilder<IResourceWithConnectionString> redis)
+    {
+        var src = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "../.."));
+        IResourceBuilder<Aspire.Hosting.Dotnet.DotnetProjectResource> Service(string name, string project)
+        {
+            return builder.AddDotnetProject(name, Path.Combine(src, "services", project), options =>
+            {
+                options.ExcludeLaunchProfile = true;
+                options.ExcludeKestrelEndpoints = true;
+            }).WithExplicitStart();
+        }
+
+        const string ordersPath = "commerce/orders/Orders.Host/Orders.Host.csproj";
+        const string licensingPath = "commerce/licensing/Licensing.Host/Licensing.Host.csproj";
+        var ordersMigration = Service("orders-migrate", ordersPath).WithArgs("--migrate");
+        var licensingMigration = Service("licensing-migrate", licensingPath).WithArgs("--migrate");
+        var orders = Service("orders", ordersPath).WithReference(redis).WaitForCompletion(ordersMigration)
+            .WithHttpEndpoint(name: "http", isProxied: false)
+            .WithHttpEndpoint(name: "grpc", isProxied: false);
+        _ = Service("licensing", licensingPath).WithReference(redis).WaitForCompletion(licensingMigration)
+            .WithHttpEndpoint(name: "grpc", isProxied: false);
+
+        AddEdge("storefront", "customer-gateway", "CustomerGateway.Host");
+        AddEdge("admin", "admin-gateway", "AdminGateway.Host");
+
+        void AddEdge(string name, string gateway, string project)
+        {
+            var edge = Service(gateway, $"gateway/{gateway}/{project}/{project}.csproj")
+                .WithHttpsEndpoint(name: "https", isProxied: false).WaitFor(orders);
+            _ = edge.WithUrlForEndpoint("https", url =>
+            {
+                url.Url = url.Url.Replace("localhost", "127.0.0.1", StringComparison.Ordinal).TrimEnd('/') + "/scalar/";
+                url.DisplayText = "Scalar";
+            });
+
+            var appPath = Path.Combine(src, "apps", name);
+            var migration = builder.AddExecutable(name + "-migrate", "bun", appPath, "run", "db:migrate:auth").WithExplicitStart();
+            _ = builder.AddExecutable(name, "bun", appPath, "run", "dev", "--hostname", "127.0.0.1")
+                .WithHttpEndpoint(name: "http", env: "PORT", isProxied: false)
+                .WithUrlForEndpoint("http", url => url.Url = url.Url.Replace("localhost", "127.0.0.1", StringComparison.Ordinal))
+                .WaitFor(edge).WaitForCompletion(migration).WithExplicitStart();
+        }
+    }
+
+    internal static async Task RunAsync(IDistributedApplicationBuilder builder)
+    {
+        var directory = Directory.CreateTempSubdirectory("teck-commerce-");
+        try
+        {
+            await RunAsync(builder, directory.FullName).ConfigureAwait(false);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static async Task RunAsync(IDistributedApplicationBuilder builder, string directory)
+    {
+        var settings = new RunSettings(directory, string.Empty, omitTrust: false, interactive: true, requireMfa: builder.Configuration.GetValue<bool>("Commerce:RequireMfa"));
+        using var development = DevelopmentCertificate();
+        using var paymentCertificate = RunCertificates.Create(directory, development);
+        Realms.Write(directory, settings);
+        CommerceInfrastructure.AddDependencies(builder, directory);
+        builder.AddCommerceApplications(builder.AddFoundationRedisSentinel());
+        settings.Attach(builder);
+
+        using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false };
+        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
+        var provider = new Provider(settings, http);
+        var payment = CreatePaymentApp(development, settings, provider);
+        await using var paymentLifetime = payment.ConfigureAwait(false);
+        await payment.StartAsync(CancellationToken.None).ConfigureAwait(false);
+        settings.Payment = payment.Urls.Single();
+        settings.Control = settings.Payment;
+        AddDashboardActions(builder, settings, provider);
+
+        var app = builder.Build();
+        await using var lifetime = app.ConfigureAwait(false);
+        await app.StartAsync(payment.Lifetime.ApplicationStopping).ConfigureAwait(false);
+        try
+        {
+            using var setup = CancellationTokenSource.CreateLinkedTokenSource(app.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping);
+            setup.CancelAfter(TimeSpan.FromMinutes(10));
+            var token = setup.Token;
+            await app.ResourceNotifications.WaitForResourceAsync("keycloak", KnownResourceStates.Running, token).ConfigureAwait(false);
+            settings.Resolve((name, endpoint) => builder.Resources.OfType<IResourceWithEndpoints>()
+                .Single(resource => string.Equals(resource.Name, name, StringComparison.Ordinal)).GetEndpoint(endpoint).Port);
+            await Readiness.DiscoveryAsync(http, settings, token).ConfigureAwait(false);
+            await Realms.ProvisionAsync(settings, token).ConfigureAwait(false);
+            settings.Configure();
+            await Provisioning.InitializeAsync(settings, (_, ct) => Task.WhenAll(StartAsync(app, "orders-migrate", ct), StartAsync(app, "licensing-migrate", ct)), token).ConfigureAwait(false);
+            await Task.WhenAll(StartAsync(app, "orders", token), StartAsync(app, "licensing", token)).ConfigureAwait(false);
+            await Task.WhenAll(
+                Readiness.BackendAsync(http, settings, "orders", negative: false, token),
+                Readiness.BackendAsync(http, settings, "licensing", negative: false, token)).ConfigureAwait(false);
+            await Task.WhenAll(StartEdgeAsync("storefront", "customer-gateway"), StartEdgeAsync("admin", "admin-gateway")).ConfigureAwait(false);
+            ShowEndpoints(settings);
+            await app.WaitForShutdownAsync(payment.Lifetime.ApplicationStopping).ConfigureAwait(false);
+
+            async Task StartEdgeAsync(string name, string gateway)
+            {
+                await Task.WhenAll(StartAsync(app, gateway, token), StartAsync(app, name + "-migrate", token)).ConfigureAwait(false);
+                await Readiness.WebAsync(http, settings.Origin(gateway, "https"), "/health/ready", token).ConfigureAwait(false);
+                await StartAsync(app, name, token).ConfigureAwait(false);
+                await Readiness.WebAsync(http, settings.Origin(name), "/sign-in", token).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await app.StopAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    private static void AddDashboardActions(IDistributedApplicationBuilder builder, RunSettings settings, Provider provider)
+    {
+        _ = builder.AddParameter("commerce-password", settings.Secret("user"), secret: true);
+        _ = builder.AddParameter("keycloak-password", settings.Secret("bootstrap"), secret: true);
+        if (settings.RequireMfa)
+        {
+            _ = builder.CreateResourceBuilder(builder.Resources.Single(r => string.Equals(r.Name, "admin", StringComparison.Ordinal)))
+                .WithUrl(settings.Control + "/enroll", "Enroll staff MFA");
+        }
+
+        _ = builder.CreateResourceBuilder(builder.Resources.Single(r => string.Equals(r.Name, "orders", StringComparison.Ordinal)))
+            .WithCommand("bind-placement", "Bind approved local placements", async context =>
+            {
+                var count = await provider.BindApprovedAsync(context.CancellationToken).ConfigureAwait(false);
+                return CommandResults.Success($"Approved placements bound: {count.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+            });
+    }
+
+    private static async Task StartAsync(DistributedApplication app, string name, CancellationToken token)
+    {
+        Console.WriteLine("Commerce starting " + name);
+        var result = await app.ResourceCommands.ExecuteCommandAsync(name, KnownResourceCommands.StartCommand, token).ConfigureAwait(false);
+        if (!result.Success)
+        {
+            throw new InvalidOperationException("Failed to start " + name);
+        }
+
+        if (name.EndsWith("-migrate", StringComparison.Ordinal))
+        {
+            var completed = await app.ResourceNotifications.WaitForResourceAsync(name, e => e.Snapshot.ExitCode.HasValue, token).ConfigureAwait(false);
+            if (completed.Snapshot.ExitCode != 0)
+            {
+                throw new InvalidOperationException("Migration failed for " + name);
+            }
+        }
+    }
+
+    private static void ShowEndpoints(RunSettings settings)
+    {
+        foreach (var (tier, tenant) in settings.Tenants)
+        {
+            Console.WriteLine($"Commerce {tier}: tenant {tenant:D}, placement {settings.Placements[tier]:D}");
+        }
+
+        Console.WriteLine("Storefront " + settings.Origin("storefront") + " | Admin " + settings.Origin("admin") + " | Keycloak " + settings.Keycloak);
+    }
+
+    private static WebApplication CreatePaymentApp(X509Certificate2 development, RunSettings settings, Provider provider)
+    {
+        var web = WebApplication.CreateSlimBuilder();
+        _ = web.Logging.ClearProviders();
+        _ = web.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(development)));
+        var payment = web.Build();
+        provider.Map(payment);
+
+        if (settings.RequireMfa)
+        {
+            // Keycloak requires OTP enrollment before the admin client's step-up flow.
+            // Never redeem the authorization code returned to this local callback.
+            _ = payment.MapGet("/enroll", () => Results.Redirect(settings.Keycloak
+                + "/realms/commerce-admin/protocol/openid-connect/auth?client_id=admin-enrollment&response_type=code&scope=openid"
+                + "&redirect_uri=" + Uri.EscapeDataString(settings.Control + "/enrolled")
+                + "&code_challenge_method=S256&code_challenge=" + System.Buffers.Text.Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32))));
+            _ = payment.MapGet("/enrolled", () => Microsoft.AspNetCore.Http.Results.Redirect(settings.Origin("admin") + "/sign-in"));
+        }
+
+        return payment;
+    }
+
+    private static X509Certificate2 DevelopmentCertificate()
+    {
+        using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
+        store.Open(OpenFlags.ReadOnly);
+        return store.Certificates.Where(c => c.HasPrivateKey && c.Extensions["1.3.6.1.4.1.311.84.1.1"] is not null
+            && c.MatchesHostname("127.0.0.1") && c.Verify()).MaxBy(c => c.NotAfter)
+            ?? throw new InvalidOperationException("Trust an ASP.NET Core development certificate for 127.0.0.1 with dotnet dev-certs https --trust.");
+    }
+}

@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { getTranslations } from "next-intl/server";
 import { FailureNotice } from "@/components/failure-notice";
 import { PageFrame, PageHeading } from "@/components/page-frame";
 import { TextLink } from "@/components/text-link";
@@ -14,6 +15,8 @@ import { type BasketCatalog, BasketWorkspace } from "./basket-workspace";
 export const dynamic = "force-dynamic";
 
 export default async function BasketPage() {
+  const t = await getTranslations();
+
   const { identity } = await requireCommerceSession("/basket");
 
   const [catalogResult, basketResult] = await Promise.all([
@@ -35,7 +38,7 @@ export default async function BasketPage() {
     }
     return (
       <PageFrame>
-        <PageHeading eyebrow="Commerce" title="Basket" />
+        <PageHeading eyebrow={t("commerce")} title={t("basket")} />
         <FailureNotice kind={basketResult.kind} actionHref="/basket" />
       </PageFrame>
     );
@@ -48,16 +51,16 @@ export default async function BasketPage() {
         status: "failed",
         kind: catalogResult.kind,
         actionHref: catalogResult.kind === "unauthorized" ? "/sign-in" : "/basket",
-        actionLabel: catalogResult.kind === "unauthorized" ? "Sign in" : "Try again",
+        actionLabel: catalogResult.kind === "unauthorized" ? t("signIn") : t("retry"),
       };
 
   return (
     <PageFrame>
       <PageHeading
-        eyebrow="Commerce"
-        title="Basket"
-        description="Review the saved selection, then continue to hosted checkout."
-        aside={<TextLink href="/catalog">Browse plans</TextLink>}
+        eyebrow={t("commerce")}
+        title={t("basket")}
+        description={t("reviewBasket")}
+        aside={<TextLink href="/catalog">{t("browse")}</TextLink>}
       />
 
       <BasketWorkspace

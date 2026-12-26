@@ -3522,13 +3522,20 @@ export function verifyCommerceContract({
 
   assertExactKeys(
     topology.catalogue,
-    ["edge", "listener", "scheme", "auth"],
+    ["customer", "admin", "scheme", "auth"],
     "edge-topology.json catalogue",
   );
-  assert.equal(topology.catalogue.edge, "admin", "catalogue.edge must be admin");
-  assert.equal(topology.catalogue.listener, "loopback", "catalogue.listener must be loopback");
   assert.equal(topology.catalogue.scheme, "https", "catalogue.scheme must be https");
-  assert.equal(topology.catalogue.auth, "basic", "catalogue.auth must be basic");
+  assert.equal(topology.catalogue.auth, "anonymous", "catalogue.auth must be anonymous");
+  for (const [edge, listener, client] of [
+    ["customer", "gateway", "storefront-scalar"],
+    ["admin", "loopback", "admin-scalar"],
+  ]) {
+    const surface = topology.catalogue[edge];
+    assertExactKeys(surface, ["listener", "client"], `catalogue.${edge}`);
+    assert.equal(surface.listener, listener, `catalogue.${edge}.listener must be ${listener}`);
+    assert.equal(surface.client, client, `catalogue.${edge}.client must be ${client}`);
+  }
 
   // Protobuf structure.
   function parseProto(file, base = grpc, { requireTimestampImport = true } = {}) {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { type SharedMessages, sharedMessages } from "../lib/preferences";
 import { cn } from "../lib/utils";
 
 const storagePrefix = "teck-ui:pagination:v1";
@@ -8,6 +9,7 @@ const linkClassName =
   "rounded-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
 
 export interface PaginationProps {
+  labels?: SharedMessages["pagination"];
   baseHref: string;
   scope: string;
   cursor: string | null;
@@ -76,7 +78,14 @@ function recordVisit(visits: readonly string[], cursor: string | null): string[]
   return visits.slice(0, index + 1);
 }
 
-export function Pagination({ baseHref, scope, cursor, nextCursor, className }: PaginationProps) {
+export function Pagination({
+  labels = sharedMessages.en.pagination,
+  baseHref,
+  scope,
+  cursor,
+  nextCursor,
+  className,
+}: PaginationProps) {
   const [visits, setVisits] = useState<readonly string[]>([]);
 
   useEffect(() => {
@@ -99,7 +108,7 @@ export function Pagination({ baseHref, scope, cursor, nextCursor, className }: P
 
   return (
     <nav
-      aria-label="Pagination"
+      aria-label={labels.label}
       className={cn("flex flex-wrap items-center justify-between gap-3 text-sm", className)}
     >
       <a
@@ -107,17 +116,17 @@ export function Pagination({ baseHref, scope, cursor, nextCursor, className }: P
         className={linkClassName}
         href={firstHref}
       >
-        First page
+        {labels.first}
       </a>
       <div className="flex items-center gap-3">
         {previousHref === null ? null : (
           <a className={linkClassName} href={previousHref} rel="prev">
-            Previous
+            {labels.previous}
           </a>
         )}
         {nextHref === null ? null : (
           <a className={linkClassName} href={nextHref} rel="next">
-            Next
+            {labels.next}
           </a>
         )}
       </div>

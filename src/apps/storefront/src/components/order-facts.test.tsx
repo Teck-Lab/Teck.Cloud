@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, screen } from "@testing-library/react";
 import type { OrderDetailView } from "@/commerce/contracts";
+import { render } from "@/testing/render";
 import { OrderFacts } from "./order-facts";
 
 afterEach(cleanup);
@@ -59,4 +60,14 @@ describe("order facts", () => {
 
     expect(screen.getByText("Checkout is not available yet.")).toBeTruthy();
   });
+});
+
+test("Danish uses local prices, tier, status and license labels", () => {
+  const { container } = render(<OrderFacts order={activeOrder} />, { locale: "da" });
+  expect(screen.getByText("Delt")).toBeDefined();
+  expect(screen.getByText("Aktiv")).toBeDefined();
+  expect(container.textContent).toContain("10,00");
+  expect(screen.getByRole("link", { name: "Hent licens" }).getAttribute("href")).toBe(
+    `/orders/${ORDER_ID}/license`,
+  );
 });

@@ -3,6 +3,10 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Using Include="Aspire.Hosting" />
+    <Using Include="Aspire.Hosting.ApplicationModel" />
+    <Using Include="Teck.Cloud.AppHost.Commerce" />
+    <Compile Include="../../../src/aspire/Teck.Cloud.AppHost/Commerce/*.cs" Exclude="../../../src/aspire/Teck.Cloud.AppHost/Commerce/CommerceInfrastructure.cs" />
     <PackageReference Include="Aspire.Hosting.Testing" />
     <PackageReference Include="Aspire.Hosting.PostgreSQL" />
     <PackageReference Include="Aspire.Hosting.RabbitMQ" />

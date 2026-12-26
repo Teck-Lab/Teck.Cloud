@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import { adminCommerce } from "@/server/commerce/runtime";
 import { MESSAGES } from "@/server/commerce/types";
 import { isUuid } from "@/server/commerce/validate";
+import { requireStaff } from "@/server/require-staff";
 import { decideOrderAction, recordPlacementEvidenceAction } from "./actions";
 import { OrderDetailView } from "./order-detail-view";
 
@@ -15,6 +16,7 @@ const actions = {
 };
 
 export default async function OrderDetailPage({ params }: OrderDetailPageProps) {
+  await requireStaff();
   const { tenantId, orderId } = await params;
 
   if (!isUuid(tenantId) || !isUuid(orderId)) {

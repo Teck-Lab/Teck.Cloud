@@ -1084,14 +1084,14 @@ test("checker rejects a downgraded transport protection", () => {
   );
 });
 
-test("checker rejects a public catalogue listener", () => {
+test("checker rejects a public admin catalogue listener", () => {
   expectRejected(
     (directory) =>
       mutateTopology(directory, (topology) => {
-        topology.catalogue.listener = "public";
+        topology.catalogue.admin.listener = "public";
       }),
-    "public catalogue listener",
-    /catalogue\.listener/iu,
+    "public admin catalogue listener",
+    /catalogue\.admin\.listener/iu,
   );
 });
 

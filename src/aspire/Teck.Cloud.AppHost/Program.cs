@@ -13,6 +13,9 @@ public static class Program
         builder.AddStartupPreflight();
         switch (builder.Configuration["Profile"] ?? "development")
         {
+            case "commerce":
+                await CommerceDevelopment.RunAsync(builder).ConfigureAwait(false);
+                return;
             case "development":
                 builder.AddFoundationServices();
                 _ = builder.AddFoundationRedisSentinel();
@@ -24,7 +27,7 @@ public static class Program
                 builder.AddDeploymentCluster();
                 break;
             default:
-                throw new InvalidOperationException("Profile must be development, sentinel or kind.");
+                throw new InvalidOperationException("Profile must be commerce, development, sentinel or kind.");
         }
 
         var app = builder.Build();

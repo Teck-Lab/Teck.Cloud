@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, screen } from "@testing-library/react";
 import {
   makeAdminOrder,
   makeOrderPage,
@@ -7,6 +7,7 @@ import {
   TENANT_ID,
 } from "@/server/commerce/fixtures.testing";
 import { type AdminOrder, formatMoney, type OrdersLoadResult } from "@/server/commerce/types";
+import { render } from "@/testing/render";
 import { OrdersView } from "./orders-view";
 
 afterEach(cleanup);
@@ -88,7 +89,7 @@ describe("OrdersView", () => {
       <OrdersView
         result={{
           kind: "cursorRejected",
-          message: "That page link is no longer valid. Start again from the first page.",
+          message: "cursorExpired",
           firstPageHref: `/orders?tenantId=${TENANT_ID}`,
         }}
         tenantInput={TENANT_ID}
@@ -121,14 +122,18 @@ describe("OrdersView", () => {
   it("preserves an attempted tenant value when the UUID is invalid", () => {
     render(
       <OrdersView
-        result={{ kind: "invalidTenant", message: "Enter the tenant UUID." }}
+        result={{ kind: "invalidTenant", message: "invalidTenant" }}
         tenantInput="not-a-uuid"
       />,
     );
 
     const input = screen.getByLabelText("Tenant UUID") as HTMLInputElement;
     expect(input.value).toBe("not-a-uuid");
-    expect(screen.getByText("Enter the tenant UUID.")).toBeDefined();
+    expect(
+      screen.getByText(
+        "Enter the tenant UUID exactly as issued by Keycloak (lowercase hexadecimal).",
+      ),
+    ).toBeDefined();
   });
 
   it("keeps the fixed page contract visible in the table projection", () => {
@@ -141,4 +146,17 @@ describe("OrdersView", () => {
     expect(text).not.toContain("checkout");
     expect(text).not.toContain("fixture-token");
   });
+});
+
+it("renders order navigation and status in Danish", () => {
+  render(
+    <OrdersView
+      result={okResult({ items: [makeAdminOrder({ status: "active" })], nextCursor: "next" })}
+    />,
+    { locale: "da" },
+  );
+  expect(screen.getByRole("heading", { name: "Ordrer" })).toBeDefined();
+  expect(screen.getByRole("button", { name: "Åbn organisation" })).toBeDefined();
+  expect(screen.getByText("Aktiv")).toBeDefined();
+  expect(screen.getByRole("link", { name: "Næste" })).toBeDefined();
 });

@@ -1,7 +1,7 @@
 using System.Net;
 using System.Text.Json;
 
-namespace Commerce.Lifecycle;
+namespace Teck.Cloud.AppHost.Commerce;
 
 internal static class Readiness
 {

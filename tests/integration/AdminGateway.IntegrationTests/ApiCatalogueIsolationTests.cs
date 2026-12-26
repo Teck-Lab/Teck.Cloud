@@ -93,7 +93,7 @@ public sealed class ApiCatalogueIsolationTests
                 Timeout = TimeSpan.FromSeconds(10),
             };
 
-            using var served = await SendAuthorizedAsync(privateClient, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            using var served = await SendCatalogueRequestAsync(privateClient, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             served.StatusCode.ShouldBe(HttpStatusCode.OK);
             (await served.Content.ReadAsStringAsync(cancellationToken)).ShouldContain("\"x-teck-document-id\":\"orders-v1\"");
 
@@ -111,17 +111,17 @@ public sealed class ApiCatalogueIsolationTests
                 cancellationToken);
             wrongPortHost.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 
-            using var post = await SendAuthorizedAsync(privateClient, HttpMethod.Post, "/openapi/orders-v1.json", cancellationToken);
+            using var post = await SendCatalogueRequestAsync(privateClient, HttpMethod.Post, "/openapi/orders-v1.json", cancellationToken);
             post.StatusCode.ShouldBe(HttpStatusCode.MethodNotAllowed);
             post.Content.Headers.Allow.ShouldContain(HttpMethods.Get, StringComparer.Ordinal);
 
-            using var head = await SendAuthorizedAsync(privateClient, HttpMethod.Head, "/openapi/orders-v1.json", cancellationToken);
+            using var head = await SendCatalogueRequestAsync(privateClient, HttpMethod.Head, "/openapi/orders-v1.json", cancellationToken);
             head.StatusCode.ShouldBe(HttpStatusCode.MethodNotAllowed);
 
-            using var unknownDocument = await SendAuthorizedAsync(privateClient, HttpMethod.Get, "/openapi/orders-v2.json", cancellationToken);
+            using var unknownDocument = await SendCatalogueRequestAsync(privateClient, HttpMethod.Get, "/openapi/orders-v2.json", cancellationToken);
             unknownDocument.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 
-            using var unknownPath = await SendAuthorizedAsync(privateClient, HttpMethod.Get, "/not-catalogue", cancellationToken);
+            using var unknownPath = await SendCatalogueRequestAsync(privateClient, HttpMethod.Get, "/not-catalogue", cancellationToken);
             unknownPath.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 
             // The same host proves this is the real Admin pipeline before asserting the catalogue is absent.
@@ -130,10 +130,10 @@ public sealed class ApiCatalogueIsolationTests
                 cancellationToken);
             adminRoute.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 
-            using var publicDocument = await SendAuthorizedAsync(publicClient, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            using var publicDocument = await SendCatalogueRequestAsync(publicClient, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             publicDocument.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 
-            using var publicPost = await SendAuthorizedAsync(publicClient, HttpMethod.Post, "/openapi/orders-v1.json", cancellationToken);
+            using var publicPost = await SendCatalogueRequestAsync(publicClient, HttpMethod.Post, "/openapi/orders-v1.json", cancellationToken);
             publicPost.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 
             using var publicScalar = await publicClient.GetAsync("/scalar", cancellationToken);
@@ -182,7 +182,7 @@ public sealed class ApiCatalogueIsolationTests
             clock.Advance(FreshWindow + TimeSpan.FromSeconds(1));
             var holdStarted = stub.HoldNextAsync("orders-v1");
             stub.Serve("orders-v1", HeldOrdersDocument);
-            var heldRefresh = SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            var heldRefresh = SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
 #pragma warning disable VSTHRD003 // The stub-owned hold is a test signal awaited under a bounded deadline.
             _ = await holdStarted.WaitAsync(TimeSpan.FromSeconds(10), TimeProvider.System, cancellationToken);
 #pragma warning restore VSTHRD003
@@ -242,7 +242,7 @@ public sealed class ApiCatalogueIsolationTests
             clock.Advance(FreshWindow + TimeSpan.FromSeconds(1));
             stub.Serve("orders-v1", HeldOrdersDocument);
             clock.PauseAtCall(clock.Calls + 2);
-            var refresh = SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            var refresh = SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
 #pragma warning disable VSTHRD003 // The clock-owned pause is a test signal awaited under a bounded deadline.
             await clock.Paused.WaitAsync(TimeSpan.FromSeconds(10), TimeProvider.System, cancellationToken);
 #pragma warning restore VSTHRD003
@@ -394,7 +394,7 @@ public sealed class ApiCatalogueIsolationTests
         {
             await application.StartAsync(cancellationToken);
             using var client = CreateCatalogueClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
-            using var cold = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            using var cold = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             cold.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
             (await cold.Content.ReadAsStringAsync(cancellationToken)).ShouldNotContain(MisVersionedMarker);
 
@@ -403,7 +403,7 @@ public sealed class ApiCatalogueIsolationTests
 
             clock.Advance(FreshWindow + TimeSpan.FromSeconds(1));
             stub.Serve("orders-v1", MisVersionedOrdersDocument);
-            using var warm = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            using var warm = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             warm.StatusCode.ShouldBe(HttpStatusCode.OK);
             warm.Headers.GetValues("Warning").ShouldHaveSingleItem().ShouldBe("110 \"Response is stale\"");
             var warmBytes = await warm.Content.ReadAsByteArrayAsync(cancellationToken);
@@ -441,7 +441,7 @@ public sealed class ApiCatalogueIsolationTests
         {
             await application.StartAsync(cancellationToken);
             using var client = CreateCatalogueClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
-            using var response = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            using var response = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
             stub.Protocols.ShouldBe(["HTTP/1.1"]);
         }
@@ -489,7 +489,7 @@ public sealed class ApiCatalogueIsolationTests
             await application.StartAsync(cancellationToken);
             using var client = CreateCatalogueClient(CatalogueBoundAddress.Read(application), certificate.Thumbprint);
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
-            using var response = await SendAuthorizedAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
+            using var response = await SendCatalogueRequestAsync(client, HttpMethod.Get, "/openapi/orders-v1.json", cancellationToken);
             var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started);
             response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
             elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(2.6));
@@ -520,7 +520,6 @@ public sealed class ApiCatalogueIsolationTests
             ["Commerce:Transport"] = "IsolatedDevelopment",
             ["Commerce:Orders:HttpAddress"] = "http://127.0.0.1:1234",
             ["Commerce:ApiCatalog:Enabled"] = "true",
-            ["Commerce:ApiCatalog:Password"] = CataloguePassword,
             ["Commerce:ApiCatalog:ListenUrl"] = "https://127.0.0.1:18443",
             ["Commerce:ApiCatalog:Trust:Fingerprint"] = "initial-trust",
             ["Commerce:ApiCatalog:Documents:0:Id"] = "orders-v1",
@@ -585,7 +584,6 @@ public sealed class ApiCatalogueIsolationTests
             "--Commerce:Transport=IsolatedDevelopment",
             "--Commerce:Orders:HttpAddress=" + (topologyAddress ?? ordersAddress).AbsoluteUri,
             "--Commerce:ApiCatalog:Enabled=true",
-            "--Commerce:ApiCatalog:Password=" + CataloguePassword,
             "--Commerce:ApiCatalog:ListenUrl=https://127.0.0.1:0",
             "--Commerce:ApiCatalog:Certificate:Path=" + certificatePath,
             "--Commerce:ApiCatalog:Certificate:Password=" + CertificatePassword,
@@ -658,7 +656,6 @@ public sealed class ApiCatalogueIsolationTests
             ["Commerce:Transport"] = "IsolatedDevelopment",
             ["Commerce:Orders:HttpAddress"] = ordersAddress.AbsoluteUri,
             ["Commerce:ApiCatalog:Enabled"] = "true",
-            ["Commerce:ApiCatalog:Password"] = CataloguePassword,
             ["Commerce:ApiCatalog:ListenUrl"] = "https://127.0.0.1:443",
             ["Commerce:ApiCatalog:Trust:Fingerprint"] = TrustFingerprint,
         };
@@ -691,12 +688,12 @@ public sealed class ApiCatalogueIsolationTests
         string path,
         CancellationToken cancellationToken)
     {
-        using var response = await SendAuthorizedAsync(client, HttpMethod.Get, path, cancellationToken);
+        using var response = await SendCatalogueRequestAsync(client, HttpMethod.Get, path, cancellationToken);
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         return await response.Content.ReadAsByteArrayAsync(cancellationToken);
     }
 
-    private static async Task<HttpResponseMessage> SendAuthorizedAsync(
+    private static async Task<HttpResponseMessage> SendCatalogueRequestAsync(
         HttpClient client,
         HttpMethod method,
         string path,
@@ -1038,7 +1035,7 @@ public sealed class ApiCatalogueIsolationTests
                 notBefore,
                 notAfter,
                 [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-            return publicCertificate.CopyWithPrivateKey(key);
+            return CommerceEdgeTls.ForServer(publicCertificate.CopyWithPrivateKey(key));
         }
 
         private string WritePem(X509Certificate2 certificate, string prefix)

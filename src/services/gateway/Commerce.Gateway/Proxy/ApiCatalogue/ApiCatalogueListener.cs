@@ -105,7 +105,7 @@ internal sealed class ApiCatalogueListener : IHostedService, IAsyncDisposable
             : X509CertificateLoader.LoadPkcs12FromFile(
                 options.CertificatePath,
                 options.CertificatePassword,
-                X509KeyStorageFlags.EphemeralKeySet);
+                ApiCatalogueTrustPolicy.KeyStorage);
 
     private static Uri ReadBoundAddress(WebApplication application)
     {
@@ -179,8 +179,7 @@ internal sealed class ApiCatalogueListener : IHostedService, IAsyncDisposable
         var guard = new ApiCatalogueEndpointGuard(
             _options,
             _store,
-            _runtime,
-            new ApiCatalogueBasicAuthentication(options.Password!));
+            _runtime);
         _ = builder.Services.AddSingleton(guard);
         _ = builder.Services.AddAuthorization();
         List<Type>[] endpoints = [[typeof(GetCatalogueDocumentEndpoint)]];

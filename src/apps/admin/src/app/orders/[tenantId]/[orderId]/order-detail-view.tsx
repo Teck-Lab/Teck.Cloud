@@ -1,6 +1,7 @@
 import { Notice } from "@teck/ui/blocks/notice";
 import { StatusBadge } from "@teck/ui/blocks/status-badge";
 import { Badge } from "@teck/ui/components/badge";
+import { useLocale, useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 import type { OrderDetailResult } from "@/server/commerce/orders";
 import { formatMoney, formatTimestamp, MESSAGES } from "@/server/commerce/types";
@@ -20,33 +21,33 @@ type OrderDetailViewProps = {
 };
 
 const PAYMENT_LABELS: Record<string, string> = {
-  pending: "Pending",
-  paid: "Paid",
+  pending: "pending",
+  paid: "paid",
 };
 
 const APPROVAL_LABELS: Record<string, string> = {
-  pending: "Pending",
-  approved: "Approved",
-  rejected: "Rejected",
+  pending: "pending",
+  approved: "approved",
+  rejected: "rejected",
 };
 
 const FULFILLMENT_LABELS: Record<string, string> = {
-  awaitingEvidence: "Awaiting evidence",
-  verifying: "Verifying",
-  ready: "Ready",
-  failed: "Failed",
+  awaitingEvidence: "awaitEvidence",
+  verifying: "verifying",
+  ready: "ready",
+  failed: "failed",
 };
 
 const FAILURE_LABELS: Record<string, string> = {
-  binding_mismatch: "Binding mismatch",
-  capability_unavailable: "Required capability unavailable",
-  probe_unavailable: "Probe unavailable; retrying",
+  binding_mismatch: "bindingMismatch",
+  capability_unavailable: "missingCapability",
+  probe_unavailable: "retryProbe",
 };
 
 const AUDIT_LABELS: Record<string, string> = {
-  approve: "Approved",
-  reject: "Rejected",
-  recordPlacementEvidence: "Placement evidence recorded",
+  approve: "approved",
+  reject: "rejected",
+  recordPlacementEvidence: "evidenceAdded",
 };
 
 const KNOWN_ORDER_STATUSES: Readonly<Record<string, true>> = {
@@ -107,8 +108,12 @@ function StateNotice({ children }: { children: ReactNode }) {
 }
 
 /** Own-property lookup so an additive status can never resolve a prototype key. */
-function labelFor(labels: Readonly<Record<string, string>>, key: string): string | undefined {
-  return Object.hasOwn(labels, key) ? labels[key] : undefined;
+function labelFor(
+  t: (key: string) => string,
+  labels: Readonly<Record<string, string>>,
+  key: string,
+): string | undefined {
+  return Object.hasOwn(labels, key) ? t(labels[key] as string) : undefined;
 }
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
@@ -121,30 +126,35 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export function OrderDetailView({ result, actions }: OrderDetailViewProps) {
+  const locale = useLocale();
+  const t = useTranslations();
+
   if (result.kind !== "ok") {
     return (
       <section className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-10">
         <header className="flex flex-col gap-1">
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Commerce administration
+            {t("administration")}
           </p>
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">Order</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">{t("order")}</h1>
         </header>
-        {result.kind === "invalid" ? <StateNotice>{result.message}</StateNotice> : null}
+        {result.kind === "invalid" ? <StateNotice>{t(result.message)}</StateNotice> : null}
         {result.kind === "unauthorized" ? (
           <div className="flex flex-col gap-3">
-            <StateNotice>{MESSAGES.unauthorized}</StateNotice>
+            <StateNotice>{t(MESSAGES.unauthorized)}</StateNotice>
             <a className="text-sm underline" href="/sign-in">
-              Sign in
+              {t("signIn")}
             </a>
           </div>
         ) : null}
-        {result.kind === "forbidden" ? <StateNotice>{MESSAGES.forbidden}</StateNotice> : null}
-        {result.kind === "notFound" ? <StateNotice>{MESSAGES.notFound}</StateNotice> : null}
-        {result.kind === "unavailable" ? <StateNotice>{MESSAGES.unavailable}</StateNotice> : null}
-        {result.kind === "error" ? <StateNotice>{result.message}</StateNotice> : null}
+        {result.kind === "forbidden" ? <StateNotice>{t(MESSAGES.forbidden)}</StateNotice> : null}
+        {result.kind === "notFound" ? <StateNotice>{t(MESSAGES.notFound)}</StateNotice> : null}
+        {result.kind === "unavailable" ? (
+          <StateNotice>{t(MESSAGES.unavailable)}</StateNotice>
+        ) : null}
+        {result.kind === "error" ? <StateNotice>{t(result.message)}</StateNotice> : null}
         <a className="text-sm underline" href="/orders">
-          Back to orders
+          {t("backToOrders")}
         </a>
       </section>
     );
@@ -153,14 +163,15 @@ export function OrderDetailView({ result, actions }: OrderDetailViewProps) {
   const { order, tenantId, orderId } = result;
   const { knownOrderStatus, knownApprovalStatus, canDecide, canRecordEvidence } =
     orderMutationAvailability(order);
-  const paymentStatusLabel = labelFor(PAYMENT_LABELS, order.payment.status) ?? "Unknown";
-  const approvalStatusLabel = labelFor(APPROVAL_LABELS, order.approval.status) ?? "Unknown";
+  const paymentStatusLabel = labelFor(t, PAYMENT_LABELS, order.payment.status) ?? t("unknown");
+  const approvalStatusLabel = labelFor(t, APPROVAL_LABELS, order.approval.status) ?? t("unknown");
   const fulfillmentStatusLabel =
-    labelFor(FULFILLMENT_LABELS, order.fulfillment.status) ?? "Unknown";
+    labelFor(t, FULFILLMENT_LABELS, order.fulfillment.status) ?? t("unknown");
   const failureLabel =
     order.fulfillment.failureCode === null
-      ? "None recorded"
-      : (labelFor(FAILURE_LABELS, order.fulfillment.failureCode) ?? order.fulfillment.failureCode);
+      ? t("noneRecorded")
+      : (labelFor(t, FAILURE_LABELS, order.fulfillment.failureCode) ??
+        order.fulfillment.failureCode);
   const decisionNotice: DecisionNotice =
     !knownOrderStatus || !knownApprovalStatus
       ? "unknown"
@@ -175,66 +186,81 @@ export function OrderDetailView({ result, actions }: OrderDetailViewProps) {
     <section className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-10">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <a className="text-sm text-muted-foreground underline" href={tenantHref}>
-          Back to tenant orders
+          {t("tenantOrders")}
         </a>
         <a className="text-sm text-muted-foreground underline" href="/orders">
-          Change tenant
+          {t("changeTenant")}
         </a>
       </div>
 
       <header className="flex flex-col gap-3">
         <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          Commerce administration
+          {t("administration")}
         </p>
         <h1 className="break-all font-mono text-xl font-semibold tracking-tight text-foreground">
           {orderId}
         </h1>
         <div className="flex flex-wrap items-center gap-2">
-          <StatusBadge status={order.status} />
-          <Badge>{order.tier === "dedicated" ? "Dedicated" : "Shared"}</Badge>
-          <span className="text-sm font-medium text-foreground">{formatMoney(order.total)}</span>
+          <StatusBadge labels={t.raw("ui.statuses")} status={order.status} />
+          <Badge>{order.tier === "dedicated" ? t("dedicated") : t("shared")}</Badge>
+          <span className="text-sm font-medium text-foreground">
+            {formatMoney(order.total, locale)}
+          </span>
         </div>
         <p className="text-xs text-muted-foreground">
-          Revision {order.revision} · Updated {formatTimestamp(order.updatedAt)} · Created{" "}
-          {formatTimestamp(order.createdAt)}
+          {t("revision")} {order.revision} {t("lastUpdated")}{" "}
+          {formatTimestamp(order.updatedAt, locale)} {t("firstCreated")}{" "}
+          {formatTimestamp(order.createdAt, locale)}
         </p>
       </header>
 
       <div className="grid gap-4 lg:grid-cols-3">
         <article className="rounded-lg border border-border bg-card p-4">
-          <h2 className="text-sm font-medium text-foreground">Payment</h2>
+          <h2 className="text-sm font-medium text-foreground">{t("payment")}</h2>
           <dl className="mt-3 flex flex-col gap-3">
-            <Fact label="Status">{paymentStatusLabel}</Fact>
-            <Fact label="Paid through">{formatTimestamp(order.payment.paidThrough)}</Fact>
+            <Fact label={t("status")}>{paymentStatusLabel}</Fact>
+            <Fact label={t("paidThrough")}>
+              {order.payment.paidThrough === null
+                ? t("notRecorded")
+                : formatTimestamp(order.payment.paidThrough, locale)}
+            </Fact>
           </dl>
         </article>
 
         <article className="rounded-lg border border-border bg-card p-4">
-          <h2 className="text-sm font-medium text-foreground">Decision</h2>
+          <h2 className="text-sm font-medium text-foreground">{t("decision")}</h2>
           <dl className="mt-3 flex flex-col gap-3">
-            <Fact label="Status">{approvalStatusLabel}</Fact>
-            <Fact label="Staff actor">{order.approval.actorId ?? "Not recorded"}</Fact>
-            <Fact label="Reason">{order.approval.reason ?? "Not recorded"}</Fact>
-            <Fact label="Recorded">{formatTimestamp(order.approval.occurredAt)}</Fact>
+            <Fact label={t("status")}>{approvalStatusLabel}</Fact>
+            <Fact label={t("staffActor")}>{order.approval.actorId ?? t("notRecorded")}</Fact>
+            <Fact label={t("reason")}>{order.approval.reason ?? t("notRecorded")}</Fact>
+            <Fact label={t("recorded")}>
+              {order.approval.occurredAt === null
+                ? t("notRecorded")
+                : formatTimestamp(order.approval.occurredAt, locale)}
+            </Fact>
           </dl>
         </article>
 
         <article className="rounded-lg border border-border bg-card p-4">
-          <h2 className="text-sm font-medium text-foreground">Readiness</h2>
+          <h2 className="text-sm font-medium text-foreground">{t("readiness")}</h2>
           <dl className="mt-3 flex flex-col gap-3">
-            <Fact label="Status">{fulfillmentStatusLabel}</Fact>
-            <Fact label="Failure">{failureLabel}</Fact>
-            <Fact label="Placement">
+            <Fact label={t("status")}>{fulfillmentStatusLabel}</Fact>
+            <Fact label={t("failure")}>{failureLabel}</Fact>
+            <Fact label={t("placement")}>
               <span className="font-mono text-xs">
-                {order.fulfillment.placementId ?? "Not recorded"}
+                {order.fulfillment.placementId ?? t("notRecorded")}
               </span>
             </Fact>
-            <Fact label="Evidence reference">
+            <Fact label={t("reference")}>
               <span className="break-all font-mono text-xs">
-                {order.fulfillment.evidenceReference ?? "Not recorded"}
+                {order.fulfillment.evidenceReference ?? t("notRecorded")}
               </span>
             </Fact>
-            <Fact label="Observed">{formatTimestamp(order.fulfillment.observedAt)}</Fact>
+            <Fact label={t("observed")}>
+              {order.fulfillment.observedAt === null
+                ? t("notRecorded")
+                : formatTimestamp(order.fulfillment.observedAt, locale)}
+            </Fact>
           </dl>
         </article>
       </div>
@@ -250,10 +276,9 @@ export function OrderDetailView({ result, actions }: OrderDetailViewProps) {
 
       {canRecordEvidence ? (
         <article className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
-          <h2 className="text-sm font-medium text-foreground">Manual placement evidence</h2>
+          <h2 className="text-sm font-medium text-foreground">{t("manualEvidence")}</h2>
           <p className="text-xs text-muted-foreground">
-            Record one bounded audit reference for this tenant and tier. The current revision is{" "}
-            {order.revision}.
+            {t("evidenceHelp")} {order.revision}.
           </p>
           <EvidenceForm
             tenantId={tenantId}
@@ -265,9 +290,9 @@ export function OrderDetailView({ result, actions }: OrderDetailViewProps) {
       ) : null}
 
       <article className="rounded-lg border border-border bg-card p-4">
-        <h2 className="text-sm font-medium text-foreground">Audit</h2>
+        <h2 className="text-sm font-medium text-foreground">{t("audit")}</h2>
         {order.audit.length === 0 ? (
-          <p className="mt-2 text-sm text-muted-foreground">No audit entries recorded.</p>
+          <p className="mt-2 text-sm text-muted-foreground">{t("noAudit")}</p>
         ) : (
           <ol className="mt-3 flex flex-col divide-y divide-border">
             {order.audit.map((entry) => (
@@ -277,13 +302,15 @@ export function OrderDetailView({ result, actions }: OrderDetailViewProps) {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-sm font-medium text-foreground">
-                    {labelFor(AUDIT_LABELS, entry.action) ?? entry.action}
+                    {labelFor(t, AUDIT_LABELS, entry.action) ?? entry.action}
                   </span>
                   <time className="text-xs text-muted-foreground" dateTime={entry.occurredAt}>
-                    {formatTimestamp(entry.occurredAt)}
+                    {formatTimestamp(entry.occurredAt, locale)}
                   </time>
                 </div>
-                <p className="text-xs text-muted-foreground">Actor {entry.actorId}</p>
+                <p className="text-xs text-muted-foreground">
+                  {t("actor")} {entry.actorId}
+                </p>
                 {entry.reason === null ? null : (
                   <p className="break-words text-sm text-foreground">{entry.reason}</p>
                 )}

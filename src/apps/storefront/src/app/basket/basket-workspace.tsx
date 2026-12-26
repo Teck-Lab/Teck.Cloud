@@ -1,4 +1,5 @@
 "use client";
+import { useTranslations } from "next-intl";
 
 import type { ComponentProps } from "react";
 import { CheckoutControls, type CheckoutControlsProps } from "@/checkout/controls";
@@ -31,6 +32,8 @@ function CheckoutPanel({
   submit: CheckoutControlsProps["submit"];
   navigate?: (url: string) => void;
 }) {
+  const t = useTranslations();
+
   const { basket, pending } = authority;
   const populated = basket.selection !== null;
 
@@ -40,24 +43,19 @@ function CheckoutPanel({
       className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5"
     >
       <h2 id="checkout-heading" className="text-base font-semibold text-card-foreground">
-        Checkout
+        {t("checkout")}
       </h2>
-      <p className="mt-2 text-sm text-muted-foreground">
-        Checkout opens on the configured payment provider. Payment is only confirmed once the
-        provider accepts it and the order leaves pending payment.
-      </p>
+      <p className="mt-2 text-sm text-muted-foreground">{t("checkoutHelp")}</p>
       {populated ? null : (
-        <p className="mt-3 text-sm text-muted-foreground">
-          Choose a plan and save it before starting checkout.
-        </p>
+        <p className="mt-3 text-sm text-muted-foreground">{t("chooseBeforeCheckout")}</p>
       )}
       {pending ? (
         <p aria-live="polite" className="mt-3 text-sm text-muted-foreground">
-          Saving the basket before checkout.
+          {t("saving")}
         </p>
       ) : null}
       <fieldset className="mt-4 min-w-0 border-0 p-0" disabled={pending}>
-        <legend className="sr-only">Checkout actions</legend>
+        <legend className="sr-only">{t("checkoutActions")}</legend>
         <CheckoutControls
           scope={scope}
           basket={{ revision: basket.revision, populated: populated && !pending }}

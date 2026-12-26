@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { getTranslations } from "next-intl/server";
 import { BasketEditor } from "@/components/basket-editor";
 import { FailureNotice } from "@/components/failure-notice";
 import { PageFrame, PageHeading } from "@/components/page-frame";
@@ -13,6 +14,8 @@ import { requireCommerceSession } from "@/server/commerce/session";
 export const dynamic = "force-dynamic";
 
 export default async function CatalogPage() {
+  const t = await getTranslations();
+
   const { identity } = await requireCommerceSession("/catalog");
 
   const [catalogResult, basketResult] = await Promise.all([
@@ -34,11 +37,7 @@ export default async function CatalogPage() {
     }
     return (
       <PageFrame>
-        <PageHeading
-          eyebrow="Commerce"
-          title="Database plans"
-          description="Choose the plan and add-ons for your organization."
-        />
+        <PageHeading eyebrow={t("commerce")} title={t("plans")} description={t("choosePlan")} />
         <FailureNotice kind={catalogResult.kind} actionHref="/catalog" />
       </PageFrame>
     );
@@ -50,11 +49,7 @@ export default async function CatalogPage() {
     }
     return (
       <PageFrame>
-        <PageHeading
-          eyebrow="Commerce"
-          title="Database plans"
-          description="Choose the plan and add-ons for your organization."
-        />
+        <PageHeading eyebrow={t("commerce")} title={t("plans")} description={t("choosePlan")} />
         <FailureNotice kind={basketResult.kind} actionHref="/catalog" />
       </PageFrame>
     );
@@ -62,12 +57,7 @@ export default async function CatalogPage() {
 
   return (
     <PageFrame>
-      <PageHeading
-        eyebrow="Commerce"
-        title="Database plans"
-        description="Prices, tiers and eligible add-ons are supplied by Teck Commerce for your signed-in organization."
-        aside={<TextLink href="/basket">Go to basket</TextLink>}
-      />
+      <PageHeading eyebrow={t("commerce")} title={t("plans")} description={t("pricing")} />
       <BasketEditor
         key={identity.scope}
         catalog={toOffers(catalogResult.value)}
@@ -77,8 +67,7 @@ export default async function CatalogPage() {
         refreshHref="/catalog"
       />
       <p className="mt-6 text-sm text-muted-foreground">
-        Orders and license downloads are available in{" "}
-        <TextLink href="/orders">order history</TextLink>.
+        {t("ordersAvailable")} <TextLink href="/orders">{t("historyLink")}</TextLink>.
       </p>
     </PageFrame>
   );

@@ -1,12 +1,13 @@
 import type { Account, BetterAuthOptions, GenericEndpointContext, Session } from "better-auth";
 import { nextCookies } from "better-auth/next-js";
-import { decryptOAuthToken } from "better-auth/oauth2";
+import { decryptOAuthToken, setTokenUtil } from "better-auth/oauth2";
 import { type GenericOAuthConfig, genericOAuth, keycloak } from "better-auth/plugins/generic-oauth";
 import { Pool } from "pg";
 import { canonicalOrganizationId } from "./auth-claims";
 import { type AppKind, AuthConfigError, type AuthEnv } from "./auth-env";
 import {
   bindCapturedGrant,
+  buildRefreshedGrant,
   type CapturedAccount,
   captureVerifiedGrant,
   createSessionGrantStore,
@@ -14,8 +15,9 @@ import {
   readRequestGrant,
   rememberRequestGrant,
 } from "./auth-grant";
+import { refreshForOrganization } from "./organization-refresh";
 
-/** Both apps request these; Storefront adds exactly one organization hint. */
+/** Both apps request these; Storefront also requests its membership list. */
 export const BASE_AUTH_SCOPES = ["openid", "profile", "email"] as const;
 
 /** Server-only, input disabled: never accepted from a browser-supplied session. */
@@ -145,7 +147,7 @@ async function storeSessionGrant(input: {
   const { env, app, session, context } = input;
   if (!context) throw new AuthConfigError("Session creation has no request context.");
   const captured = readRequestGrant(context);
-  const grant = captured
+  let grant = captured
     ? bindCapturedGrant({
         captured,
         session: {
@@ -158,6 +160,25 @@ async function storeSessionGrant(input: {
       })
     : null;
   if (!grant) throw new AuthConfigError("Session creation has no verified grant.");
+  if (grant.memberships?.length) {
+    const member = grant.memberships[0];
+    if (!member) throw new AuthConfigError("Missing membership.");
+    grant = { ...grant, selectedOrganizationId: member.id };
+    if (grant.memberships && grant.memberships.length > 1) {
+      const token =
+        grant.refreshToken && (await decryptOAuthToken(grant.refreshToken, context.context));
+      const tokens = token && (await refreshForOrganization(env, token, member.alias));
+      if (!tokens) throw new AuthConfigError("Cannot select a tenant.");
+      grant = await buildRefreshedGrant({
+        previous: grant,
+        tokens,
+        env,
+        app,
+        encrypt: async (value) => (await setTokenUtil(value, context.context)) ?? "",
+      });
+      if (!grant) throw new AuthConfigError("Invalid tenant grant.");
+    }
+  }
   const store = createSessionGrantStore(
     context.context.adapter as unknown as GrantAdapter,
     env,
@@ -185,7 +206,7 @@ export function buildAuthOptions(env: AuthEnv, app: AppKind): BetterAuthOptions 
       clientSecret: env.clientSecret,
       pkce: true,
       // The sign-in action supplies the effective scopes, including the single
-      // Storefront organization:<alias> hint. Avoid duplicating them here.
+      // Storefront organization scope. Avoid duplicating them here.
       scopes: [],
       redirectURI: `${env.baseURL}/api/auth/callback/keycloak`,
       disableProviderLogout: true,

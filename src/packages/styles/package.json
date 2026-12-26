@@ -12,6 +12,7 @@
     "./web.css": "./web.css"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "6.0.0",
     "@teck/design-tokens": "workspace:*"
   },
   "nx": {

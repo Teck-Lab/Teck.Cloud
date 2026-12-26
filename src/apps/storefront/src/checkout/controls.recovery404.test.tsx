@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { render } from "@/testing/render";
 import { CheckoutControls } from "./controls";
 import {
   CHECKOUT_RECOVERY_UNCONFIRMED,

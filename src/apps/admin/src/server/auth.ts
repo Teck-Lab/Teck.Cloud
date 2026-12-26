@@ -32,7 +32,7 @@ export interface AuthSessionResult {
     readonly expiresAt?: unknown;
     readonly [key: string]: unknown;
   };
-  readonly user: { readonly id: string };
+  readonly user: { readonly id: string; readonly email?: string; readonly name?: string };
 }
 
 export interface AuthApi {
@@ -47,6 +47,8 @@ export class AuthUnavailableError extends Error {
 }
 
 export interface AuthSessionSummary {
+  readonly email?: string;
+  readonly name?: string;
   readonly sessionId: string;
   readonly userId: string;
 }
@@ -274,9 +276,16 @@ export function createAuthAccess(deps: AccessDeps): AuthAccess {
     },
 
     async getAuthSession(headers) {
-      const bound = await boundSession(deps, await readSession(deps, headers));
+      const result = await readSession(deps, headers);
+      const bound = await boundSession(deps, result);
       if (!bound) return null;
-      return { sessionId: bound.sessionId, userId: bound.userId };
+      return {
+        sessionId: bound.sessionId,
+        userId: bound.userId,
+        ...(result?.user.email
+          ? { email: result.user.email, name: result.user.name || result.user.email }
+          : {}),
+      };
     },
 
     async appSessionScope(headers) {

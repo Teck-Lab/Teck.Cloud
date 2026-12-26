@@ -72,6 +72,26 @@
     {
       "file": "components/ui/input.tsx",
       "upstreamSha256": "846425f223f7c0590d1747e5b7b7b3968df638d7378471dd8d17ff343ebb6886"
+    },
+    {
+      "file": "login/components/LanguageSwitcher.tsx",
+      "upstreamSha256": "34174d57d7e613f5761944af708a85fd6e40110ea3f5cb481d1eb35e51b9a5a6"
+    },
+    {
+      "file": "login/components/ThemeSwitcher.tsx",
+      "upstreamSha256": "31116fdecf25b624855844ed3a7d545284abd352701162ef64da4d5ea12bbbb0"
+    },
+    {
+      "file": "login/components/PageHeader.tsx",
+      "upstreamSha256": "a2ca21f374b12b3992570c394df2358e09637fdfeba2713eb2fde24c044e16e6"
+    },
+    {
+      "file": "components/Logo.tsx",
+      "upstreamSha256": "ae5e18dac340e112e5eb620b7734c0fc0fedf01759a0eb4572ea38764d97bafc"
+    },
+    {
+      "file": "login/components/KcCard.tsx",
+      "upstreamSha256": "bc9ff42a47598e015e85c8e0ae8e947f3892d0650c63b2dc36531e961a440a48"
     }
   ]
 }

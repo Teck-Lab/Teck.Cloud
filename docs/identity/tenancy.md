@@ -14,8 +14,9 @@ permissions are separate from an organization's enabled status.
 
 Customer HTTP requests carry an access token, not a tenant header. Authenticate
 and validate signature, issuer, audience and lifetime with Keycloak.AuthServices,
-then authorize the endpoint. Request `organization:<alias>` when selecting an
-organization. `OperationScope.Tenant` uses the upstream `GetOrganizations()` parser
+then authorize the endpoint. Storefront requests `organization:*` at login to populate its sidebar.
+For multiple memberships it narrows the grant to one organization before any gateway call.
+Switching tenants refreshes that grant through Keycloak with `organization:<alias>`. `OperationScope.Tenant` uses the upstream `GetOrganizations()` parser
 and requires exactly one organization with an ID. It rejects absent, malformed
 and ambiguous membership. Raw headers and legacy `tenant_id` claims are not authority.
 

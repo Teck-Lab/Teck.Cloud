@@ -6,6 +6,16 @@
     <UserSecretsId>teck-cloud-apphost</UserSecretsId>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Microsoft.AspNetCore.Builder" />
+    <Using Include="Microsoft.AspNetCore.Http" />
+    <PackageReference Include="Standard.Licensing" />
+    <PackageReference Include="Npgsql" />
+    <PackageReference Include="RabbitMQ.Client" />
+    <Content Include="Identity/Realms/teck-local-realm.json" Link="Identity/realm.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Identity/Authorization/orders-*.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Identity/runtime.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Commerce/placement.sh" Link="placement.sh" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Aspire.Hosting.AppHost" />
     <PackageReference Include="Aspire.Hosting.Dotnet" />
     <PackageReference Include="Aspire.Hosting.PostgreSQL" />

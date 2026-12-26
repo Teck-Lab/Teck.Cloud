@@ -1,24 +1,43 @@
 import { Notice } from "@teck/ui/blocks/notice";
+import { useTranslations } from "next-intl";
+import { MAX_EVIDENCE_REFERENCE_LENGTH, MAX_REASON_LENGTH } from "@/server/commerce/types";
 import type { MutationState } from "./action-state";
 
 export function MutationNotice({ state }: { state: MutationState }) {
+  const t = useTranslations();
+
   if (state.status === "idle") return null;
 
+  const message =
+    "message" in state
+      ? t(state.message, {
+          limit:
+            state.message === "reasonLimit" ? MAX_REASON_LENGTH : MAX_EVIDENCE_REFERENCE_LENGTH,
+        })
+      : null;
   if (state.status === "success") {
-    return <Notice tone="info">{state.message}</Notice>;
+    return <Notice tone="info">{message}</Notice>;
   }
 
   if (state.status === "conflict") {
     const current = state.current;
     return (
       <Notice tone="error">
-        <span>{state.message}</span>
+        <span>{message}</span>
         {current === null ? (
-          <span className="mt-1 block">Reload the order before trying again.</span>
+          <span className="mt-1 block">{t("reloadOrder")}</span>
         ) : (
           <span className="mt-1 block">
-            Current revision {current.revision}; decision {current.approvalStatus}; order status{" "}
-            {current.status}.
+            {t("currentRevision")} {current.revision}
+            {t("decisionValue")}{" "}
+            {["pending", "approved", "rejected"].includes(current.approvalStatus)
+              ? t(current.approvalStatus)
+              : t("unknown")}
+            {t("orderStatus")}{" "}
+            {t.has("ui.statuses." + current.status)
+              ? t("ui.statuses." + current.status)
+              : t("unknown")}
+            .
           </span>
         )}
       </Notice>
@@ -28,22 +47,22 @@ export function MutationNotice({ state }: { state: MutationState }) {
   if (state.status === "unauthorized") {
     return (
       <Notice tone="error">
-        Your session has expired.{" "}
+        {t("expired")}{" "}
         <a className="underline" href="/sign-in">
-          Sign in again
+          {t("signInAgain")}
         </a>{" "}
-        before trying again.
+        {t("beforeRetry")}
       </Notice>
     );
   }
 
   if (state.status === "forbidden") {
-    return <Notice tone="error">You do not have permission to record this change.</Notice>;
+    return <Notice tone="error">{t("cannotRecord")}</Notice>;
   }
 
   if (state.status === "unavailable") {
-    return <Notice tone="error">Commerce is temporarily unavailable. Try again shortly.</Notice>;
+    return <Notice tone="error">{t("unavailable")}</Notice>;
   }
 
-  return <Notice tone="error">{state.message}</Notice>;
+  return <Notice tone="error">{message}</Notice>;
 }

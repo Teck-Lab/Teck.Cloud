@@ -273,15 +273,14 @@ registration over new runtime assembly scanning; do not globally scan every clas
 
 ### API documentation
 
-Use Scalar.AspNetCore for the interactive API reference. The Admin gateway
-renders the approved service documents in Scalar. Use the supported FastEndpoints OpenAPI
+Use Scalar.AspNetCore for the interactive API reference. Each gateway renders only the operations on its own routes and their reachable schemas. Use the supported FastEndpoints OpenAPI
 integration, documenting routes, versions, auth, success schemas and error responses.
 Register the supported release groups once per service, for example
 `services.AddServiceApi("inventory", "Inventory", [1, 3], DiscoveredTypes.All)`.
 Each group generates a separate document, such as `/openapi/inventory-v3.json`.
 FastEndpoints selects the latest version of each route up to the group's major
 version. Keep older endpoint classes for releases that still need them.
-Register only the intended documents in the [Admin gateway catalogue](../../contracts/commerce/http/v1/edge-and-service-http.md#9-api-catalogue).
+Register only the intended documents in the [gateway catalogue](../../contracts/commerce/http/v1/edge-and-service-http.md#9-api-catalogue).
 Licensing generates a document with empty paths because it has no business HTTP
 routes. Keep the checked-in [v1 client contracts](../../contracts/commerce/README.md)
 as compatibility and client-generation inputs. Never serve them as runtime documents.

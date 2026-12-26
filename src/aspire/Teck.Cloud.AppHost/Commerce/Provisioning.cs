@@ -2,17 +2,15 @@ using System.Net.Sockets;
 using Npgsql;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Exceptions;
-using Teck.Cloud.Commerce.Licensing.Host;
-using Teck.Cloud.Commerce.Orders.Host;
 
-namespace Commerce.Lifecycle;
+namespace Teck.Cloud.AppHost.Commerce;
 
 internal static class Provisioning
 {
     private const string CreateRole = "DO $do$ BEGIN EXECUTE format('CREATE ROLE %I LOGIN PASSWORD %L'," +
         "current_setting('fixture.login'), current_setting('fixture.pass')); END $do$;";
 
-    internal static async Task InitializeAsync(RunSettings run, CancellationToken token)
+    internal static async Task InitializeAsync(RunSettings run, Func<RunSettings, CancellationToken, Task> migrate, CancellationToken token)
     {
         var connection = new NpgsqlConnection(run.Database("postgres"));
         await using var lifetime = connection.ConfigureAwait(false);
@@ -52,18 +50,11 @@ internal static class Provisioning
             await WaitForPlacementAsync(run.Database("placement", target, reader: true), standby, token).ConfigureAwait(false);
         }
 
-        await OrdersHost.MigrateAsync(
-            [
-                "--migrate",
-                "--ConnectionStrings:orders=" + run.Database("orders"),
-                "--CommerceOrders:MessagingSchema=" + RunSettings.OrdersMessagingSchema,
-            ],
-            token).ConfigureAwait(false);
-        await LicensingHost.MigrateAsync(["--migrate", "--ConnectionStrings:LicensingWrite=" + run.Database("licensing")], token).ConfigureAwait(false);
+        await migrate(run, token).ConfigureAwait(false);
         await DeclareAsync(run, token).ConfigureAwait(false);
     }
 
-    internal static async Task BindAsync(RunSettings run, string tier, Payment payment, CancellationToken token)
+    internal static async Task<bool> TryBindAsync(RunSettings run, string tier, Payment payment, CancellationToken token)
     {
         const string approved = """SELECT "SubscriptionId" FROM orders."Orders" WHERE "Id" = $1 AND "TenantId" = $2 AND "PaymentStatus" = 2 AND "ApprovalStatus" = 2 AND "CheckoutProviderSessionId" = $3""";
         var orders = new NpgsqlConnection(run.Database("orders"));
@@ -76,7 +67,7 @@ internal static class Provisioning
         _ = query.Parameters.AddWithValue(payment.SessionId);
         if (await query.ExecuteScalarAsync(token).ConfigureAwait(false) is not Guid subscription || subscription != payment.SubscriptionId)
         {
-            throw new InvalidOperationException("No approved provider binding.");
+            return false;
         }
 
         var marker = run.Placements[tier].ToString("D");
@@ -88,11 +79,13 @@ internal static class Provisioning
                 await Task.Delay(TimeSpan.FromMilliseconds(250), token).ConfigureAwait(false);
             }
         }
+
+        return true;
     }
 
     private static async Task<bool> MarkerAsync(RunSettings run, string target, Payment payment, string marker, CancellationToken token)
     {
-        const string insert = "INSERT INTO teck_commerce.placement_binding (tenant_id, order_id, subscription_id, placement_id) VALUES ($1,$2,$3,$4) RETURNING true";
+        const string insert = "INSERT INTO teck_commerce.placement_binding (tenant_id, order_id, subscription_id, placement_id) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING true";
         const string replay = "SELECT pg_is_in_recovery() FROM teck_commerce.placement_binding WHERE tenant_id=$1 AND order_id=$2 AND subscription_id=$3 AND placement_id=$4";
         var connection = new NpgsqlConnection(run.Database("placement", target));
         await using var lifetime = connection.ConfigureAwait(false);

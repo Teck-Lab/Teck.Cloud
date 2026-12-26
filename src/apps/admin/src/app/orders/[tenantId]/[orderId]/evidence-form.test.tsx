@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import {
   EVIDENCE_REFERENCE,
   ORDER_ID,
@@ -7,6 +7,7 @@ import {
   REJECTED_ORDER_ID,
   TENANT_ID,
 } from "@/server/commerce/fixtures.testing";
+import { render } from "@/testing/render";
 import type { MutationAction, MutationState } from "./action-state";
 import { EvidenceForm } from "./evidence-form";
 
@@ -33,7 +34,7 @@ describe("EvidenceForm", () => {
   test("keeps the submitted evidence on a recoverable error without replaying the request", async () => {
     const { action, calls } = recordingAction({
       status: "error",
-      message: "Enter the placement UUID.",
+      message: "placementMissing",
     });
 
     render(<EvidenceForm tenantId={TENANT_ID} orderId={ORDER_ID} revision={6} action={action} />);
@@ -60,7 +61,7 @@ describe("EvidenceForm", () => {
   test("drops the recovered evidence when the order changes", async () => {
     const { action, calls } = recordingAction({
       status: "error",
-      message: "Enter the placement UUID.",
+      message: "placementMissing",
     });
 
     const { rerender } = render(

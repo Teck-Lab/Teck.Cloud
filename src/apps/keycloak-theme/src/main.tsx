@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { KcPage } from "./vendor/keycloak-theme/kc.gen";
 import "./vendor/keycloak-theme/index.css";
 import "@teck/styles/css";
+import "./security.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing theme root");

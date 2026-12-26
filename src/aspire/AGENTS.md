@@ -4,7 +4,7 @@ Read [local development](../../docs/development/local-development.md) before pro
 changes, [KIND platform](../../docs/platform/kind.md) for operator composition,
 and [Redis Sentinel](../../docs/platform/redis-sentinel.md) before Redis networking.
 
-- AppHost owns the development, sentinel and kind profiles. Add real projects with
+- AppHost owns the commerce, development, sentinel and kind profiles. Add real projects with
   WithReference/WaitFor and explicit Nx runtime dependencies.
 - Use pinned compatible hosting integrations and the selected Docker/Podman engine;
   do not hard-code a developer machine IP or silently switch engines.

@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
-namespace Commerce.Lifecycle;
+namespace Teck.Cloud.AppHost.Commerce;
 
 internal sealed class Provider(RunSettings run, HttpClient http)
 {
@@ -70,8 +70,26 @@ internal sealed class Provider(RunSettings run, HttpClient http)
 
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(45));
-        await Provisioning.BindAsync(run, tier, payment, limit.Token).ConfigureAwait(false);
-        return Results.Ok(new { subscriptionId = payment.SubscriptionId });
+        return await Provisioning.TryBindAsync(run, tier, payment, limit.Token).ConfigureAwait(false)
+            ? Results.Ok(new { subscriptionId = payment.SubscriptionId })
+            : throw new InvalidOperationException("No approved provider binding.");
+    }
+
+    internal async Task<int> BindApprovedAsync(CancellationToken token)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(45));
+        var count = 0;
+        foreach (var payment in _sessions.Values.Where(p => p.PaidAt.HasValue))
+        {
+            var tier = run.Tenants.Single(t => t.Value == payment.TenantId).Key;
+            if (await Provisioning.TryBindAsync(run, tier, payment, limit.Token).ConfigureAwait(false))
+            {
+                count++;
+            }
+        }
+
+        return count;
     }
 
     private string ReturnUrl(Payment payment) => run.Origin("storefront") + "/orders/" + payment.OrderId.ToString("D");
@@ -91,14 +109,16 @@ internal sealed class Provider(RunSettings run, HttpClient http)
         var prices = form.Keys.Where(k => k.StartsWith("line_items[", StringComparison.Ordinal) && k.EndsWith("[price]", StringComparison.Ordinal))
             .Select(k => form[k].ToString()).Order(StringComparer.Ordinal).ToArray();
         string[] expected = tenant == run.Tenants["dedicated"] ? ["price_dedicated_fixture", "price_replica_fixture"] : ["price_shared_fixture"];
-        if (!run.Tenants.ContainsValue(tenant) || string.IsNullOrEmpty(key) || !prices.SequenceEqual(expected, StringComparer.Ordinal)
+        var validPrices = prices.SequenceEqual(expected, StringComparer.Ordinal)
+            || (run.Interactive && prices is ["price_shared_fixture"] or ["price_dedicated_fixture"]);
+        if (!run.Tenants.ContainsValue(tenant) || string.IsNullOrEmpty(key) || !validPrices
             || !form["mode"].Equals("subscription") || !form["client_reference_id"].Equals(order.ToString("D")))
         {
             return Results.BadRequest();
         }
 
-        // The two buyers have exactly one intent each. Replays must resolve to the original immutable binding.
-        var state = _sessions.GetOrAdd(tenant, static (id, data) => new Payment(id, data.order, data.subscription, data.key, data.prices, DateTimeOffset.UtcNow), (order, subscription, key, prices));
+        // The test driver binds by tenant. In interactive sessions a buyer may place multiple orders.
+        var state = _sessions.GetOrAdd(run.Interactive ? order : tenant, static (_, data) => new Payment(data.tenant, data.order, data.subscription, data.key, data.prices, DateTimeOffset.UtcNow), (tenant, order, subscription, key, prices));
         return state.OrderId == order && state.SubscriptionId == subscription && string.Equals(state.Key, key, StringComparison.Ordinal)
             ? Results.Json(state.Session(run.Payment))
             : Results.Conflict();
@@ -110,7 +130,7 @@ internal sealed class Provider(RunSettings run, HttpClient http)
         var now = DateTimeOffset.UtcNow;
         var paid = session with { PaidAt = now };
         if (!string.Equals(request.Headers.Origin, run.Payment, StringComparison.Ordinal) || session.PaidAt.HasValue
-            || !_sessions.TryUpdate(session.TenantId, paid, session))
+            || !_sessions.TryUpdate(run.Interactive ? session.OrderId : session.TenantId, paid, session))
         {
             return Results.Conflict();
         }

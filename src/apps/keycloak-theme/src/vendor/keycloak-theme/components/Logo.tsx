@@ -63,6 +63,10 @@ export function Logo({
         setDarkFailed(false);
     }, [darkSrc]);
 
+    if (!themeConfig.logoLight && !themeConfig.logoDark && !legacy.light && !legacy.dark) {
+        return <span className="teck-wordmark">Teck</span>;
+    }
+
     const inlineStyle = heightPx ? { height: `${heightPx}px` } : undefined;
 
     return (

@@ -5,7 +5,7 @@ using Teck.Cloud.Commerce.Gateway.Http;
 
 namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 
-/// <summary>Admits only the allowlisted catalogue paths, methods, host and Basic credential.</summary>
+/// <summary>Admits only the allowlisted catalogue paths, methods, and host.</summary>
 internal sealed class ApiCatalogueEndpointGuard
 {
     private const string DocumentPrefix = "/openapi/";
@@ -22,27 +22,26 @@ internal sealed class ApiCatalogueEndpointGuard
     private readonly ApiCatalogueOptionsProvider _options;
     private readonly ApiCatalogueStore _store;
     private readonly ApiCatalogueEndpointRuntime _runtime;
-    private readonly ApiCatalogueBasicAuthentication _authentication;
+    private readonly GatewayCatalogue? _gateway;
 
     /// <summary>Initializes a new instance of the <see cref="ApiCatalogueEndpointGuard"/> class.</summary>
     /// <param name="options">The live settings provider.</param>
     /// <param name="store">The gateway-owned document cache.</param>
     /// <param name="runtime">The bound loopback host state.</param>
-    /// <param name="authentication">The prehashed Basic credential verifier.</param>
+    /// <param name="gateway">The public document projection, absent on the isolated diagnostic listener.</param>
     public ApiCatalogueEndpointGuard(
         ApiCatalogueOptionsProvider options,
         ApiCatalogueStore store,
         ApiCatalogueEndpointRuntime runtime,
-        ApiCatalogueBasicAuthentication authentication)
+        GatewayCatalogue? gateway = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(runtime);
-        ArgumentNullException.ThrowIfNull(authentication);
         _options = options;
         _store = store;
         _runtime = runtime;
-        _authentication = authentication;
+        _gateway = gateway;
     }
 
     /// <summary>Runs the entire catalogue admission decision before any endpoint can execute.</summary>
@@ -70,12 +69,6 @@ internal sealed class ApiCatalogueEndpointGuard
                 return;
             }
 
-            if (!_authentication.IsAuthenticated(context.Request))
-            {
-                await UnauthorizedAsync(context).ConfigureAwait(false);
-                return;
-            }
-
             await next(context).ConfigureAwait(false);
             return;
         }
@@ -89,13 +82,14 @@ internal sealed class ApiCatalogueEndpointGuard
         await NotFoundAsync(context).ConfigureAwait(false);
     }
 
-    /// <summary>Serves one authenticated document from the private listener endpoint.</summary>
+    /// <summary>Serves only the configured surface for this listener.</summary>
     /// <param name="context">The admitted catalogue request.</param>
     /// <param name="documentId">The route-selected document identity.</param>
     /// <returns>The response task.</returns>
     internal async Task HandleDocumentAsync(HttpContext context, string documentId)
     {
-        if (!_options.TryGetDocument(documentId, out var binding))
+        if ((_gateway is null) != (_options.Current.ListenUrl is not null)
+            || !_options.TryGetDocument(documentId, out var binding))
         {
             _store.Evict(documentId);
             await NotFoundAsync(context).ConfigureAwait(false);
@@ -108,6 +102,11 @@ internal sealed class ApiCatalogueEndpointGuard
             _store.Evict(documentId);
             await NotFoundAsync(context).ConfigureAwait(false);
             return;
+        }
+
+        if (_gateway is not null && result.Kind == ApiCatalogueDocumentResultKind.Found)
+        {
+            result = _gateway.Project(result);
         }
 
         if (result.Kind == ApiCatalogueDocumentResultKind.Unavailable)
@@ -179,15 +178,6 @@ internal sealed class ApiCatalogueEndpointGuard
         return Task.CompletedTask;
     }
 
-    private static Task UnauthorizedAsync(HttpContext context)
-    {
-        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-        context.Response.Headers[HeaderNames.WWWAuthenticate] = ApiCatalogueContracts.BasicChallenge;
-        context.Response.ContentLength = 0;
-        context.Response.Headers[HeaderNames.CacheControl] = "no-store";
-        return Task.CompletedTask;
-    }
-
     private static async Task WriteDocumentAsync(HttpContext context, ApiCatalogueDocumentResult result)
     {
         var bytes = result.Bytes!;
@@ -210,11 +200,6 @@ internal sealed class ApiCatalogueEndpointGuard
         if (!IsGet(context.Request.Method))
         {
             return MethodNotAllowedAsync(context);
-        }
-
-        if (!_authentication.IsAuthenticated(context.Request))
-        {
-            return UnauthorizedAsync(context);
         }
 
         if (_options.Current.Documents.Count == 0)

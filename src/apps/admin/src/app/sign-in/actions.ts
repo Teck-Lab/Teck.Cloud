@@ -3,6 +3,7 @@
 import { isAPIError } from "better-auth/api";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { getLocale } from "next-intl/server";
 
 import { AuthUnavailableError, getAuth } from "@/server/auth";
 import { assertSameOrigin } from "@/server/auth-claims";
@@ -27,7 +28,9 @@ export async function signInAction(formData: FormData): Promise<never> {
   } catch {
     redirect("/sign-in?error=sign-in");
   }
-  redirect(target);
+  const url = new URL(target);
+  url.searchParams.set("ui_locales", await getLocale());
+  redirect(url.href);
 }
 
 export async function signOutAction(): Promise<never> {

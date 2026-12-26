@@ -2,9 +2,9 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using Aspire.Hosting;
-using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Testing;
+using Teck.Cloud.Commerce.Licensing.Host;
+using Teck.Cloud.Commerce.Orders.Host;
 
 namespace Commerce.Lifecycle;
 
@@ -127,13 +127,13 @@ internal static class Program
             await app.StartAsync(setup).ConfigureAwait(false);
             Console.WriteLine("Commerce starting keycloak");
             await app.ResourceNotifications.WaitForResourceAsync("keycloak", KnownResourceStates.Running, setup).ConfigureAwait(false);
-            run.Resolve(app);
+            run.Resolve((name, endpoint) => app.GetEndpoint(name, endpoint).Port);
             using var discovery = CancellationTokenSource.CreateLinkedTokenSource(setup);
             discovery.CancelAfter(TimeSpan.FromSeconds(90));
             await Readiness.DiscoveryAsync(http, run, discovery.Token).ConfigureAwait(false);
             Console.WriteLine("Commerce provisioning realms and persistence");
             await Realms.ProvisionAsync(run, setup).ConfigureAwait(false);
-            await Provisioning.InitializeAsync(run, setup).ConfigureAwait(false);
+            await Provisioning.InitializeAsync(run, MigrateAsync, setup).ConfigureAwait(false);
             run.Configure();
             await Task.WhenAll(StartAsync(app, "orders", setup), StartAsync(app, "licensing", setup)).ConfigureAwait(false);
             await Task.WhenAll(
@@ -160,6 +160,18 @@ internal static class Program
                 await app.DisposeAsync().AsTask().WaitAsync(timeout.Token).ConfigureAwait(false);
             }
         }
+    }
+
+    private static async Task MigrateAsync(RunSettings run, CancellationToken token)
+    {
+        await OrdersHost.MigrateAsync(
+            [
+                "--migrate",
+                "--ConnectionStrings:orders=" + run.Database("orders"),
+                "--CommerceOrders:MessagingSchema=" + RunSettings.OrdersMessagingSchema,
+            ],
+            token).ConfigureAwait(false);
+        await LicensingHost.MigrateAsync(["--migrate", "--ConnectionStrings:LicensingWrite=" + run.Database("licensing")], token).ConfigureAwait(false);
     }
 
     private static async Task StartEdgeAsync(DistributedApplication app, RunSettings run, HttpClient http, string name, string gateway, CancellationToken token)

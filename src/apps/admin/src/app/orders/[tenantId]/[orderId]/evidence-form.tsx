@@ -3,6 +3,7 @@
 import { Button } from "@teck/ui/components/button";
 import { Field } from "@teck/ui/components/field";
 import { Input } from "@teck/ui/components/input";
+import { useTranslations } from "next-intl";
 import { useActionState, useEffect, useState } from "react";
 import { idleMutationState, type MutationAction } from "./action-state";
 import { MutationNotice } from "./mutation-notice";
@@ -20,6 +21,8 @@ export function EvidenceForm(props: EvidenceFormProps) {
 }
 
 function EvidenceFormFields({ tenantId, orderId, revision, action }: EvidenceFormProps) {
+  const t = useTranslations();
+
   const [state, formAction, pending] = useActionState(action, idleMutationState);
   const [placementId, setPlacementId] = useState("");
   const [evidenceReference, setEvidenceReference] = useState("");
@@ -38,7 +41,7 @@ function EvidenceFormFields({ tenantId, orderId, revision, action }: EvidenceFor
       <input type="hidden" name="expectedRevision" value={revision} />
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Placement UUID" htmlFor="placement-id">
+        <Field label={t("placementId")} htmlFor="placement-id">
           <Input
             id="placement-id"
             name="placementId"
@@ -51,7 +54,7 @@ function EvidenceFormFields({ tenantId, orderId, revision, action }: EvidenceFor
             onChange={(event) => setPlacementId(event.target.value)}
           />
         </Field>
-        <Field label="Manual evidence reference" htmlFor="evidence-reference">
+        <Field label={t("manualReference")} htmlFor="evidence-reference">
           <Input
             id="evidence-reference"
             name="evidenceReference"
@@ -65,14 +68,11 @@ function EvidenceFormFields({ tenantId, orderId, revision, action }: EvidenceFor
           />
         </Field>
       </div>
-      <p className="text-xs text-muted-foreground">
-        The reference is stored as audit evidence and is not fetched by this page. Verification
-        remains asynchronous; recording evidence never marks the order ready.
-      </p>
+      <p className="text-xs text-muted-foreground">{t("referenceHelp")}</p>
 
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" disabled={pending}>
-          Record evidence
+          {t("recordEvidence")}
         </Button>
       </div>
 

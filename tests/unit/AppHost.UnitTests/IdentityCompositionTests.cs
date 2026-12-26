@@ -3,6 +3,7 @@ using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Shouldly;
 using Teck.Cloud.AppHost;
+using Teck.Cloud.AppHost.Commerce;
 using Xunit;
 
 namespace AppHost.UnitTests;
@@ -10,6 +11,46 @@ namespace AppHost.UnitTests;
 /// <summary>Verifies shared identity inputs and generated development credentials without starting containers.</summary>
 public sealed class IdentityCompositionTests
 {
+    /// <summary>Only the interactive profile can opt out of step-up and create browser reference clients.</summary>
+    /// <param name="interactive">Whether Aspire serves developers directly.</param>
+    /// <param name="requireMfa">The requested staff login mode.</param>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void CommerceRealmLoginModes(bool interactive, bool requireMfa)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var run = new RunSettings(directory.FullName, string.Empty, omitTrust: false, interactive, requireMfa);
+            Realms.Write(directory.FullName, run);
+            var expected = !interactive || requireMfa;
+            using var realm = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory.FullName, "realms", "commerce-admin-realm.json")));
+            var clients = realm.RootElement.GetProperty("clients").EnumerateArray().ToDictionary(
+                client => client.GetProperty("clientId").GetString()!, StringComparer.Ordinal);
+            clients.ContainsKey("admin-enrollment").ShouldBe(expected);
+            clients["admin"].TryGetProperty("authenticationFlowBindingOverrides", out _).ShouldBe(expected);
+            clients.ContainsKey("admin-scalar").ShouldBe(interactive);
+            if (interactive)
+            {
+                var scalar = clients["admin-scalar"];
+                scalar.GetProperty("publicClient").GetBoolean().ShouldBeTrue();
+                scalar.TryGetProperty("secret", out _).ShouldBeFalse();
+                scalar.GetProperty("attributes").GetProperty("pkce.code.challenge.method").GetString().ShouldBe("S256");
+                scalar.TryGetProperty("authenticationFlowBindingOverrides", out _).ShouldBe(expected);
+            }
+
+            var staff = realm.RootElement.GetProperty("users").EnumerateArray()
+                .Single(user => string.Equals(user.GetProperty("username").GetString(), "shared-staff", StringComparison.Ordinal));
+            staff.GetProperty("requiredActions").GetArrayLength().ShouldBe(expected ? 1 : 0);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     /// <summary>Aspire uses the exact integration-test image and secret parameter references.</summary>
     [Fact]
     public void SharedPinAndGeneratedGatewayCredentialsAreUsed()
@@ -103,6 +144,31 @@ public sealed class IdentityCompositionTests
         using var realm = JsonDocument.Parse(LocalIdentityRealm.Create(Path.Combine(FindRepository(), "src", "aspire", "Teck.Cloud.AppHost", "Identity")));
         var client = realm.RootElement.GetProperty("clients").EnumerateArray().Single(item => string.Equals(item.GetProperty("clientId").GetString(), clientId, StringComparison.Ordinal));
         client.GetProperty("attributes").GetProperty("access.token.lifespan").GetString().ShouldBe("60");
+    }
+
+    /// <summary>Both developer UIs and their gateway/service dependencies belong to one application.</summary>
+    [Fact]
+    public void CommerceDevelopmentRegistersBothJourneys()
+    {
+        var builder = DistributedApplication.CreateBuilder(new DistributedApplicationOptions
+        {
+            ProjectDirectory = Path.Combine(FindRepository(), "src", "aspire", "Teck.Cloud.AppHost"),
+            DisableDashboard = true,
+        });
+        builder.AddCommerceApplications(builder.AddFoundationRedisSentinel());
+        var names = builder.Resources.Select(resource => resource.Name).ToArray();
+        foreach (var name in new[] { "orders", "licensing", "customer-gateway", "admin-gateway", "storefront", "admin" })
+        {
+            names.ShouldContain(name, StringComparer.Ordinal);
+        }
+
+        foreach (var name in new[] { "storefront", "admin", "orders", "licensing" })
+        {
+            names.ShouldContain(name + "-migrate", StringComparer.Ordinal);
+        }
+
+        names.ShouldNotContain("storefront-repeat", StringComparer.Ordinal);
+        names.ShouldNotContain("admin-repeat", StringComparer.Ordinal);
     }
 
     private static string FindRepository()

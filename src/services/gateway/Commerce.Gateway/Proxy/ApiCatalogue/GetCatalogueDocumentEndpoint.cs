@@ -17,7 +17,7 @@ internal sealed class GetCatalogueDocumentEndpoint(ApiCatalogueEndpointGuard gua
     /// <inheritdoc/>
     public override Task HandleAsync(CancellationToken ct)
     {
-        // The listener guard authenticates before dispatch and owns the exact cached response.
+        // The guard owns document selection, projection and response headers.
         HttpContext.MarkResponseStart();
         return guard.HandleDocumentAsync(HttpContext, Route<string>("documentName")!);
     }

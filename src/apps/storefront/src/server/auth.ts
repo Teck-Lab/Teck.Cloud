@@ -25,6 +25,7 @@ import {
   type StoredGrant,
   serializeSessionGrant,
 } from "./auth-grant";
+import { refreshForOrganization } from "./organization-refresh";
 
 const APP: AppKind = "storefront";
 
@@ -38,7 +39,7 @@ export interface AuthSessionResult {
     readonly commerceOrganizationId?: unknown;
     readonly [key: string]: unknown;
   };
-  readonly user: { readonly id: string };
+  readonly user: { readonly id: string; readonly email?: string; readonly name?: string };
 }
 
 export interface AuthApi {
@@ -53,6 +54,9 @@ export class AuthUnavailableError extends Error {
 }
 
 export interface AuthSessionSummary {
+  readonly memberships?: readonly import("./auth-claims").Membership[];
+  readonly email?: string;
+  readonly name?: string;
   readonly sessionId: string;
   readonly userId: string;
   readonly organizationId: string | null;
@@ -62,7 +66,7 @@ export interface AuthSessionSummary {
 export interface GrantTokenService {
   encrypt(token: string): Promise<string>;
   decrypt(token: string): Promise<string>;
-  refresh(refreshToken: string): Promise<RefreshedTokens | null>;
+  refresh(refreshToken: string, alias?: string): Promise<RefreshedTokens | null>;
 }
 
 let authInstance: AuthInstance | null = null;
@@ -183,7 +187,10 @@ async function refreshGrant(
   deps: AccessDeps,
   session: BoundSession,
   current: SessionGrant,
+  selectedId = current.selectedOrganizationId,
 ): Promise<SessionGrant | null> {
+  const member = current.memberships?.find((m) => m.id === selectedId);
+  if ((selectedId || current.memberships) && !member) return null;
   const encryptedRefreshToken = current.refreshToken;
   if (!encryptedRefreshToken) return null;
 
@@ -196,7 +203,9 @@ async function refreshGrant(
 
   let tokens: RefreshedTokens | null;
   try {
-    tokens = await deps.tokens.refresh(refreshToken);
+    tokens = member
+      ? await deps.tokens.refresh(refreshToken, member.alias)
+      : await deps.tokens.refresh(refreshToken);
   } catch (error) {
     if (isAPIError(error)) return null;
     throw new AuthUnavailableError();
@@ -204,7 +213,7 @@ async function refreshGrant(
   if (!tokens) return null;
 
   const next = await buildRefreshedGrant({
-    previous: current,
+    previous: member ? { ...current, selectedOrganizationId: member.id } : current,
     tokens,
     env: deps.env,
     app: deps.app,
@@ -248,7 +257,7 @@ async function refreshGrant(
   ) {
     return null;
   }
-  return changed;
+  return changed.selectedOrganizationId === selectedId ? changed : null;
 }
 
 async function resolveAccess(deps: AccessDeps, headers: Headers): Promise<ResolvedAccess | null> {
@@ -272,26 +281,44 @@ async function resolveAccess(deps: AccessDeps, headers: Headers): Promise<Resolv
   return { grant: current, accessToken: access.accessToken };
 }
 
+export type CommerceIdentity = { accessToken: string; scope: string; paginationScope: string };
+
 export interface AuthAccess {
+  switchOrganization(headers: Headers, id: string): Promise<boolean>;
   getGatewayAccessToken(headers: Headers): Promise<string | null>;
   appSessionScope(headers: Headers): Promise<string | null>;
   getAuthSession(headers: Headers): Promise<AuthSessionSummary | null>;
-  getCommerceIdentity(headers: Headers): Promise<{ accessToken: string; scope: string } | null>;
+  getCommerceIdentity(
+    headers: Headers,
+    expectedOrganizationId?: string,
+  ): Promise<CommerceIdentity | null>;
 }
 
 export function createAuthAccess(deps: AccessDeps): AuthAccess {
   return {
+    async switchOrganization(headers, id) {
+      const bound = await boundSession(deps, await readSession(deps, headers));
+      if (!bound?.grant.memberships?.some((m) => m.id === id)) return false;
+      if (bound.grant.selectedOrganizationId === id) return true;
+      const grant = await refreshGrant(deps, bound, bound.grant, id);
+      return grant?.selectedOrganizationId === id;
+    },
     async getGatewayAccessToken(headers) {
       return (await resolveAccess(deps, headers))?.accessToken ?? null;
     },
 
     async getAuthSession(headers) {
-      const bound = await boundSession(deps, await readSession(deps, headers));
+      const result = await readSession(deps, headers);
+      const bound = await boundSession(deps, result);
       if (!bound) return null;
       return {
         sessionId: bound.sessionId,
         userId: bound.userId,
-        organizationId: bound.organizationId,
+        organizationId: bound.grant.selectedOrganizationId ?? bound.organizationId,
+        ...(bound.grant.memberships ? { memberships: bound.grant.memberships } : {}),
+        ...(result?.user.email
+          ? { email: result.user.email, name: result.user.name || result.user.email }
+          : {}),
       };
     },
 
@@ -308,16 +335,30 @@ export function createAuthAccess(deps: AccessDeps): AuthAccess {
       );
     },
 
-    async getCommerceIdentity(headers) {
+    async getCommerceIdentity(headers, expectedOrganizationId) {
       const access = await resolveAccess(deps, headers);
       if (!access?.grant.organizationId) return null;
+      if (
+        expectedOrganizationId !== undefined &&
+        (access.grant.selectedOrganizationId ?? access.grant.organizationId) !==
+          expectedOrganizationId
+      )
+        return null;
       return {
         accessToken: access.accessToken,
+        paginationScope: paginationSessionScope(
+          deps.env.secret,
+          deps.app,
+          deps.env.issuer,
+          access.grant.userId,
+          access.grant.sessionId,
+          access.grant.selectedOrganizationId ?? access.grant.organizationId,
+        ),
         scope: checkoutScope(
           deps.env.secret,
           deps.env.issuer,
           access.grant.subject,
-          access.grant.organizationId,
+          access.grant.selectedOrganizationId ?? access.grant.organizationId,
         ),
       };
     },
@@ -334,7 +375,8 @@ function createTokenService(auth: AuthInstance): GrantTokenService {
     async decrypt(token) {
       return await decryptOAuthToken(token, await auth.$context);
     },
-    async refresh(refreshToken) {
+    async refresh(refreshToken, alias) {
+      if (alias) return refreshForOrganization(readAuthEnv(process.env, APP), refreshToken, alias);
       const context = await auth.$context;
       const provider = context.socialProviders.find((candidate) => candidate.id === "keycloak");
       if (!provider?.refreshAccessToken) return null;
@@ -389,6 +431,11 @@ export function getAuthSession(headers: Headers): Promise<AuthSessionSummary | n
 /** Storefront linked-account identity plus the exact checkout-intent scope. */
 export function getCommerceIdentity(
   headers: Headers,
-): Promise<{ accessToken: string; scope: string } | null> {
-  return defaultAccess().getCommerceIdentity(headers);
+  expectedOrganizationId?: string,
+): Promise<CommerceIdentity | null> {
+  return defaultAccess().getCommerceIdentity(headers, expectedOrganizationId);
+}
+
+export function switchOrganization(headers: Headers, id: string) {
+  return defaultAccess().switchOrganization(headers, id);
 }

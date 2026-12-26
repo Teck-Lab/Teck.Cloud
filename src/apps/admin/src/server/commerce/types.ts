@@ -103,16 +103,16 @@ export type PlacementEvidenceInput = {
 };
 
 export const MESSAGES = {
-  selectTenant: "Select one tenant to review its commerce orders.",
-  invalidTenant: "Enter the tenant UUID exactly as issued by Keycloak (lowercase hexadecimal).",
-  rejectedCursor: "That page link is no longer valid. Start again from the first page.",
-  unauthorized: "Your session has expired. Sign in again to continue.",
-  forbidden: "You do not have permission to view this commerce data.",
-  unavailable: "Commerce is temporarily unavailable. Try again shortly.",
-  genericError: "We could not load this commerce data.",
-  notFound: "This order is not available for the selected tenant.",
-  tenantNotFound: "This tenant is not available to your staff account.",
-  invalidOrder: "This order link is not valid.",
+  selectTenant: "selectTenant",
+  invalidTenant: "invalidTenant",
+  rejectedCursor: "cursorExpired",
+  unauthorized: "sessionExpired",
+  forbidden: "unauthorized",
+  unavailable: "unavailable",
+  genericError: "loadFailed",
+  notFound: "wrongOrganization",
+  tenantNotFound: "tenantUnavailable",
+  invalidOrder: "badOrderLink",
 } as const;
 
 /**
@@ -121,8 +121,8 @@ export const MESSAGES = {
  * amount with BigInt so the minor-to-major ratio stays exact up to the
  * contract's safe-integer bound instead of accumulating binary float error.
  */
-function formatMinorUnits(amountMinor: number, currency: string): string {
-  const formatter = new Intl.NumberFormat("en-US", {
+function formatMinorUnits(amountMinor: number, currency: string, locale: string): string {
+  const formatter = new Intl.NumberFormat(locale, {
     style: "currency",
     currency,
   });
@@ -142,31 +142,31 @@ function formatMinorUnits(amountMinor: number, currency: string): string {
     .join("");
 }
 
-export function formatMoney(total: AdminOrder["total"]): string {
+export function formatMoney(total: AdminOrder["total"], locale = "en-US"): string {
   try {
-    return formatMinorUnits(total.amountMinor, total.currency);
+    return formatMinorUnits(total.amountMinor, total.currency, locale);
   } catch {
     return `${(total.amountMinor / 100).toFixed(2)} ${total.currency}`;
   }
 }
 
-export function formatTimestamp(value: string | null): string {
+export function formatTimestamp(value: string | null, locale = "en"): string {
   if (value === null) return "Not recorded";
   const date = new Date(value);
   if (Number.isNaN(date.valueOf())) return value;
-  return new Intl.DateTimeFormat("en-GB", {
+  return new Intl.DateTimeFormat(locale === "da" ? "da-DK" : "en-GB", {
     dateStyle: "medium",
     timeStyle: "short",
     timeZone: "UTC",
   }).format(date);
 }
 
-export function toOrderRows(items: AdminOrderView[], tenantId: string): OrderRow[] {
+export function toOrderRows(items: AdminOrderView[], tenantId: string, locale = "en"): OrderRow[] {
   return items.map((order) => ({
     id: order.orderId,
     href: `/orders/${tenantId}/${order.orderId}`,
     tier: order.tier,
     status: order.status,
-    total: formatMoney(order.total),
+    total: formatMoney(order.total, locale),
   }));
 }

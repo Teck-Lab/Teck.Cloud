@@ -1,3 +1,11 @@
 {
-  "implicitDependencies": ["keycloak-theme"]
+  "implicitDependencies": [
+    "keycloak-theme",
+    "storefront",
+    "admin",
+    "Orders.Host",
+    "Licensing.Host",
+    "CustomerGateway.Host",
+    "AdminGateway.Host"
+  ]
 }

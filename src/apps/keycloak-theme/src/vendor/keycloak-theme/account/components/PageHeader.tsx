@@ -53,7 +53,7 @@ export function PageHeader({ kcContext }: PageHeaderProps) {
 
                     {/* Right side controls */}
                     <div className="flex items-center gap-1 flex-shrink-0">
-                        <ThemeSwitcher kcContext={kcContext} />
+                        <ThemeSwitcher languageTag={kcContext.locale?.currentLanguageTag} />
                         <LanguageSwitcher kcContext={kcContext} />
                     </div>
                 </div>

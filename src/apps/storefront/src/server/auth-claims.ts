@@ -146,3 +146,18 @@ export function paginationSessionScope(
     organizationId ?? "",
   ]);
 }
+
+export type Membership = { readonly alias: string; readonly id: string };
+
+export function membershipsFromClaim(value: unknown): Membership[] | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const members: Membership[] = [];
+  const seen = new Set<string>();
+  for (const [alias, entry] of Object.entries(value)) {
+    const id = singleOrganizationId({ organization: { [alias]: entry } });
+    if (parseOrganizationAlias(alias) !== alias || !id || seen.has(id)) return null;
+    seen.add(id);
+    members.push({ alias, id });
+  }
+  return members.length ? members.sort((a, b) => (a.alias < b.alias ? -1 : 1)) : null;
+}

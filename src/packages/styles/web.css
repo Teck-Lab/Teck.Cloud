@@ -1,9 +1,15 @@
 @import "@teck/design-tokens/css";
+@import "@fontsource-variable/geist/index.css";
 
 /* The design tokens switch palettes on the `.dark` class; keep the variant class-based. */
 @custom-variant dark (&:where(.dark, .dark *));
 
+:root {
+  --radius: 0.625rem;
+}
+
 @theme inline {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   --color-background: hsl(var(--background));
   --color-foreground: hsl(var(--foreground));
   --color-card: hsl(var(--card));
@@ -20,6 +26,16 @@
   --color-accent-foreground: hsl(var(--accent-foreground));
   --color-destructive: hsl(var(--destructive));
   --color-destructive-foreground: hsl(var(--destructive-foreground));
+  /* shadcn New York's neutral sidebar palette, scoped to the web theme. */
+  --color-sidebar: light-dark(var(--color-neutral-50), var(--color-neutral-900));
+  --color-sidebar-muted-foreground: light-dark(var(--color-neutral-500), var(--color-neutral-400));
+  --color-sidebar-foreground: light-dark(black, var(--color-neutral-50));
+  --color-sidebar-primary: light-dark(var(--color-neutral-900), var(--color-blue-700));
+  --color-sidebar-primary-foreground: var(--color-neutral-50);
+  --color-sidebar-accent: light-dark(var(--color-neutral-100), var(--color-neutral-800));
+  --color-sidebar-accent-foreground: light-dark(var(--color-neutral-900), var(--color-neutral-50));
+  --color-sidebar-border: light-dark(var(--color-neutral-200), rgb(255 255 255 / 10%));
+  --color-sidebar-ring: light-dark(var(--color-neutral-400), var(--color-neutral-600));
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));

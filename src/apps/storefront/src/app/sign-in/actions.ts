@@ -1,10 +1,12 @@
 "use server";
 
 import { isAPIError } from "better-auth/api";
+import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { getLocale } from "next-intl/server";
 
-import { AuthUnavailableError, getAuth } from "@/server/auth";
+import { AuthUnavailableError, getAuth, switchOrganization } from "@/server/auth";
 import { assertSameOrigin } from "@/server/auth-claims";
 import { readAuthEnv } from "@/server/auth-env";
 import { performSignIn } from "@/server/auth-sign-in";
@@ -27,7 +29,9 @@ export async function signInAction(formData: FormData): Promise<never> {
   } catch {
     redirect("/sign-in?error=sign-in");
   }
-  redirect(target);
+  const url = new URL(target);
+  url.searchParams.set("ui_locales", await getLocale());
+  redirect(url.href);
 }
 
 export async function signOutAction(): Promise<never> {
@@ -40,4 +44,15 @@ export async function signOutAction(): Promise<never> {
     if (!isAPIError(error)) throw new AuthUnavailableError();
   }
   redirect("/sign-in");
+}
+
+export async function switchTenantAction(form: FormData): Promise<never> {
+  const request = await headers();
+  assertSameOrigin(request, readAuthEnv(process.env, APP).baseURL);
+  const id = form.get("organization");
+  if (typeof id !== "string" || !(await switchOrganization(request, id))) {
+    redirect("/sign-in?error=tenant");
+  }
+  revalidatePath("/", "layout");
+  redirect("/catalog");
 }
