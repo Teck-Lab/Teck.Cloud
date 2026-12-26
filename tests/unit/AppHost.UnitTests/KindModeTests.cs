@@ -13,8 +13,8 @@ public sealed class KindModeTests
     /// <param name="mode">The explicit environment/configuration value.</param>
     /// <param name="expectedCharts">The expected platform chart count.</param>
     [Theory]
-    [InlineData("full", 13)]
-    [InlineData("sandbox", 8)]
+    [InlineData("full", 12)]
+    [InlineData("sandbox", 7)]
     public void ModeControlsPlatform(string mode, int expectedCharts)
     {
         var builder = DistributedApplication.CreateBuilder(new DistributedApplicationOptions
@@ -28,6 +28,7 @@ public sealed class KindModeTests
         ambientOperator.ShouldBe(string.Equals(mode, "full", StringComparison.Ordinal));
         var charts = builder.Resources.OfType<KindHelmChartResource>().ToArray();
         charts.Length.ShouldBe(expectedCharts);
+        charts.Select(chart => chart.Name).ShouldNotContain("redis-operator", StringComparer.Ordinal);
         charts.Select(chart => chart.Name).ShouldContain("cert-manager", StringComparer.Ordinal);
         charts.Select(chart => chart.Name).ShouldContain("argo-rollouts", StringComparer.Ordinal);
         charts.Select(chart => chart.Name).ShouldNotContain("argocd", StringComparer.Ordinal);

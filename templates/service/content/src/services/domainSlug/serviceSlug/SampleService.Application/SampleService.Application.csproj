@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Teck.Cloud.SampleDomain.SampleService.Application</AssemblyName>
+    <RootNamespace>Teck.Cloud.SampleDomain.SampleService.Application</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ErrorOr" />
+    <PackageReference Include="FluentValidation" />
+    <PackageReference Include="WolverineFx" />
+    <ProjectReference Include="../SampleService.Domain/SampleService.Domain.csproj" />
+    <ProjectReference Include="../../../../shared/SharedKernel.Core/SharedKernel.Core.csproj" />
+  </ItemGroup>
+</Project>

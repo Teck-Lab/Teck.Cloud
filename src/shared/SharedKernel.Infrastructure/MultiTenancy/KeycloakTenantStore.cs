@@ -19,7 +19,7 @@ namespace SharedKernel.Infrastructure.MultiTenancy;
 /// <param name="options">Trusted Keycloak realm and client configuration.</param>
 /// <param name="clock">Optional clock for the hard authorization freshness bound.</param>
 public sealed partial class KeycloakTenantStore(KeycloakAdminApiClient client, IFusionCache cache, IOptions<KeycloakAdminClientOptions> options, TimeProvider? clock = null)
-    : IMultiTenantStore<KeycloakTenantInfo>, ITenantDirectory
+    : IMultiTenantStore<KeycloakTenantInfo, string>, ITenantDirectory
 {
     private static readonly TimeSpan Freshness = TimeSpan.FromSeconds(5);
     private static readonly FusionCacheEntryOptions EntryOptions = new()
@@ -37,14 +37,11 @@ public sealed partial class KeycloakTenantStore(KeycloakAdminApiClient client, I
     private readonly string _namespace = Namespace(options.Value);
     private readonly string _realm = options.Value.Realm;
 
-    /// <inheritdoc/>
-    public Task<KeycloakTenantInfo?> GetAsync(string id) => GetAsync(id, CancellationToken.None);
-
     /// <summary>Resolves a stable organization ID with bounded freshness and cancellation.</summary>
     /// <param name="id">The organization UUID from a validated membership claim or trusted message.</param>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The active organization metadata, or null for an unknown or disabled organization.</returns>
-    public Task<KeycloakTenantInfo?> GetAsync(string id, CancellationToken cancellationToken)
+    public Task<KeycloakTenantInfo?> GetAsync(string id, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         cancellationToken.ThrowIfCancellationRequested();
@@ -54,7 +51,7 @@ public sealed partial class KeycloakTenantStore(KeycloakAdminApiClient client, I
     }
 
     /// <inheritdoc/>
-    public Task<KeycloakTenantInfo?> GetByIdentifierAsync(string identifier) => GetAsync(identifier);
+    public Task<KeycloakTenantInfo?> GetByIdentifierAsync(string identifier, CancellationToken cancellationToken = default) => GetAsync(identifier, cancellationToken);
 
     /// <inheritdoc/>
     public async Task<bool> IsActiveAsync(string tenantId, CancellationToken cancellationToken) =>
@@ -73,19 +70,22 @@ public sealed partial class KeycloakTenantStore(KeycloakAdminApiClient client, I
     }
 
     /// <inheritdoc/>
-    public Task<bool> AddAsync(KeycloakTenantInfo tenantInfo) => UnsupportedAsync<bool>();
+    public Task<bool> AddAsync(KeycloakTenantInfo tenantInfo, CancellationToken cancellationToken = default) => UnsupportedAsync<bool>();
 
     /// <inheritdoc/>
-    public Task<bool> UpdateAsync(KeycloakTenantInfo tenantInfo) => UnsupportedAsync<bool>();
+    public Task<bool> UpdateAsync(KeycloakTenantInfo tenantInfo, CancellationToken cancellationToken = default) => UnsupportedAsync<bool>();
 
     /// <inheritdoc/>
-    public Task<bool> RemoveAsync(string identifier) => UnsupportedAsync<bool>();
+    public Task<bool> RemoveAsync(string id, CancellationToken cancellationToken = default) => UnsupportedAsync<bool>();
 
     /// <inheritdoc/>
-    public Task<IEnumerable<KeycloakTenantInfo>> GetAllAsync() => UnsupportedAsync<IEnumerable<KeycloakTenantInfo>>();
+    public Task<bool> RemoveByIdentifierAsync(string identifier, CancellationToken cancellationToken = default) => UnsupportedAsync<bool>();
 
     /// <inheritdoc/>
-    public Task<IEnumerable<KeycloakTenantInfo>> GetAllAsync(int take, int skip) => UnsupportedAsync<IEnumerable<KeycloakTenantInfo>>();
+    public Task<IEnumerable<KeycloakTenantInfo>> GetAllAsync(CancellationToken cancellationToken = default) => UnsupportedAsync<IEnumerable<KeycloakTenantInfo>>();
+
+    /// <inheritdoc/>
+    public Task<IEnumerable<KeycloakTenantInfo>> GetAllAsync(int take, int skip, CancellationToken cancellationToken = default) => UnsupportedAsync<IEnumerable<KeycloakTenantInfo>>();
 
     private static Task<T> UnsupportedAsync<T>() => Task.FromException<T>(new NotSupportedException("Use the authorized Keycloak Admin SDK for administration; the tenant store only resolves identities."));
 

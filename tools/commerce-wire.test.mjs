@@ -6,8 +6,10 @@ import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const contractRoot = path.join(repoRoot, "docs/contracts/commerce/v1");
-const customer = parse(fs.readFileSync(path.join(contractRoot, "customer.openapi.yaml"), "utf8"));
+const contractRoot = path.join(repoRoot, "contracts/commerce");
+const customer = parse(
+  fs.readFileSync(path.join(contractRoot, "http/v1/customer.openapi.yaml"), "utf8"),
+);
 const readme = fs.readFileSync(path.join(contractRoot, "README.md"), "utf8");
 const listOrders = customer.paths["/v1/commerce/orders"].get;
 const wire = customer["x-commerce-error-wire"];

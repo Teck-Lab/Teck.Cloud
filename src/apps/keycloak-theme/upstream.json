@@ -6,6 +6,14 @@
   "assets": "vendor/keycloak-shadcn/public",
   "adaptations": [
     {
+      "file": "account/utils/i18n.ts",
+      "upstreamSha256": "8c28ab6402320bff03d6e7163b7bcec47f09cf8ad178f0ab3b4956f91d4adefa"
+    },
+    {
+      "file": "login/utils/i18n.ts",
+      "upstreamSha256": "b2c540262217019bc7d024173024c1e73ca9d98efa7eb8007b9489c267c63c0b"
+    },
+    {
       "file": "account/utils/accountProfile.ts",
       "upstreamSha256": "909394db6b72672e40777a9fe0d54e86a50302c88a00b6e388ef1edc6367b24b"
     },

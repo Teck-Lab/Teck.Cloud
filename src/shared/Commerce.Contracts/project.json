@@ -1,0 +1,10 @@
+{
+  "name": "Commerce.Contracts",
+  "namedInputs": {
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals",
+      "{workspaceRoot}/contracts/commerce/grpc/**/*.proto"
+    ]
+  }
+}

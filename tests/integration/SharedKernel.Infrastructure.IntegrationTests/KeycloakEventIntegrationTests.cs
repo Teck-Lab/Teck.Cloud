@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Integration.Containers;
 using JasperFx.CodeGeneration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -8,7 +9,6 @@ using SharedKernel.Infrastructure.IdentityEvents;
 using SharedKernel.Persistence.Caching;
 using Shouldly;
 using Testcontainers.PostgreSql;
-using Testcontainers.RabbitMq;
 using Wolverine;
 using Xunit;
 using ZiggyCreatures.Caching.Fusion;
@@ -31,8 +31,8 @@ public sealed partial class KeycloakEventIntegrationTests(KeycloakFixture fixtur
     public async Task BrokerDeliveryDedupePoisonAndReconciliationRemainSafe()
     {
         var cancellation = TestContext.Current.CancellationToken;
-        await using var database = new PostgreSqlBuilder("postgres:18-alpine").Build();
-        await using var rabbit = new RabbitMqBuilder("rabbitmq:4-alpine").Build();
+        await using var database = new PostgreSqlBuilder("dhi.io/postgres:18.7-alpine@sha256:8bffc47fc01fbad9a7346bb6ec483363bbf1731bf21e2981e4f18630a10bac75").Build();
+        await using var rabbit = TestBroker.CreateBuilder().Build();
         await Task.WhenAll(database.StartAsync(cancellation), rabbit.StartAsync(cancellation)).ConfigureAwait(true);
         var services = new ServiceCollection();
         _ = services.AddFoundationCache();

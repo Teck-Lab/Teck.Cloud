@@ -1,0 +1,115 @@
+{
+  "allowRemoteResourceManagement": false,
+  "policyEnforcementMode": "ENFORCING",
+  "decisionStrategy": "UNANIMOUS",
+  "scopes": [
+    {
+      "name": "read"
+    },
+    {
+      "name": "create"
+    },
+    {
+      "name": "update"
+    }
+  ],
+  "resources": [
+    {
+      "name": "catalog",
+      "scopes": [
+        {
+          "name": "read"
+        }
+      ]
+    },
+    {
+      "name": "basket",
+      "scopes": [
+        {
+          "name": "read"
+        },
+        {
+          "name": "update"
+        }
+      ]
+    },
+    {
+      "name": "orders",
+      "scopes": [
+        {
+          "name": "read"
+        },
+        {
+          "name": "create"
+        }
+      ]
+    }
+  ],
+  "policies": [
+    {
+      "name": "commerce.customer",
+      "type": "role",
+      "logic": "POSITIVE",
+      "decisionStrategy": "UNANIMOUS",
+      "config": {
+        "roles": "[{\"id\":\"commerce.customer\",\"required\":true}]",
+        "fetchRoles": "true"
+      }
+    },
+    {
+      "name": "catalog-read",
+      "type": "scope",
+      "logic": "POSITIVE",
+      "decisionStrategy": "UNANIMOUS",
+      "config": {
+        "resources": "[\"catalog\"]",
+        "scopes": "[\"read\"]",
+        "applyPolicies": "[\"commerce.customer\"]"
+      }
+    },
+    {
+      "name": "basket-read",
+      "type": "scope",
+      "logic": "POSITIVE",
+      "decisionStrategy": "UNANIMOUS",
+      "config": {
+        "resources": "[\"basket\"]",
+        "scopes": "[\"read\"]",
+        "applyPolicies": "[\"commerce.customer\"]"
+      }
+    },
+    {
+      "name": "basket-update",
+      "type": "scope",
+      "logic": "POSITIVE",
+      "decisionStrategy": "UNANIMOUS",
+      "config": {
+        "resources": "[\"basket\"]",
+        "scopes": "[\"update\"]",
+        "applyPolicies": "[\"commerce.customer\"]"
+      }
+    },
+    {
+      "name": "orders-read",
+      "type": "scope",
+      "logic": "POSITIVE",
+      "decisionStrategy": "UNANIMOUS",
+      "config": {
+        "resources": "[\"orders\"]",
+        "scopes": "[\"read\"]",
+        "applyPolicies": "[\"commerce.customer\"]"
+      }
+    },
+    {
+      "name": "orders-create",
+      "type": "scope",
+      "logic": "POSITIVE",
+      "decisionStrategy": "UNANIMOUS",
+      "config": {
+        "resources": "[\"orders\"]",
+        "scopes": "[\"create\"]",
+        "applyPolicies": "[\"commerce.customer\"]"
+      }
+    }
+  ]
+}

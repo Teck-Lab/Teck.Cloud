@@ -32,10 +32,19 @@ test("reuses only reports whose test and transitive source inputs are unchanged"
     execFileSync("git", ["init", "-q"], { cwd: root });
     put("Directory.Build.props", "<Project />");
     put("src/shared/Core/Core.csproj", "<Project />");
+    const contracts = "contracts/commerce";
+    put(
+      "src/shared/Contracts/Contracts.csproj",
+      `<Project><Protobuf Include="../../../${contracts}/grpc/v2/orders.proto" /></Project>`,
+    );
+    put(`${contracts}/grpc/v2/orders.proto`, "original");
+    put(`${contracts}/http/v1/customer.openapi.yaml`, "original");
+    put(`${contracts}/http/v1/edge-topology.json`, "original");
+    put(`${contracts}/README.md`, "original");
     put("src/shared/Core/Code.cs", "original");
     put(
       "src/shared/Infra/Infra.csproj",
-      '<Project><ProjectReference Include="../Core/Core.csproj" /></Project>',
+      '<Project><ProjectReference Include="../Core/Core.csproj" /><ProjectReference Include="../Contracts/Contracts.csproj" /></Project>',
     );
     put("src/shared/Infra/Code.cs", "original");
     put("src/shared/Persistence/Persistence.csproj", "<Project />");
@@ -48,7 +57,11 @@ test("reuses only reports whose test and transitive source inputs are unchanged"
     put("tests/assets/fixture.txt", "original");
     put(
       "tests/unit/InfraTests/InfraTests.csproj",
-      '<Project><ProjectReference Include="../../../src/shared/Infra/Infra.csproj" /></Project>',
+      `<Project>
+        <ProjectReference Include="../../../src/shared/Infra/Infra.csproj" />
+        <Content Include="../../../${contracts}/http/v1/*.openapi.yaml" />
+        <None Update="../../../${contracts}/http/v1/edge-topology.json" />
+      </Project>`,
     );
     put("tests/unit/InfraTests/Test.cs", "original");
     put(
@@ -72,13 +85,35 @@ test("reuses only reports whose test and transitive source inputs are unchanged"
       assemblies,
       projects,
       coverageFiles(root),
-      "10.0.401",
+      "11.0.101",
     ];
     assert.equal(cachedReport(...args(0)), null);
     for (const [index, value] of reports.entries()) {
       saveReport(...args(index).slice(0, 2), value, ...args(index).slice(2));
       assert.deepEqual(cachedReport(...args(index)), value);
     }
+    for (const invalid of [{}, report("Unknown"), { "Core.dll": {} }]) {
+      assert.throws(() => saveReport(...args(0).slice(0, 2), invalid, ...args(0).slice(2)));
+      assert.deepEqual(cachedReport(...args(0)), reports[0]);
+    }
+    for (const file of [
+      "grpc/v2/orders.proto",
+      "http/v1/customer.openapi.yaml",
+      "http/v1/edge-topology.json",
+    ]) {
+      put(`${contracts}/${file}`, "changed");
+      assert.equal(cachedReport(...args(1)), null, file);
+      assert.deepEqual(cachedReport(...args(0)), reports[0]);
+      assert.deepEqual(cachedReport(...args(2)), reports[2]);
+      put(`${contracts}/${file}`, "original");
+    }
+    put(`${contracts}/README.md`, "changed");
+    put(`${contracts}/examples/v1/example.json`, "not linked");
+    put(`${contracts}/grpc/v2/unrelated.proto`, "not linked");
+    assert.deepEqual(cachedReport(...args(1)), reports[1]);
+    put(`${contracts}/http/v1/admin.openapi.yaml`, "new linked input");
+    assert.equal(cachedReport(...args(1)), null);
+    fs.unlinkSync(path.join(root, contracts, "http/v1/admin.openapi.yaml"));
     const secondRoot = path.join(parent, "second-checkout");
     const cache = process.env.TECK_COVERAGE_CACHE_DIR;
     for (const file of fs.readdirSync(cache)) {
@@ -108,6 +143,46 @@ test("reuses only reports whose test and transitive source inputs are unchanged"
     } finally {
       if (previousCi === undefined) delete process.env.CI;
       else process.env.CI = previousCi;
+    }
+
+    const fixtureProjects = [
+      "tests/integration/Commerce.IntegrationTests/Commerce.IntegrationTests.csproj",
+      "tests/integration/Orders.IntegrationTests/Orders.IntegrationTests.csproj",
+      "tests/integration/Licensing.IntegrationTests/Licensing.IntegrationTests.csproj",
+      "tests/integration/CustomerGateway.IntegrationTests/CustomerGateway.IntegrationTests.csproj",
+      "tests/integration/AdminGateway.IntegrationTests/AdminGateway.IntegrationTests.csproj",
+      "tests/integration/SharedKernel.Infrastructure.IntegrationTests/SharedKernel.Infrastructure.IntegrationTests.csproj",
+    ];
+    const previousActions = process.env.GITHUB_ACTIONS;
+    try {
+      process.env.CI = "true";
+      for (const project of fixtureProjects) {
+        put(project, "<Project />");
+        const fixtureArgs = [
+          root,
+          project,
+          assemblies,
+          [...projects, ...fixtureProjects],
+          coverageFiles(root),
+          "11.0.101",
+        ];
+        const save = () =>
+          saveReport(...fixtureArgs.slice(0, 2), reports[0], ...fixtureArgs.slice(2));
+        delete process.env.GITHUB_ACTIONS;
+        save();
+        assert.deepEqual(cachedReport(...fixtureArgs), reports[0]);
+        process.env.GITHUB_ACTIONS = "true";
+        assert.equal(cachedReport(...fixtureArgs), null);
+        save();
+        assert.deepEqual(cachedReport(...fixtureArgs), reports[0]);
+        delete process.env.GITHUB_ACTIONS;
+        assert.equal(cachedReport(...fixtureArgs), null);
+      }
+    } finally {
+      if (previousCi === undefined) delete process.env.CI;
+      else process.env.CI = previousCi;
+      if (previousActions === undefined) delete process.env.GITHUB_ACTIONS;
+      else process.env.GITHUB_ACTIONS = previousActions;
     }
 
     put("src/shared/Core/Code.cs", "changed");

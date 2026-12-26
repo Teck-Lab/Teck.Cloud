@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Integration.Containers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -8,7 +9,6 @@ using SharedKernel.Api.TestHost;
 using SharedKernel.Infrastructure.Hosting;
 using SharedKernel.Persistence.Caching;
 using Shouldly;
-using Testcontainers.Redis;
 using Xunit;
 
 namespace SharedKernel.Infrastructure.IntegrationTests;
@@ -23,7 +23,7 @@ public sealed class OutputCacheTests
     public async Task ReplicasShareResponsesAndRespectIsolation()
     {
         var cancellation = TestContext.Current.CancellationToken;
-        await using var redis = new RedisBuilder("redis:8-alpine").Build();
+        await using var redis = new TestRedis();
         await redis.StartAsync(cancellation).ConfigureAwait(true);
         await using var first = new CacheHost(redis.GetConnectionString(), "customer");
         await using var second = new CacheHost(redis.GetConnectionString(), "customer");
@@ -72,6 +72,14 @@ public sealed class OutputCacheTests
         {
             await Task.Delay(25, deadline.Token).ConfigureAwait(true);
         }
+    }
+
+    /// <summary>A gateway with no Redis endpoint refuses to start instead of serving uncached responses.</summary>
+    [Fact]
+    public void GatewayStartupRejectsMissingRedisConfiguration()
+    {
+        using var host = new CacheHost(string.Empty, "customer");
+        _ = Should.Throw<ArgumentException>(() => _ = host.Services);
     }
 
     private sealed class CacheHost(string redis, string gateway) : WebApplicationFactory<ProbeEndpoint>

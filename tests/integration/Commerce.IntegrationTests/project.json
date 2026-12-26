@@ -1,0 +1,9 @@
+{
+  "name": "commerce-backend-integration",
+  "targets": {
+    "test:integration": {
+      "dependsOn": ["build"]
+    }
+  },
+  "implicitDependencies": ["keycloak-theme"]
+}

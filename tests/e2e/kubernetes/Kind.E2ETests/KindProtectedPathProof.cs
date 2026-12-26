@@ -15,8 +15,10 @@ internal static class KindProtectedPathProof
 
         var directory = Path.Combine(AppContext.BaseDirectory, "ProtectedPathManifests");
         var redis = await KubectlAsync(["get", "secret/redis-password", "-n", "platform-proof", "-o", "jsonpath={.data.password}"]).ConfigureAwait(false);
+        var sentinel = await KubectlAsync(["get", "secret/redis-password", "-n", "platform-proof", "-o", "jsonpath={.data.sentinel}"]).ConfigureAwait(false);
+        _ = Convert.FromBase64String(sentinel);
         _ = Convert.FromBase64String(redis);
-        await ApplyAsync("apiVersion: v1\nkind: Secret\nmetadata:\n  name: identity-path-secrets\n  namespace: identity\ndata:\n  redis-password: " + redis + "\n").ConfigureAwait(false);
+        await ApplyAsync("apiVersion: v1\nkind: Secret\nmetadata:\n  name: identity-path-secrets\n  namespace: identity\ndata:\n  redis-password: " + redis + "\n  sentinel-password: " + sentinel + "\n").ConfigureAwait(false);
         var foundation = await File.ReadAllTextAsync(Path.Combine(directory, "foundation.yaml"), cancellationToken).ConfigureAwait(false);
         await ApplyAsync(foundation.Replace("__IDENTITY_TRANSPORT__", string.Equals(mode, "full", StringComparison.Ordinal) ? "AmbientMesh" : "IsolatedDevelopment", StringComparison.Ordinal)).ConfigureAwait(false);
         _ = await KubectlAsync(["wait", "--for=condition=Ready", "cluster/identity-records", "-n", "identity", "--timeout=300s"]).ConfigureAwait(false);

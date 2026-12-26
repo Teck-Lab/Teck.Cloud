@@ -2,6 +2,7 @@ using System.Reflection;
 using JasperFx;
 using JasperFx.CodeGeneration;
 using SharedKernel.Infrastructure.IdentityEvents;
+using SharedKernel.Infrastructure.Messaging;
 using Wolverine;
 using Wolverine.Postgresql;
 using Wolverine.RabbitMQ;
@@ -34,8 +35,11 @@ public static class IdentityEventTestHost
             }
 
             options.CodeGeneration.TypeLoadMode = handlerMode;
+            options.UseFoundationDurability();
             _ = options.PersistMessagesWithPostgresql(database, "identity_events");
-            _ = options.UseRabbitMq(new Uri(broker)).AutoProvision()
+            _ = options.UseRabbitMq(new Uri(broker))
+                .ConfigureListeners(static listener => listener.DoNotDrainWaitForPrefetch())
+                .AutoProvision()
                 .DeclareExchange("identity-events", exchange => exchange.BindQueue("identity-events"));
             options.ListenToKeycloakOrganizationEvents("identity-events", "fixture-issuer", "teck-local");
             _ = options.Services.Configure<JasperFxOptions>(configuration =>

@@ -3,7 +3,7 @@ using Finbuckle.MultiTenant.Abstractions;
 namespace SharedKernel.Infrastructure.MultiTenancy;
 
 /// <summary>Minimal organization metadata. Identity and identifier are the stable Keycloak organization UUID.</summary>
-public sealed class KeycloakTenantInfo : ITenantInfo
+public sealed class KeycloakTenantInfo : ITenantInfo<string>
 {
     /// <inheritdoc/>
     public required string Id { get; init; }
