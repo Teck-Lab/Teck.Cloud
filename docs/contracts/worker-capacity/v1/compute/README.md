@@ -64,13 +64,17 @@ Kickoff has **zero paid allowance** (`paidAllowanceCostUnits: "0"`). Separate se
 limits are `perTask.maxDurationMinutes` and `perTask.maxCostUnits`,
 `workspace.maxConcurrentLeases` and `workspace.periodCapCostUnits`, and
 `tenant.maxConcurrentLeases` and `tenant.periodCapCostUnits`. Use gross, not billable,
-for task and period caps, even for included capacity. For `perTask.maxCostUnits`,
-cumulative task exposure is the final settled gross of prior released allocations on
-the same scoped `(issueId, leaseId)` plus incoming gross; exceeding the cap denies
-`per_task_budget_exceeded`. Durable cumulative task accounting must demonstrate that
-exposure; if it cannot, deny sequential replacement under the same task budget instead
-of treating prior exposure as zero. Count each held lease once in each applicable
-scope; evaluate period reserved + period settled + the new gross.
+for task and period caps, even for included capacity. For `perTask.maxDurationMinutes`,
+cumulative task duration is the admitted `durationMinutes` of prior released allocations
+that were dispatched and bound to a resource on the same scoped `(issueId, leaseId)` plus
+incoming duration; exceeding the cap denies `per_task_duration_exceeded`. Unsent holds
+cancelled without dispatch and allocations proven not allocated expose no runtime. For
+`perTask.maxCostUnits`, cumulative task cost is the final settled gross of prior released
+allocations on the same scoped `(issueId, leaseId)` plus incoming gross; exceeding the cap
+denies `per_task_budget_exceeded`. Durable cumulative task accounting must demonstrate
+both exposures; if duration or cost history is unavailable or incomplete, deny the
+corresponding rule instead of treating prior exposure as zero. Count each held lease once
+in each applicable scope; evaluate period reserved + period settled + the new gross.
 Allocate atomically against both scopes' counters and any shared entitlement. Record
 the applicable accounting periods on the hold; time or period rollover does not clear
 ownership, concurrency, unresolved exposure, or a scope suspension. Each scope also
@@ -98,8 +102,8 @@ no quote or reservation:
 | 10    | `provider_max_duration_exceeded` | Request exceeds the provider maximum or configured runtime deadline                                                               |
 | 11    | `execution_deadline_unbounded`   | Invalid or absent runtime/cleanup bound, unverified deletion control, or verified price lacking storage coverage through deletion |
 | 12    | `volume_cleanup_unverified`      | Allocation-owned persistent volumes have no verified disposal control                                                             |
-| 13    | `per_task_duration_exceeded`     | Request exceeds `perTask.maxDurationMinutes`                                                                                      |
-| 14    | `per_task_budget_exceeded`       | Cumulative task gross exceeds `perTask.maxCostUnits`                                                                              |
+| 13    | `per_task_duration_exceeded`     | Cumulative task duration exceeds `perTask.maxDurationMinutes`, or cumulative duration history is unavailable                      |
+| 14    | `per_task_budget_exceeded`       | Cumulative task gross exceeds `perTask.maxCostUnits`, or cumulative cost history is unavailable                                   |
 | 15    | `workspace_concurrency_exceeded` | Workspace active/held leases + 1 exceeds its limit                                                                                |
 | 16    | `tenant_concurrency_exceeded`    | Tenant active/held leases + 1 exceeds its limit                                                                                   |
 | 17    | `workspace_period_cap_exceeded`  | Workspace period reserved + period settled + gross exceeds its cap                                                                |

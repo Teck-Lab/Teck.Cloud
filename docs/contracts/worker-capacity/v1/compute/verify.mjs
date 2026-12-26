@@ -316,19 +316,18 @@ function storagePricedThrough(lines, boundMinutes) {
   );
 }
 
-function evaluate(
-  input,
-  label,
-  checkOrder,
-  pricing = price(input.provider, label),
-  taskExposureCostUnits,
-) {
-  // Fail closed: callers must supply demonstrated cumulative gross for the scoped task,
-  // never assume zero when prior allocation accounting is absent.
+function evaluate(input, label, checkOrder, pricing = price(input.provider, label), taskExposure) {
+  // Callers supply explicit cumulative exposure. A null component is known-incomplete
+  // history and must deny admission for that per-task rule, never default to zero.
   requireThat(
-    typeof taskExposureCostUnits === "bigint" && taskExposureCostUnits >= 0n,
-    `${label}: cumulative task exposure must be demonstrated`,
+    isObject(taskExposure) &&
+      (taskExposure.durationMinutes === null ||
+        (Number.isInteger(taskExposure.durationMinutes) && taskExposure.durationMinutes >= 0)) &&
+      (taskExposure.costUnits === null ||
+        (typeof taskExposure.costUnits === "bigint" && taskExposure.costUnits >= 0n)),
+    `${label}: cumulative task exposure must be demonstrated or explicitly unavailable`,
   );
+  const { durationMinutes: priorDurationMinutes, costUnits: priorCostUnits } = taskExposure;
   const { request, policy, provider, usage, evaluatedAt, existingQuoteExpiresAt } = input;
   const { includedQuota, rateStatus, optIns, runtimeDeadlineMinutes, cleanupDeadlineMinutes } =
     provider;
@@ -376,9 +375,12 @@ function evaluate(
         !storagePricedThrough(provider.costLines, durationMinutes + cleanupDeadlineMinutes)),
     volume_cleanup_unverified:
       provider.ownedPersistentVolumes > 0 && provider.volumeDisposalControl !== "verified",
-    per_task_duration_exceeded: durationMinutes > policy.perTask.maxDurationMinutes,
+    per_task_duration_exceeded:
+      priorDurationMinutes === null ||
+      priorDurationMinutes + durationMinutes > policy.perTask.maxDurationMinutes,
     per_task_budget_exceeded:
-      gross !== null && taskExposureCostUnits + gross > BigInt(policy.perTask.maxCostUnits),
+      priorCostUnits === null ||
+      (gross !== null && priorCostUnits + gross > BigInt(policy.perTask.maxCostUnits)),
     workspace_concurrency_exceeded: concurrencyExceeded("workspace"),
     tenant_concurrency_exceeded: concurrencyExceeded("tenant"),
     workspace_period_cap_exceeded: periodExceeded("workspace"),
@@ -570,20 +572,33 @@ function lifecycle(input, foreignQuotes = []) {
     usage: structuredClone(input.usage),
     provider: providerFacts,
     quotaByBinding: new Map([[billingKey(providerFacts), providerFacts.includedQuota]]),
+    unavailableTaskAccounting: new Set(),
   };
   let clock = input.evaluatedAt;
   const counters = { vendorAllocateCalls: 0, vendorCleanupCalls: 0, ledgerReleases: 0 };
 
   // Each target models a separate intent on this one scoped lease. Prior released
-  // allocations retain their final settled gross for cumulative task-budget accounting.
-  function releasedTaskCostUnits(label) {
-    let total = 0n;
-    for (const { snapshot: prior } of store.allocations.values()) {
+  // allocations retain final settled gross and, when dispatched and adopted, admitted
+  // duration for cumulative task-limit accounting. Null marks known-incomplete history.
+  function releasedTaskExposure(label) {
+    let durationMinutes = store.unavailableTaskAccounting.has("duration") ? null : 0;
+    let costUnits = store.unavailableTaskAccounting.has("cost") ? null : 0n;
+    for (const {
+      snapshot: prior,
+      dispatched,
+      durationMinutes: admittedDuration,
+    } of store.allocations.values()) {
       if (prior.reservation !== "released") continue;
-      compare(typeof prior.settledCostUnits, "string", `${label}: released task settled gross`);
-      total += BigInt(prior.settledCostUnits);
+      if (costUnits !== null) {
+        compare(typeof prior.settledCostUnits, "string", `${label}: released task settled gross`);
+        costUnits += BigInt(prior.settledCostUnits);
+      }
+      if (durationMinutes !== null && dispatched && prior.vendorId !== null) {
+        compare(typeof admittedDuration, "number", `${label}: released task admitted duration`);
+        durationMinutes += admittedDuration;
+      }
     }
-    return total;
+    return { durationMinutes, costUnits };
   }
 
   function post(activeDelta, reservedDelta, settledDelta) {
@@ -754,8 +769,16 @@ function lifecycle(input, foreignQuotes = []) {
         label,
         undefined,
         pricing,
-        releasedTaskCostUnits(label),
+        releasedTaskExposure(label),
       );
+    if (action === "markTaskAccountingUnavailable") {
+      requireThat(
+        step.metric === "duration" || step.metric === "cost",
+        `${label}: task accounting metric must be duration or cost`,
+      );
+      store.unavailableTaskAccounting.add(step.metric);
+      return result("facts_updated");
+    }
     if (action === "consumeSharedQuota") {
       requireThat(
         dimensions.includes(step.dimension) && step.quotaUnits !== undefined,
@@ -845,6 +868,7 @@ function lifecycle(input, foreignQuotes = []) {
         snapshot: reserved,
         quoteId,
         gross,
+        durationMinutes: decision.reservation.durationMinutes,
         pins: quote.pins,
         quotedQuota: quote.quota,
         noOverageControl: quote.noOverageControl,
@@ -1497,7 +1521,10 @@ function main() {
       const label = `${name} ${id}`;
       const resolved = resolve(input, label);
       validate(api, schemas.QuoteRequest, resolved.request, `${label} wire request`);
-      const actual = evaluate(resolved, label, checkOrder, undefined, 0n);
+      const actual = evaluate(resolved, label, checkOrder, undefined, {
+        durationMinutes: 0,
+        costUnits: 0n,
+      });
       if (name === "example-decisions-allowed.json") compare(actual.allowed, true, label);
       if (name === "example-decisions-denied.json") compare(actual.allowed, false, label);
       compare(actual, expected, label);

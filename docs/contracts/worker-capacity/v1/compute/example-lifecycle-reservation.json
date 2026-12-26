@@ -5,7 +5,11 @@
       "id": "ambiguous-allocation-reconciles-and-releases-once",
       "input": {
         "base": "oracle-always-free",
-        "overrides": {}
+        "overrides": {
+          "policy": {
+            "perTask": { "maxDurationMinutes": 120 }
+          }
+        }
       },
       "steps": [
         {
@@ -6232,7 +6236,14 @@
     },
     {
       "id": "sequential-allocation-cannot-exceed-cumulative-task-budget",
-      "input": { "base": "oracle-always-free", "overrides": {} },
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": {
+          "policy": {
+            "perTask": { "maxDurationMinutes": 120 }
+          }
+        }
+      },
       "steps": [
         {
           "input": { "action": "quote", "target": "one", "quoteId": "q_one" },
@@ -6653,6 +6664,936 @@
                 "remainingByKind": { "compute": "180", "storage": "12", "egress": "6" }
               }
             ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "sequential-allocation-cannot-exceed-cumulative-task-duration",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": {
+          "policy": {
+            "perTask": { "maxCostUnits": "125000" }
+          }
+        }
+      },
+      "steps": [
+        {
+          "input": { "action": "quote", "target": "one", "quoteId": "q_one" },
+          "expected": {
+            "result": "allowed",
+            "reasonCodes": [],
+            "allocation": null,
+            "usageInEachScope": {
+              "activeLeases": 0,
+              "periodReservedCostUnits": "0",
+              "periodSettledCostUnits": "0",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 0,
+            "vendorCleanupCalls": 0,
+            "ledgerReleases": 0
+          }
+        },
+        {
+          "input": { "action": "allocate", "target": "one", "quoteId": "q_one" },
+          "expected": {
+            "result": "accepted",
+            "reasonCodes": [],
+            "allocation": {
+              "allocationId": "allocation_1",
+              "reservationId": "reservation_1",
+              "operationId": "operation_1",
+              "vendorIdempotencyKey": "vendor_key_1",
+              "revision": "1",
+              "expiresAt": "2026-12-17T11:00:00Z",
+              "cleanupDeadlineAt": "2026-12-17T11:20:00Z",
+              "state": "reserved",
+              "reservation": "held",
+              "releaseRequested": false,
+              "vendorId": null,
+              "cleanup": "not_required",
+              "settlement": "pending",
+              "settledCostUnits": null,
+              "settledBillableCostUnits": null,
+              "reasonCode": null
+            },
+            "usageInEachScope": {
+              "activeLeases": 1,
+              "periodReservedCostUnits": "62500",
+              "periodSettledCostUnits": "0",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 0,
+            "vendorCleanupCalls": 0,
+            "ledgerReleases": 0
+          }
+        },
+        {
+          "input": { "action": "dispatch", "target": "one" },
+          "expected": {
+            "result": "current",
+            "reasonCodes": [],
+            "allocation": {
+              "allocationId": "allocation_1",
+              "reservationId": "reservation_1",
+              "operationId": "operation_1",
+              "vendorIdempotencyKey": "vendor_key_1",
+              "revision": "2",
+              "expiresAt": "2026-12-17T11:00:00Z",
+              "cleanupDeadlineAt": "2026-12-17T11:20:00Z",
+              "state": "allocating",
+              "reservation": "held",
+              "releaseRequested": false,
+              "vendorId": null,
+              "cleanup": "pending",
+              "settlement": "pending",
+              "settledCostUnits": null,
+              "settledBillableCostUnits": null,
+              "reasonCode": null
+            },
+            "usageInEachScope": {
+              "activeLeases": 1,
+              "periodReservedCostUnits": "62500",
+              "periodSettledCostUnits": "0",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 0,
+            "ledgerReleases": 0
+          }
+        },
+        {
+          "input": {
+            "action": "reconcile",
+            "target": "one",
+            "reconcileAs": "allocated",
+            "vendorId": "vendor_instance_one",
+            "billingBinding": {
+              "accountId": "oracle_account_demo",
+              "mode": "always_free",
+              "entitlementId": "oracle_entitlement_demo"
+            },
+            "operationId": "operation_1"
+          },
+          "expected": {
+            "result": "current",
+            "reasonCodes": [],
+            "allocation": {
+              "allocationId": "allocation_1",
+              "reservationId": "reservation_1",
+              "operationId": "operation_1",
+              "vendorIdempotencyKey": "vendor_key_1",
+              "revision": "3",
+              "expiresAt": "2026-12-17T11:00:00Z",
+              "cleanupDeadlineAt": "2026-12-17T11:20:00Z",
+              "state": "allocated",
+              "reservation": "held",
+              "releaseRequested": false,
+              "vendorId": "vendor_instance_one",
+              "cleanup": "pending",
+              "settlement": "pending",
+              "settledCostUnits": null,
+              "settledBillableCostUnits": null,
+              "reasonCode": null
+            },
+            "usageInEachScope": {
+              "activeLeases": 1,
+              "periodReservedCostUnits": "62500",
+              "periodSettledCostUnits": "0",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 0,
+            "ledgerReleases": 0
+          }
+        },
+        {
+          "input": { "action": "release", "target": "one" },
+          "expected": {
+            "result": "current",
+            "reasonCodes": [],
+            "allocation": {
+              "allocationId": "allocation_1",
+              "reservationId": "reservation_1",
+              "operationId": "operation_1",
+              "vendorIdempotencyKey": "vendor_key_1",
+              "revision": "4",
+              "expiresAt": "2026-12-17T11:00:00Z",
+              "cleanupDeadlineAt": "2026-12-17T11:20:00Z",
+              "state": "release_pending",
+              "reservation": "held",
+              "releaseRequested": true,
+              "vendorId": "vendor_instance_one",
+              "cleanup": "pending",
+              "settlement": "pending",
+              "settledCostUnits": null,
+              "settledBillableCostUnits": null,
+              "reasonCode": null
+            },
+            "usageInEachScope": {
+              "activeLeases": 1,
+              "periodReservedCostUnits": "62500",
+              "periodSettledCostUnits": "0",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 1,
+            "ledgerReleases": 0
+          }
+        },
+        {
+          "input": {
+            "action": "cleanupObservation",
+            "target": "one",
+            "observation": {
+              "freshness": "authoritative",
+              "cleanup": "instance_and_volumes_deleted",
+              "settledCostUnits": "62500",
+              "ownedVolumesDisposed": false,
+              "settledBillableCostUnits": "0",
+              "billingBinding": {
+                "accountId": "oracle_account_demo",
+                "mode": "always_free",
+                "entitlementId": "oracle_entitlement_demo"
+              },
+              "operationId": "operation_1",
+              "vendorId": "vendor_instance_one"
+            }
+          },
+          "expected": {
+            "result": "current",
+            "reasonCodes": [],
+            "allocation": {
+              "allocationId": "allocation_1",
+              "reservationId": "reservation_1",
+              "operationId": "operation_1",
+              "vendorIdempotencyKey": "vendor_key_1",
+              "revision": "5",
+              "expiresAt": "2026-12-17T11:00:00Z",
+              "cleanupDeadlineAt": "2026-12-17T11:20:00Z",
+              "state": "released",
+              "reservation": "released",
+              "releaseRequested": true,
+              "vendorId": "vendor_instance_one",
+              "cleanup": "confirmed",
+              "settlement": "confirmed",
+              "settledCostUnits": "62500",
+              "settledBillableCostUnits": "0",
+              "reasonCode": null
+            },
+            "usageInEachScope": {
+              "activeLeases": 0,
+              "periodReservedCostUnits": "0",
+              "periodSettledCostUnits": "62500",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 1,
+            "ledgerReleases": 1
+          }
+        },
+        {
+          "input": {
+            "action": "quote",
+            "target": "two",
+            "quoteId": "q_two",
+            "at": "2026-12-17T10:06:00Z"
+          },
+          "expected": {
+            "result": "denied",
+            "reasonCodes": ["per_task_duration_exceeded"],
+            "allocation": null,
+            "usageInEachScope": {
+              "activeLeases": 0,
+              "periodReservedCostUnits": "0",
+              "periodSettledCostUnits": "62500",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 1,
+            "ledgerReleases": 1
+          }
+        },
+        {
+          "input": {
+            "action": "allocate",
+            "target": "two",
+            "quoteId": "q_two",
+            "at": "2026-12-17T10:06:01Z"
+          },
+          "expected": {
+            "result": "QUOTE_MISMATCH",
+            "reasonCodes": [],
+            "allocation": null,
+            "usageInEachScope": {
+              "activeLeases": 0,
+              "periodReservedCostUnits": "0",
+              "periodSettledCostUnits": "62500",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 1,
+            "ledgerReleases": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "unavailable-cumulative-duration-denies-sequential-allocation",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": {
+          "policy": {
+            "perTask": { "maxDurationMinutes": 120, "maxCostUnits": "125000" }
+          }
+        }
+      },
+      "steps": [
+        {
+          "input": { "action": "quote", "target": "one", "quoteId": "q_one" },
+          "expected": {
+            "result": "allowed",
+            "reasonCodes": [],
+            "allocation": null,
+            "usageInEachScope": {
+              "activeLeases": 0,
+              "periodReservedCostUnits": "0",
+              "periodSettledCostUnits": "0",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 0,
+            "vendorCleanupCalls": 0,
+            "ledgerReleases": 0
+          }
+        },
+        {
+          "input": { "action": "allocate", "target": "one", "quoteId": "q_one" },
+          "expected": {
+            "result": "accepted",
+            "reasonCodes": [],
+            "allocation": {
+              "allocationId": "allocation_1",
+              "reservationId": "reservation_1",
+              "operationId": "operation_1",
+              "vendorIdempotencyKey": "vendor_key_1",
+              "revision": "1",
+              "expiresAt": "2026-12-17T11:00:00Z",
+              "cleanupDeadlineAt": "2026-12-17T11:20:00Z",
+              "state": "reserved",
+              "reservation": "held",
+              "releaseRequested": false,
+              "vendorId": null,
+              "cleanup": "not_required",
+              "settlement": "pending",
+              "settledCostUnits": null,
+              "settledBillableCostUnits": null,
+              "reasonCode": null
+            },
+            "usageInEachScope": {
+              "activeLeases": 1,
+              "periodReservedCostUnits": "62500",
+              "periodSettledCostUnits": "0",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 0,
+            "vendorCleanupCalls": 0,
+            "ledgerReleases": 0
+          }
+        },
+        {
+          "input": { "action": "dispatch", "target": "one" },
+          "expected": {
+            "result": "current",
+            "reasonCodes": [],
+            "allocation": {
+              "allocationId": "allocation_1",
+              "reservationId": "reservation_1",
+              "operationId": "operation_1",
+              "vendorIdempotencyKey": "vendor_key_1",
+              "revision": "2",
+              "expiresAt": "2026-12-17T11:00:00Z",
+              "cleanupDeadlineAt": "2026-12-17T11:20:00Z",
+              "state": "allocating",
+              "reservation": "held",
+              "releaseRequested": false,
+              "vendorId": null,
+              "cleanup": "pending",
+              "settlement": "pending",
+              "settledCostUnits": null,
+              "settledBillableCostUnits": null,
+              "reasonCode": null
+            },
+            "usageInEachScope": {
+              "activeLeases": 1,
+              "periodReservedCostUnits": "62500",
+              "periodSettledCostUnits": "0",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 0,
+            "ledgerReleases": 0
+          }
+        },
+        {
+          "input": {
+            "action": "reconcile",
+            "target": "one",
+            "reconcileAs": "allocated",
+            "vendorId": "vendor_instance_one",
+            "billingBinding": {
+              "accountId": "oracle_account_demo",
+              "mode": "always_free",
+              "entitlementId": "oracle_entitlement_demo"
+            },
+            "operationId": "operation_1"
+          },
+          "expected": {
+            "result": "current",
+            "reasonCodes": [],
+            "allocation": {
+              "allocationId": "allocation_1",
+              "reservationId": "reservation_1",
+              "operationId": "operation_1",
+              "vendorIdempotencyKey": "vendor_key_1",
+              "revision": "3",
+              "expiresAt": "2026-12-17T11:00:00Z",
+              "cleanupDeadlineAt": "2026-12-17T11:20:00Z",
+              "state": "allocated",
+              "reservation": "held",
+              "releaseRequested": false,
+              "vendorId": "vendor_instance_one",
+              "cleanup": "pending",
+              "settlement": "pending",
+              "settledCostUnits": null,
+              "settledBillableCostUnits": null,
+              "reasonCode": null
+            },
+            "usageInEachScope": {
+              "activeLeases": 1,
+              "periodReservedCostUnits": "62500",
+              "periodSettledCostUnits": "0",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 0,
+            "ledgerReleases": 0
+          }
+        },
+        {
+          "input": { "action": "release", "target": "one" },
+          "expected": {
+            "result": "current",
+            "reasonCodes": [],
+            "allocation": {
+              "allocationId": "allocation_1",
+              "reservationId": "reservation_1",
+              "operationId": "operation_1",
+              "vendorIdempotencyKey": "vendor_key_1",
+              "revision": "4",
+              "expiresAt": "2026-12-17T11:00:00Z",
+              "cleanupDeadlineAt": "2026-12-17T11:20:00Z",
+              "state": "release_pending",
+              "reservation": "held",
+              "releaseRequested": true,
+              "vendorId": "vendor_instance_one",
+              "cleanup": "pending",
+              "settlement": "pending",
+              "settledCostUnits": null,
+              "settledBillableCostUnits": null,
+              "reasonCode": null
+            },
+            "usageInEachScope": {
+              "activeLeases": 1,
+              "periodReservedCostUnits": "62500",
+              "periodSettledCostUnits": "0",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 1,
+            "ledgerReleases": 0
+          }
+        },
+        {
+          "input": {
+            "action": "cleanupObservation",
+            "target": "one",
+            "observation": {
+              "freshness": "authoritative",
+              "cleanup": "instance_and_volumes_deleted",
+              "settledCostUnits": "62500",
+              "ownedVolumesDisposed": false,
+              "settledBillableCostUnits": "0",
+              "billingBinding": {
+                "accountId": "oracle_account_demo",
+                "mode": "always_free",
+                "entitlementId": "oracle_entitlement_demo"
+              },
+              "operationId": "operation_1",
+              "vendorId": "vendor_instance_one"
+            }
+          },
+          "expected": {
+            "result": "current",
+            "reasonCodes": [],
+            "allocation": {
+              "allocationId": "allocation_1",
+              "reservationId": "reservation_1",
+              "operationId": "operation_1",
+              "vendorIdempotencyKey": "vendor_key_1",
+              "revision": "5",
+              "expiresAt": "2026-12-17T11:00:00Z",
+              "cleanupDeadlineAt": "2026-12-17T11:20:00Z",
+              "state": "released",
+              "reservation": "released",
+              "releaseRequested": true,
+              "vendorId": "vendor_instance_one",
+              "cleanup": "confirmed",
+              "settlement": "confirmed",
+              "settledCostUnits": "62500",
+              "settledBillableCostUnits": "0",
+              "reasonCode": null
+            },
+            "usageInEachScope": {
+              "activeLeases": 0,
+              "periodReservedCostUnits": "0",
+              "periodSettledCostUnits": "62500",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 1,
+            "ledgerReleases": 1
+          }
+        },
+        {
+          "input": {
+            "action": "quote",
+            "target": "two",
+            "quoteId": "q_two",
+            "at": "2026-12-17T10:06:00Z"
+          },
+          "expected": {
+            "result": "allowed",
+            "reasonCodes": [],
+            "allocation": null,
+            "usageInEachScope": {
+              "activeLeases": 0,
+              "periodReservedCostUnits": "0",
+              "periodSettledCostUnits": "62500",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 1,
+            "ledgerReleases": 1
+          }
+        },
+        {
+          "input": {
+            "action": "markTaskAccountingUnavailable",
+            "target": "one",
+            "metric": "duration"
+          },
+          "expected": {
+            "result": "facts_updated",
+            "reasonCodes": [],
+            "allocation": null,
+            "usageInEachScope": {
+              "activeLeases": 0,
+              "periodReservedCostUnits": "0",
+              "periodSettledCostUnits": "62500",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 1,
+            "ledgerReleases": 1
+          }
+        },
+        {
+          "input": {
+            "action": "quote",
+            "target": "three",
+            "quoteId": "q_three",
+            "at": "2026-12-17T10:06:01Z"
+          },
+          "expected": {
+            "result": "denied",
+            "reasonCodes": ["per_task_duration_exceeded"],
+            "allocation": null,
+            "usageInEachScope": {
+              "activeLeases": 0,
+              "periodReservedCostUnits": "0",
+              "periodSettledCostUnits": "62500",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 1,
+            "ledgerReleases": 1
+          }
+        },
+        {
+          "input": {
+            "action": "allocate",
+            "target": "two",
+            "quoteId": "q_two",
+            "at": "2026-12-17T10:06:02Z"
+          },
+          "expected": {
+            "result": "denied",
+            "reasonCodes": ["per_task_duration_exceeded"],
+            "allocation": null,
+            "usageInEachScope": {
+              "activeLeases": 0,
+              "periodReservedCostUnits": "0",
+              "periodSettledCostUnits": "62500",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 1,
+            "ledgerReleases": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "unavailable-cumulative-cost-denies-sequential-allocation",
+      "input": {
+        "base": "oracle-always-free",
+        "overrides": {
+          "policy": {
+            "perTask": { "maxDurationMinutes": 120, "maxCostUnits": "125000" }
+          }
+        }
+      },
+      "steps": [
+        {
+          "input": { "action": "quote", "target": "one", "quoteId": "q_one" },
+          "expected": {
+            "result": "allowed",
+            "reasonCodes": [],
+            "allocation": null,
+            "usageInEachScope": {
+              "activeLeases": 0,
+              "periodReservedCostUnits": "0",
+              "periodSettledCostUnits": "0",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 0,
+            "vendorCleanupCalls": 0,
+            "ledgerReleases": 0
+          }
+        },
+        {
+          "input": { "action": "allocate", "target": "one", "quoteId": "q_one" },
+          "expected": {
+            "result": "accepted",
+            "reasonCodes": [],
+            "allocation": {
+              "allocationId": "allocation_1",
+              "reservationId": "reservation_1",
+              "operationId": "operation_1",
+              "vendorIdempotencyKey": "vendor_key_1",
+              "revision": "1",
+              "expiresAt": "2026-12-17T11:00:00Z",
+              "cleanupDeadlineAt": "2026-12-17T11:20:00Z",
+              "state": "reserved",
+              "reservation": "held",
+              "releaseRequested": false,
+              "vendorId": null,
+              "cleanup": "not_required",
+              "settlement": "pending",
+              "settledCostUnits": null,
+              "settledBillableCostUnits": null,
+              "reasonCode": null
+            },
+            "usageInEachScope": {
+              "activeLeases": 1,
+              "periodReservedCostUnits": "62500",
+              "periodSettledCostUnits": "0",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 0,
+            "vendorCleanupCalls": 0,
+            "ledgerReleases": 0
+          }
+        },
+        {
+          "input": { "action": "dispatch", "target": "one" },
+          "expected": {
+            "result": "current",
+            "reasonCodes": [],
+            "allocation": {
+              "allocationId": "allocation_1",
+              "reservationId": "reservation_1",
+              "operationId": "operation_1",
+              "vendorIdempotencyKey": "vendor_key_1",
+              "revision": "2",
+              "expiresAt": "2026-12-17T11:00:00Z",
+              "cleanupDeadlineAt": "2026-12-17T11:20:00Z",
+              "state": "allocating",
+              "reservation": "held",
+              "releaseRequested": false,
+              "vendorId": null,
+              "cleanup": "pending",
+              "settlement": "pending",
+              "settledCostUnits": null,
+              "settledBillableCostUnits": null,
+              "reasonCode": null
+            },
+            "usageInEachScope": {
+              "activeLeases": 1,
+              "periodReservedCostUnits": "62500",
+              "periodSettledCostUnits": "0",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 0,
+            "ledgerReleases": 0
+          }
+        },
+        {
+          "input": {
+            "action": "reconcile",
+            "target": "one",
+            "reconcileAs": "allocated",
+            "vendorId": "vendor_instance_one",
+            "billingBinding": {
+              "accountId": "oracle_account_demo",
+              "mode": "always_free",
+              "entitlementId": "oracle_entitlement_demo"
+            },
+            "operationId": "operation_1"
+          },
+          "expected": {
+            "result": "current",
+            "reasonCodes": [],
+            "allocation": {
+              "allocationId": "allocation_1",
+              "reservationId": "reservation_1",
+              "operationId": "operation_1",
+              "vendorIdempotencyKey": "vendor_key_1",
+              "revision": "3",
+              "expiresAt": "2026-12-17T11:00:00Z",
+              "cleanupDeadlineAt": "2026-12-17T11:20:00Z",
+              "state": "allocated",
+              "reservation": "held",
+              "releaseRequested": false,
+              "vendorId": "vendor_instance_one",
+              "cleanup": "pending",
+              "settlement": "pending",
+              "settledCostUnits": null,
+              "settledBillableCostUnits": null,
+              "reasonCode": null
+            },
+            "usageInEachScope": {
+              "activeLeases": 1,
+              "periodReservedCostUnits": "62500",
+              "periodSettledCostUnits": "0",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 0,
+            "ledgerReleases": 0
+          }
+        },
+        {
+          "input": { "action": "release", "target": "one" },
+          "expected": {
+            "result": "current",
+            "reasonCodes": [],
+            "allocation": {
+              "allocationId": "allocation_1",
+              "reservationId": "reservation_1",
+              "operationId": "operation_1",
+              "vendorIdempotencyKey": "vendor_key_1",
+              "revision": "4",
+              "expiresAt": "2026-12-17T11:00:00Z",
+              "cleanupDeadlineAt": "2026-12-17T11:20:00Z",
+              "state": "release_pending",
+              "reservation": "held",
+              "releaseRequested": true,
+              "vendorId": "vendor_instance_one",
+              "cleanup": "pending",
+              "settlement": "pending",
+              "settledCostUnits": null,
+              "settledBillableCostUnits": null,
+              "reasonCode": null
+            },
+            "usageInEachScope": {
+              "activeLeases": 1,
+              "periodReservedCostUnits": "62500",
+              "periodSettledCostUnits": "0",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 1,
+            "ledgerReleases": 0
+          }
+        },
+        {
+          "input": {
+            "action": "cleanupObservation",
+            "target": "one",
+            "observation": {
+              "freshness": "authoritative",
+              "cleanup": "instance_and_volumes_deleted",
+              "settledCostUnits": "62500",
+              "ownedVolumesDisposed": false,
+              "settledBillableCostUnits": "0",
+              "billingBinding": {
+                "accountId": "oracle_account_demo",
+                "mode": "always_free",
+                "entitlementId": "oracle_entitlement_demo"
+              },
+              "operationId": "operation_1",
+              "vendorId": "vendor_instance_one"
+            }
+          },
+          "expected": {
+            "result": "current",
+            "reasonCodes": [],
+            "allocation": {
+              "allocationId": "allocation_1",
+              "reservationId": "reservation_1",
+              "operationId": "operation_1",
+              "vendorIdempotencyKey": "vendor_key_1",
+              "revision": "5",
+              "expiresAt": "2026-12-17T11:00:00Z",
+              "cleanupDeadlineAt": "2026-12-17T11:20:00Z",
+              "state": "released",
+              "reservation": "released",
+              "releaseRequested": true,
+              "vendorId": "vendor_instance_one",
+              "cleanup": "confirmed",
+              "settlement": "confirmed",
+              "settledCostUnits": "62500",
+              "settledBillableCostUnits": "0",
+              "reasonCode": null
+            },
+            "usageInEachScope": {
+              "activeLeases": 0,
+              "periodReservedCostUnits": "0",
+              "periodSettledCostUnits": "62500",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 1,
+            "ledgerReleases": 1
+          }
+        },
+        {
+          "input": {
+            "action": "quote",
+            "target": "two",
+            "quoteId": "q_two",
+            "at": "2026-12-17T10:06:00Z"
+          },
+          "expected": {
+            "result": "allowed",
+            "reasonCodes": [],
+            "allocation": null,
+            "usageInEachScope": {
+              "activeLeases": 0,
+              "periodReservedCostUnits": "0",
+              "periodSettledCostUnits": "62500",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 1,
+            "ledgerReleases": 1
+          }
+        },
+        {
+          "input": {
+            "action": "markTaskAccountingUnavailable",
+            "target": "one",
+            "metric": "cost"
+          },
+          "expected": {
+            "result": "facts_updated",
+            "reasonCodes": [],
+            "allocation": null,
+            "usageInEachScope": {
+              "activeLeases": 0,
+              "periodReservedCostUnits": "0",
+              "periodSettledCostUnits": "62500",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 1,
+            "ledgerReleases": 1
+          }
+        },
+        {
+          "input": {
+            "action": "quote",
+            "target": "three",
+            "quoteId": "q_three",
+            "at": "2026-12-17T10:06:01Z"
+          },
+          "expected": {
+            "result": "denied",
+            "reasonCodes": ["per_task_budget_exceeded"],
+            "allocation": null,
+            "usageInEachScope": {
+              "activeLeases": 0,
+              "periodReservedCostUnits": "0",
+              "periodSettledCostUnits": "62500",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 1,
+            "ledgerReleases": 1
+          }
+        },
+        {
+          "input": {
+            "action": "allocate",
+            "target": "two",
+            "quoteId": "q_two",
+            "at": "2026-12-17T10:06:02Z"
+          },
+          "expected": {
+            "result": "denied",
+            "reasonCodes": ["per_task_budget_exceeded"],
+            "allocation": null,
+            "usageInEachScope": {
+              "activeLeases": 0,
+              "periodReservedCostUnits": "0",
+              "periodSettledCostUnits": "62500",
+              "periodBillableCostUnits": "0",
+              "suspended": false
+            },
+            "vendorAllocateCalls": 1,
+            "vendorCleanupCalls": 1,
+            "ledgerReleases": 1
           }
         }
       ]

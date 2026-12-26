@@ -471,7 +471,8 @@
                 "cleanupObservation",
                 "expire",
                 "consumeSharedQuota",
-                "replaceProviderPins"
+                "replaceProviderPins",
+                "markTaskAccountingUnavailable"
               ]
             },
             "target": { "$ref": "#/$defs/text" },
@@ -488,6 +489,7 @@
               "enum": ["compute", "storage", "egress"]
             },
             "quotaUnits": { "$ref": "#/$defs/count" },
+            "metric": { "enum": ["duration", "cost"] },
             "providerPins": { "$ref": "#/$defs/billingBinding" },
             "replacementQuota": {
               "$ref": "#/$defs/quotaProperties",
@@ -545,6 +547,16 @@
               },
               "then": {
                 "required": ["providerPins"]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "action": { "const": "markTaskAccountingUnavailable" }
+                }
+              },
+              "then": {
+                "required": ["metric"]
               }
             },
             {

@@ -15,10 +15,12 @@ paths:
         Before a fresh quote, apply due cleanup-deadline suspensions for held allocations
         that may have been dispatched and lack confirmed cleanup. A provably unsent hold
         does not trigger suspension but still counts against admission limits until cancelled.
-        Evaluate per-task budget against cumulative gross: final settled gross from prior
-        released allocations on the same scoped issue and lease plus incoming gross. If durable
-        cumulative accounting cannot demonstrate that exposure, deny sequential replacement
-        under the same task budget.
+        Evaluate per-task duration and budget cumulatively on the same scoped issue and lease.
+        Cumulative duration is the admitted duration of prior released allocations dispatched
+        and bound to a resource plus incoming duration. Cumulative cost is final settled gross
+        from prior released allocations plus incoming gross. If durable duration or cost
+        history cannot demonstrate prior exposure, deny the corresponding per-task rule rather
+        than assuming zero.
       requestBody:
         required: true
         content:
@@ -46,8 +48,8 @@ paths:
         different parameters before any quote lookup. A matching accepted replay of a
         provably unsent reserved allocation at or after expiresAt first applies the due
         zero-settlement cancellation and returns the released snapshot; repeats do not hold or
-        return quota again. For a first allocation, revalidate cumulative per-task gross
-        against prior released settled gross plus incoming gross. Look up quotes only in the
+        return quota again. For a first allocation, revalidate cumulative per-task duration and
+        gross against prior released exposure plus incoming values. Look up quotes only in the
         authorized scope. Missing, foreign, or different-intent or different-lease
         quotes return the same QUOTE_MISMATCH before any live-lease conflict. A matching quote
         for a second live allocation returns INTENT_CONFLICT. Apply due cleanup-deadline
