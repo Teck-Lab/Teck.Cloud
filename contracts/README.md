@@ -2,13 +2,15 @@
 
 Each domain owns its wire formats and examples. The path is
 `contracts/<domain>/<transport>/<version>/`. An HTTP version can stay stable
-while an internal RPC evolves independently.
+while an internal RPC evolves independently. Worker Capacity's approved K1
+kickoff contract remains at its existing `docs/contracts/worker-capacity/v1/`
+path.
 
-| Domain                                                 | HTTP                                                         | Internal RPC                                                           | Events                                     | Examples                                      |
-| ------------------------------------------------------ | ------------------------------------------------------------ | ---------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------- |
-| [Commerce](commerce/README.md)                         | [Customer and admin v1](commerce/http/v1/)                   | [Active v2](commerce/grpc/v2/) · [Compatibility v1](commerce/grpc/v1/) | [License events](commerce/events/v1/)      | [Fixtures](commerce/examples/v1/)             |
-| [Dedicated PostgreSQL](dedicated-postgresql/README.md) | [Draft v1](dedicated-postgresql/http/v1/openapi.yaml)        | —                                                                      | [SignalR](dedicated-postgresql/events/v1/) | [Fixtures](dedicated-postgresql/examples/v1/) |
-| [Worker Capacity](worker-capacity/README.md)           | [Lease and handoff v1](worker-capacity/http/v1/openapi.yaml) | —                                                                      | —                                          | [Fixtures](worker-capacity/examples/v1/)      |
+| Domain                                                            | HTTP                                                                      | Internal RPC                                                           | Events                                     | Examples                                          |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------- |
+| [Commerce](commerce/README.md)                                    | [Customer and admin v1](commerce/http/v1/)                                | [Active v2](commerce/grpc/v2/) · [Compatibility v1](commerce/grpc/v1/) | [License events](commerce/events/v1/)      | [Fixtures](commerce/examples/v1/)                 |
+| [Dedicated PostgreSQL](dedicated-postgresql/README.md)            | [Draft v1](dedicated-postgresql/http/v1/openapi.yaml)                     | —                                                                      | [SignalR](dedicated-postgresql/events/v1/) | [Fixtures](dedicated-postgresql/examples/v1/)     |
+| [Worker Capacity](../docs/contracts/worker-capacity/v1/README.md) | [Lease and handoff v1](../docs/contracts/worker-capacity/v1/openapi.yaml) | —                                                                      | —                                          | [Fixtures](../docs/contracts/worker-capacity/v1/) |
 
 The Commerce web clients use the checked-in gateway contracts. FastEndpoints
 generates the running services' OpenAPI documents. See the

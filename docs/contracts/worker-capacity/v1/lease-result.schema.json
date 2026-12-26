@@ -427,7 +427,7 @@
       "$ref": "#/$defs/sendConsumeOk"
     },
     "sendConsumeOk": {
-      "description": "Definite one-time managed-send consumption for the trusted helper's fresh invocation only. Not a lease, handoff grant or reissuable permit.",
+      "description": "Tolerant client decoding schema for a definite one-time managed-send consumption bound to the trusted helper's fresh invocation only. Not a lease, handoff grant or reissuable permit; unknown safe additive fields remain decodable while protected fields are forbidden recursively. Producers emit sendConsumeOkProducer instead.",
       "type": "object",
       "required": ["version", "outcome", "invocationId", "leaseId", "generation", "submissionId"],
       "properties": {
@@ -473,11 +473,43 @@
         "$ref": "#/$defs/sendConsumeExtension"
       }
     },
+    "sendConsumeOkProducer": {
+      "description": "Exact six-field HTTP 200 success the service producer MUST emit for lease_consume_send. Closed: no extensions, arrays or additional fields. Clients keep tolerant sendConsumeOk decoding; this closure is the producer obligation only.",
+      "type": "object",
+      "required": ["version", "outcome", "invocationId", "leaseId", "generation", "submissionId"],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "outcome": {
+          "const": "ok"
+        },
+        "invocationId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "leaseId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "submissionId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "additionalProperties": false
+    },
     "sendConsumeExtension": {
       "description": "Additive data must never smuggle a second lease, code, authority or grant material, including inside arrays.",
       "properties": {
         "handoff": false,
         "target": false,
+        "submissionId": false,
         "nativeIdempotencyKey": false,
         "correlationMarker": false,
         "agentId": false,

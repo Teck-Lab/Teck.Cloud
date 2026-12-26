@@ -6,24 +6,22 @@ import { parse } from "yaml";
 
 const root =
   process.env.TECK_WORKER_CAPACITY_CONTRACT_ROOT ??
-  path.resolve(import.meta.dirname, "../contracts/worker-capacity");
-const http = path.join(root, "http/v1");
-const examplesDir = path.join(root, "examples/v1");
-const read = (file, directory = root) => fs.readFileSync(path.join(directory, file), "utf8");
-const api = parse(read("openapi.yaml", http));
+  path.resolve(import.meta.dirname, "../docs/contracts/worker-capacity/v1");
+const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
+const api = parse(read("openapi.yaml"));
 const documents = new Map();
 const examples = new Map();
-for (const file of fs.readdirSync(http)) {
+for (const file of fs.readdirSync(root)) {
   if (file.endsWith(".schema.json")) {
-    const schema = JSON.parse(read(file, http));
+    const schema = JSON.parse(read(file));
     assert.equal(schema.$schema, "https://json-schema.org/draft/2020-12/schema");
     assert.equal(schema.$id, `https://api.teck.cloud/contracts/worker-capacity/v1/${file}`);
     documents.set(file, schema);
   }
 }
-for (const file of fs.readdirSync(examplesDir)) {
+for (const file of fs.readdirSync(root)) {
   if (file.startsWith("example-") && file.endsWith(".json")) {
-    examples.set(file.slice(8, -5), JSON.parse(read(file, examplesDir)));
+    examples.set(file.slice(8, -5), JSON.parse(read(file)));
   }
 }
 const used = new Set();
@@ -87,6 +85,13 @@ function matches(schema, value, document = api, depth = 0) {
       !value.every((item) => matches(schema.items, item, document, depth + 1))
     )
       return false;
+    if (schema.contains !== undefined) {
+      const count = value.filter((item) =>
+        matches(schema.contains, item, document, depth + 1),
+      ).length;
+      if (count < (schema.minContains ?? 1)) return false;
+      if (schema.maxContains !== undefined && count > schema.maxContains) return false;
+    }
   } else if (typeof value === "string") {
     if (
       value.length < schema.minLength ||
@@ -196,7 +201,7 @@ function checkRules() {
     "send CAS":
       "Atomically consume the unspent authorization on the still-held persisted claim using the original claim input generation and submission, without changing lease generation.",
     "definite send":
-      "Only a definite HTTP 200 success bound to the fresh invocation ID permits that invocation to make one native call, with retries and redirect replay disabled.",
+      "Only a definite HTTP 200 success bound to the fresh invocation ID, made while trusted sender time is strictly before `sendDeadlineAt` immediately before writing, permits that invocation to make one native call, with retries and redirect replay disabled.",
     "grant replay":
       "Reusing the original grant cannot spend it again, including after restart or through another sender instance.",
     "send uncertainty":
@@ -209,6 +214,49 @@ function checkRules() {
       "Compare supplied generation first (`stale_generation`), then prior consumption (`claim_consumed`), then nonready, cancelled, released-unclaimed, expired or untrustworthy readiness (`not_ready`).",
     "MCP error redaction":
       "The task-isolated helper/client MUST replace all raw MCP transport, protocol and tool errors with one generic safe failure before exposing anything to the model.",
+    "helper consume pre-lookup":
+      "Pre-lookup validation covers only helper ingress shape, the closed helper request, the proof transcript and signature, audience, operation, arguments digest, active non-revoked enrollment, live claimant binding and authority, and operation scope.",
+    "helper consume no pre-lookup lookup":
+      "It atomically consumes the single-use enrollment nonce durably across restart/replicas before any protected lookup and never resolves a lease or persists a claim comparison.",
+    "helper consume persisted ordering":
+      "Only after pre-lookup validation succeeds, resolve the unique persisted claim by validated tenant/workspace/issue/leaseId and authenticated original claimant leader run; never look it up by submission or invocation.",
+    "helper consume comparison":
+      "Require that claim to be still-held, `handoff_unconfirmed`, unspent and owned by that authenticated original claimant leader run, with its persisted granted target, marker, key, intent fingerprint, original claim input generation and submission, live non-revoked claimant authority and trusted `now < sendDeadlineAt`; compare the supplied `generation`, `submissionId` and fresh `invocationId` only against those persisted values.",
+    "helper consume CAS":
+      "After lookup and comparison, in one durable guarded CAS that does not change lease state or generation, consume the unspent authorization and bind it to that fresh `invocationId`.",
+    "helper consume generic denial":
+      'Absence, foreign or other-run claim, mismatch, prior consumption, revocation, expiry, deadline reached or failed CAS returns the same generic 403 `{"error":"request_failed"}` with no business result, protected output, native call or rearm.',
+    "producer six-field":
+      "The service producer MUST emit only that closed six-field `sendConsumeOkProducer` object with no extensions, arrays or additional properties.",
+    "tolerant client decoding":
+      "Clients MUST keep tolerant additive decoding of unknown safe fields with `sendConsumeOk`/`lease_consume_send`, ignoring them as authority and never rejecting future additive non-protected fields; any missing, mismatched or unknown outcome/code, or any protected or grant field anywhere in the response, fails closed and never authorizes a native call.",
+    "producer compatibility":
+      "The producer's closed six-field `sendConsumeOkProducer` success limit and clients' tolerant additive decoding of `sendConsumeOk`/`lease_consume_send` are distinct obligations: emitting extra fields from the service or narrowing the tolerant client schema is a compatibility violation.",
+    "helper request closed":
+      "The closed helper arguments are exactly `issueId`, `leaseId`, `generation`, `submissionId` and `invocationId`; the closed helper request adds only `proof`, and both objects forbid every additional property.",
+    "K1 audience isolation":
+      "The v1 proof audience and transcript bind only the five advertised hooks and this private helper operation; browser audiences, operations and proofs never interchange and are not accepted here.",
+    "active lineage adoption":
+      "After a lost acknowledgement, a verified in-scope active native run may instead return the scoped `activeLineage` confirmation: `adoptionConfirmed: true`, a known nonterminal `activeState` (`queued`, `deferred`, `dispatched`, `running` or `waiting_local_directory`), `activeTaskId` matching exactly one projected attempt with that state and the authorized worker binding, `attempts` containing only known terminal attempts and known nonterminal attempts with every binding equal to the authorized worker scope, `unresolvedRetryProducer: false`, `quarantined: false` and `closed: false`.",
+    "active lineage adoption only":
+      "It confirms adoption into `delegated` only and never authorizes release, frees the slot, substitutes for terminal closure or permits a second submission.",
+    "foreign/quarantined nonclosure":
+      'Foreign, ambiguous, unreadable, unknown-state, quarantined or unresolved-producer lineage returns only generic `nonClosure` (`{"closed":false}`), even when a visible active or terminal successor exists.',
+    "closed lineage exclusive": "`closed: true` remains exclusive to `closedLineage`.",
+    "late retry active denied":
+      "an unresolved producer never yields `activeLineage` or `closedLineage`, even when a visible successor is active or terminal",
+    "send deadline before write":
+      "The sender MUST recheck trusted time strictly before `sendDeadlineAt` immediately before writing any native request; a consume success delivered or acted on at or after the deadline, or any unprovable trusted clock or authority state, makes zero native calls, reports only generic `request_failed` and retains any consumed claim without rearm or release.",
+    "send transport":
+      'The single native call MUST be one direct HTTPS `POST /api/issues/{issueId}/comments` to the verified pinned host, authenticated only by the task\'s own assignment-turn `MULTICA_TOKEN` (`mat_` bearer token), with matching `X-Workspace-ID`, `Content-Type: application/json`, `Idempotency-Key: <persisted nativeIdempotencyKey>` and JSON body `{"content": "<trusted sender-rendered one root inline mention of exactly the granted worker plus marker>"}`.',
+    "send transport one-shot":
+      "The helper MUST issue this native POST through a helper-owned one-shot HTTPS transport that writes exactly one request, uses a fresh non-reusable connection and non-rewindable body, validates TLS, and never follows redirects, retries, reuses a connection or rewinds or replays the body; any automatic resend is a second native submission.",
+    "send transport no CLI":
+      "Never use `multica issue comment add`, `cli.NewAPIClient` or the Go default `http.Client`: pinned v0.16.1",
+    "send acknowledgement 201":
+      "Only a fresh HTTP 201 Created response matching the exact issue, agent author, source task, root comment/type, rendered content and marker is a candidate acknowledgement; any 200 (including `Idempotent-Replayed: true`), 3xx, other status, malformed, mismatched, timed-out or unreadable response, or automatic replay is ambiguous and never authorizes another call.",
+    "send capability gap":
+      "If the approved host or installed helper runtime cannot establish this task-authenticated one-shot no-replay transport, record the exact capability gap and make zero live native calls; do not assume compliance.",
   };
   for (const [label, rule] of Object.entries(rules))
     assert.ok(readme.includes(rule), `missing ${label} in README`);
@@ -424,7 +472,11 @@ function checkApi() {
     content: media(input(`${consumeKey}_helper`)),
   });
   keysAre(helper.responses, ["200", ...failures]);
-  assert.deepEqual(helper.responses[200].content, media(result(consumeKey)));
+  assert.deepEqual(
+    helper.responses[200].content,
+    media(reference("lease-result", "sendConsumeOkProducer")),
+    "helper producer response schema",
+  );
   for (const status of failures)
     assert.deepEqual(helper.responses[status], {
       $ref: `#/components/responses/Failure${status}`,
@@ -641,12 +693,116 @@ function checkAuthority() {
 function checkManagedSend() {
   const ok = example("send-consume-ok");
   const replay = example("send-consume-replay-denied");
+  const revoked = example("send-consume-revoked");
+  const late = example("send-consume-late-dispatch");
+  const defs = documents.get("lease-result.schema.json").$defs;
+  const operationDefs = documents.get("lease-operation.schema.json").$defs;
+  const handoff = claim.handoff;
+  const successFields = [
+    "version",
+    "outcome",
+    "invocationId",
+    "leaseId",
+    "generation",
+    "submissionId",
+  ];
+  const consumeArgs = ["issueId", "leaseId", "generation", "submissionId", "invocationId"];
+
+  for (const [name, fields, withProof] of [
+    ["lease_consume_send", consumeArgs, false],
+    ["lease_consume_send_helper", [...consumeArgs, "proof"], true],
+  ]) {
+    const shape = operationDefs[name];
+    assert.equal(shape.type, "object", `${name} helper request object`);
+    assert.equal(shape.additionalProperties, false, `${name} helper request closed`);
+    keysAre(shape.properties, fields, `${name} helper request shape`);
+    assert.deepEqual(
+      [...shape.required].sort(),
+      [...fields].sort(),
+      `${name} helper request required`,
+    );
+    for (const field of ["issueId", "leaseId", "submissionId", "invocationId"]) {
+      assert.deepEqual(shape.properties[field], uuidRule, `${name} ${field}`);
+    }
+    assert.deepEqual(shape.properties.generation, generationRule, `${name} generation`);
+    if (withProof) {
+      assert.equal(shape.properties.proof.$ref, "launch-proof.schema.json", `${name} proof ref`);
+      assert.deepEqual(
+        shape.properties.proof.properties,
+        { operation: { const: consumeKey } },
+        `${name} proof operation`,
+      );
+    }
+  }
+  assert.ok(
+    !Object.hasOwn(operationDefs.lease_consume_send.properties, "proof"),
+    "helper arguments closed to proof",
+  );
+
+  const producer = defs.sendConsumeOkProducer;
+  assert.ok(producer, "producer success schema");
+  assert.equal(producer.type, "object", "producer success object");
+  assert.equal(producer.additionalProperties, false, "producer success closed to six fields");
+  assert.deepEqual(
+    [...producer.required].sort(),
+    [...successFields].sort(),
+    "producer success requires exactly six fields",
+  );
+  keysAre(producer.properties, successFields, "producer success six-field shape");
+  for (const field of successFields) {
+    assert.deepEqual(
+      producer.properties[field],
+      defs.sendConsumeOk.properties[field],
+      `producer success ${field} type`,
+    );
+  }
+  assert.deepEqual(
+    defs.lease_consume_send,
+    { $ref: "#/$defs/sendConsumeOk" },
+    "tolerant consume result reference",
+  );
+  assert.deepEqual(
+    defs.sendConsumeOk.additionalProperties,
+    { $ref: "#/$defs/sendConsumeExtension" },
+    "tolerant consume decoding",
+  );
+  assert.deepEqual(
+    defs.sendConsumeExtension.additionalProperties,
+    { $ref: "#/$defs/sendConsumeExtension" },
+    "recursive consume extension",
+  );
+  assert.deepEqual(
+    defs.sendConsumeExtension.items,
+    { $ref: "#/$defs/sendConsumeExtension" },
+    "array consume extension",
+  );
+
+  const pairKeys = {
+    "send-consume-ok": ["occurredAt", "dispatchCheckedAt", "request", "response", "dispatch"],
+    "send-consume-replay-denied": ["occurredAt", "request", "response", "dispatch"],
+    "send-consume-revoked": ["occurredAt", "revokedAt", "request", "response", "dispatch"],
+    "send-consume-late-dispatch": [
+      "occurredAt",
+      "dispatchCheckedAt",
+      "request",
+      "response",
+      "dispatch",
+      "helperFailure",
+    ],
+  };
   for (const [name, pair] of [
     ["send-consume-ok", ok],
     ["send-consume-replay-denied", replay],
+    ["send-consume-revoked", revoked],
+    ["send-consume-late-dispatch", late],
   ]) {
-    keysAre(pair, ["occurredAt", "request", "response"], `${name} pair`);
+    keysAre(pair, pairKeys[name], `${name} pair`);
     assert.ok(utc.test(pair.occurredAt), `${name} UTC clock`);
+    for (const field of ["dispatchCheckedAt", "revokedAt"]) {
+      if (Object.hasOwn(pair, field)) {
+        assert.ok(utc.test(pair[field]), `${name} ${field} UTC`);
+      }
+    }
     assert.ok(matches(input(`${consumeKey}_helper`), pair.request), `${name} helper input`);
     const { proof, ...args } = pair.request;
     assert.ok(matches(input(consumeKey), args), `${name} consume args`);
@@ -665,7 +821,125 @@ function checkManagedSend() {
     assert.equal(proof.issueId, args.issueId, `${name} consume proof issue`);
     assert.equal(proof.agentId, enrollment.agentId, `${name} consume enrolled agent`);
     assert.equal(proof.runId, enrollment.runId, `${name} consume leader run`);
+    assert.ok(
+      pair.dispatch &&
+        typeof pair.dispatch.authorized === "boolean" &&
+        Number.isSafeInteger(pair.dispatch.nativeCalls) &&
+        pair.dispatch.nativeCalls >= 0,
+      `${name} dispatch decision`,
+    );
   }
+
+  function checkSuccess(pair, name) {
+    assert.ok(
+      matches(result(consumeKey), pair.response) && matches(result(), pair.response),
+      `${name} result`,
+    );
+    assert.ok(
+      matches(reference("lease-result", "sendConsumeOkProducer"), pair.response),
+      `${name} producer six-field success`,
+    );
+    keysAre(pair.response, successFields, `${name} consume success shape`);
+    assert.equal(pair.response.version, 1, `${name} consume version`);
+    assert.equal(pair.response.outcome, "ok", `${name} consume outcome`);
+    assert.equal(
+      pair.response.invocationId,
+      pair.request.invocationId,
+      `${name} consume invocation echo`,
+    );
+    assert.equal(pair.response.leaseId, pair.request.leaseId, `${name} consume lease echo`);
+    assert.equal(
+      pair.response.generation,
+      pair.request.generation,
+      `${name} consume generation echo`,
+    );
+    assert.equal(
+      pair.response.submissionId,
+      pair.request.submissionId,
+      `${name} consume submission echo`,
+    );
+    assert.equal(
+      pair.response.generation,
+      agent.input.generation,
+      `${name} consume preserves input generation`,
+    );
+    assert.notEqual(
+      pair.response.generation,
+      claim.lease.generation,
+      `${name} consume never changes lease generation`,
+    );
+    assert.ok(
+      !matches(reference("lease-result", "sendConsumeOkProducer"), {
+        ...pair.response,
+        future: [{ ok: true }],
+      }),
+      `${name} producer success closed to extra fields`,
+    );
+    assert.ok(
+      matches(result(consumeKey), { ...pair.response, future: [{ ok: true }] }),
+      "additive consume response",
+    );
+  }
+  checkSuccess(ok, "send-consume-ok");
+  checkSuccess(late, "send-consume-late-dispatch");
+
+  const protectedFields = [
+    "handoff",
+    "target",
+    "nativeIdempotencyKey",
+    "correlationMarker",
+    "agentId",
+    "runtimeId",
+    "workspaceId",
+    "tenantId",
+    "proof",
+    "callback_token",
+    "callback_url",
+    "sendDeadlineAt",
+    "lease",
+    "code",
+    "submissionId",
+  ];
+  for (const field of protectedFields) {
+    assert.equal(
+      defs.sendConsumeExtension.properties[field],
+      false,
+      `consume extension must forbid ${field}`,
+    );
+    const leaked =
+      field === "submissionId"
+        ? handoff.submissionId
+        : (claim[field] ?? handoff[field] ?? handoff.target[field] ?? true);
+    assert.ok(
+      !matches(result(consumeKey), { ...ok.response, future: [{ [field]: leaked }] }) &&
+        !matches(reference("lease-result", "sendConsumeOkProducer"), {
+          ...ok.response,
+          future: [{ [field]: leaked }],
+        }),
+      `no ${field} in consume extension`,
+    );
+  }
+  for (const field of protectedFields.filter((name) => name !== "submissionId")) {
+    assert.equal(
+      defs.sendConsumeOk.properties[field],
+      false,
+      `consume success must forbid ${field}`,
+    );
+    const leaked = claim[field] ?? handoff[field] ?? handoff.target[field] ?? true;
+    assert.ok(
+      !matches(result(consumeKey), { ...ok.response, [field]: leaked }),
+      `consume success must forbid ${field}`,
+    );
+  }
+  assert.ok(
+    !matches(result(consumeKey), { ...ok.response, lease: pending.lease }),
+    "consume is not a lease",
+  );
+  assert.ok(
+    !matches(result("lease_claim"), ok.response),
+    "consume result is not a claim hook result",
+  );
+
   const issued = Date.parse(claim.lease.updatedAt);
   assert.ok(utc.test(claim.handoff.sendDeadlineAt), "claim send deadline UTC");
   const deadline = Date.parse(claim.handoff.sendDeadlineAt);
@@ -683,88 +957,80 @@ function checkManagedSend() {
     "consume success before send deadline",
   );
   assert.ok(
+    Date.parse(ok.occurredAt) < Date.parse(ok.dispatchCheckedAt) &&
+      Date.parse(ok.dispatchCheckedAt) < deadline,
+    "dispatch check before send deadline",
+  );
+  assert.deepEqual(
+    ok.dispatch,
+    { authorized: true, nativeCalls: 1 },
+    "send-consume-ok dispatch is authorized once",
+  );
+  assert.ok(
     Date.parse(ok.occurredAt) < Date.parse(replay.occurredAt) &&
       Date.parse(replay.occurredAt) < deadline,
     "consume replay before send deadline",
   );
-  assert.ok(
-    matches(result(consumeKey), ok.response) && matches(result(), ok.response),
-    "send-consume-ok result",
-  );
-  keysAre(
-    ok.response,
-    ["version", "outcome", "invocationId", "leaseId", "generation", "submissionId"],
-    "consume success shape",
-  );
-  assert.equal(ok.response.version, 1);
-  assert.equal(ok.response.outcome, "ok");
-  assert.equal(ok.response.invocationId, ok.request.invocationId, "consume invocation echo");
-  assert.equal(ok.response.leaseId, ok.request.leaseId, "consume lease echo");
-  assert.equal(ok.response.generation, ok.request.generation, "consume generation echo");
-  assert.equal(ok.response.submissionId, ok.request.submissionId, "consume submission echo");
-  assert.equal(
-    ok.response.generation,
-    agent.input.generation,
-    "consume preserves input generation",
-  );
-  assert.notEqual(
-    ok.response.generation,
-    claim.lease.generation,
-    "consume never changes lease generation",
-  );
-  const defs = documents.get("lease-result.schema.json").$defs;
-  const handoff = claim.handoff;
-  for (const field of [
-    "handoff",
-    "target",
-    "nativeIdempotencyKey",
-    "correlationMarker",
-    "agentId",
-    "runtimeId",
-    "workspaceId",
-    "tenantId",
-    "proof",
-    "callback_token",
-    "callback_url",
-    "lease",
-    "code",
-    "sendDeadlineAt",
-  ]) {
-    assert.equal(
-      defs.sendConsumeOk.properties[field],
-      false,
-      `consume success must forbid ${field}`,
-    );
-    assert.equal(
-      defs.sendConsumeExtension.properties[field],
-      false,
-      `consume extension must forbid ${field}`,
-    );
-    const leaked = claim[field] ?? handoff[field] ?? handoff.target[field] ?? true;
-    assert.ok(
-      !matches(result(consumeKey), { ...ok.response, [field]: leaked }) &&
-        !matches(result(consumeKey), { ...ok.response, future: [{ [field]: leaked }] }),
-      `no ${field} in consume success`,
-    );
-  }
-  assert.ok(
-    !matches(result(consumeKey), { ...ok.response, lease: pending.lease }),
-    "consume is not a lease",
-  );
-  assert.ok(
-    matches(result(consumeKey), { ...ok.response, future: [{ ok: true }] }),
-    "additive consume response",
-  );
-  assert.ok(
-    !matches(result("lease_claim"), ok.response),
-    "consume result is not a claim hook result",
+  assert.deepEqual(
+    replay.dispatch,
+    { authorized: false, nativeCalls: 0 },
+    "replay never authorizes a native call",
   );
   keysAre(replay.response, ["status", "body"], "replay response wrapper");
   assert.equal(replay.response.status, 403, "replay generic status");
   assert.ok(matches(result("failure"), replay.response.body), "replay generic failure");
   assert.ok(!matches(result(consumeKey), replay.response.body), "replay cannot be success");
   assert.ok(!matches(result(), replay.response.body), "replay body is not a business result");
-  const proofs = [agent.input.proof, receipt.input.proof, ok.request.proof, replay.request.proof];
+
+  const revokedAt = Date.parse(revoked.revokedAt);
+  const revokedIssued = Date.parse(revoked.request.proof.issuedAt);
+  assert.ok(
+    issued < revokedIssued &&
+      revokedIssued < revokedAt &&
+      revokedAt < Date.parse(revoked.occurredAt) &&
+      Date.parse(revoked.occurredAt) < deadline,
+    "valid unspent claim revoked before consume",
+  );
+  keysAre(revoked.response, ["status", "body"], "revoked response wrapper");
+  assert.equal(revoked.response.status, 403, "revoked generic status");
+  assert.ok(matches(result("failure"), revoked.response.body), "revoked generic failure");
+  assert.ok(!matches(result(consumeKey), revoked.response.body), "revoked cannot be success");
+  assert.ok(!matches(result(), revoked.response.body), "revoked body is not a business result");
+  assert.deepEqual(
+    revoked.dispatch,
+    { authorized: false, nativeCalls: 0 },
+    "revoked consume never authorizes a native call",
+  );
+
+  assert.ok(
+    Date.parse(late.occurredAt) < deadline,
+    "late dispatch consume response before send deadline",
+  );
+  assert.ok(Date.parse(late.dispatchCheckedAt) >= deadline, "late dispatch reaches send deadline");
+  assert.deepEqual(
+    late.dispatch,
+    { authorized: false, nativeCalls: 0 },
+    "late dispatch never authorizes a native call",
+  );
+  keysAre(late.helperFailure, ["status", "body"], "late dispatch helper failure wrapper");
+  assert.equal(late.helperFailure.status, 403, "late dispatch helper generic status");
+  assert.ok(
+    matches(result("failure"), late.helperFailure.body),
+    "late dispatch helper generic failure",
+  );
+  assert.ok(
+    !matches(result(), late.helperFailure.body),
+    "late dispatch helper failure is not a business result",
+  );
+
+  const proofs = [
+    agent.input.proof,
+    receipt.input.proof,
+    ok.request.proof,
+    replay.request.proof,
+    revoked.request.proof,
+    late.request.proof,
+  ];
   assert.equal(
     new Set(proofs.map((proof) => proof.nonce)).size,
     proofs.length,
@@ -776,6 +1042,8 @@ function checkManagedSend() {
     receipt.invocation_id,
     ok.request.invocationId,
     replay.request.invocationId,
+    revoked.request.invocationId,
+    late.request.invocationId,
   ];
   assert.equal(new Set(invocations).size, invocations.length, "distinct invocation IDs");
   assert.notEqual(
@@ -787,7 +1055,7 @@ function checkManagedSend() {
     format: "jwk",
     key: { kty: "OKP", crv: "Ed25519", x: enrollment.publicKey },
   });
-  for (const pair of [ok, replay]) {
+  for (const pair of [ok, replay, revoked, late]) {
     const { proof, ...args } = pair.request;
     verifyProof({
       proof,
@@ -800,11 +1068,18 @@ function checkManagedSend() {
   const consumeExamples = [...examples.entries()].filter(([name]) =>
     name.startsWith("send-consume-"),
   );
-  const successes = consumeExamples.filter(([, pair]) =>
+  const serviceSuccesses = consumeExamples.filter(([, pair]) =>
     matches(result(consumeKey), pair.response),
   );
-  assert.equal(successes.length, 1, "original grant replay cannot succeed");
-  assert.equal(successes[0][0], "send-consume-ok", "only send-consume-ok succeeds");
+  assert.deepEqual(
+    serviceSuccesses.map(([name]) => name).sort(),
+    ["send-consume-late-dispatch", "send-consume-ok"],
+    "original grant replay cannot succeed",
+  );
+  const dispatchable = consumeExamples
+    .filter(([, pair]) => pair.dispatch?.authorized === true)
+    .map(([name]) => name);
+  assert.deepEqual(dispatchable, ["send-consume-ok"], "only send-consume-ok may dispatch");
   const { sendDeadlineAt, ...withoutDeadline } = handoff;
   assert.ok(sendDeadlineAt, "claim handoff has sendDeadlineAt");
   assert.ok(
@@ -973,8 +1248,17 @@ function checkResults() {
 
 function checkObserverSchema() {
   const schema = documents.get("observer-projection.schema.json");
-  const { request, response, scope, closedLineage, nonClosure, attempt, purposeScope } =
-    schema.$defs;
+  const {
+    request,
+    response,
+    scope,
+    closedLineage,
+    activeLineage,
+    nonClosure,
+    attempt,
+    activeAttempt,
+    purposeScope,
+  } = schema.$defs;
   for (const [label, node] of [
     ["request", request],
     ["response", response],
@@ -1008,13 +1292,54 @@ function checkObserverSchema() {
     ["installationId", ...bindingFields].sort(),
     "observer scope required",
   );
-  assert.ok(attempt.required.includes("binding"), "required native attempt binding");
-  const binding = attempt.properties.binding;
-  assert.equal(binding.type, "object");
-  assert.equal(binding.additionalProperties, false);
-  assert.deepEqual([...binding.required].sort(), [...bindingFields].sort());
-  keysAre(binding.properties, bindingFields);
-  for (const field of bindingFields) assert.deepEqual(binding.properties[field], uuidRule);
+
+  for (const [label, node] of [
+    ["attempt", attempt],
+    ["active attempt", activeAttempt],
+  ]) {
+    assert.ok(node, `observer ${label} schema`);
+    assert.ok(node.required.includes("binding"), `required ${label} binding`);
+    const binding = node.properties.binding;
+    assert.equal(binding.type, "object", `${label} binding object`);
+    assert.equal(binding.additionalProperties, false, `${label} binding closed`);
+    assert.deepEqual(
+      [...binding.required].sort(),
+      [...bindingFields].sort(),
+      `${label} binding required`,
+    );
+    keysAre(binding.properties, bindingFields, `${label} binding fields`);
+    for (const field of bindingFields) {
+      assert.deepEqual(binding.properties[field], uuidRule, `${label} binding ${field}`);
+    }
+  }
+  keysAre(
+    activeAttempt.properties,
+    ["taskId", "binding", "attempt", "maxAttempts", "state", "retryOfTaskId", "startedAt"],
+    "active attempt fields",
+  );
+  assert.deepEqual(
+    [...activeAttempt.required].sort(),
+    ["attempt", "binding", "maxAttempts", "retryOfTaskId", "startedAt", "state", "taskId"],
+    "active attempt required",
+  );
+  assert.equal(activeAttempt.additionalProperties, false, "active attempt closed shape");
+  assert.deepEqual(
+    activeAttempt.properties.state.enum,
+    ["queued", "deferred", "dispatched", "running", "waiting_local_directory"],
+    "active attempt nonterminal states",
+  );
+  assert.deepEqual(activeAttempt.properties.taskId, uuidRule, "active attempt task ID");
+  assert.deepEqual(
+    activeAttempt.properties.retryOfTaskId.type,
+    ["string", "null"],
+    "active attempt retry parent",
+  );
+  assert.deepEqual(
+    activeAttempt.properties.startedAt.type,
+    ["string", "null"],
+    "active attempt start",
+  );
+
   assert.equal(closedLineage.properties.closed.const, true, "closed lineage closed");
   assert.equal(closedLineage.properties.quarantined.const, false, "closed lineage not quarantined");
   assert.equal(
@@ -1025,13 +1350,100 @@ function checkObserverSchema() {
   assert.equal(closedLineage.properties.promotionClosed.const, true, "closed lineage promotion");
   assert.equal(closedLineage.properties.followUpClosed.const, true, "closed lineage follow-up");
   assert.ok(closedLineage.required.includes("attempts"), "closed lineage attempts");
+
+  keysAre(
+    activeLineage.properties,
+    [
+      "leaderRunId",
+      "commentId",
+      "marker",
+      "sourceTaskId",
+      "triggerCommentId",
+      "workerRunId",
+      "activeTaskId",
+      "activeState",
+      "attempts",
+      "unresolvedRetryProducer",
+      "quarantined",
+      "adoptionConfirmed",
+      "closed",
+    ],
+    "active lineage fields",
+  );
+  assert.deepEqual(
+    [...activeLineage.required].sort(),
+    [
+      "activeState",
+      "activeTaskId",
+      "adoptionConfirmed",
+      "attempts",
+      "closed",
+      "commentId",
+      "leaderRunId",
+      "marker",
+      "quarantined",
+      "sourceTaskId",
+      "triggerCommentId",
+      "unresolvedRetryProducer",
+      "workerRunId",
+    ],
+    "active lineage required",
+  );
+  assert.equal(activeLineage.additionalProperties, false, "active lineage closed shape");
+  assert.equal(
+    activeLineage.properties.adoptionConfirmed.const,
+    true,
+    "active lineage adoption confirmed",
+  );
+  assert.equal(
+    activeLineage.properties.closed.const,
+    false,
+    "active lineage never authorizes release",
+  );
+  assert.equal(activeLineage.properties.quarantined.const, false, "active lineage not quarantined");
+  assert.equal(
+    activeLineage.properties.unresolvedRetryProducer.const,
+    false,
+    "active lineage settled producer",
+  );
+  assert.ok(
+    !Object.hasOwn(activeLineage.properties, "promotionClosed") &&
+      !Object.hasOwn(activeLineage.properties, "followUpClosed"),
+    "active lineage no closure authority",
+  );
+  assert.deepEqual(
+    activeLineage.properties.activeState.enum,
+    ["queued", "deferred", "dispatched", "running", "waiting_local_directory"],
+    "active lineage nonterminal states",
+  );
+  assert.deepEqual(
+    activeLineage.properties.activeTaskId,
+    {
+      description:
+        "Exactly one projected active attempt; its state must equal activeState and its binding must equal the authorized worker scope.",
+      type: "string",
+      format: "uuid",
+    },
+    "active lineage active task",
+  );
+  assert.deepEqual(
+    activeLineage.properties.attempts.items.oneOf.map((entry) => entry.$ref).sort(),
+    ["#/$defs/activeAttempt", "#/$defs/attempt"].sort(),
+    "active lineage attempt variants",
+  );
+  assert.deepEqual(
+    activeLineage.properties.attempts.contains,
+    { $ref: "#/$defs/activeAttempt" },
+    "active lineage requires an active attempt",
+  );
+
   keysAre(nonClosure.properties, ["closed"], "scoped non-closure only closed");
   assert.deepEqual(nonClosure.required, ["closed"], "scoped non-closure required closed");
   assert.equal(nonClosure.properties.closed.const, false, "scoped non-closure closed false");
   assert.equal(nonClosure.additionalProperties, false, "scoped non-closure closed shape");
   assert.deepEqual(
     schema.$defs.lineage.oneOf.map((entry) => entry.$ref).sort(),
-    ["#/$defs/closedLineage", "#/$defs/nonClosure"].sort(),
+    ["#/$defs/closedLineage", "#/$defs/activeLineage", "#/$defs/nonClosure"].sort(),
     "observer lineage variants",
   );
 }
@@ -1103,7 +1515,18 @@ function checkObserver(name, purpose) {
   assert.equal(scope.leaderRunId, agent.input.proof.runId, `${name} recorded owner run`);
   if (name === "quarantined-late-retry") {
     assert.deepEqual(lineage, { closed: false }, `${name} must return generic scoped non-closure`);
-    for (const foreign of ["attempts", "taskId", "binding", "state", "reason", "quarantined"])
+    for (const foreign of [
+      "attempts",
+      "taskId",
+      "binding",
+      "state",
+      "reason",
+      "quarantined",
+      "activeTaskId",
+      "activeState",
+      "adoptionConfirmed",
+      "workerRunId",
+    ])
       assert.ok(!Object.hasOwn(lineage, foreign), `${name} scoped non-closure has no ${foreign}`);
     if (Object.hasOwn(scope, "commentId"))
       assert.equal(scope.commentId, receipt.input.commentId, `${name} supplied comment selector`);
@@ -1116,38 +1539,91 @@ function checkObserver(name, purpose) {
   assert.equal(lineage.triggerCommentId, lineage.commentId, "exact worker comment trigger");
   if (Object.hasOwn(scope, "commentId"))
     assert.equal(scope.commentId, lineage.commentId, `${name} supplied comment selector`);
-  if (name === "closed-lineage")
+  if (name === "closed-lineage" || name === "active-lineage")
     assert.ok(
       !Object.hasOwn(scope, "commentId"),
       "positive native correlation without receipt or comment selector",
     );
   assert.equal(lineage.commentId, receipt.input.commentId, "receipt comment");
-  assert.equal(lineage.closed, true, "closed lineage must be closed");
-  assert.ok(lineage.promotionClosed && lineage.followUpClosed);
-  assert.equal(lineage.unresolvedRetryProducer, false);
-  assert.equal(lineage.quarantined, false);
-  assert.equal(lineage.attempts.length, 2, "closed-lineage complete attempt lineage");
-  const [first, child] = lineage.attempts;
-  assert.equal(first.taskId, lineage.workerRunId);
-  assert.equal(first.retryOfTaskId, null);
-  assert.equal(first.attempt, 1);
-  assert.equal(first.state, "failed");
-  assert.equal(first.reason, "skill_bundle_unavailable");
-  assert.equal(first.startedAt, null, "skill resolution precedes launch");
-  assert.equal(child.retryOfTaskId, first.taskId, "native retry link");
-  assert.notEqual(child.taskId, first.taskId);
-  assert.equal(child.attempt, 2);
-  assert.equal(child.state, "completed");
-  assert.ok(Date.parse(first.completedAt) <= Date.parse(child.startedAt));
   const binding = Object.fromEntries(bindingFields.map((field) => [field, scope[field]]));
-  for (const attempt of lineage.attempts) {
-    assert.deepEqual(attempt.binding, binding, `${name} attempt ${attempt.attempt} binding`);
-    assert.equal(attempt.maxAttempts, 2);
-    assert.ok(attempt.deliveryClosed && attempt.cleanupClosed);
-    assert.ok(Date.parse(attempt.completedAt) <= observed);
-    if (attempt.startedAt)
-      assert.ok(Date.parse(attempt.startedAt) <= Date.parse(attempt.completedAt));
+  if (name === "closed-lineage") {
+    assert.equal(lineage.closed, true, "closed lineage must be closed");
+    assert.ok(lineage.promotionClosed && lineage.followUpClosed);
+    assert.equal(lineage.unresolvedRetryProducer, false);
+    assert.equal(lineage.quarantined, false);
+    assert.equal(lineage.attempts.length, 2, "closed-lineage complete attempt lineage");
+    const [first, child] = lineage.attempts;
+    assert.equal(first.taskId, lineage.workerRunId);
+    assert.equal(first.retryOfTaskId, null);
+    assert.equal(first.attempt, 1);
+    assert.equal(first.state, "failed");
+    assert.equal(first.reason, "skill_bundle_unavailable");
+    assert.equal(first.startedAt, null, "skill resolution precedes launch");
+    assert.equal(child.retryOfTaskId, first.taskId, "native retry link");
+    assert.notEqual(child.taskId, first.taskId);
+    assert.equal(child.attempt, 2);
+    assert.equal(child.state, "completed");
+    assert.ok(Date.parse(first.completedAt) <= Date.parse(child.startedAt));
+    for (const attempt of lineage.attempts) {
+      assert.deepEqual(attempt.binding, binding, `${name} attempt ${attempt.attempt} binding`);
+      assert.equal(attempt.maxAttempts, 2);
+      assert.ok(attempt.deliveryClosed && attempt.cleanupClosed);
+      assert.ok(Date.parse(attempt.completedAt) <= observed);
+      if (attempt.startedAt)
+        assert.ok(Date.parse(attempt.startedAt) <= Date.parse(attempt.completedAt));
+    }
+    return;
   }
+  if (name === "active-lineage") {
+    assert.equal(lineage.adoptionConfirmed, true, "active-lineage adoption confirmed");
+    assert.equal(lineage.closed, false, "active-lineage never authorizes release");
+    assert.equal(lineage.quarantined, false, "active-lineage not quarantined");
+    assert.equal(lineage.unresolvedRetryProducer, false, "active-lineage settled producer");
+    assert.ok(
+      !Object.hasOwn(lineage, "promotionClosed") && !Object.hasOwn(lineage, "followUpClosed"),
+      "active-lineage no closure authority",
+    );
+    assert.equal(lineage.attempts.length, 2, "active-lineage complete attempt lineage");
+    const [root, active] = lineage.attempts;
+    assert.equal(root.taskId, lineage.workerRunId, "active-lineage worker root");
+    assert.equal(root.retryOfTaskId, null);
+    assert.equal(root.attempt, 1);
+    assert.equal(root.state, "failed");
+    assert.equal(root.reason, "skill_bundle_unavailable");
+    assert.equal(root.startedAt, null, "skill resolution precedes launch");
+    assert.equal(active.taskId, lineage.activeTaskId, "active-lineage active task");
+    assert.equal(active.state, lineage.activeState, "active-lineage active state");
+    assert.equal(active.attempt, 2);
+    assert.equal(active.retryOfTaskId, root.taskId, "active-lineage native retry link");
+    assert.ok(
+      active.startedAt && Date.parse(active.startedAt) <= observed,
+      "active-lineage active timing",
+    );
+    assert.ok(
+      Date.parse(active.startedAt) >= Date.parse(root.completedAt),
+      "active-lineage attempt progression",
+    );
+    assert.ok(
+      !Object.hasOwn(active, "completedAt") &&
+        !Object.hasOwn(active, "deliveryClosed") &&
+        !Object.hasOwn(active, "cleanupClosed"),
+      "active attempt has no closure assertions",
+    );
+    const activeStates = new Set(
+      documents.get("observer-projection.schema.json").$defs.activeAttempt.properties.state.enum,
+    );
+    assert.equal(
+      lineage.attempts.filter((attempt) => activeStates.has(attempt.state)).length,
+      1,
+      "active-lineage one active attempt",
+    );
+    for (const attempt of lineage.attempts) {
+      assert.deepEqual(attempt.binding, binding, `${name} attempt ${attempt.attempt} binding`);
+      assert.equal(attempt.maxAttempts, 2);
+    }
+    return;
+  }
+  assert.fail(`unhandled lineage fixture ${name}`);
 }
 
 checkRules();
@@ -1158,7 +1634,8 @@ checkManagedSend();
 checkResults();
 checkObserverSchema();
 for (const name of ["free", "at-cap"]) checkObserver(name, "admission");
-for (const name of ["closed-lineage", "quarantined-late-retry"]) checkObserver(name, "lineage");
+for (const name of ["closed-lineage", "active-lineage", "quarantined-late-retry"])
+  checkObserver(name, "lineage");
 assert.deepEqual(used, new Set(examples.keys()), "every example must have a validation case");
 console.log(
   `Validated ${operations.length} hooks, ${documents.size} schemas, ${examples.size} fixtures, Ed25519 proofs, hook HMAC, helper-only consume and observer privacy invariants and v1 additive compatibility.`,

@@ -1,11 +1,12 @@
 {
-  "occurredAt": "2026-12-01T12:00:13Z",
+  "occurredAt": "2026-12-01T12:01:04Z",
+  "dispatchCheckedAt": "2026-12-01T12:01:05Z",
   "request": {
     "issueId": "10000000-0000-4000-8000-000000000003",
     "leaseId": "10000000-0000-4000-8000-000000000009",
     "generation": 2,
     "submissionId": "10000000-0000-4000-8000-000000000010",
-    "invocationId": "10000000-0000-4000-8000-000000000020",
+    "invocationId": "10000000-0000-4000-8000-000000000022",
     "proof": {
       "version": 1,
       "audience": "worker-capacity-hook-v1",
@@ -17,14 +18,26 @@
       "agentId": "10000000-0000-4000-8000-000000000004",
       "runId": "10000000-0000-4000-8000-000000000005",
       "keyId": "test-only-leader-1",
-      "nonce": "669833f9355789f2a53a31da6d3b704b",
-      "issuedAt": "2026-12-01T12:00:12Z",
-      "expiresAt": "2026-12-01T12:01:05Z",
-      "argumentsDigest": "sha256:49f4abf989c3aa9c9485457aa31467ad1d085016c43dee6ba46ec4ebf4a88dd5",
-      "signature": "gnjVwmf6lLnySWyLXbCwXwnvvFMj2UZa73qP8sCyUTLOw2-pE52qTJiA5Ud9YPL8_koxSzrJelNeoDC3TW8kCg"
+      "nonce": "d3a60fc16c457d0bb6732b3218c64dee",
+      "issuedAt": "2026-12-01T12:01:02Z",
+      "expiresAt": "2026-12-01T12:01:07Z",
+      "argumentsDigest": "sha256:e03ec96fee7c8e610870bc85efded1b2278511781f65163213bfd86736a2930c",
+      "signature": "0PbvzDutIGIuyM7zwLNKiec2A5fYq8FfV6m98oCPyXhqeBtbL8ZO46GPMmRxd_jvlgYszCsWLXsHO2WbSdD5Dw"
     }
   },
   "response": {
+    "version": 1,
+    "outcome": "ok",
+    "invocationId": "10000000-0000-4000-8000-000000000022",
+    "leaseId": "10000000-0000-4000-8000-000000000009",
+    "generation": 2,
+    "submissionId": "10000000-0000-4000-8000-000000000010"
+  },
+  "dispatch": {
+    "authorized": false,
+    "nativeCalls": 0
+  },
+  "helperFailure": {
     "status": 403,
     "body": {
       "error": "request_failed"

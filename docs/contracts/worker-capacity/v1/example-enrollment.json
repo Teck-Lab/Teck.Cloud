@@ -10,7 +10,7 @@
   "keyId": "test-only-leader-1",
   "workerAgentId": "10000000-0000-4000-8000-000000000012",
   "runtimeId": "10000000-0000-4000-8000-000000000006",
-  "publicKey": "1zzrnIzQgrcqFrNDwhLkbPacA2RosLzg14BN9mkmWLg",
+  "publicKey": "DCdogeeEs6KXvu33clDPu2ZJ6_13kCekqZSlVy1r9dQ",
   "allowedOperations": [
     "lease_request",
     "lease_inspect",

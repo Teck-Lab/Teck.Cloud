@@ -222,9 +222,12 @@ paths:
       summary: Consume the original claimant's single managed send authorization
       description:
         Private helper-only operation for the trusted task-local sender. Not an advertised
-        Multica plugin hook and not a panel or model-callable send permit. Requires fresh
-        exact-turn proof; definite success is bound to the caller's fresh invocation ID.
-        Every refusal, mismatch, replay, deadline or revocation is generic non-2xx failure.
+        Multica plugin hook and not a panel or model-callable send permit. Verify closed
+        ingress, proof and scope before any persisted-claim lookup; compare the scoped
+        unspent claim and atomically consume it only after that validation. Definite
+        success is bound to the caller's fresh invocation ID and must be emitted as the
+        closed six-field producer object. Every refusal, mismatch, replay, deadline,
+        revocation or ambiguity is generic non-2xx failure.
       x-helper-only: true
       x-required-trigger:
         - helper
@@ -239,11 +242,12 @@ paths:
               $ref: lease-operation.schema.json#/$defs/lease_consume_send_helper
       responses:
         "200":
-          description: Definite one-time consumption bound to this invocation only.
+          description: Definite one-time consumption bound to this invocation only. Emit exactly the
+            six-field closed producer success object; clients still decode additively.
           content:
             application/json:
               schema:
-                $ref: lease-result.schema.json#/$defs/lease_consume_send
+                $ref: lease-result.schema.json#/$defs/sendConsumeOkProducer
         "400":
           $ref: "#/components/responses/Failure400"
         "401":
