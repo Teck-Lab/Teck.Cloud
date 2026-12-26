@@ -1,0 +1,613 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://api.teck.cloud/contracts/worker-capacity/v1/observer-projection.schema.json",
+  "title": "Private, read-only host primary projections",
+  "description": "Only for enrolled target tuples over authenticated private TLS. No credentials or query language. Require exact scope, consistent complete nontruncated snapshot, fresh evidence and all semantic checks in README.md before reliance. No projection reserves native capacity.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/response"
+    }
+  ],
+  "$defs": {
+    "request": {
+      "type": "object",
+      "required": ["version", "purpose", "scope"],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "purpose": {
+          "enum": ["admission", "lineage"]
+        },
+        "scope": {
+          "$ref": "#/$defs/scope"
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "$ref": "#/$defs/purposeScope"
+        }
+      ]
+    },
+    "response": {
+      "type": "object",
+      "required": [
+        "version",
+        "purpose",
+        "scope",
+        "observedAt",
+        "validUntil",
+        "snapshotConsistent",
+        "complete",
+        "truncated"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "purpose": {
+          "enum": ["admission", "lineage"]
+        },
+        "scope": {
+          "$ref": "#/$defs/scope"
+        },
+        "observedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "validUntil": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "snapshotConsistent": {
+          "type": "boolean"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "admission": {
+          "$ref": "#/$defs/admission"
+        },
+        "lineage": {
+          "$ref": "#/$defs/lineage"
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "$ref": "#/$defs/purposeScope"
+        }
+      ],
+      "oneOf": [
+        {
+          "required": ["admission"],
+          "properties": {
+            "purpose": {
+              "const": "admission"
+            },
+            "lineage": false
+          }
+        },
+        {
+          "required": ["lineage"],
+          "properties": {
+            "purpose": {
+              "const": "lineage"
+            },
+            "admission": false
+          }
+        }
+      ]
+    },
+    "purposeScope": {
+      "if": {
+        "properties": {
+          "purpose": {
+            "const": "admission"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "scope": {
+            "required": ["leaseId", "generation"],
+            "properties": {
+              "leaderRunId": false,
+              "submissionId": false,
+              "commentId": false,
+              "marker": false
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "scope": {
+            "required": ["leaseId", "generation", "submissionId", "marker", "leaderRunId"]
+          }
+        }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "required": ["installationId", "workspaceId", "issueId", "agentId", "runtimeId"],
+      "properties": {
+        "installationId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "workspaceId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "issueId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "agentId": {
+          "description": "Authorized worker agent, not the leader.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "runtimeId": {
+          "description": "Authorized worker runtime.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "leaderRunId": {
+          "description": "Recorded original claimant leader run; required only for read-only lineage correlation.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "leaseId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "submissionId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "commentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "marker": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "admission": {
+      "type": "object",
+      "required": [
+        "eligible",
+        "reason",
+        "agentLimit",
+        "runtimeAgentLimit",
+        "runningTaskCount",
+        "activeRuntimeTaskCount",
+        "online",
+        "heartbeatAt",
+        "serializationFenceClear",
+        "cleanupClosed"
+      ],
+      "properties": {
+        "eligible": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "x-known-enum-values": [
+            "free",
+            "agent_at_capacity",
+            "runtime_at_capacity",
+            "runtime_limit",
+            "serialization_fence",
+            "cleanup_gate",
+            "runtime_offline",
+            "stale_heartbeat",
+            "binding_mismatch",
+            "unreadable",
+            "stale_snapshot"
+          ]
+        },
+        "agentLimit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "runtimeAgentLimit": {
+          "type": ["integer", "null"],
+          "minimum": 1
+        },
+        "runningTaskCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "activeRuntimeTaskCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "heartbeatAt": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "serializationFenceClear": {
+          "type": "boolean"
+        },
+        "cleanupClosed": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "eligible": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reason": {
+            "const": "free"
+          },
+          "online": {
+            "const": true
+          },
+          "heartbeatAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "serializationFenceClear": {
+            "const": true
+          },
+          "cleanupClosed": {
+            "const": true
+          }
+        }
+      }
+    },
+    "lineage": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/closedLineage"
+        },
+        {
+          "$ref": "#/$defs/activeLineage"
+        },
+        {
+          "$ref": "#/$defs/nonClosure"
+        }
+      ]
+    },
+    "closedLineage": {
+      "description": "Full closure projection is permitted only when every native descendant is inside the authorized fixture target tuple and every attempt is terminal and closed. Every projected attempt must match the authorized worker scope; a verified in-scope active run may instead produce activeLineage for adoption only, and any out-of-scope or unprovable closure returns only nonClosure.",
+      "type": "object",
+      "required": [
+        "leaderRunId",
+        "commentId",
+        "marker",
+        "sourceTaskId",
+        "triggerCommentId",
+        "workerRunId",
+        "attempts",
+        "unresolvedRetryProducer",
+        "quarantined",
+        "promotionClosed",
+        "followUpClosed",
+        "closed"
+      ],
+      "properties": {
+        "leaderRunId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "commentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "marker": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceTaskId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "triggerCommentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "workerRunId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "attempts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/attempt"
+          }
+        },
+        "unresolvedRetryProducer": {
+          "const": false
+        },
+        "quarantined": {
+          "const": false
+        },
+        "promotionClosed": {
+          "const": true
+        },
+        "followUpClosed": {
+          "const": true
+        },
+        "closed": {
+          "const": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "activeLineage": {
+      "description": "Scoped causal confirmation of a verified in-scope active worker run after a lost acknowledgement. Confirms adoption only: closed is false and this variant never authorizes release. Foreign, ambiguous, unreadable, unknown or quarantined lineage returns only nonClosure.",
+      "type": "object",
+      "required": [
+        "leaderRunId",
+        "commentId",
+        "marker",
+        "sourceTaskId",
+        "triggerCommentId",
+        "workerRunId",
+        "activeTaskId",
+        "activeState",
+        "attempts",
+        "unresolvedRetryProducer",
+        "quarantined",
+        "adoptionConfirmed",
+        "closed"
+      ],
+      "properties": {
+        "leaderRunId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "commentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "marker": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceTaskId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "triggerCommentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "workerRunId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "activeTaskId": {
+          "description": "Exactly one projected active attempt; its state must equal activeState and its binding must equal the authorized worker scope.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "activeState": {
+          "description": "Known nonterminal native state of activeTaskId. Unknown, terminal or unreadable states never confirm active adoption.",
+          "enum": ["queued", "deferred", "dispatched", "running", "waiting_local_directory"]
+        },
+        "attempts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/attempt"
+              },
+              {
+                "$ref": "#/$defs/activeAttempt"
+              }
+            ]
+          },
+          "contains": {
+            "$ref": "#/$defs/activeAttempt"
+          }
+        },
+        "unresolvedRetryProducer": {
+          "const": false
+        },
+        "quarantined": {
+          "const": false
+        },
+        "adoptionConfirmed": {
+          "const": true
+        },
+        "closed": {
+          "const": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "nonClosure": {
+      "description": "Generic scoped non-closure; indistinguishable from any other case where closure or active adoption cannot be certified. Also the only lineage result for foreign, ambiguous, unreadable, unknown, unresolved or quarantined evidence. No foreign identifiers, bindings, attempts, counts, states, reasons or topology.",
+      "type": "object",
+      "required": ["closed"],
+      "properties": {
+        "closed": {
+          "const": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "attempt": {
+      "type": "object",
+      "required": [
+        "taskId",
+        "binding",
+        "attempt",
+        "maxAttempts",
+        "state",
+        "retryOfTaskId",
+        "startedAt",
+        "completedAt",
+        "deliveryClosed",
+        "cleanupClosed"
+      ],
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "binding": {
+          "description": "Native binding of this attempt. Project only when it matches the authorized worker scope; never substitute the requested binding.",
+          "type": "object",
+          "required": ["workspaceId", "issueId", "agentId", "runtimeId"],
+          "properties": {
+            "workspaceId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "issueId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "agentId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "runtimeId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "additionalProperties": false
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxAttempts": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "state": {
+          "enum": ["failed", "completed", "cancelled"]
+        },
+        "retryOfTaskId": {
+          "type": ["string", "null"],
+          "format": "uuid"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "startedAt": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "deliveryClosed": {
+          "const": true
+        },
+        "cleanupClosed": {
+          "const": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "activeAttempt": {
+      "description": "In-scope known nonterminal attempt used only in an activeLineage. No closure, delivery/cleanup settlement, release or future-release authority may be asserted while active.",
+      "type": "object",
+      "required": [
+        "taskId",
+        "binding",
+        "attempt",
+        "maxAttempts",
+        "state",
+        "retryOfTaskId",
+        "startedAt"
+      ],
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "binding": {
+          "description": "Native binding of this attempt. Project only when it matches the authorized worker scope; never substitute the requested binding.",
+          "type": "object",
+          "required": ["workspaceId", "issueId", "agentId", "runtimeId"],
+          "properties": {
+            "workspaceId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "issueId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "agentId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "runtimeId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "additionalProperties": false
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxAttempts": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "state": {
+          "description": "Known nonterminal state; unknown or terminal states cannot confirm active adoption and must use nonClosure instead.",
+          "enum": ["queued", "deferred", "dispatched", "running", "waiting_local_directory"]
+        },
+        "retryOfTaskId": {
+          "type": ["string", "null"],
+          "format": "uuid"
+        },
+        "startedAt": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "pattern": "Z$"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "occurredAt": "2026-12-01T12:01:04Z",
+  "dispatchCheckedAt": "2026-12-01T12:01:05Z",
+  "request": {
+    "issueId": "10000000-0000-4000-8000-000000000003",
+    "leaseId": "10000000-0000-4000-8000-000000000009",
+    "generation": 2,
+    "submissionId": "10000000-0000-4000-8000-000000000010",
+    "invocationId": "10000000-0000-4000-8000-000000000022",
+    "proof": {
+      "version": 1,
+      "audience": "worker-capacity-hook-v1",
+      "operation": "lease_consume_send",
+      "enrollmentId": "10000000-0000-4000-8000-000000000007",
+      "installationId": "10000000-0000-4000-8000-000000000001",
+      "workspaceId": "10000000-0000-4000-8000-000000000002",
+      "issueId": "10000000-0000-4000-8000-000000000003",
+      "agentId": "10000000-0000-4000-8000-000000000004",
+      "runId": "10000000-0000-4000-8000-000000000005",
+      "keyId": "test-only-leader-1",
+      "nonce": "d3a60fc16c457d0bb6732b3218c64dee",
+      "issuedAt": "2026-12-01T12:01:02Z",
+      "expiresAt": "2026-12-01T12:01:07Z",
+      "argumentsDigest": "sha256:e03ec96fee7c8e610870bc85efded1b2278511781f65163213bfd86736a2930c",
+      "signature": "0PbvzDutIGIuyM7zwLNKiec2A5fYq8FfV6m98oCPyXhqeBtbL8ZO46GPMmRxd_jvlgYszCsWLXsHO2WbSdD5Dw"
+    }
+  },
+  "response": {
+    "version": 1,
+    "outcome": "ok",
+    "invocationId": "10000000-0000-4000-8000-000000000022",
+    "leaseId": "10000000-0000-4000-8000-000000000009",
+    "generation": 2,
+    "submissionId": "10000000-0000-4000-8000-000000000010"
+  },
+  "dispatch": {
+    "authorized": false,
+    "nativeCalls": 0
+  },
+  "helperFailure": {
+    "status": 403,
+    "body": {
+      "error": "request_failed"
+    }
+  }
+}

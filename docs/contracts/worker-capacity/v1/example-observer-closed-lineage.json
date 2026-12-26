@@ -1,0 +1,90 @@
+{
+  "checkedAt": "2026-12-01T12:00:46Z",
+  "request": {
+    "version": 1,
+    "purpose": "lineage",
+    "scope": {
+      "installationId": "10000000-0000-4000-8000-000000000001",
+      "workspaceId": "10000000-0000-4000-8000-000000000002",
+      "issueId": "10000000-0000-4000-8000-000000000003",
+      "agentId": "10000000-0000-4000-8000-000000000012",
+      "runtimeId": "10000000-0000-4000-8000-000000000006",
+      "leaderRunId": "10000000-0000-4000-8000-000000000005",
+      "leaseId": "10000000-0000-4000-8000-000000000009",
+      "generation": 3,
+      "submissionId": "10000000-0000-4000-8000-000000000010",
+      "marker": "fixture-m-3u7JhLRhR5L0"
+    }
+  },
+  "response": {
+    "version": 1,
+    "purpose": "lineage",
+    "scope": {
+      "installationId": "10000000-0000-4000-8000-000000000001",
+      "workspaceId": "10000000-0000-4000-8000-000000000002",
+      "issueId": "10000000-0000-4000-8000-000000000003",
+      "agentId": "10000000-0000-4000-8000-000000000012",
+      "runtimeId": "10000000-0000-4000-8000-000000000006",
+      "leaderRunId": "10000000-0000-4000-8000-000000000005",
+      "leaseId": "10000000-0000-4000-8000-000000000009",
+      "generation": 3,
+      "submissionId": "10000000-0000-4000-8000-000000000010",
+      "marker": "fixture-m-3u7JhLRhR5L0"
+    },
+    "observedAt": "2026-12-01T12:00:45Z",
+    "validUntil": "2026-12-01T12:01:15Z",
+    "snapshotConsistent": true,
+    "complete": true,
+    "truncated": false,
+    "lineage": {
+      "leaderRunId": "10000000-0000-4000-8000-000000000005",
+      "commentId": "10000000-0000-4000-8000-000000000011",
+      "marker": "fixture-m-3u7JhLRhR5L0",
+      "sourceTaskId": "10000000-0000-4000-8000-000000000005",
+      "triggerCommentId": "10000000-0000-4000-8000-000000000011",
+      "workerRunId": "10000000-0000-4000-8000-000000000013",
+      "attempts": [
+        {
+          "taskId": "10000000-0000-4000-8000-000000000013",
+          "binding": {
+            "workspaceId": "10000000-0000-4000-8000-000000000002",
+            "issueId": "10000000-0000-4000-8000-000000000003",
+            "agentId": "10000000-0000-4000-8000-000000000012",
+            "runtimeId": "10000000-0000-4000-8000-000000000006"
+          },
+          "attempt": 1,
+          "maxAttempts": 2,
+          "state": "failed",
+          "retryOfTaskId": null,
+          "reason": "skill_bundle_unavailable",
+          "startedAt": null,
+          "completedAt": "2026-12-01T12:00:20Z",
+          "deliveryClosed": true,
+          "cleanupClosed": true
+        },
+        {
+          "taskId": "10000000-0000-4000-8000-000000000017",
+          "binding": {
+            "workspaceId": "10000000-0000-4000-8000-000000000002",
+            "issueId": "10000000-0000-4000-8000-000000000003",
+            "agentId": "10000000-0000-4000-8000-000000000012",
+            "runtimeId": "10000000-0000-4000-8000-000000000006"
+          },
+          "attempt": 2,
+          "maxAttempts": 2,
+          "state": "completed",
+          "retryOfTaskId": "10000000-0000-4000-8000-000000000013",
+          "startedAt": "2026-12-01T12:00:25Z",
+          "completedAt": "2026-12-01T12:00:42Z",
+          "deliveryClosed": true,
+          "cleanupClosed": true
+        }
+      ],
+      "unresolvedRetryProducer": false,
+      "quarantined": false,
+      "promotionClosed": true,
+      "followUpClosed": true,
+      "closed": true
+    }
+  }
+}
