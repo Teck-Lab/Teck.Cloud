@@ -1,0 +1,29 @@
+{
+  "kind": "problemCatalog",
+  "examples": [
+    {
+      "type": "https://api.teck.cloud/problems/validation",
+      "title": "Request validation failed",
+      "status": 400,
+      "code": "VALIDATION_FAILED"
+    },
+    {
+      "type": "https://api.teck.cloud/problems/unauthenticated",
+      "title": "Authentication required",
+      "status": 401,
+      "code": "UNAUTHENTICATED"
+    },
+    {
+      "type": "https://api.teck.cloud/problems/not-visible",
+      "title": "Resource not available",
+      "status": 403,
+      "code": "RESOURCE_NOT_VISIBLE"
+    },
+    {
+      "type": "https://api.teck.cloud/problems/unavailable",
+      "title": "Temporarily unavailable",
+      "status": 503,
+      "code": "SERVICE_UNAVAILABLE"
+    }
+  ]
+}

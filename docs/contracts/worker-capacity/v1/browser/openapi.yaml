@@ -1,0 +1,905 @@
+openapi: 3.1.0
+info:
+  title: Worker Capacity per-task browser broker
+  version: 1.0.0
+  description: >-
+    Future broker contract, not an available service. Verify authority for the action
+    and issue before scoped lookup. Never accept scope overrides or unknown query
+    parameters. Private HTTPS only; accept POST application/json, at most 1 MiB
+    of raw body. Reject duplicate keys and all query parameters. All times use
+    the broker clock. See README.md for signing, verified routing and lifecycle.
+servers:
+  - url: https://api.teck.cloud
+paths:
+  /v1/worker-capacity/browser/sessions:
+    post:
+      operationId: createBrowserSession
+      summary: Reserve one isolated session for the corroborated live task
+      description: >-
+        Persist slot and budget before provider contact. Same canonical intent returns
+        the current session even on uncertain allocation, never a second allocation.
+        Fence each dispatch immediately before contact, including delayed work.
+      x-task-operation: browser_create
+      security:
+        - taskProof: []
+      x-business-problems:
+        [
+          intent_conflict,
+          session_already_active,
+          cleanup_pending,
+          budget_denied,
+          policy_denied,
+          network_denied,
+          provider_ineligible,
+        ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateBrowserSessionRequest"
+      responses:
+        "200":
+          description: Current redacted state or create refusal
+          headers:
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateBrowserSessionResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NotVisible"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/worker-capacity/browser/sessions/{sessionId}/inspect:
+    post:
+      operationId: inspectBrowserSession
+      summary: Inspect via an authorized signed member invocation
+      description: >-
+        Authenticate the raw SignedMemberInvocation and verify signed hook_key and
+        member actor against this route before destination input validation. A
+        wrong hook or non-member actor gives generic 403 even when the payload is
+        a valid sibling-hook envelope. Only after that mapping validate input
+        against SignedBrowserInspectInput (400 if malformed), then match issue_id
+        to input.issueId and input.sessionId to the exact path target; authorize
+        inspect on that issue before lookup. Issue/target mismatch gives generic
+        403, not not_found.
+      security:
+        - hostSignature: []
+      x-business-problems: [not_found]
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+        - $ref: "#/components/parameters/Timestamp"
+        - $ref: "#/components/parameters/Signature"
+        - $ref: "#/components/parameters/Installation"
+        - $ref: "#/components/parameters/UserAgent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignedMemberInvocation"
+      responses:
+        "200":
+          $ref: "#/components/responses/InspectResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NotVisible"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/worker-capacity/browser/sessions/{sessionId}/task-inspect:
+    post:
+      operationId: inspectTaskBrowserSession
+      summary: Read the exact task's redacted session directly
+      x-task-operation: browser_inspect
+      security:
+        - taskProof: []
+      x-business-problems: [not_found]
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InspectBrowserSessionRequest"
+      responses:
+        "200":
+          $ref: "#/components/responses/InspectResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NotVisible"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/worker-capacity/browser/sessions/{sessionId}/grant:
+    post:
+      operationId: issueBrowserSessionGrant
+      summary: Rotate the single gateway grant for the exact live task
+      description: >-
+        Helper-direct only: never expose through the Multica hook, agent tool, MCP
+        adapter or panel; the v0.16.1 MCP adapter returns JSON as tool-result text.
+        Only the task-isolated helper may call this directly over its authenticated
+        TLS channel with its task proof. Reject bridge deliveries with generic 403
+        and fail closed with 503 if the private helper-direct path is unavailable.
+        Require fresh live corroboration, active unexpired session, matching revision,
+        held slot and budget, permitted network and policy, and no stop. Deliver the
+        secret once in memory. An inactive or expired session is not_ready even on a
+        stale read.
+      x-task-operation: browser_grant
+      security:
+        - taskProof: []
+      x-business-problems:
+        [not_found, not_ready, stale_revision, budget_denied, policy_denied, network_denied]
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GrantBrowserSessionRequest"
+      responses:
+        "200":
+          description: One-time secret delivery to the authorized task or a scoped refusal
+          headers:
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GrantBrowserSessionResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NotVisible"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/worker-capacity/browser/sessions/{sessionId}/release:
+    post:
+      operationId: releaseBrowserSession
+      summary: Stop the task's session and synchronously invalidate grants
+      description: >-
+        Check revision on a new stop. Repeated release in stopping or a terminal
+        state returns current state without a second cleanup, even on stale revision.
+        Record reasonCode unchanged on the first stop, including taskCancelled.
+      x-task-operation: browser_release
+      security:
+        - taskProof: []
+      x-business-problems: [not_found, stale_revision]
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReleaseBrowserSessionRequest"
+      responses:
+        "200":
+          description: Current redacted state or release refusal
+          headers:
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseBrowserSessionResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NotVisible"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/worker-capacity/browser/sessions/{sessionId}/revoke:
+    post:
+      operationId: revokeBrowserSession
+      summary: Revoke in the authorized issue without a revision precondition
+      description: >-
+        Authenticate the raw SignedMemberInvocation and verify signed hook_key and
+        member actor against this route before destination input validation. A
+        wrong hook or non-member actor gives generic 403 even when the payload is
+        a valid sibling-hook envelope. Only after that mapping validate input
+        against SignedBrowserRevokeInput (400 if malformed), then match issue_id
+        to input.issueId and input.sessionId to the exact path target; authorize
+        revoke before lookup. Issue/target mismatch gives generic 403.
+        Synchronously invalidate all grants and block all browser egress (public
+        and private) with open flows closed even when stopping or closed. Return
+        current state, not a cleanup guarantee.
+      security:
+        - hostSignature: []
+      x-business-problems: [not_found]
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+        - $ref: "#/components/parameters/Timestamp"
+        - $ref: "#/components/parameters/Signature"
+        - $ref: "#/components/parameters/Installation"
+        - $ref: "#/components/parameters/UserAgent"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignedMemberInvocation"
+      responses:
+        "200":
+          description: Current redacted state or revoke refusal
+          headers:
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevokeBrowserSessionResult"
+        "400":
+          $ref: "#/components/responses/ValidationFailed"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NotVisible"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+components:
+  securitySchemes:
+    taskProof:
+      type: http
+      scheme: bearer
+      description: >-
+        Direct authenticated helper TLS only. Bearer value is unpadded base64url
+        of the UTF-8 task-proof.schema.json object for worker-capacity-browser-v1.
+        Bind x-task-operation and JCS arguments (path sessionId plus body, or
+        create body alone). Verify live enrollment and consume nonce before lookup.
+        Never a gateway grant, host hook, agent credential or tool result.
+    hostSignature:
+      type: apiKey
+      in: header
+      name: X-Multica-Signature
+      description: >-
+        Require all four host headers exactly once. Verify the pinned host's
+        installation HMAC over timestamp, dot and exact raw body in constant time.
+        Reject exact replays durably across replicas and restarts through the full
+        acceptance window. Never trust URL context as authority.
+  parameters:
+    Timestamp:
+      name: X-Multica-Timestamp
+      in: header
+      required: true
+      description: Unix seconds; maximum five minutes of skew in either direction.
+      schema: { type: string, pattern: "^[0-9]+$" }
+    Signature:
+      name: X-Multica-Signature
+      in: header
+      required: true
+      schema: { type: string, pattern: "^v1=[0-9a-f]{64}$" }
+    Installation:
+      name: X-Multica-Plugin-Installation
+      in: header
+      required: true
+      description: Must equal signed installation_id for the configured host.
+      schema: { $ref: "#/components/schemas/Uuid" }
+    UserAgent:
+      name: User-Agent
+      in: header
+      required: true
+      schema: { type: string, const: Multica-Hooks/1 }
+    SessionId:
+      name: sessionId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/SessionId"
+  headers:
+    NoStore:
+      required: true
+      schema: { type: string, const: no-store }
+  responses:
+    InspectResult:
+      description: Current redacted state or inspect refusal
+      headers:
+        Cache-Control: { $ref: "#/components/headers/NoStore" }
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/InspectBrowserSessionResult"
+    ValidationFailed:
+      description: Malformed request or forbidden field
+      headers:
+        Cache-Control: { $ref: "#/components/headers/NoStore" }
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+            properties: { status: { const: 400 } }
+    Unauthenticated:
+      description: Missing, invalid, expired or replayed authentication
+      headers:
+        Cache-Control: { $ref: "#/components/headers/NoStore" }
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+            properties: { status: { const: 401 } }
+    NotVisible:
+      description: Generic failure for insufficient issue, task, tenant or action authority
+      headers:
+        Cache-Control: { $ref: "#/components/headers/NoStore" }
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+            properties: { status: { const: 403 } }
+    Unavailable:
+      description: Required store or authority unavailable; no admission or grant
+      headers:
+        Cache-Control: { $ref: "#/components/headers/NoStore" }
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+            properties: { status: { const: 503 } }
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+    SafeValue:
+      description: >-
+        Recursive additive extension value. Reserves the property name `grant`
+        at every depth while preserving unrelated additive fields.
+      anyOf:
+        - type: [string, number, boolean, "null"]
+        - type: array
+          items: { $ref: "#/components/schemas/SafeValue" }
+        - type: object
+          properties: { grant: false }
+          additionalProperties: { $ref: "#/components/schemas/SafeValue" }
+    SessionId:
+      type: string
+      pattern: "^bsess_[A-Za-z0-9_-]+$"
+    Revision:
+      type: string
+      pattern: "^[1-9][0-9]*$"
+      description: Positive decimal-string CAS token. Never compare or convert to a lease generation.
+    Instant:
+      type: string
+      format: date-time
+      pattern: "Z$"
+    OriginRef:
+      type: string
+      pattern: "^devorigin_[A-Za-z0-9_-]+$"
+    Downloads:
+      type: string
+      enum: [deny, allowToTaskSandbox]
+    CreateBrowserSessionRequest:
+      type: object
+      additionalProperties: false
+      required: [issueId, intentId, requirements]
+      properties:
+        issueId:
+          $ref: "#/components/schemas/Uuid"
+        intentId:
+          $ref: "#/components/schemas/Uuid"
+        requirements:
+          type: object
+          additionalProperties: false
+          required: [maxDurationSeconds]
+          properties:
+            maxDurationSeconds:
+              type: integer
+              minimum: 1
+              maximum: 3600
+            network:
+              default: { mode: publicWeb }
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [mode]
+                  properties:
+                    mode: { const: publicWeb }
+                - type: object
+                  additionalProperties: false
+                  required: [mode, originRef]
+                  properties:
+                    mode: { const: privateDevOrigin }
+                    originRef:
+                      $ref: "#/components/schemas/OriginRef"
+            downloads:
+              $ref: "#/components/schemas/Downloads"
+              default: deny
+            capabilities:
+              type: array
+              minItems: 1
+              uniqueItems: true
+              items: { type: string, const: cdp }
+              default: [cdp]
+    GrantBrowserSessionRequest:
+      type: object
+      additionalProperties: false
+      required: [issueId, intentId, expectedRevision]
+      properties:
+        issueId:
+          $ref: "#/components/schemas/Uuid"
+        intentId:
+          $ref: "#/components/schemas/Uuid"
+        expectedRevision:
+          $ref: "#/components/schemas/Revision"
+    ReleaseBrowserSessionRequest:
+      type: object
+      additionalProperties: false
+      required: [issueId, expectedRevision, reasonCode]
+      properties:
+        issueId:
+          $ref: "#/components/schemas/Uuid"
+        expectedRevision:
+          $ref: "#/components/schemas/Revision"
+        reasonCode:
+          type: string
+          enum: [taskCompleted, taskReleased, taskFailed, taskCancelled]
+          description: Persist unchanged as stopReasonCode on a new release.
+    InspectBrowserSessionRequest:
+      type: object
+      additionalProperties: false
+      required: [issueId]
+      properties:
+        issueId: { $ref: "#/components/schemas/Uuid" }
+    SignedMemberInvocation:
+      description: >-
+        Raw signed host envelope for both browser member routes. Structural
+        validation keeps the top-level envelope closed; hook_key/actor mapping
+        runs before destination-specific input validation so a valid sibling-hook
+        envelope still returns generic 403 on the wrong route.
+      type: object
+      additionalProperties: false
+      required:
+        [
+          version,
+          invocation_id,
+          attempt,
+          occurred_at,
+          hook_key,
+          trigger,
+          workspace_id,
+          installation_id,
+          actor,
+          issue_id,
+          input,
+        ]
+      properties:
+        version: { const: 1 }
+        invocation_id: { $ref: "#/components/schemas/Uuid" }
+        attempt: { const: 1 }
+        occurred_at: { $ref: "#/components/schemas/Instant" }
+        hook_key:
+          type: string
+          pattern: "^[A-Za-z0-9._-]{1,128}$"
+          description: Signed host hook key; mapping must equal the route hook key.
+        trigger: { enum: [ui, manual] }
+        workspace_id: { $ref: "#/components/schemas/Uuid" }
+        installation_id: { $ref: "#/components/schemas/Uuid" }
+        actor:
+          type: object
+          additionalProperties: false
+          required: [type, id]
+          properties:
+            type: { type: string, minLength: 1 }
+            id: { $ref: "#/components/schemas/Uuid" }
+        issue_id: { $ref: "#/components/schemas/Uuid" }
+        input: { type: object }
+    SignedBrowserInspectInput:
+      type: object
+      additionalProperties: false
+      required: [issueId, sessionId]
+      properties:
+        issueId: { $ref: "#/components/schemas/Uuid" }
+        sessionId: { $ref: "#/components/schemas/SessionId" }
+    SignedBrowserRevokeInput:
+      type: object
+      additionalProperties: false
+      required: [issueId, sessionId, reasonCode]
+      properties:
+        issueId: { $ref: "#/components/schemas/Uuid" }
+        sessionId: { $ref: "#/components/schemas/SessionId" }
+        reasonCode: { enum: [operatorRevoked, policyViolation, budgetExceeded] }
+    SignedBrowserInspectInvocation:
+      $ref: "#/components/schemas/SignedMemberInvocation"
+      properties:
+        hook_key: { const: browser_inspect }
+        input: { $ref: "#/components/schemas/SignedBrowserInspectInput" }
+    SignedBrowserRevokeInvocation:
+      $ref: "#/components/schemas/SignedMemberInvocation"
+      properties:
+        hook_key: { const: browser_revoke }
+        input: { $ref: "#/components/schemas/SignedBrowserRevokeInput" }
+    SessionOkResult:
+      type: object
+      additionalProperties: { $ref: "#/components/schemas/SafeValue" }
+      required: [version, outcome, session]
+      properties:
+        version: { const: 1 }
+        outcome: { const: ok }
+        session: { $ref: "#/components/schemas/BrowserSession" }
+        grant: false
+    StopSessionOkResult:
+      allOf:
+        - $ref: "#/components/schemas/SessionOkResult"
+        - type: object
+          properties:
+            session:
+              properties:
+                state:
+                  not: { enum: [reserved, allocating, active] }
+    CreateBrowserSessionResult:
+      oneOf:
+        - $ref: "#/components/schemas/SessionOkResult"
+        - $ref: "#/components/schemas/BusinessProblem"
+          properties:
+            code:
+              enum:
+                [
+                  intent_conflict,
+                  session_already_active,
+                  cleanup_pending,
+                  budget_denied,
+                  policy_denied,
+                  network_denied,
+                  provider_ineligible,
+                ]
+    InspectBrowserSessionResult:
+      oneOf:
+        - $ref: "#/components/schemas/SessionOkResult"
+        - $ref: "#/components/schemas/BusinessProblem"
+          properties: { code: { const: not_found } }
+    GrantBrowserSessionResult:
+      oneOf:
+        - type: object
+          additionalProperties: { $ref: "#/components/schemas/SafeValue" }
+          required: [version, outcome, session, grant]
+          properties:
+            version: { const: 1 }
+            outcome: { const: ok }
+            session:
+              $ref: "#/components/schemas/BrowserSession"
+              properties: { state: { const: active } }
+            grant:
+              $ref: "#/components/schemas/BrowserGrant"
+        - $ref: "#/components/schemas/BusinessProblem"
+          properties:
+            code:
+              {
+                enum:
+                  [
+                    not_found,
+                    not_ready,
+                    stale_revision,
+                    budget_denied,
+                    policy_denied,
+                    network_denied,
+                  ],
+              }
+    ReleaseBrowserSessionResult:
+      oneOf:
+        - $ref: "#/components/schemas/StopSessionOkResult"
+        - $ref: "#/components/schemas/BusinessProblem"
+          properties: { code: { enum: [not_found, stale_revision] } }
+    RevokeBrowserSessionResult:
+      oneOf:
+        - $ref: "#/components/schemas/StopSessionOkResult"
+        - $ref: "#/components/schemas/BusinessProblem"
+          properties: { code: { const: not_found } }
+    BusinessProblem:
+      type: object
+      additionalProperties: false
+      required: [version, outcome, code]
+      properties:
+        version: { const: 1 }
+        outcome: { const: problem }
+        code:
+          type: string
+          enum:
+            [
+              not_found,
+              intent_conflict,
+              session_already_active,
+              not_ready,
+              stale_revision,
+              budget_denied,
+              policy_denied,
+              network_denied,
+              provider_ineligible,
+              cleanup_pending,
+            ]
+    BrowserGrant:
+      type: object
+      additionalProperties: { $ref: "#/components/schemas/SafeValue" }
+      description: >-
+        Bearer secret for the returned session only. The broker generates at least
+        128 bits of cryptographic randomness, stores only a hash and compares in
+        constant time. Endpoint suffix equals sessionId. Lifetime is positive, at
+        most 300 seconds, and ends no later than session expiry. Revalidate exact
+        run, enrollment and tenant authority at each upgrade and at least every
+        five seconds whenever a browser process or any egress route (publicWeb or
+        privateDevOrigin) exists, independent of any CDP client or forwarding
+        activity. Authority or route-approval loss or uncertainty triggers the stop
+        fence; rotation, expiry and stop cut live connections as well as new
+        handshakes. v1 grants require an active
+        local-chromium session with maxSpendMinor 0. Example values are fictional
+        placeholders, not credentials.
+      required: [grantId, audience, protocol, endpoint, token, issuedAt, expiresAt]
+      properties:
+        grant: false
+        grantId:
+          type: string
+          pattern: "^bgrant_[A-Za-z0-9_-]+$"
+        audience: { const: worker-capacity-browser-gateway }
+        protocol: { const: cdp }
+        endpoint:
+          type: string
+          format: uri
+          pattern: '^wss://api\.teck\.cloud/v1/worker-capacity/browser/gateway/bsess_[A-Za-z0-9_-]+$'
+        token:
+          type: string
+          pattern: "^bsg_[A-Za-z0-9_-]{22,}$"
+          description: >-
+            At least 128 bits of broker-generated cryptographic randomness. Return
+            once to the task-isolated helper-direct channel, store only a hash, never
+            place in a URL, query, panel, hook output, tool result or log.
+        issuedAt:
+          $ref: "#/components/schemas/Instant"
+        expiresAt:
+          $ref: "#/components/schemas/Instant"
+    BrowserSession:
+      type: object
+      additionalProperties: { $ref: "#/components/schemas/SafeValue" }
+      required:
+        [
+          sessionId,
+          revision,
+          state,
+          createdAt,
+          updatedAt,
+          expiresAt,
+          stoppedAt,
+          providerId,
+          allocationOutcome,
+          cleanupOutcome,
+          budgetReservation,
+          network,
+          downloads,
+          stopReasonCode,
+          diagnostics,
+        ]
+      properties:
+        grant: false
+        sessionId:
+          $ref: "#/components/schemas/SessionId"
+        revision:
+          $ref: "#/components/schemas/Revision"
+        state:
+          type: string
+          minLength: 1
+          x-known-enum-values: [reserved, allocating, active, stopping, closed, unallocated]
+        createdAt:
+          $ref: "#/components/schemas/Instant"
+        updatedAt:
+          $ref: "#/components/schemas/Instant"
+        expiresAt:
+          $ref: "#/components/schemas/Instant"
+          description: Hard deadline clamped by requested duration, policy and provider limit.
+        stoppedAt:
+          oneOf:
+            - $ref: "#/components/schemas/Instant"
+            - type: "null"
+        providerId:
+          type: [string, "null"]
+          enum: [null, local-chromium]
+          description: >-
+            v1 admits only zero-vendor-spend local Chromium. Null before provider
+            selection or when no provider is allocated; remote or metered providers
+            remain ineligible and require a future major version.
+        allocationOutcome:
+          type: string
+          enum: [none, allocated, unknown]
+        cleanupOutcome:
+          type: string
+          enum: [notRequired, pending, confirmed, unknown]
+        budgetReservation:
+          $ref: "#/components/schemas/BudgetReservation"
+        network:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/SafeValue" }
+          required: [mode, originRef]
+          properties:
+            grant: false
+            mode: { enum: [publicWeb, privateDevOrigin] }
+            originRef:
+              oneOf:
+                - $ref: "#/components/schemas/OriginRef"
+                - type: "null"
+          if: { properties: { mode: { const: publicWeb } } }
+          then: { properties: { originRef: { type: "null" } } }
+          else: { properties: { originRef: { type: string } } }
+        downloads:
+          $ref: "#/components/schemas/Downloads"
+        stopReasonCode:
+          type: [string, "null"]
+          enum:
+            [
+              null,
+              taskCompleted,
+              taskReleased,
+              taskFailed,
+              taskCancelled,
+              operatorRevoked,
+              policyViolation,
+              budgetExceeded,
+              expiry,
+              terminalRun,
+              providerTerminated,
+              allocationFailed,
+            ]
+        diagnostics:
+          type: array
+          items:
+            type: object
+            additionalProperties: { $ref: "#/components/schemas/SafeValue" }
+            required: [code, severity, occurredAt]
+            properties:
+              grant: false
+              code: { type: string, pattern: "^[A-Z][A-Z0-9_]+$" }
+              severity: { type: string, enum: [info, warning, error] }
+              occurredAt:
+                $ref: "#/components/schemas/Instant"
+      allOf:
+        - if: { properties: { network: { properties: { mode: { const: privateDevOrigin } } } } }
+          then: { properties: { providerId: { enum: [null, local-chromium] } } }
+        - if: { properties: { providerId: { const: local-chromium } } }
+          then:
+            properties:
+              budgetReservation: { properties: { maxSpendMinor: { const: 0 } } }
+        - if: { properties: { state: { enum: [allocating, active, stopping, closed] } } }
+          then: { properties: { providerId: { type: string } } }
+        - if: { properties: { state: { enum: [reserved, allocating, active] } } }
+          then:
+            properties:
+              stoppedAt: { type: "null" }
+              stopReasonCode: { type: "null" }
+        - if: { properties: { state: { const: reserved } } }
+          then:
+            properties:
+              allocationOutcome: { const: none }
+              cleanupOutcome: { const: notRequired }
+              budgetReservation: { properties: { state: { const: reserved } } }
+        - if: { properties: { state: { const: allocating } } }
+          then:
+            properties:
+              budgetReservation: { properties: { state: { const: committed } } }
+            oneOf:
+              - properties:
+                  allocationOutcome: { const: none }
+                  cleanupOutcome: { const: notRequired }
+              - properties:
+                  allocationOutcome: { const: unknown }
+                  cleanupOutcome: { const: pending }
+        - if: { properties: { state: { const: active } } }
+          then:
+            properties:
+              allocationOutcome: { const: allocated }
+              cleanupOutcome: { const: notRequired }
+              budgetReservation: { properties: { state: { const: committed } } }
+        - if: { properties: { state: { const: stopping } } }
+          then:
+            properties:
+              allocationOutcome: { enum: [allocated, unknown] }
+              cleanupOutcome: { enum: [pending, unknown, confirmed] }
+              budgetReservation: { properties: { state: { const: settling } } }
+              stoppedAt: { type: "null" }
+              stopReasonCode: { type: string }
+        - if: { properties: { state: { const: closed } } }
+          then:
+            properties:
+              allocationOutcome: { const: allocated }
+              cleanupOutcome: { const: confirmed }
+              budgetReservation: { properties: { state: { const: settled } } }
+              stoppedAt: { type: string }
+              stopReasonCode:
+                enum:
+                  [
+                    taskCompleted,
+                    taskReleased,
+                    taskFailed,
+                    taskCancelled,
+                    operatorRevoked,
+                    policyViolation,
+                    budgetExceeded,
+                    expiry,
+                    terminalRun,
+                    providerTerminated,
+                  ]
+        - if:
+            required: [allocationOutcome]
+            properties: { allocationOutcome: { const: unknown } }
+          then:
+            properties:
+              cleanupOutcome: { enum: [pending, unknown] }
+              budgetReservation:
+                properties:
+                  state: { enum: [committed, settling] }
+        - if:
+            required: [cleanupOutcome]
+            properties: { cleanupOutcome: { enum: [pending, unknown] } }
+          then:
+            properties:
+              budgetReservation:
+                properties:
+                  state: { enum: [committed, settling] }
+        - if:
+            required: [stopReasonCode]
+            properties: { stopReasonCode: { const: allocationFailed } }
+          then:
+            properties:
+              state: { const: unallocated }
+              allocationOutcome: { const: none }
+              cleanupOutcome: { const: notRequired }
+              budgetReservation:
+                properties:
+                  state: { const: releasedUnallocated }
+        - if: { properties: { state: { const: unallocated } } }
+          then:
+            properties:
+              allocationOutcome: { const: none }
+              cleanupOutcome: { const: notRequired }
+              budgetReservation: { properties: { state: { const: releasedUnallocated } } }
+              stoppedAt: { type: string }
+              stopReasonCode: { type: string }
+    BudgetReservation:
+      type: object
+      additionalProperties: { $ref: "#/components/schemas/SafeValue" }
+      required: [reservationId, currency, maxSpendMinor, reservedDurationSeconds, state]
+      properties:
+        grant: false
+        reservationId: { type: string, pattern: "^bres_[A-Za-z0-9_-]+$" }
+        currency: { type: string, pattern: "^[A-Z]{3}$" }
+        maxSpendMinor:
+          const: 0
+          description: v1 zero-vendor-spend local Chromium only.
+        reservedDurationSeconds: { type: integer, minimum: 1 }
+        state: { type: string, enum: [reserved, committed, settling, settled, releasedUnallocated] }
+    Problem:
+      type: object
+      additionalProperties: false
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        code: { type: string }
+      oneOf:
+        - properties:
+            type: { const: "https://api.teck.cloud/problems/validation" }
+            title: { const: Request validation failed }
+            status: { const: 400 }
+            code: { const: VALIDATION_FAILED }
+        - properties:
+            type: { const: "https://api.teck.cloud/problems/unauthenticated" }
+            title: { const: Authentication required }
+            status: { const: 401 }
+            code: { const: UNAUTHENTICATED }
+        - properties:
+            type: { const: "https://api.teck.cloud/problems/not-visible" }
+            title: { const: Resource not available }
+            status: { const: 403 }
+            code: { const: RESOURCE_NOT_VISIBLE }
+        - properties:
+            type: { const: "https://api.teck.cloud/problems/unavailable" }
+            title: { const: Temporarily unavailable }
+            status: { const: 503 }
+            code: { const: SERVICE_UNAVAILABLE }
