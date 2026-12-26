@@ -178,6 +178,11 @@ public sealed class OrdersMutationValidationTests(OrdersHarnessFixture fixture) 
             case "decision":
             case "placement-evidence":
                 var checkout = await OrdersFlow.CreatePayableOrderAsync(harness, http, token, CommerceTestConfiguration.SharedOfferId, [], ct).ConfigureAwait(true);
+
+                // Binding queues the first payment check. Let it finish before comparing the
+                // entire tenant, including this order's payment fence, across invalid requests.
+                _ = await OrdersFlow.AwaitBoundProviderSessionAsync(harness, checkout.OrderId, ct).ConfigureAwait(true);
+                await OrdersFlow.WaitForInitialVerificationToResettleAsync(harness, checkout.OrderId, ct).ConfigureAwait(true);
                 path = OrdersFlow.AdminPath(account.TenantId, checkout.OrderId) + "/" + endpoint;
                 token = await harness.AdminTokenAsync(harness.Keycloak.StaffFull, ct).ConfigureAwait(true);
                 break;
