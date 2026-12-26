@@ -3,6 +3,7 @@
   "targets": {
     "container:build": {
       "executor": "nx:run-commands",
+      "dependsOn": [],
       "cache": false,
       "options": {
         "command": "node tests/fixtures/Identity.ClusterProbe/build-image.mjs"

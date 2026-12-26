@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Integration.Containers;
 using RabbitMQ.Client;
 using SharedKernel.Infrastructure.IdentityEvents;
 using Shouldly;
@@ -20,9 +21,9 @@ public sealed class KeycloakKeteEvaluationTests
     {
         var cancellation = TestContext.Current.CancellationToken;
         var password = RandomNumberGenerator.GetHexString(48);
-        await using var fixture = new KeycloakFixture("teck/keycloak-kete:26.8.2-evaluation", Settings(password));
+        await using var fixture = new KeycloakFixture("teck/keycloak-kete:26.8.4-dhi", Settings(password));
         await fixture.Network.CreateAsync(cancellation).ConfigureAwait(true);
-        await using var rabbit = new RabbitMqBuilder("rabbitmq:4-alpine").WithNetwork(fixture.Network).WithNetworkAliases("identity-rabbit").WithUsername("fixture-admin").WithPassword(RandomNumberGenerator.GetHexString(48)).Build();
+        await using var rabbit = TestBroker.CreateBuilder().WithNetwork(fixture.Network).WithNetworkAliases("identity-rabbit").WithUsername("fixture-admin").WithPassword(RandomNumberGenerator.GetHexString(48)).Build();
         await rabbit.StartAsync(cancellation).ConfigureAwait(true);
         await using var connection = await new ConnectionFactory { Uri = new Uri(rabbit.GetConnectionString()) }.CreateConnectionAsync(cancellation).ConfigureAwait(true);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: cancellation).ConfigureAwait(true);

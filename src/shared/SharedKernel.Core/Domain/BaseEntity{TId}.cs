@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json.Serialization;
 using SharedKernel.Core.Events;
 
@@ -13,7 +14,7 @@ public abstract class BaseEntity<TId> : IBaseEntity<TId>, IHasDomainEvents
     /// The domain events.
     /// </summary>
     [JsonIgnore]
-    private readonly List<IDomainEvent> _domainEvents = [];
+    private ImmutableList<IDomainEvent> _domainEvents = [];
 
     /// <summary>
     /// Gets or sets the id.
@@ -62,7 +63,7 @@ public abstract class BaseEntity<TId> : IBaseEntity<TId>, IHasDomainEvents
     /// Gets the domain events associated with the entity.
     /// </summary>
     [JsonIgnore]
-    public IReadOnlyList<IDomainEvent> DomainEvents => [.. _domainEvents];
+    public IReadOnlyList<IDomainEvent> DomainEvents => _domainEvents;
 
     /// <summary>
     /// Set deleted properties.
@@ -110,7 +111,7 @@ public abstract class BaseEntity<TId> : IBaseEntity<TId>, IHasDomainEvents
     public void AddDomainEvent(IDomainEvent @event)
     {
         ArgumentNullException.ThrowIfNull(@event);
-        _domainEvents.Add(@event);
+        _domainEvents = _domainEvents.Add(@event);
     }
 
     /// <summary>
@@ -120,7 +121,7 @@ public abstract class BaseEntity<TId> : IBaseEntity<TId>, IHasDomainEvents
     public IDomainEvent[] ClearDomainEvents()
     {
         IDomainEvent[] dequeuedEvents = [.. _domainEvents];
-        _domainEvents.Clear();
+        _domainEvents = [];
         return dequeuedEvents;
     }
 }

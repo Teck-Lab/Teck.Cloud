@@ -19,7 +19,7 @@ public static class Program
         var keycloak = builder.CreateResourceBuilder(builder.Resources.OfType<KeycloakResource>().Single());
         var secret = builder.AddParameter("identity-fixture-secret", secret: true);
         var readerSecret = builder.Resources.OfType<ParameterResource>().Single(parameter => string.Equals(parameter.Name, "keycloak-tenant-reader-secret", StringComparison.Ordinal));
-        var service = builder.AddProject<Projects.Identity_TestHost>("identity-service")
+        var service = builder.AddDotnetProject("identity-service", "../Identity.TestHost/Identity.TestHost.csproj")
             .WithHttpEndpoint(name: "grpc", isProxied: false)
             .WithEnvironment("IDENTITY_ROLE", "Service")
             .WithEnvironment("Kestrel__EndpointDefaults__Protocols", "Http2")
@@ -30,7 +30,7 @@ public static class Program
             .WithReference(redis)
             .WaitFor(keycloak)
             .WaitFor(identityDatabase);
-        _ = builder.AddProject<Projects.Identity_TestHost>("identity-gateway")
+        _ = builder.AddDotnetProject("identity-gateway", "../Identity.TestHost/Identity.TestHost.csproj")
             .WithHttpEndpoint(name: "http")
             .WithHttpHealthCheck("/healthz", endpointName: "http")
             .WithEnvironment("IDENTITY_ROLE", "Gateway")
@@ -41,7 +41,7 @@ public static class Program
             .WithReference(redis)
             .WaitFor(keycloak)
             .WaitFor(service);
-        _ = builder.AddProject<Projects.Identity_TestHost>("identity-admin-gateway")
+        _ = builder.AddDotnetProject("identity-admin-gateway", "../Identity.TestHost/Identity.TestHost.csproj")
             .WithHttpEndpoint(name: "http")
             .WithHttpHealthCheck("/healthz", endpointName: "http")
             .WithEnvironment("IDENTITY_ROLE", "Gateway")

@@ -18,7 +18,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: tls
-          image: curlimages/curl:8.17.0
+          image: dhi.io/curl:8.14.1-dev@sha256:0bb3a1c013855195179c95cee04a2701c02e1655d8c925b9562ba002e5e70198
           command: [sh, -ec]
           args:
             - "curl --fail --retry 20 --retry-all-errors --retry-delay 2 --cacert /certs/ca.crt https://gateway.platform-proof.svc.cluster.local/ | grep teck-gateway-ready"
@@ -39,13 +39,13 @@ spec:
               cpu: 100m
               memory: 64Mi
         - name: redis
-          image: quay.io/opstree/redis:v8.10.1
+          image: dhi.io/redis:8.12.2-debian13-compat@sha256:c201e4e5f0c92fe9e092ab74941f8b483cccece7a9a9a9f4d913d950dd8275c5
           command: [sh, -ec]
           args:
             - |
               attempt=0
               while [ "$attempt" -lt 30 ]; do
-                set -- $(redis-cli --raw -h redis-sentinel -p 26379 SENTINEL get-master-addr-by-name myMaster)
+                set -- $(REDISCLI_AUTH="$SENTINEL_PASSWORD" redis-cli --user sentinel --raw -h redis-sentinel -p 26379 SENTINEL get-master-addr-by-name myMaster)
                 if [ "$#" = 2 ] && [ "$1" != 0.0.0.0 ]; then
                   if [ "$(redis-cli --raw -h "$1" -p "$2" SET teck-proof sentinel-discovered)" = OK ] &&
                      [ "$(redis-cli --raw -h "$1" -p "$2" GET teck-proof)" = sentinel-discovered ]; then
@@ -59,6 +59,11 @@ spec:
               echo "Sentinel did not provide a writable primary within 60 seconds" >&2
               exit 1
           env:
+            - name: SENTINEL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: redis-password
+                  key: sentinel
             - name: REDISCLI_AUTH
               valueFrom:
                 secretKeyRef:

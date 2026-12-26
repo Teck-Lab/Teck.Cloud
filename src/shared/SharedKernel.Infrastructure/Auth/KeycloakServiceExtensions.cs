@@ -49,6 +49,18 @@ public static class KeycloakServiceExtensions
             options.TokenValidationParameters.RequireSignedTokens = true;
             options.TokenValidationParameters.RequireExpirationTime = true;
         });
+        return services.AddFoundationKeycloakAuthorization(settings);
+    }
+
+    /// <summary>Registers native Keycloak decisions for a host that already authenticates bearer tokens.</summary>
+    /// <param name="services">Host registrations.</param>
+    /// <param name="settings">Trusted resource server and audience.</param>
+    /// <returns>The Authorization Services client builder.</returns>
+    public static IHttpClientBuilder AddFoundationKeycloakAuthorization(this IServiceCollection services, KeycloakServiceOptions settings)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        _ = Validate(settings);
+        var server = settings.ServerUrl.AbsoluteUri.TrimEnd('/') + "/";
         _ = services.AddKeycloakAuthorization(options =>
         {
             options.AuthServerUrl = server;

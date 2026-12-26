@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Commerce.TestSupport</RootNamespace>
+    <AssemblyName>Commerce.TestSupport</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.extensibility.core" />
+    <PackageReference Include="Shouldly" />
+    <PackageReference Include="Standard.Licensing" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="Testcontainers.RabbitMq" />
+    <PackageReference Include="Testcontainers.Redis" />
+    <PackageReference Include="Testcontainers.Keycloak" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/shared/Commerce.Contracts/Commerce.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../../src/aspire/Teck.Cloud.AppHost/LocalIdentityRealm.cs" Link="LocalIdentityRealm.cs" />
+    <Compile Include="../Containers/TestRedis.cs" Link="TestRedis.cs" />
+    <Compile Include="../Containers/TestBroker.cs" Link="TestBroker.cs" />
+    <Compile Include="../PostgresTestDatabase.cs" Link="PostgresTestDatabase.cs" />
+    <Compile Include="../Identity.Protocol/KeycloakFixtureImage.cs" Link="KeycloakFixtureImage.cs" />
+    <Content Include="../../../src/aspire/Teck.Cloud.AppHost/Identity/**/*" Link="Identity/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Commerce.IntegrationTests" />
+    <InternalsVisibleTo Include="Orders.IntegrationTests" />
+    <InternalsVisibleTo Include="Licensing.IntegrationTests" />
+    <InternalsVisibleTo Include="CustomerGateway.IntegrationTests" />
+    <InternalsVisibleTo Include="AdminGateway.IntegrationTests" />
+  </ItemGroup>
+</Project>

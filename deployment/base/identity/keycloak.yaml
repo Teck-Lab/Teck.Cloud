@@ -22,13 +22,14 @@ spec:
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
-        runAsUser: 1000
-        fsGroup: 1000
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: keycloak
-          image: localhost/teck/keycloak:26.8.2-theme-local
+          image: localhost/teck/keycloak:26.8.4-dhi-theme-local
           imagePullPolicy: IfNotPresent
           args: [start, --optimized, --import-realm]
           envFrom:
@@ -84,10 +85,10 @@ spec:
               memory: 1536Mi
           volumeMounts:
             - name: realm
-              mountPath: /opt/keycloak/data/import
+              mountPath: /usr/share/keycloak/data/import
               readOnly: true
             - name: data
-              mountPath: /opt/keycloak/data
+              mountPath: /usr/share/keycloak/data
             - name: temporary
               mountPath: /tmp
       volumes:

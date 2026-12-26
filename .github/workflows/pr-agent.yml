@@ -1,0 +1,97 @@
+name: PR Agent (DeepSeek)
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+  # Only trusted PR commands reach a digest-pinned container. No checkout or shell.
+  issue_comment: # zizmor: ignore[dangerous-triggers]
+    types: [created]
+
+permissions: {}
+
+jobs:
+  review:
+    if: >-
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       !github.event.pull_request.draft &&
+       (github.event.sender.type == 'User' || github.event.sender.login == 'teck-agent[bot]')) ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.pull_request &&
+       github.event.sender.type == 'User' &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+       (contains(fromJSON('["/review","/describe","/improve"]'), github.event.comment.body) ||
+        startsWith(github.event.comment.body, '/ask ')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # Pin the runtime itself. The upstream action wrapper pulls a rolling Docker tag.
+      - name: Review and summarize the pull request
+        uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd # 0.51.0-github_action
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENAI_KEY: ${{ secrets.LITELLM_API_KEY }}
+          OPENAI.API_BASE: https://litellm.tecklab.dk/v1
+          CONFIG.MODEL: openai/deepseek-v4.1-flash
+          CONFIG.ADDITIONAL_REASONING_EFFORT_MODELS: '["openai/deepseek-v4.1-flash"]'
+          CONFIG.REASONING_EFFORT: max
+          # LiteLLM owns provider retries and the Luna fallback.
+          CONFIG.FALLBACK_MODELS: "[]"
+          CONFIG.CUSTOM_MODEL_MAX_TOKENS: "700000"
+          CONFIG.AI_TIMEOUT: "180"
+          # Stream long reviews so the proxy receives data while DeepSeek reasons.
+          LITELLM.CUSTOM_LLM_PROVIDER: openai
+          LITELLM.FORCE_STREAMING_CUSTOM_LLM_PROVIDER: openai
+          LITELLM.FORCE_STREAMING_API_BASE_SUBSTRINGS: '["https://litellm.tecklab.dk/v1"]'
+          LITELLM.ADD_SESSION_ID_TO_REQUESTS: "true"
+          LITELLM.TURN_OFF_MESSAGE_LOGGING: "true"
+          CONFIG.USE_REPO_SETTINGS_FILE: "false"
+          CONFIG.ENABLE_AUTO_APPROVAL: "false"
+          GITHUB_ACTION_CONFIG.AUTO_REVIEW: "true"
+          GITHUB_ACTION_CONFIG.AUTO_DESCRIBE: "true"
+          PR_DESCRIPTION.PUBLISH_DESCRIPTION_AS_COMMENT: "true"
+          PR_DESCRIPTION.PUBLISH_DESCRIPTION_AS_COMMENT_PERSISTENT: "true"
+          PR_DESCRIPTION.ENABLE_PR_TYPE: "false"
+          PR_DESCRIPTION.ENABLE_PR_DIAGRAM: "true"
+          PR_DESCRIPTION.EXTRA_INSTRUCTIONS: >-
+            Lead with the observable change and who it affects. Contrast old and new
+            behavior when the diff establishes both. Prioritize breaking changes,
+            required configuration and migration steps when relevant. Avoid file
+            inventories, repeated titles and unsupported claims about tests.
+            Use the diagram to illustrate how the changed behavior works.
+          PR_REVIEWER.NUM_MAX_FINDINGS: "5"
+          PR_REVIEWER.REQUIRE_SECURITY_REVIEW: "true"
+          PR_REVIEWER.REQUIRE_TESTS_REVIEW: "true"
+          PR_REVIEWER.REQUIRE_ESTIMATE_EFFORT_TO_REVIEW: "true"
+          PR_REVIEWER.EXTRA_INSTRUCTIONS: >-
+            Focus on concrete defects introduced by this diff, including tenant isolation,
+            authorization, API compatibility, migrations, performance and missing regression tests.
+            Explain the failure scenario and suggest the smallest correction. Skip speculative
+            redesigns, unrelated issues and style preferences.
+
+      # PR Agent always prepends the PR title. Keep its hidden marker for later updates.
+      - name: Remove the repeated title from the summary comment
+        if: >-
+          !cancelled() && (github.event_name == 'pull_request' || github.event.comment.body == '/describe')
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const marker = '<!-- pr-agent:describe:persistent -->';
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...context.repo, issue_number: context.issue.number, per_page: 100
+            });
+            const summary = comments.findLast(c =>
+              c.user?.login === 'github-actions[bot]' &&
+              c.body?.startsWith(`## Title\n\n${marker}\n`)
+            );
+            if (!summary) return;
+            const divider = '\n___\n### **Description**\n';
+            const start = summary.body.indexOf(divider);
+            if (start < 0) return;
+            await github.rest.issues.updateComment({
+              ...context.repo, comment_id: summary.id,
+              body: `${marker}\n\n### Summary\n\n${summary.body.slice(start + divider.length)}`
+            });

@@ -1,0 +1,22 @@
+nameOverride: redis
+fullnameOverride: redis
+auth:
+  enabled: true
+  usersExistingSecret: redis-password
+  aclUsers:
+    default:
+      passwordKey: password
+      permissions: "~* &* +@all"
+replica:
+  enabled: true
+  replicas: 3
+persistence:
+  enabled: true
+  size: 1Gi
+sentinel:
+  enabled: true
+  replicas: 3
+  masterSet: myMaster
+  quorum: 2
+  existingSecret: redis-password
+  passwordKey: sentinel

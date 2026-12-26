@@ -13,6 +13,7 @@
     "src/packages/*"
   ],
   "scripts": {
+    "hooks:install": "gitleaks version && lefthook install",
     "nx": "nx",
     "graph": "nx graph",
     "projects": "nx show projects",
@@ -32,6 +33,12 @@
     "affected:deployables": "nx show projects --affected --with-target=container:build --json",
     "sync": "nx sync",
     "sync:check": "nx sync:check",
+    "generate:service": "node tools/generate-service.mjs service",
+    "generate:endpoint": "node tools/generate-service.mjs endpoint",
+    "generate:command": "node tools/generate-service.mjs command",
+    "generate:query": "node tools/generate-service.mjs query",
+    "verify:templates": "node tools/verify-templates.mjs",
+    "generate:commerce-api": "node tools/generate-commerce-api.mjs",
     "verify:dotnet-policy": "node tools/verify-dotnet-policy.mjs",
     "verify:service-layout": "node tools/verify-service-layout.mjs",
     "verify:alloy-redaction": "node tools/verify-alloy-redaction.mjs",
@@ -46,16 +53,20 @@
     "security:audit": "node tools/security-audit.mjs"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.7",
-    "@commitlint/config-conventional": "21.2.4",
-    "@commitlint/lint": "21.2.4",
-    "@commitlint/load": "21.2.4",
+    "@biomejs/biome": "2.6.11",
+    "@commitlint/config-conventional": "21.3.0",
+    "@commitlint/lint": "21.3.0",
+    "@commitlint/load": "21.3.0",
     "@nx/dotnet": "24.1.0-beta.2",
     "@nx/js": "24.1.0-beta.2",
+    "@nx/next": "24.1.0-beta.2",
+    "@nx/vite": "24.1.0-beta.2",
+    "@playwright/test": "1.66.1",
+    "@types/node": "26.6.12",
+    "lefthook": "2.3.3",
     "nx": "24.1.0-beta.2",
     "typescript": "6.0.2",
-    "yaml": "2.9.0",
-    "@nx/vite": "24.1.0-beta.2"
+    "yaml": "2.9.1"
   },
   "trustedDependencies": [
     "nx"
@@ -64,6 +75,7 @@
     "includedScripts": []
   },
   "overrides": {
+    "cross-spawn": "7.1.1",
     "minimatch": "11.0.10",
     "semver@7": "7.8.6"
   }

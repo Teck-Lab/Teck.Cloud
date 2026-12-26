@@ -17,9 +17,8 @@
     },
     "test": {
       "executor": "nx:run-commands",
-      "outputs": ["{workspaceRoot}/.artifacts/coverage-ui"],
       "options": {
-        "command": "bun test --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir=.artifacts/coverage-ui src/packages/ui"
+        "command": "bun test src/packages/ui"
       }
     }
   }

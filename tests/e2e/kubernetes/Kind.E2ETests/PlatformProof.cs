@@ -9,18 +9,7 @@ internal static class PlatformProof
     internal static async Task VerifyAsync(string kubeconfig, string mode, CancellationToken cancellationToken)
     {
         var directory = Path.Combine(AppContext.BaseDirectory, "PlatformManifests");
-        var temporary = Path.Combine(Path.GetTempPath(), "teck-platform-proof-" + Guid.NewGuid().ToString("N") + ".yaml");
-        try
-        {
-            var fixture = await File.ReadAllTextAsync(Path.Combine(directory, "workloads.yaml"), cancellationToken).ConfigureAwait(false);
-            await File.WriteAllTextAsync(temporary, fixture.Replace("GENERATED_TEST_PASSWORD", Guid.NewGuid().ToString("N"), StringComparison.Ordinal), cancellationToken).ConfigureAwait(false);
-            _ = await KubectlAsync(["apply", "--server-side", "-f", temporary]).ConfigureAwait(false);
-        }
-        finally
-        {
-            File.Delete(temporary);
-        }
-
+        await InstallWorkloadsAsync(kubeconfig, directory, cancellationToken).ConfigureAwait(false);
         _ = await KubectlAsync(["wait", "--for=condition=Ready", "certificate/gateway", "-n", "platform-proof", "--timeout=300s"]).ConfigureAwait(false);
         _ = await KubectlAsync(["wait", "--for=jsonpath={.status.phase}=Healthy", "rollout/application", "-n", "platform-proof", "--timeout=300s"]).ConfigureAwait(false);
         _ = await KubectlAsync(["wait", "--for=condition=Ready", "cluster.postgresql.cnpg.io/postgres", "-n", "platform-proof", "--timeout=300s"]).ConfigureAwait(false);
@@ -47,6 +36,7 @@ internal static class PlatformProof
             baoFixture = baoFixture.Replace("  network:", "  network:\n    apiServerEgress:\n      mode: Cilium\n      port: 6443", StringComparison.Ordinal);
         }
 
+        var temporary = Path.Combine(Path.GetTempPath(), "teck-bao-proof-" + Guid.NewGuid().ToString("N") + ".yaml");
         try
         {
             await File.WriteAllTextAsync(temporary, baoFixture, cancellationToken).ConfigureAwait(false);
@@ -67,6 +57,29 @@ internal static class PlatformProof
         {
             return ClusterTests.RunAsync("kubectl", ["--kubeconfig", kubeconfig, .. arguments], cancellationToken);
         }
+    }
+
+    private static async Task InstallWorkloadsAsync(string kubeconfig, string directory, CancellationToken cancellationToken)
+    {
+        var temporary = Path.Combine(Path.GetTempPath(), "teck-platform-proof-" + Guid.NewGuid().ToString("N") + ".yaml");
+        try
+        {
+            var fixture = await File.ReadAllTextAsync(Path.Combine(directory, "workloads.yaml"), cancellationToken).ConfigureAwait(false);
+            fixture = fixture.Replace("GENERATED_SENTINEL_PASSWORD", Guid.NewGuid().ToString("N"), StringComparison.Ordinal)
+                .Replace("GENERATED_TEST_PASSWORD", Guid.NewGuid().ToString("N"), StringComparison.Ordinal);
+            await File.WriteAllTextAsync(temporary, fixture, cancellationToken).ConfigureAwait(false);
+            _ = await ClusterTests.RunAsync("kubectl", ["--kubeconfig", kubeconfig, "apply", "--server-side", "-f", temporary], cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+
+        var values = Path.Combine(directory, "valkey.values.yaml");
+        _ = await ClusterTests.RunAsync(
+            "helm",
+            ["upgrade", "--install", "redis", "oci://dhi.io/valkey-chart", "--version", "1.1.1", "--namespace", "platform-proof", "--kubeconfig", kubeconfig, "--values", values],
+            cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task WaitForProbeAsync(string kubeconfig, CancellationToken cancellationToken)

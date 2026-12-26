@@ -8,26 +8,46 @@ using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Persistence.Database;
 using Shouldly;
 using Testcontainers.PostgreSql;
+using TestSupport;
 using Xunit;
 
 namespace SharedKernel.Persistence.IntegrationTests;
 
 /// <summary>Exercises real PostgreSQL isolation and transaction behavior.</summary>
-public sealed partial class PersistenceTests : IAsyncLifetime
+/// <param name="database">One schema template for this class.</param>
+public sealed partial class PersistenceTests(PersistenceTests.DatabaseFixture database) : IClassFixture<PersistenceTests.DatabaseFixture>, IAsyncLifetime
 {
-    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:18-alpine").Build();
+    private readonly PostgresTestDatabase _copy = database.NewCopy();
+
+    private string ConnectionString => _copy.ConnectionString;
 
     /// <inheritdoc/>
-    public async ValueTask InitializeAsync()
+    public ValueTask InitializeAsync() => new(_copy.CreateAsync(TestContext.Current.CancellationToken));
+
+    /// <inheritdoc/>
+    public ValueTask DisposeAsync() => _copy.DisposeAsync();
+
+    /// <summary>Two copies of the schema can commit the same primary key independently.</summary>
+    /// <returns>The database isolation check.</returns>
+    [Fact]
+    public async Task ParallelDatabasesKeepIdenticalKeysSeparate()
     {
-        await _postgres.StartAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
-        var context = Create(DataScope.Global);
-        await using var disposecontext = context.ConfigureAwait(true);
-        _ = await context.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
-    }
+        var ct = TestContext.Current.CancellationToken;
+        var sibling = database.NewCopy();
+        await using var lifetime = sibling.ConfigureAwait(true);
+        await sibling.CreateAsync(ct).ConfigureAwait(true);
+        await Task.WhenAll(VerifyAsync(ConnectionString, "first"), VerifyAsync(sibling.ConnectionString, "second")).ConfigureAwait(true);
 
-    /// <inheritdoc/>
-    public ValueTask DisposeAsync() => _postgres.DisposeAsync();
+        async Task VerifyAsync(string connectionString, string name)
+        {
+            var context = CreateContext(connectionString, DataScope.Global);
+            await using var disposeContext = context.ConfigureAwait(true);
+            _ = context.Add(new Country { Id = 1, Name = name });
+            _ = await context.SaveChangesAsync(ct).ConfigureAwait(true);
+            context.ChangeTracker.Clear();
+            (await context.Set<Country>().SingleAsync(ct).ConfigureAwait(true)).Name.ShouldBe(name);
+        }
+    }
 
     /// <summary>Missing scope is never interpreted as global permission.</summary>
     [Fact]
@@ -159,19 +179,19 @@ public sealed partial class PersistenceTests : IAsyncLifetime
     {
         var cancellation = TestContext.Current.CancellationToken;
         var password = Guid.NewGuid().ToString("N");
-        var admin = new NpgsqlConnection(_postgres.GetConnectionString());
+        var admin = new NpgsqlConnection(ConnectionString);
         await using var disposeadmin = admin.ConfigureAwait(true);
         await admin.OpenAsync(cancellation).ConfigureAwait(true);
         await using (var command = admin.CreateCommand())
         {
             // Generated test-only credential; no untrusted SQL identifiers or input.
 #pragma warning disable CA2100 // Password is a generated GUID; PostgreSQL DDL does not bind password parameters.
-            command.CommandText = $"CREATE ROLE test_reader LOGIN PASSWORD '{password}'; GRANT CONNECT ON DATABASE postgres TO test_reader; GRANT USAGE ON SCHEMA public TO test_reader; GRANT SELECT ON ALL TABLES IN SCHEMA public TO test_reader;";
+            command.CommandText = $"CREATE ROLE test_reader LOGIN PASSWORD '{password}'; GRANT CONNECT ON DATABASE {_copy.Name} TO test_reader; GRANT USAGE ON SCHEMA public TO test_reader; GRANT SELECT ON ALL TABLES IN SCHEMA public TO test_reader;";
 #pragma warning restore CA2100
             _ = await command.ExecuteNonQueryAsync(cancellation).ConfigureAwait(true);
         }
 
-        var connection = new NpgsqlConnectionStringBuilder(_postgres.GetConnectionString()) { Username = "test_reader", Password = password };
+        var connection = new NpgsqlConnectionStringBuilder(ConnectionString) { Username = "test_reader", Password = password };
         var reader = new NpgsqlConnection(connection.ConnectionString);
         await using var disposereader = reader.ConfigureAwait(true);
         await reader.OpenAsync(cancellation).ConfigureAwait(true);
@@ -190,7 +210,7 @@ public sealed partial class PersistenceTests : IAsyncLifetime
         var cancellation = TestContext.Current.CancellationToken;
         await using var initialized = Create(DataScope.Global);
         (await initialized.Set<Country>().CountAsync(cancellation).ConfigureAwait(true)).ShouldBe(0);
-        var options = new DbContextOptionsBuilder<TestDbContext>().UseNpgsql(_postgres.GetConnectionString()).Options;
+        var options = new DbContextOptionsBuilder<TestDbContext>().UseNpgsql(ConnectionString).Options;
         await using var missing = new TestDbContext(options, new OperationContext(), readOnly: false);
         _ = (await Should.ThrowAsync<InvalidOperationException>(() => missing.Set<Country>().CountAsync(cancellation)).ConfigureAwait(true)).ShouldBeOfType<InvalidOperationException>();
     }
@@ -252,15 +272,17 @@ public sealed partial class PersistenceTests : IAsyncLifetime
         _ = (await Should.ThrowAsync<NotSupportedException>(() => repository.ListAsync(projection, cancellation)).ConfigureAwait(true)).ShouldBeOfType<NotSupportedException>();
     }
 
-    private TestDbContext Create(DataScope scope, bool readOnly = false)
+    private static TestDbContext CreateContext(string connectionString, DataScope scope, bool readOnly = false)
     {
         var operation = new OperationContext();
         operation.Initialize(scope, "test-actor");
         var options = new DbContextOptionsBuilder<TestDbContext>()
-            .UseNpgsql(_postgres.GetConnectionString())
+            .UseNpgsql(connectionString)
             .Options;
         return new TestDbContext(options, operation, readOnly);
     }
+
+    private TestDbContext Create(DataScope scope, bool readOnly = false) => CreateContext(ConnectionString, scope, readOnly);
 
     private async Task SeedAsync(Order order)
     {
@@ -268,6 +290,28 @@ public sealed partial class PersistenceTests : IAsyncLifetime
         await using var disposecontext = context.ConfigureAwait(true);
         _ = context.Add(order);
         _ = await context.SaveChangesAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+    }
+
+    /// <summary>Creates the schema once, leaving the template idle during cloning.</summary>
+    public sealed class DatabaseFixture : IAsyncLifetime
+    {
+        private readonly PostgreSqlContainer _server = new PostgreSqlBuilder("dhi.io/postgres:18.7-alpine@sha256:8bffc47fc01fbad9a7346bb6ec483363bbf1731bf21e2981e4f18630a10bac75").WithDatabase("persistence_template").Build();
+
+        /// <inheritdoc/>
+        public async ValueTask InitializeAsync()
+        {
+            var ct = TestContext.Current.CancellationToken;
+            await _server.StartAsync(ct).ConfigureAwait(false);
+            var template = new NpgsqlConnectionStringBuilder(_server.GetConnectionString()) { Pooling = false };
+            var context = CreateContext(template.ConnectionString, DataScope.Global);
+            await using var lifetime = context.ConfigureAwait(false);
+            _ = await context.Database.EnsureCreatedAsync(ct).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc/>
+        public ValueTask DisposeAsync() => _server.DisposeAsync();
+
+        internal PostgresTestDatabase NewCopy() => new(_server.GetConnectionString());
     }
 
     private sealed class PendingEvent : DomainEvent;

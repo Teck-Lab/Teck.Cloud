@@ -7,12 +7,15 @@
     <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../../fixtures/PostgresTestDatabase.cs" Link="PostgresTestDatabase.cs" />
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="Shouldly" />
     <PackageReference Include="coverlet.MTP" PrivateAssets="all" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
     <PackageReference Include="Testcontainers.PostgreSql" />
     <PackageReference Include="Testcontainers.Redis" />
+    <Compile Include="../../fixtures/Containers/TestRedis.cs" Link="TestRedis.cs" />
     <ProjectReference Include="../../../src/shared/SharedKernel.Persistence/SharedKernel.Persistence.csproj" />
   </ItemGroup>
 </Project>
