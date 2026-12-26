@@ -316,27 +316,22 @@ test("unit tests start immediately and every integration project gets an indepen
   }
 });
 
-test("Kubeconform uses only the pinned strict schema checkout for the kubectl version", () => {
+test("Kubeconform caches schemas for the installed Kubernetes version and always validates", () => {
   const { jobs } = parse(
     fs.readFileSync(new URL("../.github/workflows/security.yml", import.meta.url), "utf8"),
   );
-  const { steps } = jobs["kubernetes-manifests"];
-  const schema = steps.find((step) => step.with?.repository === "yannh/kubernetes-json-schema");
+  const { steps, env } = jobs["kubernetes-manifests"];
+  const cache = steps.find((step) => step.uses?.startsWith("actions/cache@"));
   const scan = steps.find((step) => step.run?.includes('kubeconform" -strict'));
   const install = steps.find((step) => step.name === "Install pinned Kubernetes scanners");
-  const version = install.run.match(/dl\.k8s\.io\/release\/v([\d.]+)\//)[1];
-  assert.ok(schema && steps.indexOf(schema) < steps.indexOf(scan));
-  assert.equal(schema.if, scan.if);
-  assert.equal(schema.with["persist-credentials"], false);
-  assert.match(schema.with.ref, /^[a-f0-9]{40}$/);
-  assert.equal(schema.with["sparse-checkout"], `/v${version}-standalone-strict/`);
-  assert.ok(scan.run.includes(`-kubernetes-version ${version}`));
-  assert.deepEqual(
-    [...scan.run.matchAll(/-schema-location\s+(\S+)/g)].map((match) => match[1]),
-    [
-      `'${schema.with.path}/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json'`,
-    ],
-  );
+  assert.ok(cache && steps.indexOf(cache) < steps.indexOf(scan));
+  assert.equal(scan.if, "needs.scope.outputs.manifests == 'true'");
+  assert.equal(cache.if, scan.if);
+  assert.match(env.KUBERNETES_VERSION, /^\d+\.\d+\.\d+$/);
+  assert.ok(install.run.includes(`release/v\${KUBERNETES_VERSION}/`));
+  assert.ok(cache.with.key.includes("env.KUBERNETES_VERSION"));
+  assert.ok(scan.run.includes('-kubernetes-version "$KUBERNETES_VERSION"'));
+  assert.ok(scan.run.includes('-cache "$RUNNER_TEMP/kubeconform-schemas"'));
   assert.doesNotMatch(scan.run, /-ignore-missing-schemas|\|\|\s*true/);
 });
 

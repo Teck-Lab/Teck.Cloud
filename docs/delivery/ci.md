@@ -134,7 +134,7 @@ service discovery as the release selector.
 [CI workflow](../../.github/workflows/ci.yml). Verify each selected mode's
 results before claiming it ran.
 
-- **PR into `integration/*`:** No KIND. Keep the existing fast `kubernetes-manifests`
+- **PR into `integration/*`:** No KIND. Keep the affected `kubernetes-manifests`
   job in `security.yml` (render, Kubeconform, Kubescape and Kyverno), configuration,
   dependency and security checks, and applicable app, static and backend tests.
   Static manifest checks do not prove live CRDs.
@@ -362,12 +362,15 @@ to full commit SHAs. Actionlint and Gitleaks downloads are checksum-verified.
 
 The Security and quality gate also requires Trivy configuration scanning
 (high/critical findings), rendered local identity manifest checks and, on PRs,
-Dependency Review (low and above). The job checks out a pinned revision of the
-strict Kubernetes schemas matching kubectl. Kubeconform reads only that local
-directory and fails on missing schemas or invalid built-in resources. Update the
-schema revision, sparse checkout path and validation version with kubectl.
+Dependency Review (low and above). PRs and merge groups run manifest scans for
+deployment, identity, scanner and security workflow changes. Empty diffs, pushes,
+scheduled runs and manual runs retain the full manifest scan. The job reports
+its scope to the gate even when no manifest work is needed.
+Kubeconform caches downloaded schemas by kubectl version and rendered input.
+Every selected scan validates the current manifest strictly, including on cache
+hits. An unavailable uncached schema or invalid built-in resource fails the job.
 The operator and Gateway API CRDs are explicitly skipped by this
-offline schema check; the KIND E2E lane applies those real resources against
+schema check. The KIND E2E lane applies those real resources against
 installed CRDs. Kubescape scans the rendered local identity resources against
 the NSA framework and blocks high/critical posture findings. The current local
 baseline has three medium findings for non-root checks and network isolation;

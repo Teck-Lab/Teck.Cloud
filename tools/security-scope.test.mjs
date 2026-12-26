@@ -38,7 +38,7 @@ test("PR scope follows the target and fails closed on missing revisions", () => 
   assert.throws(() => scope({ event: "unexpected" }, []));
 });
 
-test("only verified prose and documentation assets avoid image and infrastructure scans", () => {
+test("only verified prose and documentation assets avoid full image and configuration scans", () => {
   for (const event of ["pull_request", "merge_group"]) {
     const meta = { event, target: "main", base, head };
     const docs = [
@@ -65,7 +65,8 @@ test("only verified prose and documentation assets avoid image and infrastructur
     ]) {
       const mixed = scope(meta, [...docs, other]);
       assert.equal(mixed.docsOnly, false, other);
-      assert.ok(mixed.full && mixed.config && mixed.manifests);
+      assert.ok(mixed.full && mixed.config);
+      assert.equal(mixed.manifests, false, other);
     }
     assert.equal(scope(meta, []).docsOnly, false);
   }
@@ -143,8 +144,14 @@ test("manifest inputs and deletions select all checks for the deployment", () =>
     ".github/workflows/security.yml",
     "tools/security-scope.mjs",
   ]) {
-    const result = scope(child, [file]);
-    assert(result.manifests && result.config);
+    for (const meta of [
+      child,
+      { ...child, target: "main" },
+      { event: "merge_group", base, head },
+    ]) {
+      const result = scope(meta, ["openspec/config.yaml", file]);
+      assert(result.manifests && result.config, file);
+    }
   }
   assert.deepEqual(selectImages(["Identity.TestHost"]), ["Identity.TestHost"]);
   assert.throws(() => selectImages(["unknown"]));
