@@ -34,6 +34,14 @@ context: |
   Check the selected framework before proposing a custom abstraction.
   docs/architecture/specifications.md describes Ardalis query specifications, not OpenSpec.
 
+  During planning, execution, troubleshooting, review and handoff, treat external
+  runtimes as dependencies. Use supported operations and documented inputs. Never
+  inspect their implementation source (including caches), agent settings, model routes
+  or credentials, or build substitute brokers, launchers or proxies to fill a gap.
+  Correct the caller or repository-owned fixture when a real failure warrants it.
+  Record unsupported operations once, leave their evidence open and continue independent
+  work. Revisit only when inputs or capabilities change.
+
   Separate source checks, CI-runner checks, and post-deployment checks. The current
   CI container lane builds candidate images on its runner but does not publish
   them to a registry. A green build is evidence for that build, not evidence that
