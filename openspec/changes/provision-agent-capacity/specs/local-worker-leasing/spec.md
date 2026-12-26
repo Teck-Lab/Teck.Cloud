@@ -68,6 +68,11 @@ The service SHALL recover requests, lease ownership, and pending work after rest
 - **WHEN** the initial or any subsequent attempt is terminal but a related native retry is queued, deferred, dispatched, running, waiting for a local directory, or may still be created
 - **THEN** release cannot recycle that held slot, including after service restart or even after a visible successor ends if further retry creation is unresolved.
 
+#### Scenario: A descendant falls outside the approved observer scope
+
+- **WHEN** the host-owned observer finds a native descendant outside the authorized fixture scope while traversing the lineage
+- **THEN** it reports only that closure cannot be certified, without disclosing foreign identifiers, metadata or topology. The service retains the lease across restart, and neither a partial visible lineage nor elapsed time authorizes another handoff or a release.
+
 #### Scenario: A native retry completes a proven closed lineage
 
 - **WHEN** Multica commits a failed attempt and its native retry together, the retry completes, and authoritative evidence establishes that this lineage has no remaining retry, delivery, follow-up, or cleanup obligation
