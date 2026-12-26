@@ -4,10 +4,11 @@ Each domain owns its wire formats and examples. The path is
 `contracts/<domain>/<transport>/<version>/`. An HTTP version can stay stable
 while an internal RPC evolves independently.
 
-| Domain                                                 | HTTP                                                  | Internal RPC                                                           | Events                                     | Examples                                      |
-| ------------------------------------------------------ | ----------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------- |
-| [Commerce](commerce/README.md)                         | [Customer and admin v1](commerce/http/v1/)            | [Active v2](commerce/grpc/v2/) · [Compatibility v1](commerce/grpc/v1/) | [License events](commerce/events/v1/)      | [Fixtures](commerce/examples/v1/)             |
-| [Dedicated PostgreSQL](dedicated-postgresql/README.md) | [Draft v1](dedicated-postgresql/http/v1/openapi.yaml) | —                                                                      | [SignalR](dedicated-postgresql/events/v1/) | [Fixtures](dedicated-postgresql/examples/v1/) |
+| Domain                                                 | HTTP                                                         | Internal RPC                                                           | Events                                     | Examples                                      |
+| ------------------------------------------------------ | ------------------------------------------------------------ | ---------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------- |
+| [Commerce](commerce/README.md)                         | [Customer and admin v1](commerce/http/v1/)                   | [Active v2](commerce/grpc/v2/) · [Compatibility v1](commerce/grpc/v1/) | [License events](commerce/events/v1/)      | [Fixtures](commerce/examples/v1/)             |
+| [Dedicated PostgreSQL](dedicated-postgresql/README.md) | [Draft v1](dedicated-postgresql/http/v1/openapi.yaml)        | —                                                                      | [SignalR](dedicated-postgresql/events/v1/) | [Fixtures](dedicated-postgresql/examples/v1/) |
+| [Worker Capacity](worker-capacity/README.md)           | [Lease and handoff v1](worker-capacity/http/v1/openapi.yaml) | —                                                                      | —                                          | [Fixtures](worker-capacity/examples/v1/)      |
 
 The Commerce web clients use the checked-in gateway contracts. FastEndpoints
 generates the running services' OpenAPI documents. See the
@@ -22,6 +23,7 @@ node tools/generate-commerce-api.mjs --app storefront --check
 node tools/generate-commerce-api.mjs --app admin --check
 dotnet build contracts/commerce/grpc/v1/Commerce.Contract.Protos.csproj -p:RestoreLockedMode=true
 bun run verify:dedicated-postgresql-contract
+node tools/verify-worker-capacity-contract.mjs
 ```
 
 The [documentation index](../docs/README.md) covers implementation, architecture

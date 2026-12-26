@@ -6,19 +6,24 @@ import { parse } from "yaml";
 
 const root =
   process.env.TECK_WORKER_CAPACITY_CONTRACT_ROOT ??
-  path.resolve(import.meta.dirname, "../docs/contracts/worker-capacity/v1");
-const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
-const api = parse(read("openapi.yaml"));
+  path.resolve(import.meta.dirname, "../contracts/worker-capacity");
+const http = path.join(root, "http/v1");
+const examplesDir = path.join(root, "examples/v1");
+const read = (file, directory = root) => fs.readFileSync(path.join(directory, file), "utf8");
+const api = parse(read("openapi.yaml", http));
 const documents = new Map();
 const examples = new Map();
-for (const file of fs.readdirSync(root)) {
+for (const file of fs.readdirSync(http)) {
   if (file.endsWith(".schema.json")) {
-    const schema = JSON.parse(read(file));
+    const schema = JSON.parse(read(file, http));
     assert.equal(schema.$schema, "https://json-schema.org/draft/2020-12/schema");
     assert.equal(schema.$id, `https://api.teck.cloud/contracts/worker-capacity/v1/${file}`);
     documents.set(file, schema);
-  } else if (file.startsWith("example-") && file.endsWith(".json")) {
-    examples.set(file.slice(8, -5), JSON.parse(read(file)));
+  }
+}
+for (const file of fs.readdirSync(examplesDir)) {
+  if (file.startsWith("example-") && file.endsWith(".json")) {
+    examples.set(file.slice(8, -5), JSON.parse(read(file, examplesDir)));
   }
 }
 const used = new Set();

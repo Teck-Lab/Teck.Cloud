@@ -6,8 +6,15 @@ import path from "node:path";
 import test from "node:test";
 import { parse, stringify } from "yaml";
 
-const source = path.resolve(import.meta.dirname, "../docs/contracts/worker-capacity/v1");
+const source = path.resolve(import.meta.dirname, "../contracts/worker-capacity");
 const verifier = path.join(import.meta.dirname, "verify-worker-capacity-contract.mjs");
+
+function contractPath(file) {
+  if (file === "README.md") return file;
+  if (file === "openapi.yaml" || file.endsWith(".schema.json")) return path.join("http/v1", file);
+  assert.match(file, /^example-[a-z-]+\.json$/, `unexpected contract fixture ${file}`);
+  return path.join("examples/v1", file);
+}
 
 function verify(directory) {
   const result = spawnSync(process.execPath, [verifier], {
@@ -29,11 +36,8 @@ function reject(label, file, mutate, reason) {
   test(`rejects ${label}`, (t) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "teck-worker-contract-"));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-    for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
-      if (entry.isFile())
-        fs.copyFileSync(path.join(source, entry.name), path.join(directory, entry.name));
-    }
-    const target = path.join(directory, file);
+    fs.cpSync(source, directory, { recursive: true });
+    const target = path.join(directory, contractPath(file));
     const yaml = file.endsWith(".yaml");
     const text = fs.readFileSync(target, "utf8");
     if (file.endsWith(".md")) {
@@ -223,7 +227,9 @@ reject(
   "reused enrollment nonce",
   receipt,
   ({ input: { proof } }) => {
-    proof.nonce = JSON.parse(fs.readFileSync(path.join(source, agent), "utf8")).input.proof.nonce;
+    proof.nonce = JSON.parse(
+      fs.readFileSync(path.join(source, contractPath(agent)), "utf8"),
+    ).input.proof.nonce;
   },
   /distinct proof nonces/,
 );
@@ -521,7 +527,10 @@ reject(
   "example-observer-quarantined-late-retry.json",
   (data) => {
     data.response.lineage = JSON.parse(
-      fs.readFileSync(path.join(source, "example-observer-closed-lineage.json"), "utf8"),
+      fs.readFileSync(
+        path.join(source, contractPath("example-observer-closed-lineage.json")),
+        "utf8",
+      ),
     ).response.lineage;
   },
   /quarantined-late-retry must return generic scoped non-closure/,
@@ -673,7 +682,7 @@ reject(
   consumeReplay,
   (data) => {
     data.request.proof.nonce = JSON.parse(
-      fs.readFileSync(path.join(source, consumeOk), "utf8"),
+      fs.readFileSync(path.join(source, contractPath(consumeOk)), "utf8"),
     ).request.proof.nonce;
   },
   /distinct proof nonces/,
