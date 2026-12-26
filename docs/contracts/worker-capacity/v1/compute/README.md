@@ -10,7 +10,9 @@ exact revision. It adds no Host handlers, gateway routes, persistence, provider 
 credentials, subscriptions, allocations, vendor API calls, live CDP proof, or paid
 resources. Contract review is not live provider qualification and authorizes neither
 production activation nor a purchased trial. K1 terminology is aligned with the reviewed
-plan; compatibility with the unpublished K1 contract is not yet verified.
+plan; offline compatibility with the landed K1.1 lease contract is verified for UUID issue,
+lease, and intent identifiers, disjoint routes, and separate workload authorization. A K1
+lease UUID remains an opaque parent lease selector, not a compute grant.
 
 ## Authority and scope
 
