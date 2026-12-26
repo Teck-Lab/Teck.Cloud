@@ -32,7 +32,7 @@ The service SHALL expose request, inspect, and release through the Multica issue
 
 ### Requirement: One native handoff per lease
 
-A handoff SHALL require fresh authoritative evidence that the matching runtime and eligible agent can admit work, an exclusive logical lease and a single-use handoff claim bound to the exact authorized leader turn. Multica SHALL own the resulting assignment and all native attempts. The same intent MUST NOT trigger a second managed native submission after retry or an ambiguous acknowledgement.
+A managed handoff SHALL require fresh authoritative admission evidence, an exclusive lease, and a single-use claim bound to the exact leader turn. The trusted task-local sender MUST verify the binding and durably consume the claim's send authorization. Only definite consumption by that invocation permits one native call. Multica owns all native attempts; ordinary native permissions are unchanged.
 
 #### Scenario: Native handoff is verified on a private fixture
 
@@ -43,6 +43,11 @@ A handoff SHALL require fresh authoritative evidence that the matching runtime a
 
 - **WHEN** the worker has a fresh online observation, an eligible matching agent and free reserved capacity, and the authorized leader claims the handoff
 - **THEN** in the successful fixture one native Multica handoff starts one causally linked worker run; another claim or replay cannot submit again for the same intent. A native retry on failure does not consume another grant.
+
+#### Scenario: The original grant is presented again after an uncertain send
+
+- **WHEN** a managed send credential is reused after its authorization was consumed, including when the native acknowledgement was lost or the sender restarted
+- **THEN** the managed sender does not call Multica again, even if the caller did not request another claim and supplies the same native idempotency key. Uncertain consumption itself permits no native call. The lease stays held for authoritative reconciliation.
 
 #### Scenario: Contention or stale readiness
 
