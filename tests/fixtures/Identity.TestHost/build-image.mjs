@@ -9,6 +9,8 @@ const result = spawnSync(
   runtime,
   [
     "build",
+    "--build-arg",
+    `TECK_DELTA_AUDIT=${process.env.TECK_DELTA_AUDIT === "true"}`,
     "-f",
     "tests/fixtures/Identity.TestHost/Dockerfile",
     "-t",

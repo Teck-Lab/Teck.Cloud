@@ -1,8 +1,8 @@
 # SharedKernel.Persistence: storage and caching adapters
 
-Read [shared runtime](../../../docs/shared-runtime.md) before persistence wiring,
-[specifications](../../../docs/specifications.md) for repository execution, and
-[multi-tenancy](../../../docs/multi-tenancy.md) for scope/filter changes.
+Read [shared runtime](../../../docs/shared-kernel/runtime.md) before persistence wiring,
+[specifications](../../../docs/architecture/specifications.md) for repository execution, and
+[multi-tenancy](../../../docs/architecture/multi-tenancy.md) for scope/filter changes.
 
 - Read contexts use untracked queries and save guards. Use read-only database
   credentials when a separate read connection is configured. Write repositories
@@ -21,8 +21,8 @@ Read [shared runtime](../../../docs/shared-runtime.md) before persistence wiring
   corresponding ModelConfigurationFilters; the write context alone owns migrations.
 - Concrete models and migrations remain service-owned. PostgreSQL is tested;
   other providers require their own real query/transaction/migration evidence.
-- For caches/locks read [caching](../../../docs/caching.md) and
-  [Redis Sentinel](../../../docs/redis-sentinel.md). Runtime Redis uses Sentinel,
+- For caches/locks read [caching](../../../docs/shared-kernel/caching.md) and
+  [Redis Sentinel](../../../docs/platform/redis-sentinel.md). Runtime Redis uses Sentinel,
   shared async connections, published MemoryPack/backplane/locker adapters and
   versioned tenant-aware namespaces. Standalone Redis is for isolated tests.
 - Cache detached projections, bound TTLs and invalidate after commit. Redis locks

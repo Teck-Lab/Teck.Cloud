@@ -1,7 +1,7 @@
 # Architecture tests
 
-Read [architecture](../../docs/architecture.md) and, for service boundaries,
-[service structure](../../docs/service-structure.md).
+Read [architecture](../../docs/architecture/overview.md) and, for service boundaries,
+[service structure](../../docs/architecture/service-structure.md).
 
 - Use the existing ArchUnitNET/xUnit setup against actual compiled projects.
   Reuse Teck.Cloud.ArchitectureRules and call SharedArchitectureRules.AssertAll
@@ -15,5 +15,9 @@ Read [architecture](../../docs/architecture.md) and, for service boundaries,
   tests and then weaken them to pass.
 - Prove a rule detects its prohibited dependency with focused fixtures when adding
   a new enforcement mechanism. Tags and prose alone do not enforce architecture.
+- Include the shared gateway library in dependency checks. Check HTTP slices,
+  validators, generated serialization metadata, gRPC adapter placement and
+  read/write mapping separation against compiled types. Verify actual YARP
+  status, headers and body forwarding in the gateway integration suites.
 - Runtime authorization, SQL permissions, tenant isolation and outbox atomicity
   still require integration evidence.

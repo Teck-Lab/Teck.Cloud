@@ -1,6 +1,6 @@
 # Test fixtures and test-only hosts
 
-Read [test tooling](../../docs/test-tooling.md).
+Read [test tooling](../../docs/testing/tooling.md).
 
 - Reuse production registration and real middleware when testing their behavior.
   Keep test-only endpoints, dependency setup and fake external boundaries here.

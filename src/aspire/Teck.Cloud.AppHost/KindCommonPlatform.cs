@@ -9,15 +9,17 @@ internal static class KindCommonPlatform
         IResourceBuilder<K8sManifestResource> gatewayApi,
         IResourceBuilder<KindHelmChartResource>? network)
     {
-        var certificates = Chart("cert-manager", "oci://quay.io/jetstack/charts/cert-manager", "v1.21.3", "cert-manager")
+        var certificates = Chart("cert-manager", "oci://dhi.io/cert-manager-chart", "1.21.4", "cert-manager")
+            .WithHelmValue("fullnameOverride", "cert-manager")
             .WithHelmValue("crds.enabled", "true");
-        var gatewayCrds = Chart("kgateway-crds", "oci://cr.kgateway.dev/kgateway-dev/charts/kgateway-crds", "v2.5.2", "kgateway-system");
+        var gatewayCrds = Chart("kgateway-crds", "oci://cr.kgateway.dev/kgateway-dev/charts/kgateway-crds", "v2.5.3", "kgateway-system");
         _ = KindHostingExtensions.AfterDeployment(gatewayCrds, gatewayApi);
-        var gateway = Chart("kgateway", "oci://cr.kgateway.dev/kgateway-dev/charts/kgateway", "v2.5.2", "kgateway-system");
+        var gateway = Chart("kgateway", "oci://cr.kgateway.dev/kgateway-dev/charts/kgateway", "v2.5.3", "kgateway-system")
+            .WithHelmValue("controller.image.registry", "dhi.io")
+            .WithHelmValue("controller.image.tag", "2.5.3@sha256:7d565d20e0cc9cc23fba0f424344486e6f2cf6a74d661de622fbaa17e05101e1");
         _ = KindHostingExtensions.AfterDeployment(gateway, gatewayCrds);
-        var postgres = Chart("cnpg", "oci://ghcr.io/cloudnative-pg/charts/cloudnative-pg", "0.29.1", "cnpg-system")
+        var postgres = Chart("cnpg", "oci://dhi.io/cloudnative-pg-chart", "0.30.0", "cnpg-system")
             .WithHelmValue("fullnameOverride", "cnpg");
-        var redis = Chart("redis-operator", "oci://ghcr.io/ot-container-kit/charts/redis-operator", "0.27.0", "redis-operator");
         var bao = Chart("openbao-operator", "oci://ghcr.io/kubebao/charts/openbao-operator", "0.6.1", "openbao-operator-system");
         IResourceBuilder<K8sManifestResource>? ambientOperatorNamespace = null;
         if (network is not null)
@@ -34,7 +36,8 @@ internal static class KindCommonPlatform
             _ = KindHostingExtensions.AfterDeployment(keycloakOperator, ambientOperatorNamespace);
         }
 
-        var rollouts = Chart("argo-rollouts", "oci://ghcr.io/argoproj/argo-helm/argo-rollouts", "2.43.12", "argo-rollouts");
+        var rollouts = Chart("argo-rollouts", "oci://dhi.io/argo-rollouts-chart", "2.44.2", "argo-rollouts")
+            .WithHelmValue("fullnameOverride", "argo-rollouts");
 
         // Certificates can be issued as soon as cert-manager is ready.
         var defaults = cluster.AddManifest("platform-defaults", Path.Combine(directory, "Kubernetes", "certificates")).WithServerSideApply();
@@ -47,7 +50,6 @@ internal static class KindCommonPlatform
         _ = KindHostingExtensions.AfterDeployment(ready, defaults);
         _ = KindHostingExtensions.AfterDeployment(ready, gateway, "deployment/kgateway");
         _ = KindHostingExtensions.AfterDeployment(ready, postgres, "deployment/cnpg");
-        _ = KindHostingExtensions.AfterDeployment(ready, redis, "deployment/redis-operator");
         _ = KindHostingExtensions.AfterDeployment(ready, bao, "deployment/openbao-operator-controller", "deployment/openbao-operator-provisioner");
         _ = KindHostingExtensions.AfterDeployment(ready, keycloakOperator, "deployment/keycloak-operator");
         _ = KindHostingExtensions.AfterDeployment(ready, rollouts, "deployment/argo-rollouts");

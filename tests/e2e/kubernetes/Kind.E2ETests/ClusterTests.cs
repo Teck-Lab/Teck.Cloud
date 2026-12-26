@@ -25,8 +25,8 @@ public sealed class ClusterTests
         mode = string.IsNullOrEmpty(mode) ? "full" : mode;
         string[] expectedCharts = mode switch
         {
-            "full" => ["argo-rollouts", "cert-manager", "cilium", "cnpg", "istio-base", "istio-cni", "istiod", "keycloak-operator", "kgateway", "kgateway-crds", "openbao-operator", "redis-operator", "ztunnel"],
-            "sandbox" => ["argo-rollouts", "cert-manager", "cnpg", "keycloak-operator", "kgateway", "kgateway-crds", "openbao-operator", "redis-operator"],
+            "full" => ["argo-rollouts", "cert-manager", "cilium", "cnpg", "istio-base", "istio-cni", "istiod", "keycloak-operator", "kgateway", "kgateway-crds", "openbao-operator", "ztunnel"],
+            "sandbox" => ["argo-rollouts", "cert-manager", "cnpg", "keycloak-operator", "kgateway", "kgateway-crds", "openbao-operator"],
             _ => throw new InvalidOperationException("TECK_KIND_MODE must be full or sandbox."),
         };
         var builder = await DistributedApplicationTestingBuilder.CreateAsync<Projects.Teck_Cloud_AppHost>(

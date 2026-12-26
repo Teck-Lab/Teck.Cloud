@@ -22,7 +22,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: proof
-          image: curlimages/curl:8.17.0
+          image: dhi.io/curl:8.14.1-dev@sha256:0bb3a1c013855195179c95cee04a2701c02e1655d8c925b9562ba002e5e70198
           command: [sh, -ec]
           args:
             - |

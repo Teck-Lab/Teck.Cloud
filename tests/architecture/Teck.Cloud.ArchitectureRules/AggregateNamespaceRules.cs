@@ -8,8 +8,9 @@ namespace Teck.Cloud.ArchitectureRules;
 /// <summary>Enforces aggregate-first namespaces in a service Domain project.</summary>
 public static class AggregateNamespaceRules
 {
-    private static readonly HashSet<string> TechnicalBuckets = new(StringComparer.Ordinal)
-    {
+    private static readonly HashSet<string> TechnicalBuckets =
+    [
+        with(StringComparer.Ordinal),
         "Aggregates",
         "Entities",
         "Errors",
@@ -17,7 +18,7 @@ public static class AggregateNamespaceRules
         "DomainEvents",
         "Services",
         "ValueObjects",
-    };
+    ];
 
     /// <summary>
     /// Requires Domain types under <c lang="csharp">&lt;Domain&gt;.Aggregates.&lt;Aggregate&gt;</c>

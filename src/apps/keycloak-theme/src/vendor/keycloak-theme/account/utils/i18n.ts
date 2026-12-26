@@ -1,5 +1,10 @@
 import type { I18n } from "../i18n";
-import { ReactElement, isValidElement } from "react";
+import { isValidElement } from "react";
+
+type MessageProps = {
+    children?: unknown;
+    dangerouslySetInnerHTML?: { __html: string };
+};
 
 /**
  * Recursively extracts text content from ReactElement
@@ -32,19 +37,19 @@ function extractTextFromReactElement(element: any): string {
         }
     }
     
-    if (isValidElement(element)) {
-        const reactElement = element as ReactElement;
-        if (reactElement.props) {
+    if (isValidElement<MessageProps>(element)) {
+        const { props } = element;
+        if (props) {
             // Use dangerouslySetInnerHTML if it exists
-            if (reactElement.props.dangerouslySetInnerHTML) {
-                const html = reactElement.props.dangerouslySetInnerHTML.__html || "";
+            if (props.dangerouslySetInnerHTML) {
+                const html = props.dangerouslySetInnerHTML.__html || "";
                 if (html) {
                     return html.replace(/<[^>]*>/g, "").trim();
                 }
             }
             // Extract children if they exist
-            if ("children" in reactElement.props && reactElement.props.children !== undefined) {
-                const childrenText = extractTextFromReactElement(reactElement.props.children);
+            if ("children" in props && props.children !== undefined) {
+                const childrenText = extractTextFromReactElement(props.children);
                 if (childrenText) {
                     return childrenText;
                 }

@@ -1,0 +1,76 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "TeckLab",
+  "identity": "Teck.Cloud.query",
+  "name": "Teck.Cloud query",
+  "shortName": "teck-query",
+  "sourceName": "SampleAction",
+  "preferNameDirectory": false,
+  "tags": {
+    "language": "C#",
+    "type": "item"
+  },
+  "forms": {
+    "lowerCase": {
+      "identifier": "lowerCase"
+    },
+    "firstUpperCase": {
+      "identifier": "firstUpperCase"
+    }
+  },
+  "symbols": {
+    "domain": {
+      "type": "parameter",
+      "datatype": "text",
+      "replaces": "domainSlug",
+      "fileRename": "domainSlug",
+      "defaultValue": "commerce"
+    },
+    "domainName": {
+      "type": "derived",
+      "valueSource": "domain",
+      "valueTransform": "firstUpperCase",
+      "replaces": "SampleDomain",
+      "fileRename": "SampleDomain"
+    },
+    "service": {
+      "type": "parameter",
+      "datatype": "text",
+      "replaces": "SampleService",
+      "fileRename": "SampleService",
+      "isRequired": true
+    },
+    "capability": {
+      "type": "parameter",
+      "datatype": "text",
+      "replaces": "SampleCapability",
+      "fileRename": "SampleCapability",
+      "isRequired": true
+    },
+    "api-version": {
+      "type": "parameter",
+      "datatype": "int",
+      "replaces": "ReleaseNumber",
+      "fileRename": "ReleaseNumber",
+      "defaultValue": "1"
+    },
+    "serviceDir": {
+      "type": "derived",
+      "valueSource": "service",
+      "valueTransform": "lowerCase",
+      "replaces": "serviceSlug",
+      "fileRename": "serviceSlug"
+    },
+    "model": {
+      "type": "parameter",
+      "datatype": "text",
+      "defaultValue": "",
+      "replaces": "ExplicitModel"
+    }
+  },
+  "sources": [
+    {
+      "source": "./content"
+    }
+  ]
+}
