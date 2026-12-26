@@ -316,6 +316,30 @@ test("unit tests start immediately and every integration project gets an indepen
   }
 });
 
+test("Kubeconform uses only the pinned strict schema checkout for the kubectl version", () => {
+  const { jobs } = parse(
+    fs.readFileSync(new URL("../.github/workflows/security.yml", import.meta.url), "utf8"),
+  );
+  const { steps } = jobs["kubernetes-manifests"];
+  const schema = steps.find((step) => step.with?.repository === "yannh/kubernetes-json-schema");
+  const scan = steps.find((step) => step.run?.includes('kubeconform" -strict'));
+  const install = steps.find((step) => step.name === "Install pinned Kubernetes scanners");
+  const version = install.run.match(/dl\.k8s\.io\/release\/v([\d.]+)\//)[1];
+  assert.ok(schema && steps.indexOf(schema) < steps.indexOf(scan));
+  assert.equal(schema.if, scan.if);
+  assert.equal(schema.with["persist-credentials"], false);
+  assert.match(schema.with.ref, /^[a-f0-9]{40}$/);
+  assert.equal(schema.with["sparse-checkout"], `/v${version}-standalone-strict/`);
+  assert.ok(scan.run.includes(`-kubernetes-version ${version}`));
+  assert.deepEqual(
+    [...scan.run.matchAll(/-schema-location\s+(\S+)/g)].map((match) => match[1]),
+    [
+      `'${schema.with.path}/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json'`,
+    ],
+  );
+  assert.doesNotMatch(scan.run, /-ignore-missing-schemas|\|\|\s*true/);
+});
+
 test("native Security gate still requires the separate non-cluster manifest proof", () => {
   const { jobs } = parse(
     fs.readFileSync(new URL("../.github/workflows/security.yml", import.meta.url), "utf8"),

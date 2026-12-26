@@ -362,8 +362,11 @@ to full commit SHAs. Actionlint and Gitleaks downloads are checksum-verified.
 
 The Security and quality gate also requires Trivy configuration scanning
 (high/critical findings), rendered local identity manifest checks and, on PRs,
-Dependency Review (low and above). Kubeconform validates built-in resources
-strictly. The operator and Gateway API CRDs are explicitly skipped by this
+Dependency Review (low and above). The job checks out a pinned revision of the
+strict Kubernetes schemas matching kubectl. Kubeconform reads only that local
+directory and fails on missing schemas or invalid built-in resources. Update the
+schema revision, sparse checkout path and validation version with kubectl.
+The operator and Gateway API CRDs are explicitly skipped by this
 offline schema check; the KIND E2E lane applies those real resources against
 installed CRDs. Kubescape scans the rendered local identity resources against
 the NSA framework and blocks high/critical posture findings. The current local
