@@ -1,0 +1,20 @@
+{
+  "kind": "candidateOrderLookupNoMatch",
+  "cases": [
+    {
+      "condition": "unknown",
+      "orderId": "f7a8b9c0-d1e2-4f3a-8b4c-5d6e7f8091a2"
+    },
+    {
+      "condition": "out_of_scope",
+      "orderId": "9d0e1f2a-3b4c-4d5e-8f60-718293a4b5c6"
+    }
+  ],
+  "response": {
+    "type": "https://api.teck.cloud/problems/not-found",
+    "title": "Resource not available",
+    "status": 404,
+    "code": "not_found",
+    "detail": "The order does not exist or is not visible to this principal."
+  }
+}
