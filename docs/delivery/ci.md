@@ -427,3 +427,21 @@ See [supply-chain.md](supply-chain.md) for the Keycloak provenance boundary.
 
 [ci-roadmap.md](ci-roadmap.md) records everything deliberately deferred, the trigger
 for implementing it and the evidence needed to accept it.
+
+## Stripe sandbox
+
+Use **Actions ? Stripe sandbox ? Run workflow** on main. This optional
+workflow does not run on pull requests, pushes, or merge groups. Configure
+the `stripe-ci` GitHub environment to allow only the main branch and set
+its secret `STRIPE_API_KEY` and variable `STRIPE_ACCOUNT_ID` (the `acct_`
+identifier). Use a separate CI sandbox. Give its restricted key permission
+to read the account and prices, authorize Stripe CLI sessions, and create
+and expire Checkout sessions. Configure only the shared monthly price from
+the [development price table](../development/local-development.md#optional-stripe-sandbox-with-aspire)
+in that sandbox.
+
+The job checks the account and test key, obtains a webhook signing secret
+without printing it, and creates and expires one unpaid subscription Checkout
+session. It does not submit a payment or prove downstream webhook processing.
+For that, use the assembled Aspire stack. The workflow never checks out
+repository code or exposes the key to the regular test jobs.
