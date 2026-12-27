@@ -149,6 +149,10 @@ export interface components {
             orderId: string;
             /** Format: uuid */
             subscriptionId: string;
+            /** @description Original opaque server-issued offer identifier saved with the order; clients must not parse it. */
+            offerId?: string;
+            /** @description Saved or historically proven product family identifier; omitted when unknown and never null. */
+            productFamilyId?: string;
             tier: components["schemas"]["Tier"];
             addOnCodes: components["schemas"]["AddOnCode"][];
             total: components["schemas"]["Money"];

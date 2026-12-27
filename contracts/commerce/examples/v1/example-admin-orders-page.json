@@ -5,6 +5,8 @@
       {
         "orderId": "5e6f7081-92a3-4b5c-8d6e-7f8091a2b3c4",
         "subscriptionId": "6c7d8e9f-a0b1-4c4d-8e5f-60718293a4b5",
+        "offerId": "postgres-dedicated-monthly",
+        "productFamilyId": "postgresql",
         "tier": "dedicated",
         "addOnCodes": [],
         "total": {
@@ -52,6 +54,8 @@
       {
         "orderId": "9c0d1e2f-3a4b-4c5d-8e9f-001122334455",
         "subscriptionId": "a0b1c2d3-e4f5-4678-9a0b-1c2d3e4f5061",
+        "offerId": "postgres-shared-monthly",
+        "productFamilyId": "postgresql",
         "tier": "shared",
         "addOnCodes": [],
         "total": {
@@ -99,6 +103,8 @@
       {
         "orderId": "2b3c4d5e-6f70-4a1b-9c2d-3e4f50617283",
         "subscriptionId": "4c5d6e7f-8091-4b2c-8d3e-4f5061728394",
+        "offerId": "postgres-dedicated-monthly",
+        "productFamilyId": "postgresql",
         "tier": "dedicated",
         "addOnCodes": ["replicaReadAccess"],
         "total": {

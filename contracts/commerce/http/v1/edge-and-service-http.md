@@ -22,7 +22,8 @@ request flowing.
 
 ### 1.1 Frozen public v1 wire
 
-This addendum changes none of the following:
+Except for the narrow product-family exception in section 1.1.1, this addendum
+changes none of the following:
 
 - any public v1 path, verb or `operationId`;
 - any public v1 HTTP status or media type, including `application/json` and
@@ -37,7 +38,8 @@ This addendum changes none of the following:
   its exchange, routing, message identity, schema, examples, fixtures or
   baseline JSON wire shape.
 
-The only permitted edits to the two OpenAPI documents for this addendum are
+Except for the fields, examples and staged amendment permitted in section 1.1.1,
+the only permitted edits to the two OpenAPI documents for this addendum are
 documentation prose in `info.description`, in
 `components.securitySchemes.bearerAuth.description`, in the
 `createCommerceOrder`, `getCommerceOrder`, `decideAdminCommerceOrder` and
@@ -47,6 +49,45 @@ and in the documentation `description` fields inside the
 paths, verbs, `operationId`s, `x-required-permission`, parameters, responses,
 media types, schemas, examples and every wire-bearing value of the extension
 (`operation`, `phase`, `when`, `action` and the status/code pairs).
+
+#### 1.1.1 Product-family contract exception (PF-1)
+
+The approved product-family identity change (Teck.Cloud #153, OpenSpec
+`commerce-product-family-identity`) makes one narrow exception to the structural
+freeze above. Only the following additions and their matching fixtures are
+permitted:
+
+- optional `productFamilyId` response properties on the customer catalog
+  `Offer` and nested `AddOn`, and optional `productFamilyId` and original
+  `offerId` response properties on `CustomerOrder` and `AdminOrder`, with the
+  corresponding compatible example values in
+  [customer.openapi.yaml](customer.openapi.yaml),
+  [admin.openapi.yaml](admin.openapi.yaml) and
+  [../../examples/v1/](../../examples/v1/). No existing field is removed,
+  renamed, retyped or made required, and no request schema accepts
+  `productFamilyId` or a top-level order `offerId`. `productFamilyId` is an
+  opaque string matching `^[a-z][a-z0-9-]{0,63}$`, not an enum; a historical
+  order without proven family omits it rather than returning `null`.
+- one proposed, non-live OpenAPI amendment in
+  [proposed-admin-catalog.openapi.yaml](proposed-admin-catalog.openapi.yaml):
+  `GET /v1/admin/commerce/tenants/{tenantId}/catalog`, operation
+  `getAdminCommerceCatalog`, required permission `CommerceOrdersRead`, response
+  `200 { "offers": [...] }` with `productFamilyId` required on each offered
+  `Offer` and nested `AddOn`, and errors `400 invalid_request`,
+  `401 unauthenticated`, `403 forbidden` and `503 dependency_unavailable`. Its
+  staff API documentation scope is `loopback` only.
+
+The staged Admin catalog operation is not active v1 and has no runtime,
+generated-client, route, permission, error-inventory, topology or staff
+documentation effect. PF-2 must activate it in the same change as the live
+Orders implementation, update the active route/count, permission, Problem and
+loopback documentation inventories plus `admin.openapi.yaml`,
+`edge-topology.json` and the generated Admin client, then fold and remove the
+staged file and its temporary references. Until then the active surface remains
+the ten public operations and four live Admin operations, and
+`tools/verify-commerce-contract.mjs` validates the staged amendment separately
+and rejects any attempt to count it as live. All other structural and wire
+requirements in this section remain frozen.
 
 ### 1.2 Normative sources and precedence
 
@@ -1503,20 +1544,22 @@ diagnostic must name the broken invariant. `tools/commerce-contract.test.mjs`
 applies each mutation to a throwaway copy of the contract tree and asserts both
 the non-zero exit and the named diagnostic.
 
-| Rejecting mutation                                                                                           | Diagnostic must name                                           |
-| ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
-| A route references a cluster that is not in `documents` (`orders-v9`)                                        | `unknown cluster` and the offending cluster ID                 |
-| The same `operationId` is mapped twice                                                                       | `duplicate` and the operation ID                               |
-| An OpenAPI operation has no route                                                                            | `missing` and the operation ID                                 |
-| A public route maps to a non-Orders cluster (`licensing-v1`)                                                 | `only Orders` and the offending route/cluster                  |
-| A token profile puts `storefront` in `commerce-admin`, or an admin/workload principal in `commerce-customer` | `cross-realm` and the realm/requester                          |
-| A document's `documentId`, `clusterId` and `${service}-v${major}` disagree (`orders-v2`, version 1)          | `documentId`, `clusterId` or `version` and the offending value |
-| A transport profile changes `protectedScheme` from `https` to `http`                                         | `protectedScheme` and the `(from, to)` pair                    |
-| `catalogue.admin.listener` is not `loopback`                                                                 | `catalogue.admin.listener`                                     |
-| Orders v2 gains an extra RPC such as `GetCatalog`                                                            | `Orders v2`, `rpc` or the offending RPC name                   |
-| Orders v2 changes `desired_revision` from field `4` to `5`                                                   | `desired_revision must use field number 4`                     |
-| Orders v2 changes `csharp_namespace` to `Teck.Cloud.Commerce.Orders.V1`                                      | `csharp_namespace` or `V2`                                     |
-| Licensing v2 removes `LicenseClaims.key_id = 7`                                                              | `LicenseClaims` or `key_id`                                    |
+| Rejecting mutation                                                                                                                                 | Diagnostic must name                                           |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| A route references a cluster that is not in `documents` (`orders-v9`)                                                                              | `unknown cluster` and the offending cluster ID                 |
+| The same `operationId` is mapped twice                                                                                                             | `duplicate` and the operation ID                               |
+| An OpenAPI operation has no route                                                                                                                  | `missing` and the operation ID                                 |
+| A public route maps to a non-Orders cluster (`licensing-v1`)                                                                                       | `only Orders` and the offending route/cluster                  |
+| A token profile puts `storefront` in `commerce-admin`, or an admin/workload principal in `commerce-customer`                                       | `cross-realm` and the realm/requester                          |
+| A document's `documentId`, `clusterId` and `${service}-v${major}` disagree (`orders-v2`, version 1)                                                | `documentId`, `clusterId` or `version` and the offending value |
+| A transport profile changes `protectedScheme` from `https` to `http`                                                                               | `protectedScheme` and the `(from, to)` pair                    |
+| `catalogue.admin.listener` is not `loopback`                                                                                                       | `catalogue.admin.listener`                                     |
+| Orders v2 gains an extra RPC such as `GetCatalog`                                                                                                  | `Orders v2`, `rpc` or the offending RPC name                   |
+| Orders v2 changes `desired_revision` from field `4` to `5`                                                                                         | `desired_revision must use field number 4`                     |
+| Orders v2 changes `csharp_namespace` to `Teck.Cloud.Commerce.Orders.V1`                                                                            | `csharp_namespace` or `V2`                                     |
+| Licensing v2 removes `LicenseClaims.key_id = 7`                                                                                                    | `LicenseClaims` or `key_id`                                    |
+| A product-family response example has an invalid `productFamilyId` or `offerId`                                                                    | `productFamilyId` or `offerId` and the offending value         |
+| The staged Admin catalog amendment changes its path, permission, errors, schema, examples or `loopback` documentation scope, or is activated early | `proposed admin catalog amendment` and the violated invariant  |
 
 The verifier also rejects unknown top-level topology keys, unknown route or
 document fields, duplicate `(method, path)` pairs, a non-uppercase method, a
@@ -1525,7 +1568,10 @@ wildcard path, a missing `clusterId`/`documentPath`/`documentId`, a wrong
 listener, a mismatched PKCE client, a non-`anonymous` catalogue auth value, a
 missing v2 proto, an unparseable v2 proto, a v2 `proto2` syntax, a missing
 `GrpcServices="None"` harness entry, and a v1 package/namespace or message
-drift that the v2 files copy.
+drift that the v2 files copy. It validates the staged
+`proposed-admin-catalog.openapi.yaml` amendment separately from the active
+ten-operation inventory, so the proposed staff GET cannot enter the live route,
+permission, error, topology or generated-client surface before PF-2.
 
 The executable checks are:
 
@@ -1550,7 +1596,9 @@ This addendum does not define, implement or authorize:
 - deployment manifests, Kubernetes, GitOps, mesh policy, network policy,
   ingress or secret provisioning;
 - RabbitMQ exchange, queue, binding or broker configuration;
-- reopening a published v1 contract, schema, example, fixture or Problem table;
+- reopening a published v1 contract, schema, example, fixture or Problem table,
+  except for the narrow product-family response-field and staged-operation
+  exception in section 1.1.1;
 - a public v2 route, a public v2 event or a replacement for a historical v1
   gRPC package;
 - a public issue, provider/consumer sign-off or rollout approval.
