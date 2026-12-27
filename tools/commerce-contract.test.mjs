@@ -3531,6 +3531,21 @@ test("candidate verifier rejects invalid scope and path declarations", () => {
   expectCandidateRejected(
     (directory) =>
       mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ paths }) => {
+        paths["/v1/admin/commerce/organizations"].parameters = [
+          {
+            name: "tenantId",
+            in: "query",
+            required: false,
+            schema: { type: "string" },
+          },
+        ];
+      }),
+    "candidate inherited Path Item tenant hint",
+    /must not inherit Path Item parameters/u,
+  );
+  expectCandidateRejected(
+    (directory) =>
+      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ paths }) => {
         const queue = paths["/v1/admin/commerce/order-work-queue"];
         queue.post = queue.get;
         delete queue.get;
@@ -3624,6 +3639,130 @@ test("candidate verifier rejects invalid schema and example bounds", () => {
     "candidate queue age bound",
     /candidate queue first page\.items\[0\] age 1h is below minAgeHours 24/u,
   );
+  for (const [label, mutateParameter, expectedDiagnostic] of [
+    [
+      "candidate Limit parameter name",
+      (parameters) => {
+        parameters.Limit.name = "pageSize";
+      },
+      /candidate Limit parameter name/u,
+    ],
+    [
+      "candidate Limit parameter location",
+      (parameters) => {
+        parameters.Limit.in = "header";
+      },
+      /candidate Limit parameter location/u,
+    ],
+    [
+      "candidate Limit parameter optionality",
+      (parameters) => {
+        parameters.Limit.required = true;
+      },
+      /candidate Limit parameter must be optional/u,
+    ],
+    [
+      "candidate Limit parameter type",
+      (parameters) => {
+        parameters.Limit.schema.type = "string";
+      },
+      /candidate Limit parameter schema type must be integer/u,
+    ],
+    [
+      "candidate Cursor parameter name",
+      (parameters) => {
+        parameters.Cursor.name = "after";
+      },
+      /candidate Cursor parameter name/u,
+    ],
+    [
+      "candidate Cursor parameter location",
+      (parameters) => {
+        parameters.Cursor.in = "header";
+      },
+      /candidate Cursor parameter location/u,
+    ],
+    [
+      "candidate Cursor parameter optionality",
+      (parameters) => {
+        parameters.Cursor.required = true;
+      },
+      /candidate Cursor parameter must be optional/u,
+    ],
+    [
+      "candidate Cursor parameter type",
+      (parameters) => {
+        parameters.Cursor.schema.type = "integer";
+      },
+      /candidate Cursor parameter schema type must be string/u,
+    ],
+  ]) {
+    expectCandidateRejected(
+      (directory) =>
+        mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ components }) => {
+          mutateParameter(components.parameters);
+        }),
+      label,
+      expectedDiagnostic,
+    );
+  }
+  expectCandidateRejected(
+    (directory) =>
+      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ components }) => {
+        components.parameters.OrganizationName.schema.pattern = "\\S";
+      }),
+    "candidate OrganizationName trimmed pattern",
+    /candidate OrganizationName schema pattern must enforce trimmed 2-100 characters/u,
+  );
+  expectCandidateRejected(
+    (directory) =>
+      mutateJson(directory, "candidate-admin-work-queue-first.json", ({ request }) => {
+        request.minAgeHours = 25;
+        request.maxAgeHours = 24;
+      }),
+    "candidate inverted queue age bounds",
+    /candidate queue first page request minAgeHours must not exceed maxAgeHours/u,
+  );
+  expectCandidateRejected(
+    (directory) =>
+      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ paths }) => {
+        const operation = paths["/v1/admin/commerce/order-work-queue"].get;
+        operation.description = operation.description.replace(
+          "minAgeHours > maxAgeHours returns 400 invalid_request.",
+          "Inverted ranges are rejected.",
+        );
+      }),
+    "candidate queue description omits inverted age rule",
+    /description must state minAgeHours > maxAgeHours returns 400 invalid_request/u,
+  );
+  expectCandidateRejected(
+    (directory) =>
+      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ components }) => {
+        delete components.schemas.OrderSummary.properties.createdAt.pattern;
+      }),
+    "candidate createdAt UTC Z pattern",
+    /candidate OrderSummary\.createdAt must enforce RFC 3339 UTC timestamps ending in Z/u,
+  );
+  expectCandidateRejected(
+    (directory) =>
+      mutateJson(directory, "candidate-admin-work-queue-first.json", ({ page }) => {
+        page.items[0].order.createdAt = "2026-11-23T20:15:00+01:00";
+      }),
+    "candidate queue offset createdAt rejected",
+    /must be an RFC 3339 UTC timestamp ending in Z/u,
+  );
+  expectCandidateRejected(
+    (directory) =>
+      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ paths }) => {
+        const operation = paths["/v1/admin/commerce/order-work-queue"].get;
+        operation.description = operation.description.replace(
+          "trusted admin issuer, immutable staff subject, ",
+          "",
+        );
+      }),
+    "candidate queue cursor binding missing issuer and subject",
+    /must document cursor binding to the trusted admin issuer/u,
+  );
 });
 
 test("candidate verifier rejects invalid status and failure examples", () => {
@@ -3692,6 +3831,31 @@ test("candidate verifier rejects invalid status and failure examples", () => {
   );
   expectCandidateRejected(
     (directory) =>
+      mutateJson(directory, "candidate-admin-order-lookup-no-match.json", ({ response }) => {
+        response.detail =
+          "The order c3d4e5f6-a7b8-4c9d-8e0f-2a3b4c5d6e7f is not visible to this principal.";
+      }),
+    "candidate embedded identifier in Problem detail",
+    /candidate lookup no-match response detail must not reveal identifiers/u,
+  );
+  expectCandidateRejected(
+    (directory) =>
+      mutateOpenApiExample(directory, CANDIDATE_ADMIN_FILE, "NotFoundProblem", (problem) => {
+        problem.orderId = "c3d4e5f6-a7b8-4c9d-8e0f-2a3b4c5d6e7f";
+      }),
+    "candidate Problem example extension field",
+    /Problem response 404 example notFound must not include unexpected Problem extension field "orderId"/u,
+  );
+  expectCandidateRejected(
+    (directory) =>
+      mutateJson(directory, "candidate-admin-problems.json", ({ examples }) => {
+        examples[3].tenantId = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
+      }),
+    "candidate problem catalog extension field",
+    /candidate problem catalog not_found must not include unexpected Problem extension field "tenantId"/u,
+  );
+  expectCandidateRejected(
+    (directory) =>
       mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ components }) => {
         components.examples.InvalidRequestProblem.value.status = 403;
       }),
@@ -3734,6 +3898,33 @@ test("candidate verifier rejects invalid continuation and ordering examples", ()
       }),
     "candidate queue unsorted page",
     /candidate queue outcomes items must sort createdAt DESC, orderId ASC/u,
+  );
+  expectCandidateRejected(
+    (directory) =>
+      mutateJson(directory, "candidate-admin-order-lookup-no-match.json", ({ cases }) => {
+        const unknown = cases.find(({ condition }) => condition === "unknown");
+        unknown.orderId = "c3d4e5f6-a7b8-4c9d-8e0f-2a3b4c5d6e7f";
+      }),
+    "candidate unknown no-match uses known order",
+    /candidate unknown no-match case orderId must not be a known fixture order/u,
+  );
+  expectCandidateRejected(
+    (directory) =>
+      mutateJson(directory, "candidate-admin-order-lookup-no-match.json", ({ cases }) => {
+        const scoped = cases.find(({ condition }) => condition === "out_of_scope");
+        scoped.orderId = "f7a8b9c0-d1e2-4f3a-8b4c-5d6e7f8091a2";
+      }),
+    "candidate out_of_scope no-match must use known lookup order",
+    /candidate out_of_scope no-match case must use the known lookup order/u,
+  );
+  expectCandidateRejected(
+    (directory) =>
+      mutateJson(directory, "candidate-admin-order-lookup-no-match.json", ({ cases }) => {
+        const scoped = cases.find(({ condition }) => condition === "out_of_scope");
+        scoped.authorizedTenantIds.push("a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d");
+      }),
+    "candidate out_of_scope no-match scope includes owner",
+    /candidate out_of_scope no-match case scope must exclude the owning Example North tenant/u,
   );
   expectCandidateRejected(
     (directory) =>

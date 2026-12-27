@@ -32,26 +32,32 @@ info:
     keys only inside authorized active tenants, and the queue queries each
     active authorized tenant separately. Discovery never invokes unbounded
     organization enumeration, derives names from orders or returns partial
-    data. Exact order lookup returns the same 404 not_found response for an
-    unknown order and an order outside the principal's grants. Required grant,
-    directory or read failures return sanitized 503 dependency_unavailable.
-    Every call, including a continuation, rechecks tenant access, and no
-    response cache is shared across staff sessions.
+    data. Exact order lookup returns the same sanitized 404 not_found response
+    for an unknown order and an order outside the principal's grants. Required
+    grant, directory or read failures return sanitized 503
+    dependency_unavailable. Every call, including a continuation, rechecks
+    tenant access, and no response cache is shared across staff sessions.
 
     Search and queue limits default to 25 and allow 1-100; nextCursor is null
-    at the end. Queue and recent orders sort by immutable createdAt descending,
-    then orderId ascending. Queue age is elapsed whole hours from UTC
-    createdAt at first-page time; optional integer bounds are inclusive from 0
-    to 8760, and a continuation keeps the first-page clock and rejects altered
-    context with 400 invalid_request. Null means unavailable and is not
-    guessed. There is no audit, license payload, provider or evidence
-    identifier, or actor data in summary rows; workspace and queue rows link
-    to the existing order detail for decisions. Failures use the existing
-    Problem Details codes 400 invalid_request, 401 unauthenticated, 403
-    forbidden, 404 not_found for exact lookup, and 503 dependency_unavailable,
-    with bounded sanitized details. These GET operations add no approval
-    controls, payment overrides, forced readiness, impersonation or write
-    semantics.
+    at the end. Continuations are opaque, expiring, and bound to the exact
+    operation, trusted admin issuer, immutable staff subject, effective grant
+    scope, normalized query or filters and page size, plus the name sort
+    position for search and the order position and first-page reference clock
+    for the queue; an altered, expired, cross-operation, cross-issuer,
+    cross-subject or cross-scope cursor returns 400 invalid_request. Queue and
+    recent orders sort by immutable UTC createdAt descending, then orderId
+    ascending; timestamps are RFC 3339 UTC ending in Z. Queue age is elapsed
+    whole hours from UTC createdAt at first-page time; optional integer bounds
+    are inclusive from 0 to 8760, and minAgeHours <= maxAgeHours is required
+    (minAgeHours > maxAgeHours returns 400 invalid_request). Null means
+    unavailable and is not guessed. There is no audit, license payload,
+    provider or evidence identifier, or actor data in summary rows; workspace
+    and queue rows link to the existing order detail for decisions. Failures use
+    the existing Problem Details codes 400 invalid_request, 401 unauthenticated,
+    403 forbidden, 404 not_found for exact lookup, and 503
+    dependency_unavailable, with bounded sanitized details. These GET
+    operations add no approval controls, payment overrides, forced readiness,
+    impersonation or write semantics.
 servers:
   - url: https://api.teck.cloud
 security:
@@ -66,15 +72,19 @@ paths:
       summary: Search authorized customer organizations by display name
       description: >-
         Searches active customer organizations assigned to the authenticated
-        staff principal by a trimmed case-insensitive display-name substring of
-        2-100 characters. Results are distinct by canonical tenant UUID and
-        ordered by normalized displayName ascending (case-insensitive), then
-        tenantId ascending. Limit defaults to 25 and allows 1-100. Cursors are
-        opaque, expiring, and bound to the operation, issuer and subject,
-        effective grant scope, normalized query and page size; an altered or
-        expired cursor is 400 invalid_request. No match within authorized scope
-        returns an empty page. Requires CommerceOrdersRead and a primary read
-        grant; no tenant hint is accepted.
+        staff principal by a display-name substring trimmed to 2-100 characters
+        (raw length 2-100 with at least two non-whitespace characters after
+        trimming) and matched case-insensitively. Results are distinct by
+        canonical tenant UUID and ordered by normalized displayName ascending
+        (case-insensitive), then tenantId ascending. Limit defaults to 25 and
+        allows 1-100. Cursors are opaque, expiring, and bound to the exact
+        operation, trusted admin issuer, immutable staff subject, effective
+        grant scope, normalized trimmed query, page size and name sort
+        position; an altered, expired, cross-operation, cross-issuer,
+        cross-subject or cross-scope cursor returns 400 invalid_request. No
+        match within authorized scope returns an empty page. Requires
+        CommerceOrdersRead and a primary read grant; no tenant hint is
+        accepted.
       x-required-permission: CommerceOrdersRead
       parameters:
         - $ref: "#/components/parameters/OrganizationName"
@@ -109,7 +119,7 @@ paths:
         principal's authorized active tenants and returns only the organization
         tenantId and displayName, never order, customer, subscription, license
         or audit data. An unknown order and an order outside the principal's
-        grants return the identical 404 not_found response. Requires
+        grants return the identical sanitized 404 not_found response. Requires
         CommerceOrdersRead and a primary read grant.
       x-required-permission: CommerceOrdersRead
       parameters:
@@ -185,13 +195,19 @@ paths:
         terminal failure), or activation_failed (effective failed with current
         terminal activation failure). Optional minAgeHours and maxAgeHours are
         inclusive elapsed-whole-hour bounds from UTC createdAt at first-page
-        time, 0-8760; omitted bounds do not limit age. Limit defaults to 25 and
-        allows 1-100. Rows sort by createdAt descending then orderId ascending;
-        filters and authorization apply before paging, and a continuation keeps
-        the first-page clock, scope, normalized filters and page size. Altered
-        or expired continuation context is 400 invalid_request.
-        PendingPayment, Rejected and Active orders are never listed. Requires
-        CommerceOrdersRead and a primary read grant; no tenant hint is
+        time, 0-8760; omitted bounds do not limit age. When both age bounds are
+        supplied, minAgeHours <= maxAgeHours is required;
+        minAgeHours > maxAgeHours returns 400 invalid_request. Limit defaults to
+        25 and allows 1-100. Rows sort by createdAt descending then orderId
+        ascending. Filters and authorization apply before paging. Cursors are
+        opaque, expiring, and bound to the exact operation, trusted admin
+        issuer, immutable staff subject, effective grant scope, normalized
+        filters, page size, first-page reference clock and order position; an
+        altered, expired, cross-operation, cross-issuer, cross-subject,
+        cross-scope or context-changed cursor returns 400 invalid_request. The
+        continuation rechecks current tenant access and keeps the first-page
+        clock. PendingPayment, Rejected and Active orders are never listed.
+        Requires CommerceOrdersRead and a primary read grant; no tenant hint is
         accepted.
       x-required-permission: CommerceOrdersRead
       parameters:
@@ -252,12 +268,16 @@ components:
       name: name
       in: query
       required: true
-      description: Trimmed display-name substring, 2-100 characters, matched case-insensitively.
+      description: >-
+        Display-name substring; the query value is trimmed and must contain
+        2-100 characters after trimming, matched case-insensitively. Raw values
+        outside 2-100 characters or with fewer than two non-whitespace
+        characters after trimming return 400 invalid_request.
       schema:
         type: string
         minLength: 2
         maxLength: 100
-        pattern: "\\S"
+        pattern: "^\\s*\\S[\\s\\S]{0,98}\\S\\s*$"
     QueueStatus:
       name: status
       in: query
@@ -269,7 +289,10 @@ components:
       name: minAgeHours
       in: query
       required: false
-      description: Inclusive minimum whole hours since createdAt at first-page time.
+      description: >-
+        Inclusive minimum whole hours since UTC createdAt at first-page time;
+        when both bounds are supplied, must not exceed maxAgeHours or the
+        request returns 400 invalid_request.
       schema:
         type: integer
         minimum: 0
@@ -278,7 +301,10 @@ components:
       name: maxAgeHours
       in: query
       required: false
-      description: Inclusive maximum whole hours since createdAt at first-page time.
+      description: >-
+        Inclusive maximum whole hours since UTC createdAt at first-page time;
+        when both bounds are supplied, must be greater than or equal to
+        minAgeHours or the request returns 400 invalid_request.
       schema:
         type: integer
         minimum: 0
@@ -366,6 +392,8 @@ components:
         createdAt:
           type: string
           format: date-time
+          pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z$'
+          description: RFC 3339 UTC timestamp ending in Z; offsets are rejected.
         fulfillmentStatus:
           oneOf:
             - $ref: "#/components/schemas/FulfillmentStatus"
@@ -474,7 +502,7 @@ components:
             forbidden:
               $ref: "#/components/examples/ForbiddenProblem"
     NotFound:
-      description: Absent or out-of-scope exact order lookup (404 not_found)
+      description: Absent or out-of-scope exact order lookup (404 not_found; identical sanitized response for both)
       content:
         application/problem+json:
           schema:

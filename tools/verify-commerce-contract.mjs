@@ -4155,6 +4155,13 @@ const CANDIDATE_ADMIN_WORKSPACE_PROBLEMS = [
   ["NotFoundProblem", 404, "not_found"],
   ["UnavailableProblem", 503, "dependency_unavailable"],
 ];
+const CANDIDATE_ORGANIZATION_NAME_PATTERN = "^\\s*\\S[\\s\\S]{0,98}\\S\\s*$";
+const CANDIDATE_UTC_DATE_TIME_PATTERN =
+  "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?Z$";
+const CANDIDATE_PROBLEM_ALLOWED_FIELDS = ["type", "title", "status", "code", "detail", "instance"];
+const EMBEDDED_UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/iu;
+const CANDIDATE_UNSAFE_PROBLEM_TEXT =
+  /Exception|\bat [A-Z][\w.]+\b|stack trace|inner exception|connection string|secret|password|https?:\/\//iu;
 
 function candidateCompareText(left, right) {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -4178,34 +4185,106 @@ function candidateWholeHoursSince(createdAt, pageClock) {
   return Math.floor((Date.parse(pageClock) - Date.parse(createdAt)) / 3_600_000);
 }
 
+function resolveCandidateParameter(document, parameter, label) {
+  let current = parameter;
+  const seen = new Set();
+  while (
+    current &&
+    typeof current === "object" &&
+    !Array.isArray(current) &&
+    current.$ref !== undefined
+  ) {
+    const reference = current.$ref;
+    assert.equal(
+      typeof reference,
+      "string",
+      `${label} parameter $ref must be a string; found ${JSON.stringify(reference)}`,
+    );
+    assert.match(
+      reference,
+      /^#\//u,
+      `${label} parameter $ref ${JSON.stringify(reference)} must resolve inside the validated document`,
+    );
+    assert.ok(!seen.has(reference), `${label} parameter $ref ${reference} is cyclic`);
+    seen.add(reference);
+    current = pointerValue(document, reference);
+    assert.ok(
+      current && typeof current === "object" && !Array.isArray(current),
+      `${label} parameter $ref ${reference} does not resolve inside the validated document`,
+    );
+  }
+  assert.ok(
+    current && typeof current === "object" && !Array.isArray(current),
+    `${label} must be a Parameter Object; found ${JSON.stringify(current)}`,
+  );
+  return current;
+}
+
+function assertPagedCursorBindingDescription(
+  description,
+  label,
+  { filterPattern, positionPatterns },
+) {
+  assert.equal(typeof description, "string", `${label} must be a string`);
+  for (const [pattern, term] of [
+    [/\bexact operation\b/iu, "the exact operation"],
+    [/\btrusted admin issuer\b/iu, "the trusted admin issuer"],
+    [/\bimmutable staff subject\b/iu, "the immutable staff subject"],
+    [/\beffective grant scope\b/iu, "the effective grant scope"],
+    [filterPattern, "the normalized query or filters"],
+    [/\bpage size\b/iu, "the page size"],
+    ...positionPatterns.map((pattern) => [pattern, `the sort position pattern ${pattern}`]),
+    [/\baltered\b/iu, "altered cursors"],
+    [/\bexpired\b/iu, "expired cursors"],
+    [/\b400 invalid_request\b/u, "the 400 invalid_request rejection"],
+  ]) {
+    assert.match(description, pattern, `${label} must document cursor binding to ${term}`);
+  }
+  for (const [pattern, term] of [
+    [/\bcross-operation\b/iu, "cross-operation"],
+    [/\bcross-issuer\b/iu, "cross-issuer"],
+    [/\bcross-subject\b/iu, "cross-subject"],
+  ]) {
+    assert.match(description, pattern, `${label} must document ${term} cursor rejection`);
+  }
+}
+
 function assertSanitizedCandidateProblem(value, label) {
   assert.ok(
     value && typeof value === "object" && !Array.isArray(value),
     `${label} must be a Problem object`,
   );
+  for (const key of Object.keys(value)) {
+    assert.ok(
+      CANDIDATE_PROBLEM_ALLOWED_FIELDS.includes(key),
+      `${label} must not include unexpected Problem extension field ${JSON.stringify(key)}`,
+    );
+  }
   assert.equal(typeof value.detail, "string", `${label} detail must be a bounded string`);
   assert.ok(
     value.detail.length > 0 && value.detail.length <= 1024,
     `${label} detail must be bounded to 1-1024 characters`,
   );
-  assert.equal(
-    [...value.detail].some((character) => {
-      const codePoint = character.codePointAt(0) ?? 0;
-      return codePoint <= 0x1f || codePoint === 0x7f;
-    }),
-    false,
-    `${label} detail must be single-line and sanitized`,
-  );
-  assert.doesNotMatch(
-    value.detail,
-    /Exception|\bat [A-Z][\w.]+\b|stack trace|inner exception|connection string|secret|password|https?:\/\//iu,
-    `${label} detail must be sanitized without internal diagnostics, secrets or URLs`,
-  );
-  assert.doesNotMatch(
-    value.detail,
-    new RegExp(UUID.source, "u"),
-    `${label} detail must not reveal identifiers`,
-  );
+  assert.equal(typeof value.title, "string", `${label} title must be a string`);
+  for (const [field, fieldValue] of Object.entries(value)) {
+    if (typeof fieldValue !== "string") continue;
+    assert.equal(
+      [...fieldValue].some((character) => {
+        const codePoint = character.codePointAt(0) ?? 0;
+        return codePoint <= 0x1f || codePoint === 0x7f;
+      }),
+      false,
+      `${label} ${field} must be single-line and sanitized`,
+    );
+    assert.doesNotMatch(fieldValue, EMBEDDED_UUID, `${label} ${field} must not reveal identifiers`);
+  }
+  for (const field of ["title", "detail"]) {
+    assert.doesNotMatch(
+      value[field],
+      CANDIDATE_UNSAFE_PROBLEM_TEXT,
+      `${label} ${field} must be sanitized without internal diagnostics, secrets or URLs`,
+    );
+  }
 }
 
 export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
@@ -4256,6 +4335,14 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
     /existing four/u,
     "candidate info.description must document the tenant-grant behavior for the existing routes",
   );
+  assertPagedCursorBindingDescription(candidateDescription, "candidate info.description", {
+    filterPattern: /\bnormalized query or filters\b/iu,
+    positionPatterns: [
+      /\bname sort position\b/iu,
+      /\bfirst-page reference clock\b/iu,
+      /\border position\b/iu,
+    ],
+  });
   assert.deepEqual(
     candidate.security,
     [{ bearerAuth: [] }],
@@ -4345,6 +4432,11 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
       `candidate operation ${expected.operationId} must be GET ${expected.path}`,
     );
     const operationLabel = `candidate operation ${expected.operationId} (GET ${expected.path})`;
+    assert.equal(
+      Object.hasOwn(pathItem, "parameters"),
+      false,
+      `${operationLabel} must not inherit Path Item parameters; declare every effective parameter on the operation (found ${JSON.stringify(pathItem.parameters)})`,
+    );
     assert.equal(operation.operationId, expected.operationId, `${operationLabel} operationId`);
     assert.equal(
       operation["x-required-permission"],
@@ -4355,6 +4447,35 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
       Array.isArray(operation.tags) && operation.tags.length > 0,
       `${operationLabel} must declare a tag`,
     );
+    if (expected.operationId === "searchAdminCommerceOrganizations") {
+      assertPagedCursorBindingDescription(operation.description, `${operationLabel} description`, {
+        filterPattern: /\bnormalized trimmed query\b/iu,
+        positionPatterns: [/\bname sort position\b/iu],
+      });
+    }
+    if (expected.operationId === "resolveAdminCommerceOrder") {
+      assert.match(
+        operation.description,
+        /\bidentical sanitized 404 not_found\b/iu,
+        `${operationLabel} description must document the identical sanitized 404 for unknown and out-of-scope orders`,
+      );
+    }
+    if (expected.operationId === "listAdminCommerceOrderWorkQueue") {
+      assertPagedCursorBindingDescription(operation.description, `${operationLabel} description`, {
+        filterPattern: /\bnormalized filters\b/iu,
+        positionPatterns: [/\bfirst-page reference clock\b/iu, /\border position\b/iu],
+      });
+      assert.match(
+        operation.description,
+        /minAgeHours\s*<=\s*maxAgeHours/u,
+        `${operationLabel} description must document minAgeHours <= maxAgeHours`,
+      );
+      assert.match(
+        operation.description,
+        /minAgeHours\s*>\s*maxAgeHours[\s\S]*400 invalid_request/u,
+        `${operationLabel} description must state minAgeHours > maxAgeHours returns 400 invalid_request`,
+      );
+    }
     assertNoOperationCallbacks(operationLabel, operation);
     if (Object.hasOwn(operation, "security")) {
       assert.deepEqual(
@@ -4372,6 +4493,17 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
       parameterRefs,
       expectedRefs,
       `${operationLabel} parameters must be exactly ${JSON.stringify(expectedRefs)}; found ${JSON.stringify(parameterRefs)}`,
+    );
+    const effectiveParameters = (operation.parameters ?? []).map((parameter, index) =>
+      resolveCandidateParameter(candidate, parameter, `${operationLabel} parameter ${index}`),
+    );
+    const effectiveParameterKeys = effectiveParameters.map(
+      (parameter) => `${parameter.in}:${parameter.name}`,
+    );
+    assert.equal(
+      new Set(effectiveParameterKeys).size,
+      effectiveParameterKeys.length,
+      `${operationLabel} effective parameters must have unique name and location pairs`,
     );
 
     const declaredStatuses = Object.keys(operation.responses ?? {}).sort();
@@ -4491,7 +4623,20 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
       `candidate parameter ${parameterName} must match live admin ${parameterName} exactly`,
     );
   }
-  const limitSchema = parameters.Limit?.schema;
+  const limitParameter = parameters.Limit;
+  assert.equal(limitParameter?.name, "limit", "candidate Limit parameter name");
+  assert.equal(limitParameter?.in, "query", "candidate Limit parameter location");
+  assert.equal(
+    limitParameter?.required ?? false,
+    false,
+    "candidate Limit parameter must be optional",
+  );
+  assert.equal(
+    limitParameter?.schema?.type,
+    "integer",
+    "candidate Limit parameter schema type must be integer",
+  );
+  const limitSchema = limitParameter?.schema;
   assert.equal(
     limitSchema?.minimum,
     1,
@@ -4507,7 +4652,20 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
     25,
     `candidate limit default must be 25; found ${JSON.stringify(limitSchema?.default)}`,
   );
-  const cursorSchema = parameters.Cursor?.schema;
+  const cursorParameter = parameters.Cursor;
+  assert.equal(cursorParameter?.name, "cursor", "candidate Cursor parameter name");
+  assert.equal(cursorParameter?.in, "query", "candidate Cursor parameter location");
+  assert.equal(
+    cursorParameter?.required ?? false,
+    false,
+    "candidate Cursor parameter must be optional",
+  );
+  assert.equal(
+    cursorParameter?.schema?.type,
+    "string",
+    "candidate Cursor parameter schema type must be string",
+  );
+  const cursorSchema = cursorParameter?.schema;
   assert.equal(
     cursorSchema?.minLength,
     1,
@@ -4551,8 +4709,17 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
   );
   assert.equal(
     organizationNameParameter?.schema?.pattern,
-    "\\S",
-    "candidate OrganizationName schema must reject blank names",
+    CANDIDATE_ORGANIZATION_NAME_PATTERN,
+    `candidate OrganizationName schema pattern must enforce trimmed 2-100 characters; found ${JSON.stringify(organizationNameParameter?.schema?.pattern)}`,
+  );
+  assert.ok(
+    schemaErrors(organizationNameParameter.schema, " a ", "$", new Set(), candidate).length > 0,
+    "candidate OrganizationName schema must reject a space-padded one-character name",
+  );
+  assert.deepEqual(
+    schemaErrors(organizationNameParameter.schema, " ab ", "$", new Set(), candidate),
+    [],
+    "candidate OrganizationName schema must accept a two-character name with surrounding whitespace",
   );
   const queueStatusParameter = parameters.QueueStatus;
   assert.equal(queueStatusParameter?.name, "status", "candidate QueueStatus parameter name");
@@ -4567,9 +4734,9 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
     "#/components/schemas/QueueStatus",
     "candidate QueueStatus parameter must reference QueueStatus",
   );
-  for (const [component, name] of [
-    ["MinAgeHours", "minAgeHours"],
-    ["MaxAgeHours", "maxAgeHours"],
+  for (const [component, name, otherBound] of [
+    ["MinAgeHours", "minAgeHours", "maxAgeHours"],
+    ["MaxAgeHours", "maxAgeHours", "minAgeHours"],
   ]) {
     const parameter = parameters[component];
     assert.equal(parameter?.name, name, `candidate ${component} parameter name`);
@@ -4593,6 +4760,16 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
       parameter?.schema?.maximum,
       8760,
       `candidate ${name} maximum must be 8760; found ${JSON.stringify(parameter?.schema?.maximum)}`,
+    );
+    assert.match(
+      parameter?.description ?? "",
+      /\b400 invalid_request\b/u,
+      `candidate ${component} description must document its inverted-bound 400 invalid_request rejection`,
+    );
+    assert.match(
+      parameter?.description ?? "",
+      new RegExp(`\\b${otherBound}\\b`, "u"),
+      `candidate ${component} description must reference ${otherBound}`,
     );
   }
 
@@ -4736,6 +4913,37 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
     schemas.OrderSummary.properties.createdAt?.format,
     "date-time",
     "candidate OrderSummary.createdAt must be a date-time",
+  );
+  assert.equal(
+    schemas.OrderSummary.properties.createdAt?.pattern,
+    CANDIDATE_UTC_DATE_TIME_PATTERN,
+    `candidate OrderSummary.createdAt must enforce RFC 3339 UTC timestamps ending in Z with pattern ${CANDIDATE_UTC_DATE_TIME_PATTERN}; found ${JSON.stringify(schemas.OrderSummary.properties.createdAt?.pattern)}`,
+  );
+  assert.match(
+    schemas.OrderSummary.properties.createdAt?.description ?? "",
+    /\bUTC\b[\s\S]*\bZ\b/u,
+    "candidate OrderSummary.createdAt description must state RFC 3339 UTC ending in Z",
+  );
+  assert.deepEqual(
+    schemaErrors(
+      schemas.OrderSummary.properties.createdAt,
+      "2026-11-23T19:30:00Z",
+      "$",
+      new Set(),
+      candidate,
+    ),
+    [],
+    "candidate OrderSummary.createdAt schema must accept a UTC Z timestamp",
+  );
+  assert.ok(
+    schemaErrors(
+      schemas.OrderSummary.properties.createdAt,
+      "2026-11-23T20:30:00+01:00",
+      "$",
+      new Set(),
+      candidate,
+    ).length > 0,
+    "candidate OrderSummary.createdAt schema must reject non-UTC offsets",
   );
   assert.ok(
     Array.isArray(schemas.OrderSummary.properties.fulfillmentStatus?.oneOf) &&
@@ -5138,6 +5346,9 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
     ["cases", "kind", "response"],
     "candidate no-match fixture fields",
   );
+  const knownOrderOwners = new Map(
+    recentOrders.map((order) => [order.orderId, exampleNorth.tenantId]),
+  );
   assert.ok(
     Array.isArray(noMatchFixture.cases) && noMatchFixture.cases.length === 2,
     "candidate no-match fixture must declare both unknown and out-of-scope cases",
@@ -5147,23 +5358,94 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
     ["out_of_scope", "unknown"],
     "candidate no-match cases must name unknown and out_of_scope",
   );
+  const unknownNoMatchCase = noMatchFixture.cases.find(({ condition }) => condition === "unknown");
+  const outOfScopeNoMatchCase = noMatchFixture.cases.find(
+    ({ condition }) => condition === "out_of_scope",
+  );
+  assert.ok(
+    unknownNoMatchCase && outOfScopeNoMatchCase,
+    "candidate no-match fixture must define both unknown and out_of_scope cases",
+  );
+  const knownOrganizationIds = new Set(organizations.map(({ tenantId }) => tenantId));
+  function assertKnownNoMatchScope(caseValue, label) {
+    assert.ok(
+      Array.isArray(caseValue.authorizedTenantIds) && caseValue.authorizedTenantIds.length > 0,
+      `${label} authorizedTenantIds must be a non-empty array`,
+    );
+    assert.equal(
+      new Set(caseValue.authorizedTenantIds).size,
+      caseValue.authorizedTenantIds.length,
+      `${label} authorizedTenantIds must be unique`,
+    );
+    for (const tenantId of caseValue.authorizedTenantIds) {
+      assert.equal(
+        UUID.test(tenantId),
+        true,
+        `${label} authorized tenant ID must be a lowercase canonical UUID`,
+      );
+      assert.ok(
+        knownOrganizationIds.has(tenantId),
+        `${label} authorized tenant ID must be one of the searchable fixture organizations`,
+      );
+    }
+  }
+  assert.deepEqual(
+    Object.keys(unknownNoMatchCase).sort(),
+    ["authorizedTenantIds", "condition", "orderId"],
+    "candidate unknown no-match case fields",
+  );
   assert.equal(
-    new Set(noMatchFixture.cases.map(({ orderId }) => orderId)).size,
-    2,
+    UUID.test(unknownNoMatchCase.orderId),
+    true,
+    "candidate unknown no-match case orderId must be a lowercase canonical UUID",
+  );
+  assert.equal(
+    knownOrderOwners.has(unknownNoMatchCase.orderId),
+    false,
+    "candidate unknown no-match case orderId must not be a known fixture order",
+  );
+  assertKnownNoMatchScope(unknownNoMatchCase, "candidate unknown no-match case");
+  assert.deepEqual(
+    [...unknownNoMatchCase.authorizedTenantIds].sort(),
+    [exampleNorth.tenantId, exampleSouth.tenantId].sort(),
+    "candidate unknown no-match case must search the full known authorized scope",
+  );
+  assert.deepEqual(
+    Object.keys(outOfScopeNoMatchCase).sort(),
+    ["authorizedTenantIds", "condition", "orderId", "ownerTenantId"],
+    "candidate out_of_scope no-match case fields",
+  );
+  assert.equal(
+    outOfScopeNoMatchCase.orderId,
+    lookupFixture.request.orderId,
+    "candidate out_of_scope no-match case must use the known lookup order",
+  );
+  assert.equal(
+    outOfScopeNoMatchCase.ownerTenantId,
+    exampleNorth.tenantId,
+    "candidate out_of_scope no-match order owner must be Example North",
+  );
+  assert.equal(
+    knownOrderOwners.get(outOfScopeNoMatchCase.orderId),
+    outOfScopeNoMatchCase.ownerTenantId,
+    "candidate out_of_scope no-match case must reference an existing known order owner",
+  );
+  assertKnownNoMatchScope(outOfScopeNoMatchCase, "candidate out_of_scope no-match case");
+  assert.equal(
+    outOfScopeNoMatchCase.authorizedTenantIds.includes(outOfScopeNoMatchCase.ownerTenantId),
+    false,
+    "candidate out_of_scope no-match case scope must exclude the owning Example North tenant",
+  );
+  assert.deepEqual(
+    outOfScopeNoMatchCase.authorizedTenantIds,
+    [exampleSouth.tenantId],
+    "candidate out_of_scope no-match case scope must contain only Example South",
+  );
+  assert.notEqual(
+    unknownNoMatchCase.orderId,
+    outOfScopeNoMatchCase.orderId,
     "candidate no-match cases must use distinct order UUIDs",
   );
-  for (const { orderId } of noMatchFixture.cases) {
-    assert.equal(
-      UUID.test(orderId),
-      true,
-      "candidate no-match case orderId must be a lowercase canonical UUID",
-    );
-    assert.equal(
-      recentOrders.some((recent) => recent.orderId === orderId),
-      false,
-      "candidate no-match orderId must not be an authorized Example North order",
-    );
-  }
   assertMatches(
     candidate,
     { $ref: "#/components/schemas/Problem" },
@@ -5182,8 +5464,21 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
     exampleValues.get("NotFoundProblem"),
     "candidate lookup no-match response must match the NotFoundProblem OpenAPI example",
   );
+  const serializedNoMatchResponse = JSON.stringify(noMatchFixture.response);
+  for (const identifier of [
+    unknownNoMatchCase.orderId,
+    outOfScopeNoMatchCase.orderId,
+    outOfScopeNoMatchCase.ownerTenantId,
+    ...outOfScopeNoMatchCase.authorizedTenantIds,
+  ]) {
+    assert.equal(
+      serializedNoMatchResponse.includes(identifier),
+      false,
+      "candidate lookup no-match response must not reveal order or tenant identifiers",
+    );
+  }
   assert.doesNotMatch(
-    JSON.stringify(noMatchFixture.response),
+    serializedNoMatchResponse,
     /Example North|Example South|a1b2c3d4|b2c3d4e5|orderId|tenantId/u,
     "candidate lookup no-match response must not reveal order, tenant or organization data",
   );
