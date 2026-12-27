@@ -83,8 +83,8 @@ public sealed class StripeProviderFixture : IAsyncLifetime
     /// <summary>Gets the API secret key.</summary>
     public string ApiKey { get; } = "sk_test_" + RandomNumberGenerator.GetHexString(32, lowercase: true);
 
-    /// <summary>Gets a fixed base instant for provider timestamps.</summary>
-    public DateTimeOffset Now { get; } = DateTimeOffset.Parse("2026-11-27T18:00:00Z", CultureInfo.InvariantCulture);
+    /// <summary>Gets the UTC instant captured once per fixture at whole-second precision for Stripe.</summary>
+    public DateTimeOffset Now { get; } = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
 
     /// <summary>Overrides the account identifier that the key resolves to.</summary>
     /// <param name="accountId">The effective account identifier.</param>

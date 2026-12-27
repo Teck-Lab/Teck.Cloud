@@ -47,3 +47,24 @@ The reviewer SHALL be able to interact with the same disposable browser as the a
 
 - **WHEN** a nonmember requests any preview or a client requests a stale cast
 - **THEN** it receives no browser or Commerce content
+
+### Requirement: Review one issue across three tabs
+
+Live Preview SHALL start Storefront, Admin and Aspire in one issue browser. Reviewers SHALL be able to switch freely or elect to follow the agent.
+
+#### Scenario: Open a preview
+
+- **WHEN** a checkout starts Live Preview
+- **THEN** the browser opens all three destinations for its assigned slot with Storefront selected
+- **AND** the launcher never publishes a dashboard token
+
+#### Scenario: Follow or inspect independently
+
+- **WHEN** the agent changes tabs through the checkout wrapper
+- **THEN** a following viewer selects that tab while a manual viewer retains its choice
+- **AND** a missing target cannot redirect the viewer to a different session
+
+#### Scenario: Move continuously
+
+- **WHEN** a reviewer moves their pointer continuously over the active tab
+- **THEN** the viewer sends intermediate positions without waiting for movement to stop

@@ -20,3 +20,7 @@ Reviewers need direct web access to the Commerce stack on the remote worker with
 ## Impact
 
 Teck.Cloud owns the AppHost and environment. Teck.AiTools supplies Caddy, Teck.Coolify supplies the private ingress and Teck.Terraform supplies exact DNS records and Cloudflare Access. No production data migration.
+
+## Three-tab review (TECCL-68)
+
+Open Storefront, Admin and the Aspire dashboard in one slot. Let reviewers choose whether to follow the automation tab and reduce visible pointer lag. Teck.Cloud owns the launcher and the protected viewer response. Keep the existing worker, tunnel, access policy and browser budget.
