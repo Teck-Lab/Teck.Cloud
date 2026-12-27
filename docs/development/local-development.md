@@ -113,12 +113,16 @@ Stop the stack with Ctrl+C or `aspire stop` before restarting it.
 
 Use the full Coolify worker and a trusted issue checkout. In the issue sidebar choose **Environments** and select one mode. Inside an agent run, check `multica env list` and reuse that checkout's instance. The launcher restores locked dependencies, builds the theme and runs Commerce. Leave the environment running during review.
 
-| Sidebar          | Agent command              | What opens                                              |
-| ---------------- | -------------------------- | ------------------------------------------------------- |
-| Live Preview     | `multica env start steel`  | Interactive Steel browser with Storefront on the worker |
-| Aspire Dashboard | `multica env start aspire` | Direct dashboard with links for your local browser      |
+| Sidebar          | Agent command              | What opens                                         |
+| ---------------- | -------------------------- | -------------------------------------------------- |
+| Live Preview     | `multica env start steel`  | Storefront, Admin and Aspire in one Steel browser  |
+| Aspire Dashboard | `multica env start aspire` | Direct dashboard with links for your local browser |
 
-Sign in to Cloudflare Access with a GitHub account that belongs to Teck-Lab. Live Preview requires the Steel-enabled worker. Reviewers and the agent share the same remote tabs and input. Coordinate control before typing. For browser automation use `node tools/steel-preview.mjs snapshot -i` and subsequent agent-browser commands from that checkout root. Other browser tools have independent sessions. The proxy uses the development token internally. Never paste the dashboard token or the generated private configuration in an issue.
+Sign in to Cloudflare Access with a GitHub account that belongs to Teck-Lab. Live Preview requires the Steel-enabled worker. Reviewers and the agent share the same remote tabs and input. Coordinate control before typing.
+
+Live Preview starts on Storefront. Select **Admin** or **Aspire** in the remote tab bar. Select **Follow agent** to follow tab changes after the agent completes a browser command. Selecting a tab yourself stops following. This setting is local to your viewer. Opening the preview again starts on Storefront while the original tabs are still open.
+
+For browser automation use `node tools/steel-preview.mjs snapshot -i` and subsequent agent-browser commands from that checkout root. Use `node tools/steel-preview.mjs tab` to list tabs, `node tools/steel-preview.mjs tab admin` or `node tools/steel-preview.mjs tab aspire` to switch, and the listed Storefront tab ID to return. Other browser tools have independent sessions. The proxy uses the development token internally. Never paste the dashboard token or the generated private configuration in an issue.
 
 Multica also detects listeners and lists them as `localhost` links. Those ports belong to the remote worker. Use **Aspire Dashboard** to reach the protected web URLs from your own machine.
 

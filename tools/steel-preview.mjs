@@ -4,6 +4,8 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
+import { targetId, viewerPage } from "./steel-viewer.mjs";
+
 const exec = promisify(execFile);
 const recordPath = ".artifacts/steel-preview.json";
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
@@ -84,7 +86,13 @@ export function sessionId({ entry, port }, page) {
   return id;
 }
 
-export function viewer({ port, entry }, id) {
+function viewerDir(dir) {
+  if (!/^\/tmp\/teck-preview-[a-zA-Z0-9]{6}$/.test(dir))
+    throw new Error("Invalid Steel directory.");
+  return `${dir}/viewer`;
+}
+
+export function viewer({ port, entry }, id, dir) {
   if (!uuid.test(id)) throw new Error("Invalid Steel session.");
   const { api } = steelPorts(port);
   const target = `reverse_proxy 127.0.0.1:${api} {
@@ -130,8 +138,17 @@ export function viewer({ port, entry }, id) {
   redir * /${port}/browser/${id} 302
  }
  handle @view {
-  rewrite * ${debug}
-  ${target}
+  root * ${viewerDir(dir)}
+  header Cache-Control "private, no-store"
+  @follow query follow=1
+  handle @follow {
+   rewrite * /focus.txt
+   file_server
+  }
+  handle {
+   rewrite * /viewer.html
+   file_server
+  }
  }
  handle @cast {
   uri strip_prefix /${port}
@@ -162,6 +179,8 @@ export function browserEnv(url, id, parent = process.env) {
   delete env.MULTICA_TASK_ID;
   delete env.AGENT_BROWSER_PIN_TAB;
   delete env.AGENT_BROWSER_CDP_HEADERS;
+  // Local launch flags conflict with attaching to an existing CDP browser.
+  delete env.AGENT_BROWSER_CA_CERT;
   return env;
 }
 
@@ -190,11 +209,51 @@ export async function discover(options, signal) {
         const id = sessionId(options, page);
         const url = version.webSocketDebuggerUrl;
         const record = { id, port: options.port, browser: new URL(url).pathname };
-        return { record, url, args: attach(record, url) };
+        return { record, url, page, args: attach(record, url) };
       }
     }
     await delay(350, undefined, { signal });
   }
+}
+
+export function activeTarget({ tabs }) {
+  const tab = tabs.find((item) => item.active);
+  targetId(tab?.targetId);
+  return tab;
+}
+
+export async function openTabs({ host }, run) {
+  await run("open", `https://${host("store")}/`);
+  const store = activeTarget(await run("tab"));
+  if (!/^t[0-9]+$/.test(store.tabId)) throw new Error("Unknown Storefront tab.");
+  const admin = await run("tab", "new", "--label", "admin", `https://${host("admin")}/`);
+  const aspire = await run(
+    "tab",
+    "new",
+    "--label",
+    "aspire",
+    `https://${host("aspire")}/__preview/login`,
+  );
+  await run("tab", store.tabId);
+  return [store, admin, aspire].map((tab) => targetId(tab.targetId));
+}
+
+async function command(args, env, signal, ...operation) {
+  const { stdout } = await exec("agent-browser", [...args, ...operation, "--json"], {
+    env,
+    signal,
+    timeout: 30000,
+  });
+  const result = JSON.parse(stdout);
+  if (!result.success) throw new Error("Steel browser command failed.");
+  return result.data;
+}
+
+function publishFocus(dir, target) {
+  const file = `${viewerDir(dir)}/focus.txt`;
+  const next = `${file}.${randomUUID()}`;
+  writeFileSync(next, targetId(target), { mode: 0o600, flag: "wx" });
+  renameSync(next, file);
 }
 
 export async function launchSteel(options, certificates, dir, start, fail, signal) {
@@ -217,16 +276,19 @@ export async function launchSteel(options, certificates, dir, start, fail, signa
       stopped,
       fail,
     );
-    const { record, url, args } = await discover(options, signal);
+    const { record, url, args, page } = await discover(options, signal);
     const { id } = record;
-    const store = `https://${options.host("store")}/sign-in`;
-    await exec("agent-browser", [...args, "open", store], {
-      env: browserEnv(url, id),
-      signal,
-      timeout: 45000,
+    const env = browserEnv(url, id);
+    const targets = await openTabs(options, (...op) => command(args, env, signal, ...op));
+    mkdirSync(viewerDir(dir), { mode: 0o700 });
+    publishFocus(dir, targets[0]);
+    writeFileSync(`${viewerDir(dir)}/viewer.html`, viewerPage(page, targets), {
+      mode: 0o600,
+      flag: "wx",
     });
+    record.dir = dir;
     const file = `${dir}/Steel.Caddyfile`;
-    writeFileSync(file, viewer(options, id), { mode: 0o600, flag: "wx" });
+    writeFileSync(file, viewer(options, id, dir), { mode: 0o600, flag: "wx" });
     start(
       "caddy",
       ["run", "--config", file, "--adapter", "caddyfile"],
@@ -256,15 +318,27 @@ if (import.meta.main) {
     const { cdp } = steelPorts(record.port);
     const version = await (await local(cdp, "/json/version", AbortSignal.timeout(5000))).json();
     const args = attach(record, version.webSocketDebuggerUrl);
+    const env = browserEnv(version.webSocketDebuggerUrl, record.id);
     const client = spawn("agent-browser", [...args, ...process.argv.slice(2)], {
-      env: browserEnv(version.webSocketDebuggerUrl, record.id),
+      env,
       stdio: "inherit",
     });
     client.on("error", () => {
       process.exitCode = 1;
     });
-    client.on("exit", (code) => {
+    client.on("exit", async (code) => {
       process.exitCode = code ?? 1;
+      if (code !== 0 || !record.dir) return;
+      // A follow update must never turn a completed browser action into
+      // an error or cause a caller to repeat that action.
+      try {
+        const { targetId } = activeTarget(
+          await command(args, env, AbortSignal.timeout(2500), "tab"),
+        );
+        publishFocus(record.dir, targetId);
+      } catch {
+        console.error("Steel could not refresh the followed tab.");
+      }
     });
   } catch {
     console.error("No active Steel preview for this checkout.");
