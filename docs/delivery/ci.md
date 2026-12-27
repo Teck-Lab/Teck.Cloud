@@ -73,9 +73,15 @@ cannot publish releases. Investigate missing checks on the group SHA itself.
 
 ## CI scope
 
-The existing workspace job runs `bun run verify:openspec` on every change.
-It strictly validates active changes and canonical specifications, then checks
-archived task completion. Reviewers still verify actual behavior and evidence.
+**Build and fast checks** runs `bun run verify:openspec` on every PR, including
+those targeting `integration/*`, on merge groups and on pushes to `main`.
+It runs even when the change is limited to documentation or preview tooling.
+The pinned CLI strictly validates active changes and canonical specifications,
+then checks archived changes for unfinished tasks. A failure blocks **Affected checks**.
+
+During plan review, verify that each proposed test can run in its intended
+environment and access the evidence it needs. Passing OpenSpec validation alone
+does not establish that the implementation meets the acceptance criteria.
 
 The scope job resolves NX_BASE and NX_HEAD and uses the Nx graph and changed files
 to select jobs in `tools/ci-scope.mjs`. Fast checks start alongside image builds.
