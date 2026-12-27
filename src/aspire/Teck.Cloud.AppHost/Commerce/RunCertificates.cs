@@ -28,7 +28,7 @@ internal static class RunCertificates
 
         if (preview is not null)
         {
-            using var front = Issue(authority, now, new Uri(preview.Identity).Host);
+            using var front = Issue(authority, now, preview);
             using var frontKey = front.GetRSAPrivateKey()!;
             File.WriteAllText(Path.Combine(directory, "preview.crt"), front.ExportCertificatePem());
             File.WriteAllText(Path.Combine(directory, "preview.key"), frontKey.ExportPkcs8PrivateKeyPem());
@@ -38,7 +38,7 @@ internal static class RunCertificates
         return Issue(authority, now);
     }
 
-    private static X509Certificate2 Issue(X509Certificate2 authority, DateTimeOffset now, string? hostname = null)
+    private static X509Certificate2 Issue(X509Certificate2 authority, DateTimeOffset now, Preview? preview = null)
     {
         using var key = RSA.Create(2048);
         var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -48,9 +48,12 @@ internal static class RunCertificates
         var names = new SubjectAlternativeNameBuilder();
         names.AddIpAddress(IPAddress.Loopback);
         names.AddDnsName("localhost");
-        if (hostname is not null)
+        if (preview is not null)
         {
-            names.AddDnsName(hostname);
+            foreach (var resource in new[] { "auth", "storefront", "admin", "aspire", "customer-gateway", "admin-gateway" })
+            {
+                names.AddDnsName(new Uri(preview.Origin(resource)).Host);
+            }
         }
 
         names.AddDnsName("dedicated");

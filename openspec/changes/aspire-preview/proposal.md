@@ -7,6 +7,9 @@ Reviewers need direct web access to the Commerce stack on the remote worker with
 - Give each checkout one expiring Multica environment with an authenticated Aspire dashboard.
 - Use isolated temporary infrastructure and two pre-provisioned sets of private preview routes.
 - Keep local development and existing deployment contracts unchanged.
+- Offer a Steel browser for each active Commerce preview on the same trusted worker.
+  Keep the dashboard-only option. Restrict all preview hosts to one configured
+  GitHub identity through Access. No production data changes are required.
 
 ## Capabilities
 
