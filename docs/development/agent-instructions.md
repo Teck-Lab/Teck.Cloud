@@ -16,6 +16,24 @@ they discover nested instructions; agents that do not load them automatically mu
 follow the root routing map explicitly. Instructions guide implementation; compiler,
 analyzer, architecture, behavioral and CI checks provide enforcement.
 
+## OpenSpec lifecycle
+
+Use [the project configuration](../../openspec/config.yaml) for substantive
+features. Reuse an existing change and link it from the issue. Keep the approved
+behavior stable while refining the implementation. For example, moving basket
+removal from an icon to a menu is an iteration if it remains accessible. Removing
+the ability to delete an item or adding a new pricing API changes the contract.
+Revise and review only the affected requirements and their dependent tasks.
+
+Check off demonstrated tasks as work progresses. Before final review, compare
+the assembled implementation and tests with the active scenarios. The final
+author runs `openspec archive <change>` in the delivery branch once all required
+work is accepted. Review the resulting canonical specs and archive together with
+the code. Avoid replaying an already synced delta. Changes without behavioral
+deltas must explicitly declare `skip_specs: true`. Leave incomplete work active
+and identify the missing evidence. Never complete checkboxes based on merge
+status alone. Run `bun run verify:openspec` before submitting the final revision.
+
 ## Verify a contract before claiming it works
 
 For an answer or implementation that depends on existing behavior, inspect the

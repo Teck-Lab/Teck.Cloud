@@ -1,5 +1,11 @@
 # Tasks
 
+> [#140](https://github.com/Teck-Lab/Teck.Cloud/pull/140) merged with the
+> SharedKernel integration job and both required gates passing. The canonical
+> specification already exists. Do not apply the added requirements again.
+> The harness result does not establish timeout causality or the separate
+> handoff in section 2. Keep that distinction when closing the record.
+
 Standalone outcome: **Bug / Infrastructure / S / Medium**. Teck Lab Remote assigns one `implementer` (Sol 6.2 high) after Dijkstra's independent Plan Review. No child issues or integration branch: changes to the helper and its regression evidence land atomically. Use the reviewed OpenSpec revision on the planning branch as input, then the authorized same-repository delivery branch and one PR to `main` for [Teck.Cloud #139](https://github.com/Teck-Lab/Teck.Cloud/issues/139). This work does not wait on PR #88 or Worker Capacity fixtures.
 
 ## 1. Native error evidence (criteria 1 and 2)

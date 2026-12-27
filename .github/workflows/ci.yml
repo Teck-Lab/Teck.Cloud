@@ -115,6 +115,8 @@ jobs:
       - *install
       - name: Workspace configuration and formatting
         run: bun run check
+      - name: Validate OpenSpec changes, specifications and archived tasks
+        run: bun run verify:openspec
       - name: Verify tooling behavior
         run: bun run test:tooling
       - name: Restore .NET projects

@@ -1,5 +1,9 @@
 # Tasks
 
+> The root `semver@7` override is present. The lockfile cannot establish the
+> historical approval and two-branch verification sequence below. Keep that
+> evidence open and do not replay publication to reconstruct it.
+
 ## 1. Patch and verify the default-branch candidate
 
 - [ ] 1.1 Coordination verifies Hopper's Plan Review and Curie's Plan Approval for the same OpenSpec revision and checks Sprint 1 placement on Project #6. Dispatch the standalone Security / Infrastructure / S / Medium work to the tooling `implementer`. No children.

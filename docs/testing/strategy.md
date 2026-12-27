@@ -128,6 +128,11 @@ Commerce runs two collections at a time so isolated schema migration tests can
 overlap with the assembled stack. Cases that share that stack still run serially.
 Snapshot tests invalidate only the connection pools for their own database.
 
+In SharedKernel.Infrastructure, put tests that launch Chromium against Keycloak
+in `KeycloakBrowserGroup`. It runs alone within that assembly so other fixtures
+cannot change Docker networks mid-navigation. Keep class-owned realms and fresh
+browser contexts. Never replay a sign-in POST to recover a missing response.
+
 Persistence runs up to two individual tests concurrently and creates
 its EF schema once. Durable checkout tests migrate the Orders write database
 and seed shared and dedicated placement targets once per class.

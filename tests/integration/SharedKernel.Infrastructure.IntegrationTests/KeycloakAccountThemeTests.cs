@@ -6,6 +6,7 @@ namespace SharedKernel.Infrastructure.IntegrationTests;
 
 /// <summary>Checks the account theme against a disposable localized Keycloak realm.</summary>
 /// <param name="fixture">Owned PostgreSQL and Keycloak test containers.</param>
+[Collection(KeycloakBrowserGroup.Name)]
 public sealed class KeycloakAccountThemeTests(KeycloakFixture fixture) : IClassFixture<KeycloakFixture>
 {
     /// <summary>Appearance labels and locale navigation follow the selected realm language.</summary>

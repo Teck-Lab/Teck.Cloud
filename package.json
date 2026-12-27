@@ -18,6 +18,7 @@
     "graph": "nx graph",
     "projects": "nx show projects",
     "check": "biome check .",
+    "verify:openspec": "openspec validate --all --strict --no-interactive && openspec validate --archived --strict --no-interactive",
     "format": "biome format --write .",
     "build": "nx run-many -t build",
     "typecheck": "nx run-many -t typecheck",
@@ -59,6 +60,7 @@
     "@commitlint/config-conventional": "21.3.0",
     "@commitlint/lint": "21.3.0",
     "@commitlint/load": "21.3.0",
+    "@fission-ai/openspec": "2.2.0",
     "@nx/dotnet": "24.1.0-beta.2",
     "@nx/js": "24.1.0-beta.2",
     "@nx/next": "24.1.0-beta.2",
@@ -79,6 +81,7 @@
   "overrides": {
     "cross-spawn": "7.1.1",
     "minimatch": "11.0.10",
-    "semver@7": "7.8.6"
+    "semver@7": "7.8.6",
+    "tar@7": "8.2.1"
   }
 }

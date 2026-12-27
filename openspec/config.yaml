@@ -56,6 +56,7 @@ rules:
     - Identify affected owners, repositories, contracts, migrations, and decisions that must be resolved before implementation. Keep the proposal concise; put the detailed approach in design.
 
   specs:
+    - Specify what a user must be able to do. Treat presentation as iterative unless explicitly required. Distinguish required actions, accessibility and design constraints from illustrative layouts, screenshots and component choices.
     - Describe observable behavior, inputs, outputs, error and recovery paths, compatibility, authorization, and tenant isolation where relevant. Include scenarios that could falsify each requirement.
     - Reuse existing capability paths and contracts; distinguish behavior changes from implementation details. State consumer and provider expectations for shared interfaces.
 
@@ -90,6 +91,7 @@ rules:
     - Resolve questions that would change the contract, design, or task breakdown before tasks are finalized. State remaining deferrable questions explicitly.
 
   tasks:
+    - Keep UI iteration inside the feature. Track demonstrable implementation outcomes, including affected tests. Keep future PR, merge and deployment logistics outside the implementation checklist.
     - Give each child a focused local check and name any assembled proof reserved for the parent PR. Reuse required CI results for the same revision. A job skipped by scope is not evidence that a behavior passed.
     - Group implementation, tests, and documentation with the behavior they support. Each tracked task must name a feasible verification method at the smallest real boundary that can expose its defect.
     - For each independently assigned implementation slice, name its file or component boundary, dependencies, and technical risk. Mark a slice for senior implementation only when those risks require it; give a short reason. The execution owner chooses the named runtime helper in the Multica child brief.
@@ -101,6 +103,17 @@ operations:
   apply:
     guidance:
       - >-
+        Iterate in the existing change. Adjust layout, copy, controls and implementation details
+        while preserving approved behavior, accessibility, explicit visual commitments, tenant
+        isolation and acceptance evidence. Check off demonstrated tasks as work lands. Correct
+        implementation defects in place. These edits do not reopen planning.
+      - >-
+        When a request removes a required action, adds a backend capability or changes an
+        approved contract, acceptance criterion, security guarantee, architecture or rollout
+        materially, pause only affected work. Identify the requirement and impact. Revise
+        the affected artifacts in this change, review the delta under existing approval rules
+        and resume. Preserve unrelated work and decisions.
+      - >-
         After approval, the assigned author may update direct or transitive packages and lockfiles for the work, including routine upgrades without a failing check. Make the smallest necessary code, test, tooling and security fixes without replanning. Judge impact, not version number. Keep the approved outcome, acceptance criteria, architecture, public contracts, security guarantees and required evidence intact. Respect explicit pins, exclusions and holds. Reopen only the affected decision for material changes.
         Record meaningful implementation deviations in the existing tasks.md and validate the change.
         Keep the approved plan revision for routine fixes.
@@ -109,4 +122,5 @@ operations:
       - Confirm the intended checkout and reuse relevant baseline evidence. Allow one brief check of repository requirements needed now, then run the planned operation. Do not schedule discovery tasks or repeat checks at handoff. If an operation fails, record the failure, affected proof and recovery owner. Keep runtime evidence requirements intact.
   archive:
     guidance:
+      - Verify the assembled change against its scenarios, tasks and evidence before final review. The integration owner syncs accepted deltas and archives the completed change in the delivery PR. Keep incomplete changes open. Validate both current specs and archived tasks before reviewing the final head.
       - Sync only accepted behavior into main specs; keep implementation-only details and transient CI evidence out of the behavior contract.
