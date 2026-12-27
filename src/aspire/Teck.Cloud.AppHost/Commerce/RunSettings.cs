@@ -5,7 +5,7 @@ using Standard.Licensing.Security.Cryptography;
 
 namespace Teck.Cloud.AppHost.Commerce;
 
-internal sealed class RunSettings(string directory, string advertised, bool omitTrust, bool interactive = false, bool requireMfa = true)
+internal sealed class RunSettings(string directory, string advertised, bool omitTrust, bool interactive = false, bool requireMfa = true, Preview? preview = null)
 {
     internal const string CustomerRealm = "commerce-customer";
     internal const string AdminRealm = "commerce-admin";
@@ -18,6 +18,10 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
     private readonly Dictionary<string, int> _ports = [with(StringComparer.Ordinal)];
 
     internal bool Interactive => interactive;
+
+    internal string Issuer => preview?.Identity ?? Keycloak;
+
+    internal string BrowserPayment => preview?.Origin("store") ?? Payment;
 
     internal bool RequireMfa => !interactive || requireMfa;
 
@@ -34,6 +38,8 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
     internal Dictionary<string, Guid> Tenants { get; } = [with(StringComparer.Ordinal)];
 
     internal Dictionary<string, Guid> Placements { get; } = new(StringComparer.Ordinal) { ["shared"] = Guid.NewGuid(), ["dedicated"] = Guid.NewGuid() };
+
+    internal string BrowserOrigin(string resource) => preview?.Origin(resource) ?? Origin(resource, resource.EndsWith("-gateway", StringComparison.Ordinal) ? "https" : "http");
 
     internal string Secret(string name)
     {
@@ -78,6 +84,12 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         }
 
         _settings["database"]["POSTGRES_PASSWORD"] = Secret("database");
+        if (preview is not null)
+        {
+            _settings["keycloak"]["KC_HOSTNAME"] = preview.Identity;
+            _settings["keycloak"]["KC_PROXY_HEADERS"] = "xforwarded";
+        }
+
         _settings["keycloak"]["KC_DB_PASSWORD"] = Secret("database");
         _settings["keycloak"]["KC_BOOTSTRAP_ADMIN_PASSWORD"] = Secret("bootstrap");
         _settings["rabbitmq"]["RABBITMQ_DEFAULT_PASS"] = Secret("rabbitmq");
@@ -133,11 +145,11 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
             service["ConnectionStrings__rabbitmq"] = Broker;
             var prefix = service == orders ? "CommerceOrders__Identity__" : "Commerce__Identity__";
             Identity(service, prefix, CustomerRealm);
-            service[prefix + "CustomerIssuer"] = Keycloak + "/realms/" + CustomerRealm;
-            service[prefix + "AdminServerUrl"] = Keycloak;
+            service[prefix + "CustomerIssuer"] = Issuer + "/realms/" + CustomerRealm;
+            service[prefix + "AdminServerUrl"] = Issuer;
             service[prefix + "AdminRealm"] = AdminRealm;
-            service[prefix + "AdminIssuer"] = Keycloak + "/realms/" + AdminRealm;
-            service["Authentication__Authority"] = Keycloak + "/realms/" + (service == orders ? CustomerRealm : AdminRealm);
+            service[prefix + "AdminIssuer"] = Issuer + "/realms/" + AdminRealm;
+            service["Authentication__Authority"] = Issuer + "/realms/" + (service == orders ? CustomerRealm : AdminRealm);
         }
 
         ConfigureOrders(orders);
@@ -185,15 +197,15 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
     {
         service["ASPNETCORE_ENVIRONMENT"] = "Development";
         service["DOTNET_ENVIRONMENT"] = "Development";
-        if (!interactive)
+        if (!interactive || preview is not null)
         {
             service["SSL_CERT_FILE"] = Ca;
         }
 
         service["Commerce__ServiceTransport"] = Transport;
-        service[prefix + "ServerUrl"] = Keycloak;
+        service[prefix + "ServerUrl"] = Issuer;
         service[prefix + "Realm"] = realm;
-        service[prefix + "PublicIssuer"] = Keycloak + "/realms/" + realm;
+        service[prefix + "PublicIssuer"] = Issuer + "/realms/" + realm;
         service[prefix + "Transport"] = Transport;
     }
 
@@ -211,7 +223,7 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         env["CommerceOrders__Identity__TenantReaderClientSecret"] = Secret("tenant-reader");
         env["CommerceOrders__Identity__InternalClientIds__0"] = "commerce-licensing-workload";
         env["CommerceOrders__Licensing__GrpcAddress"] = Origin("licensing", "grpc");
-        env["CommerceOrders__Workload__TokenEndpoint"] = Keycloak + "/realms/" + AdminRealm + Token;
+        env["CommerceOrders__Workload__TokenEndpoint"] = Issuer + "/realms/" + AdminRealm + Token;
         env["CommerceOrders__Workload__ClientId"] = "commerce-orders-workload";
         env["CommerceOrders__Workload__ClientSecret"] = Secret("commerce-orders-workload");
         env["CommerceOrders__Workload__Transport"] = Transport;
@@ -219,7 +231,7 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         env["CommerceOrders__Probe__RetrySeconds"] = "5";
         env["CommerceOrders__ProviderWork__ScanIntervalSeconds"] = "1";
         env["CommerceOrders__Stripe__ApiBaseUrl"] = Payment;
-        env["CommerceOrders__Stripe__CheckoutOrigin"] = Payment;
+        env["CommerceOrders__Stripe__CheckoutOrigin"] = BrowserPayment;
         env["CommerceOrders__Stripe__SecretKey"] = "sk_test_" + Secret("stripe");
         env["CommerceOrders__Stripe__WebhookSecret"] = "whsec_" + Secret("webhook");
         env["CommerceOrders__Stripe__AccountId"] = Account;
@@ -278,7 +290,7 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         env["CommerceLicensing__KeyRing__0__PrivateKey"] = pair.ToEncryptedPrivateKeyString(Secret("key"));
         env["CommerceLicensing__KeyRing__0__PassPhrase"] = Secret("key");
         env["CommerceOrders__GrpcAddress"] = Origin("orders", "grpc");
-        env["Commerce__Identity__TokenEndpoint"] = Keycloak + "/realms/" + AdminRealm + Token;
+        env["Commerce__Identity__TokenEndpoint"] = Issuer + "/realms/" + AdminRealm + Token;
         env["Commerce__Identity__ClientId"] = "commerce-licensing-workload";
         env["Commerce__Identity__ClientSecret"] = Secret("commerce-licensing-workload");
         env["Commerce__Identity__InternalClientIds__0"] = "commerce-orders-workload";
@@ -308,7 +320,7 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         }
 
         edge["Commerce__Orders__HttpAddress"] = Origin("orders");
-        edge["Commerce__Identity__TokenEndpoint"] = Keycloak + "/realms/" + realm + Token;
+        edge["Commerce__Identity__TokenEndpoint"] = Issuer + "/realms/" + realm + Token;
         edge["Commerce__Identity__ClientId"] = client;
         edge["Commerce__Identity__ClientSecret"] = Secret(client);
         edge["Commerce__Identity__Audience"] = client;
@@ -325,14 +337,14 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
                 app["COMMERCE_ADMIN_TENANTS"] = System.Text.Json.JsonSerializer.Serialize(Tenants);
             }
 
-            app["BETTER_AUTH_URL"] = Origin(name);
+            app["BETTER_AUTH_URL"] = BrowserOrigin(name);
             app["BETTER_AUTH_SECRET"] = Secret(auth + "-session");
             app["AUTH_DATABASE_URL"] = string.Create(CultureInfo.InvariantCulture, $"postgresql://{auth}:{Secret(auth)}@127.0.0.1:{_ports["database"]}/{auth}");
-            app["KEYCLOAK_ISSUER"] = Keycloak + "/realms/" + realm;
+            app["KEYCLOAK_ISSUER"] = Issuer + "/realms/" + realm;
             app["KEYCLOAK_CLIENT_ID"] = name;
             app["KEYCLOAK_CLIENT_SECRET"] = Secret(name);
             app["COMMERCE_GATEWAY_URL"] = Origin(gateway, "https");
-            app["NODE_EXTRA_CA_CERTS"] = interactive ? Path.Combine(directory, "keycloak", "server.crt") : Ca;
+            app["NODE_EXTRA_CA_CERTS"] = interactive && preview is null ? Path.Combine(directory, "keycloak", "server.crt") : Ca;
             if (!interactive)
             {
                 app["NODE_ENV"] = "production";
@@ -341,7 +353,7 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
             app["NEXT_TELEMETRY_DISABLED"] = "1";
             if (string.Equals(name, "storefront", StringComparison.Ordinal))
             {
-                app["CHECKOUT_ORIGIN"] = Payment;
+                app["CHECKOUT_ORIGIN"] = BrowserPayment;
             }
         }
     }

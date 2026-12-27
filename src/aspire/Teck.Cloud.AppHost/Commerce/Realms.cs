@@ -75,8 +75,8 @@ internal static class Realms
             ["password"] = run.Secret("bootstrap"),
         });
         http.DefaultRequestHeaders.Authorization = await GrantAsync(http, "master", grant, token).ConfigureAwait(false);
-        await RedirectAsync(http, RunSettings.CustomerRealm, "storefront", run.Origin("storefront") + "/api/auth/callback/keycloak", direct: false, token).ConfigureAwait(false);
-        await RedirectAsync(http, RunSettings.AdminRealm, "admin", run.Origin("admin") + "/api/auth/callback/keycloak", direct: false, token).ConfigureAwait(false);
+        await RedirectAsync(http, RunSettings.CustomerRealm, "storefront", run.BrowserOrigin("storefront") + "/api/auth/callback/keycloak", direct: false, token).ConfigureAwait(false);
+        await RedirectAsync(http, RunSettings.AdminRealm, "admin", run.BrowserOrigin("admin") + "/api/auth/callback/keycloak", direct: false, token).ConfigureAwait(false);
         if (run.RequireMfa)
         {
             await RedirectAsync(http, RunSettings.AdminRealm, "admin-enrollment", run.Control + "/enrolled", direct: false, token).ConfigureAwait(false);
@@ -84,8 +84,8 @@ internal static class Realms
 
         if (run.Interactive)
         {
-            await RedirectAsync(http, RunSettings.CustomerRealm, "storefront-scalar", run.Origin("customer-gateway", "https") + "/scalar/", direct: false, token).ConfigureAwait(false);
-            await RedirectAsync(http, RunSettings.AdminRealm, "admin-scalar", run.Origin("admin-gateway", "https") + "/scalar/", direct: false, token).ConfigureAwait(false);
+            await RedirectAsync(http, RunSettings.CustomerRealm, "storefront-scalar", run.BrowserOrigin("customer-gateway") + "/scalar/", direct: false, token).ConfigureAwait(false);
+            await RedirectAsync(http, RunSettings.AdminRealm, "admin-scalar", run.BrowserOrigin("admin-gateway") + "/scalar/", direct: false, token).ConfigureAwait(false);
         }
 
         const string root = "/admin/realms/" + RunSettings.CustomerRealm + "/";
@@ -117,7 +117,7 @@ internal static class Realms
             ["password"] = run.Secret("bootstrap"),
         });
         http.DefaultRequestHeaders.Authorization = await GrantAsync(http, "master", bootstrap, token).ConfigureAwait(false);
-        var callback = run.Origin("admin") + "/api/auth/callback/keycloak";
+        var callback = run.BrowserOrigin("admin") + "/api/auth/callback/keycloak";
         await RedirectAsync(http, RunSettings.AdminRealm, "admin", callback, direct: true, token).ConfigureAwait(false);
         using var probe = new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri(run.Keycloak) };
         using var grant = new FormUrlEncodedContent(new Dictionary<string, string>(StringComparer.Ordinal)

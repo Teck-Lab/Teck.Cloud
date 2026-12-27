@@ -1,0 +1,72 @@
+using System.Text.Json;
+
+namespace Teck.Cloud.AppHost.Commerce;
+
+/// <summary>Public browser origins for a single isolated worker preview.</summary>
+internal sealed class Preview
+{
+    private readonly string _suffix;
+    private readonly string _directory;
+
+    private Preview(string suffix, string directory)
+    {
+        Slot = suffix;
+        _suffix = suffix + ".tecklab.dk";
+        _directory = directory;
+    }
+
+    internal string Slot { get; }
+
+    internal string Identity => Origin("auth");
+
+    internal static Preview? FromEnvironment()
+    {
+        var path = Environment.GetEnvironmentVariable("TECK_PREVIEW_RUN");
+        if (string.IsNullOrEmpty(path))
+        {
+            return null;
+        }
+
+        var slot = Environment.GetEnvironmentVariable("TECK_PREVIEW_SLOT");
+        return slot is not ("1" or "2") || !Path.IsPathFullyQualified(path)
+            ? throw new InvalidOperationException("Invalid preview reservation.")
+            : new Preview(slot, path);
+    }
+
+    internal string Origin(string name)
+    {
+        var host = name switch
+        {
+            "storefront" => "store",
+            "customer-gateway" => "api",
+            "admin-gateway" => "admin-api",
+            _ => name,
+        };
+        return "https://" + host + "-" + _suffix;
+    }
+
+    internal void Register(RunSettings settings, string certificates)
+    {
+        // Only loopback web listeners are published. Never serialize the service environment.
+        var routes = new
+        {
+            certificates,
+            store = settings.Origin("storefront"),
+            admin = settings.Origin("admin"),
+            customer = settings.Origin("customer-gateway", "https"),
+            staff = settings.Origin("admin-gateway", "https"),
+            auth = settings.Keycloak,
+            payment = settings.Payment,
+        };
+        Write("routes", JsonSerializer.Serialize(routes));
+    }
+
+    internal void Ready() => Write("ready", "ready");
+
+    private void Write(string name, string content)
+    {
+        var path = Path.Combine(_directory, name);
+        File.WriteAllText(path + ".tmp", content);
+        File.Move(path + ".tmp", path);
+    }
+}

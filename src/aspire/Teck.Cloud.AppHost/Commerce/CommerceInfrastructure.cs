@@ -4,10 +4,15 @@ namespace Teck.Cloud.AppHost.Commerce;
 
 internal static class CommerceInfrastructure
 {
-    internal static void AddDependencies(IDistributedApplicationBuilder builder, string directory)
+    internal static void AddDependencies(IDistributedApplicationBuilder builder, string directory, string? previewSlot = null)
     {
         using var runtime = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Identity", "runtime.json")));
         var image = runtime.RootElement.GetProperty("image").GetString()!.Split(':');
+        if (previewSlot is not null)
+        {
+            image[1] += "-preview-" + previewSlot;
+        }
+
         var postgres = builder.AddContainer("database", "dhi.io/postgres", "18.7-alpine").WithImageSHA256("8bffc47fc01fbad9a7346bb6ec483363bbf1731bf21e2981e4f18630a10bac75")
             .WithEnvironment("POSTGRES_DB", "keycloak").WithEndpoint(targetPort: 5432, name: "tcp", isProxied: false);
         _ = builder.AddContainer("keycloak", image[0], image[1])

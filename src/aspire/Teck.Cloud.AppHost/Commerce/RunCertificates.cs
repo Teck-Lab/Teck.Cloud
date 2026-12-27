@@ -6,7 +6,7 @@ namespace Teck.Cloud.AppHost.Commerce;
 
 internal static class RunCertificates
 {
-    internal static X509Certificate2 Create(string directory, X509Certificate2? developmentCertificate = null)
+    internal static X509Certificate2 Create(string directory, X509Certificate2? developmentCertificate = null, Preview? preview = null)
     {
         using var key = RSA.Create(3072);
         var root = new CertificateRequest("CN=Commerce Run " + Guid.NewGuid().ToString("N"), key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -26,10 +26,19 @@ internal static class RunCertificates
             File.WriteAllText(Path.Combine(folder, "ca.crt"), authority.ExportCertificatePem());
         }
 
+        if (preview is not null)
+        {
+            using var front = Issue(authority, now, new Uri(preview.Identity).Host);
+            using var frontKey = front.GetRSAPrivateKey()!;
+            File.WriteAllText(Path.Combine(directory, "preview.crt"), front.ExportCertificatePem());
+            File.WriteAllText(Path.Combine(directory, "preview.key"), frontKey.ExportPkcs8PrivateKeyPem());
+            File.AppendAllText(Path.Combine(directory, "ca.crt"), Environment.NewLine + developmentCertificate!.ExportCertificatePem());
+        }
+
         return Issue(authority, now);
     }
 
-    private static X509Certificate2 Issue(X509Certificate2 authority, DateTimeOffset now)
+    private static X509Certificate2 Issue(X509Certificate2 authority, DateTimeOffset now, string? hostname = null)
     {
         using var key = RSA.Create(2048);
         var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -39,6 +48,11 @@ internal static class RunCertificates
         var names = new SubjectAlternativeNameBuilder();
         names.AddIpAddress(IPAddress.Loopback);
         names.AddDnsName("localhost");
+        if (hostname is not null)
+        {
+            names.AddDnsName(hostname);
+        }
+
         names.AddDnsName("dedicated");
         request.CertificateExtensions.Add(names.Build());
         using var certificate = request.Create(authority, now.AddMinutes(-1), now.AddDays(1), RandomNumberGenerator.GetBytes(16));

@@ -19,6 +19,12 @@ const generatedDirectories = new Set([
 const descriptorPath = "src/aspire/Teck.Cloud.AppHost/Identity/runtime.json";
 const descriptor = JSON.parse(readFileSync(join(repositoryRoot, descriptorPath), "utf8"));
 
+if (process.env.TECK_PREVIEW_RUN) {
+  const slot = process.env.TECK_PREVIEW_SLOT;
+  if (slot !== "1" && slot !== "2") throw new Error("Invalid preview slot.");
+  descriptor.image += `-preview-${slot}`;
+}
+
 export function fingerprintTree(root, paths) {
   const hash = createHash("sha256");
   const visit = (path) => {
