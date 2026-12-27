@@ -1,0 +1,26 @@
+# Proposal
+
+## Why
+
+Commerce currently identifies PostgreSQL offers by checkout selection and deployment tier. Admin and future Storefront consumers need to identify the product family independently, and order history must stay meaningful after an offer changes or is retired.
+
+## What Changes
+
+- Classify the existing shared and dedicated PostgreSQL offers and the eligible read-replica add-on under one stable family, separate from offer identity, price and tier.
+- Expose family identity additively in the Commerce v1 catalog and order views. Capture the purchased family when a new order is created, and define a conservative classification rule for earlier orders.
+- Give staff a read-only Admin Offers view for a selected tenant and show the family on the Admin order list and detail. Storefront receives the contract but does not change its interface or checkout.
+- Keep existing prices, add-on eligibility, stored purchase facts, authorization boundaries and both checkout journeys unchanged. No publishing or editing UI, new product, mixed-product cart, licensing changes or deployment rollout.
+
+## Capabilities
+
+### New Capabilities
+
+- `commerce-product-identity`: Product-family identity for catalog offers and durable, tenant-scoped orders; read-only staff discovery; unchanged PostgreSQL purchase behavior. This covers all four acceptance criteria in [Teck.Cloud #153](https://github.com/Teck-Lab/Teck.Cloud/issues/153).
+
+### Modified Capabilities
+
+- None.
+
+## Impact
+
+Teck.Cloud only. Orders owns classification and purchase history, the customer and Admin gateways carry additive v1 contracts, and Admin and Storefront own their generated consumers. The work includes an additive Orders migration, a versioned contract agreement, and one assembled verification of the existing two-tier journey. Coordination owns implementation and final integration after independent plan review.
