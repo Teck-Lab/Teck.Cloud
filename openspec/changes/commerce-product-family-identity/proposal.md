@@ -7,7 +7,7 @@ Commerce currently identifies PostgreSQL offers by checkout selection and deploy
 ## What Changes
 
 - Classify the existing shared and dedicated PostgreSQL offers and the eligible read-replica add-on under one stable family, separate from offer identity, price and tier.
-- Expose family identity additively in the Commerce v1 catalog and order views. Capture the purchased family when a new order is created, and define a conservative classification rule for earlier orders.
+- Expose family identity additively in the Commerce v1 catalog and order views. Capture the purchased family on orders created by the updated checkout writer, and classify orders without a captured family only when the historical facts establish it.
 - Give staff a read-only Admin Offers view for a selected tenant and show the family on the Admin order list and detail. Storefront receives the contract but does not change its interface or checkout.
 - Keep existing prices, add-on eligibility, stored purchase facts, authorization boundaries and both checkout journeys unchanged. No publishing or editing UI, new product, mixed-product cart, licensing changes or deployment rollout.
 
