@@ -13,6 +13,7 @@ const generatedDirectories = new Set([
   "coverage",
   "dist",
   "dist_keycloak",
+  "keycloakify-dev-resources",
   "node_modules",
   "obj",
 ]);
