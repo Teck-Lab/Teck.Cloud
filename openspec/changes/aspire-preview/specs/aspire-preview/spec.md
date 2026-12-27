@@ -38,7 +38,12 @@ The reviewer SHALL be able to interact with the same disposable browser as the a
 - **THEN** each opens a different browser with its own tabs, cookies and Commerce origins
 - **AND** stopping one disconnects its stream and leaves the other running
 
+#### Scenario: Organization review
+
+- **WHEN** another Teck-Lab member authenticates with GitHub through Cloudflare Access
+- **THEN** the member can open either active preview and interact with its browser
+
 #### Scenario: Denied access
 
-- **WHEN** a different organization member requests any preview or a client requests a stale cast
+- **WHEN** a nonmember requests any preview or a client requests a stale cast
 - **THEN** it receives no browser or Commerce content

@@ -21,16 +21,16 @@ They do not isolate hostile code. Reserve the existing slot before starting
 anything and use distinct loopback ports for the API and Chrome debugging.
 The agent attaches explicitly from its checkout. Leave the default worker browser
 alone. Teck.Coolify supplies the pinned viewer build and filters the entry host.
-Teck.Terraform limits all five Access applications to one reviewer. Teck.AiTools
+Teck.Terraform uses the shared GitHub organization policy for all five Access applications. Teck.AiTools
 documents task-local controls. Roll back by stopping the Steel environment and
 selecting Aspire Dashboard. Keep the restricted Access policy in place.
 
 - Run the candidate tools tests for the two slots, session-specific viewer and
   cast URLs, untrusted requests, startup and cleanup. Build the AppHost and test
   certificate coverage. Validate the candidate Caddy configurations and Compose
-  model. Run OpenTofu mock tests with a missing and a configured reviewer.
+  model. Run OpenTofu mock tests for the shared GitHub organization policy.
 - Locally exercise the pinned Steel container with a disposable page and CDP.
-  After deployment verify signed-out and different-user denial, live frames,
+  After deployment verify access for a second member, signed-out and nonmember denial, live frames,
   input, navigation, sign-in, hot reload, two concurrent issue checkouts, and
   stop/expiry including stale viewer and socket links on the full Linux worker.
   Record the deployed revisions and results on the delivery issue.

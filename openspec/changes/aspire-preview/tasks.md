@@ -8,6 +8,6 @@
 ## 2. Shared worker browser
 
 - [x] Check the Steel launcher, slot and routing failures with Node tests and Caddy.
-- [x] Verify the AppHost TLS names and the single-reviewer infrastructure plans.
+- [x] Verify the AppHost TLS names and the shared GitHub organization policy in infrastructure tests.
 - [x] Exercise the pinned viewer and automation against a disposable local browser.
 - [ ] Verify two issues, sign-in, live edits, Access denial and expiry on the deployed worker.
