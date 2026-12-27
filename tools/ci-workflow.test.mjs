@@ -18,7 +18,6 @@ const workflow = parse(
 );
 
 test("required check preserves its name and includes every parallel lane", () => {
-  assert.deepEqual(workflow.on.merge_group, { types: ["checks_requested"] });
   assert.equal(workflow.jobs.check.name, "Affected checks");
   assert.equal(workflow.jobs.check.if, "always()");
   assert.deepEqual([...workflow.jobs.check.needs].sort(), [...requiredJobs].sort());
@@ -55,6 +54,27 @@ test("queue selection and downstream Nx jobs compare the entire merge group", ()
   assert.equal(outputs.head, env.NX_HEAD);
 });
 
+test("OpenSpec validation is mandatory on every PR, merge group and main push", () => {
+  assert.equal(workflow.on.pull_request, null);
+  assert.deepEqual(workflow.on.merge_group, { types: ["checks_requested"] });
+  assert.deepEqual(workflow.on.push.branches, ["main"]);
+  const { fast } = workflow.jobs;
+  const checks = fast.steps.filter((step) => step.run === "bun run verify:openspec");
+  assert.equal(checks.length, 1);
+  for (const entry of [fast, checks[0]]) {
+    assert.equal(entry.if, undefined);
+    assert.equal(entry["continue-on-error"], undefined);
+  }
+
+  const { scripts } = JSON.parse(
+    fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+  );
+  assert.equal(
+    scripts["verify:openspec"],
+    "openspec validate --all --strict --no-interactive && openspec validate --archived --strict --no-interactive",
+  );
+});
+
 test("dispatch and target are passed as data; fast checks precede restore", () => {
   const { kind_mode } = workflow.on.workflow_dispatch.inputs;
   assert.equal(kind_mode.type, "choice");
@@ -70,6 +90,7 @@ test("dispatch and target are passed as data; fast checks precede restore", () =
   const order = [
     "bun install --frozen-lockfile",
     "bun run check",
+    "bun run verify:openspec",
     "bun run test:tooling",
     "dotnet restore Teck.Cloud.slnx --locked-mode",
   ];
