@@ -73,6 +73,10 @@ cannot publish releases. Investigate missing checks on the group SHA itself.
 
 ## CI scope
 
+The existing workspace job runs `bun run verify:openspec` on every change.
+It strictly validates active changes and canonical specifications, then checks
+archived task completion. Reviewers still verify actual behavior and evidence.
+
 The scope job resolves NX_BASE and NX_HEAD and uses the Nx graph and changed files
 to select jobs in `tools/ci-scope.mjs`. Fast checks start alongside image builds.
 Workspace configuration, formatting and tooling always run. The Keycloak job

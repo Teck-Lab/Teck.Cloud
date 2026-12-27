@@ -60,6 +60,9 @@ Before designing tests, read the relevant tests guidance below.
   to plan contracts and feasible verification before implementation. Confirm a
   proposed CI or runtime check can access its target artifact; CI-built images
   are not registry images unless a publication step supplies a digest.
+- Iterate on UI inside the same change. Revisit only material changes to approved
+  requirements or constraints. Follow the [OpenSpec lifecycle](docs/development/agent-instructions.md#openspec-lifecycle)
+  for task tracking, verification and archiving.
 - Runtime agent roles and orchestration skills belong in the host/plugin.
   Maintain these scoped rules using [the instruction map](docs/development/agent-instructions.md).
 

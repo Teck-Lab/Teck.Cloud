@@ -1,5 +1,12 @@
 # Tasks
 
+> Reconciliation after [#122](https://github.com/Teck-Lab/Teck.Cloud/pull/122).
+> Orders and Licensing have separate suites and CI runs integration projects
+> in parallel. The PR reports focused measurements and suite results. The
+> historical matched benchmark was waived. Do not schedule it again or claim
+> it ran. The remaining cross-version and two-tier scenarios need specific
+> evidence before promoting this delta into the canonical specifications.
+
 Canonical outcome: [Teck.Cloud #76](https://github.com/Teck-Lab/Teck.Cloud/issues/76). This reconciliation carries forward accepted scope on the #105 main base; it does not recreate children or reopen unchanged approvals. TECCL-46 (01 readiness) and TECCL-49 (04) are Done. Native stages: TECCL-46=1, TECCL-47=2, TECCL-48=3, TECCL-50=4; TECCL-49 and TECCL-51 are unstaged. See [design.md](design.md) for updated fixture, publication and proof gates.
 
 ## 1. Testing boundaries and comparable baseline

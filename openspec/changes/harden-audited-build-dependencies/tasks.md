@@ -1,5 +1,9 @@
 # Tasks
 
+> [#45](https://github.com/Teck-Lab/Teck.Cloud/pull/45) records the dependency
+> repair. The exact historical scanner report, approved exceptions and clean
+> overlay reproduction remain unverified here. Do not reapply the ledger.
+
 ## 1. Review the exact planning revision
 
 - [ ] 1.1 Publish only the validated planning files on the existing working branch. Verify the published SHA and rerun `openspec validate harden-audited-build-dependencies --strict` against its exact config and change bytes before independent Plan Review.
