@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { createServer as lock } from "node:net";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -157,6 +158,13 @@ async function dashboard() {
     ?.dashboardUrl;
 }
 
+// On Linux, dev-certs reports partial trust unless OpenSSL also searches the
+// user's development certificates. Preserve the worker's existing root paths.
+export function previewCertDirs(home, existing) {
+  const trust = `${home}/.aspnet/dev-certs/trust`;
+  return [...new Set([trust, ...(existing || "/etc/ssl/certs").split(":")])].join(":");
+}
+
 // Keep children in Multica's foreground process group. Never pipe Aspire's
 // login URL, TLS paths, environment or generated Caddy configuration to issue logs.
 async function launch() {
@@ -165,7 +173,12 @@ async function launch() {
     throw new Error("Run this environment on the full remote worker.");
   const slot = await reserve();
   const dir = mkdtempSync("/tmp/teck-preview-");
-  const env = { ...process.env, TECK_PREVIEW_RUN: dir, TECK_PREVIEW_SLOT: String(slot.id) };
+  const env = {
+    ...process.env,
+    SSL_CERT_DIR: previewCertDirs(homedir(), process.env.SSL_CERT_DIR),
+    TECK_PREVIEW_RUN: dir,
+    TECK_PREVIEW_SLOT: String(slot.id),
+  };
   const children = new Set();
   const lifecycle = new AbortController();
   const { signal } = lifecycle;
