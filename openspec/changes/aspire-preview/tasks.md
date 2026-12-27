@@ -4,3 +4,10 @@
 - [x] Verify the preview-specific Commerce graph builds and the default profile remains independent.
 - [x] Validate configuration, routing and isolated runtime setup across the companion repositories.
 - [ ] Demonstrate the deployed browser and isolation scenarios in the design.
+
+## 2. Shared worker browser
+
+- [x] Check the Steel launcher, slot and routing failures with Node tests and Caddy.
+- [x] Verify the AppHost TLS names and the shared GitHub organization policy in infrastructure tests.
+- [x] Exercise the pinned viewer and automation against a disposable local browser.
+- [ ] Verify two issues, sign-in, live edits, Access denial and expiry on the deployed worker.

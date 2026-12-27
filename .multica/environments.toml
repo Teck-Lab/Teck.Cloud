@@ -4,3 +4,10 @@ start = "node tools/aspire-preview.mjs"
 url = "https://preview.tecklab.dk/$MULTICA_PORT/"
 ready = "http://127.0.0.1:$MULTICA_PORT/ready"
 ttl = "4h"
+
+[environments.steel]
+label = "Live Preview"
+start = "node tools/aspire-preview.mjs --steel"
+url = "https://preview.tecklab.dk/$MULTICA_PORT/browser/"
+ready = "http://127.0.0.1:$MULTICA_PORT/ready"
+ttl = "4h"

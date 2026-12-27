@@ -11,6 +11,30 @@ namespace AppHost.UnitTests;
 /// <summary>Verifies shared identity inputs and generated development credentials without starting containers.</summary>
 public sealed class IdentityCompositionTests
 {
+    /// <summary>Steel trusts only the browser origins of its own slot.</summary>
+    [Fact]
+    public void PreviewCertificateNames()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var preview = Preview.ForSlot("2", directory.FullName);
+            using var development = RunCertificates.Create(directory.FullName);
+            using var payment = RunCertificates.Create(directory.FullName, development, preview);
+            using var certificate = System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPem(
+                File.ReadAllText(Path.Combine(directory.FullName, "preview.crt")));
+            foreach (var host in new[] { "auth", "store", "admin", "aspire", "api", "admin-api" })
+            {
+                certificate.MatchesHostname(host + "-2.tecklab.dk").ShouldBeTrue();
+                certificate.MatchesHostname(host + "-1.tecklab.dk").ShouldBeFalse();
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     /// <summary>Only the interactive profile can opt out of step-up and create browser reference clients.</summary>
     /// <param name="interactive">Whether Aspire serves developers directly.</param>
     /// <param name="requireMfa">The requested staff login mode.</param>

@@ -22,16 +22,13 @@ internal sealed class Preview
     internal static Preview? FromEnvironment()
     {
         var path = Environment.GetEnvironmentVariable("TECK_PREVIEW_RUN");
-        if (string.IsNullOrEmpty(path))
-        {
-            return null;
-        }
+        return string.IsNullOrEmpty(path) ? null : ForSlot(Environment.GetEnvironmentVariable("TECK_PREVIEW_SLOT"), path);
+    }
 
-        var slot = Environment.GetEnvironmentVariable("TECK_PREVIEW_SLOT");
-        return slot is not ("1" or "2") || !Path.IsPathFullyQualified(path)
+    internal static Preview ForSlot(string? slot, string path) =>
+        slot is not ("1" or "2") || !Path.IsPathFullyQualified(path)
             ? throw new InvalidOperationException("Invalid preview reservation.")
             : new Preview(slot, path);
-    }
 
     internal string Origin(string name)
     {

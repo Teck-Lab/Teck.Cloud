@@ -12,6 +12,29 @@ Cloudflare must validate Access before forwarding. Treat preview operators as tr
 
 ## Verification plan
 
+### Shared worker browser
+
+The Multica declaration selects either the existing dashboard or a browser with
+the same Commerce lifecycle. The two checkouts share a trusted network namespace.
+Separate disposable Steel containers prevent accidental profile and tab sharing.
+They do not isolate hostile code. Reserve the existing slot before starting
+anything and use distinct loopback ports for the API and Chrome debugging.
+The agent attaches explicitly from its checkout. Leave the default worker browser
+alone. Teck.Coolify supplies the pinned viewer build and filters the entry host.
+Teck.Terraform uses the shared GitHub organization policy for all five Access applications. Teck.AiTools
+documents task-local controls. Roll back by stopping the Steel environment and
+selecting Aspire Dashboard. Keep the restricted Access policy in place.
+
+- Run the candidate tools tests for the two slots, session-specific viewer and
+  cast URLs, untrusted requests, startup and cleanup. Build the AppHost and test
+  certificate coverage. Validate the candidate Caddy configurations and Compose
+  model. Run OpenTofu mock tests for the shared GitHub organization policy.
+- Locally exercise the pinned Steel container with a disposable page and CDP.
+  After deployment verify access for a second member, signed-out and nonmember denial, live frames,
+  input, navigation, sign-in, hot reload, two concurrent issue checkouts, and
+  stop/expiry including stale viewer and socket links on the full Linux worker.
+  Record the deployed revisions and results on the delivery issue.
+
 - On the candidate checkout run Node tooling tests for exact names, allocation, capacity, release and invalid inputs. Build the AppHost using the locked SDK and check generated routes with Caddy. Exercise the local worker boundary with disposable listeners.
 - Check mock OpenTofu plans, Compose configuration and worker packaging on the matching repository branches. Required PR and merge queue checks in docs/delivery/ci.md apply to each head.
 - After deployment use two disposable task checkouts. Verify anonymous denial, one-click dashboard access, both tiers, staff MFA, Scalar and test payment navigation. Stop one, verify stale access fails while the other works, then expire the other. Only the deployed endpoints can prove the external identity and tunnel flow.
