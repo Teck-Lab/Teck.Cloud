@@ -540,3 +540,16 @@ test("a per-project timeout reaps its process tree and fails the job without sto
     `${D}: PASS`,
   ]);
 });
+
+test("CI runs only selected unit projects and rejects empty, duplicate or untrusted paths", async (t) => {
+  for (const value of [[B], [], [B, B], [C], ["../other.csproj"], null]) {
+    const checkout = fixture(projects, { mode: "pass" });
+    checkout.env.TECK_CI_UNIT_PROJECTS = JSON.stringify(value);
+    const { code, output } = await start(t, checkout, {
+      nodeArgs: [fileURLToPath(runner), "--unit"],
+    }).result;
+    const valid = value?.length === 1 && value[0] === B;
+    assert.equal(code, valid ? 0 : 1, output);
+    checkArgs(checkout.events(), valid ? [B] : []);
+  }
+});

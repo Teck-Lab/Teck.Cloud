@@ -58,9 +58,9 @@ jobs:
         id: selection
         env:
           NX_DAEMON: "false"
-          FULL_SCAN: ${{ steps.plan.outputs.full }}
+          FULL_SCAN: ${{ steps.plan.outputs.full == 'true' && steps.plan.outputs.affectedImages != 'true' }}
           DOCS_ONLY: ${{ steps.plan.outputs.docsOnly }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
         run: |
           if [[ "$DOCS_ONLY" == true ]]; then
             matrix='[]'
