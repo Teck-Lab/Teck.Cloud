@@ -12,7 +12,7 @@ internal static class Readiness
             var issuer = run.Keycloak + "/realms/" + realm;
             using var response = await WaitAsync(client, new Uri(issuer + "/.well-known/openid-configuration"), HttpVersion.Version11, token).ConfigureAwait(false);
             var metadata = await response.Content.ReadFromJsonAsync<JsonElement>(token).ConfigureAwait(false);
-            if (!string.Equals(metadata.GetProperty("issuer").GetString(), issuer, StringComparison.Ordinal))
+            if (!string.Equals(metadata.GetProperty("issuer").GetString(), run.Issuer + "/realms/" + realm, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException("Unexpected canonical issuer.");
             }

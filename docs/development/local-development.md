@@ -109,6 +109,14 @@ private. Use only a trusted local container engine. The local Keycloak
 container receives the development certificate and its private key for HTTPS.
 Stop the stack with Ctrl+C or `aspire stop` before restarting it.
 
+## Remote Commerce preview in Multica
+
+Use the full Coolify worker and a trusted issue checkout. In the checkout run `multica env list` and reuse the existing instance, or start it with `multica env start aspire`. The foreground launcher restores locked dependencies, builds the theme and runs the Commerce AppHost in isolation. Leave the environment running for the reviewer. Select **Aspire Dashboard** in the issue's Environments sidebar and authenticate through Cloudflare Access. The proxy uses the development token internally. Never paste the dashboard token or the generated private configuration in an issue.
+
+From Aspire open Storefront, Admin, Keycloak or either gateway's Scalar link. For staff, use **Enroll staff MFA** first. Use the seeded development identities described above. Internal services and data stores stay private. The preview has the same developer privileges as the dashboard, so use only disposable data. All authorized operators can access both slots.
+
+Each of two simultaneous checkouts gets separate browser hosts. A third launch fails without taking over an occupied slot. Stop your environment with `multica env stop aspire` before changing checkouts or after review. Multica expires it after four hours. Close old browser tabs when stopping, since future previews reuse the hostnames. The local `bun run dev` workflow needs no tunnel.
+
 ## Infrastructure-only resource contract (`bun run dev:infra`)
 
 - `postgres` hosts `application-db`, the initial database connection resource.

@@ -1,0 +1,6 @@
+[environments.aspire]
+label = "Aspire Dashboard"
+start = "node tools/aspire-preview.mjs"
+url = "https://preview.tecklab.dk/$MULTICA_PORT/"
+ready = "http://127.0.0.1:$MULTICA_PORT/ready"
+ttl = "4h"

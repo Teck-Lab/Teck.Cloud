@@ -12,7 +12,7 @@ namespace Teck.Cloud.AppHost;
 
 internal static class CommerceDevelopment
 {
-    internal static void AddCommerceApplications(this IDistributedApplicationBuilder builder, IResourceBuilder<IResourceWithConnectionString> redis)
+    internal static void AddCommerceApplications(this IDistributedApplicationBuilder builder, IResourceBuilder<IResourceWithConnectionString> redis, Preview? preview = null)
     {
         var src = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "../.."));
         IResourceBuilder<Aspire.Hosting.Dotnet.DotnetProjectResource> Service(string name, string project)
@@ -37,13 +37,20 @@ internal static class CommerceDevelopment
         AddEdge("storefront", "customer-gateway", "CustomerGateway.Host");
         AddEdge("admin", "admin-gateway", "AdminGateway.Host");
 
+        if (preview is not null)
+        {
+            _ = builder.CreateResourceBuilder(builder.Resources.Single(r => string.Equals(r.Name, "keycloak", StringComparison.Ordinal)))
+                .WithUrlForEndpoint("https", url => url.Url = preview.Identity);
+        }
+
         void AddEdge(string name, string gateway, string project)
         {
             var edge = Service(gateway, $"gateway/{gateway}/{project}/{project}.csproj")
                 .WithHttpsEndpoint(name: "https", isProxied: false).WaitFor(orders);
             _ = edge.WithUrlForEndpoint("https", url =>
             {
-                url.Url = url.Url.Replace("localhost", "127.0.0.1", StringComparison.Ordinal).TrimEnd('/') + "/scalar/";
+                url.Url = (preview?.Origin(gateway)
+                    ?? url.Url.Replace("localhost", "127.0.0.1", StringComparison.Ordinal).TrimEnd('/')) + "/scalar/";
                 url.DisplayText = "Scalar";
             });
 
@@ -51,7 +58,8 @@ internal static class CommerceDevelopment
             var migration = builder.AddExecutable(name + "-migrate", "bun", appPath, "run", "db:migrate:auth").WithExplicitStart();
             _ = builder.AddExecutable(name, "bun", appPath, "run", "dev", "--hostname", "127.0.0.1")
                 .WithHttpEndpoint(name: "http", env: "PORT", isProxied: false)
-                .WithUrlForEndpoint("http", url => url.Url = url.Url.Replace("localhost", "127.0.0.1", StringComparison.Ordinal))
+                .WithUrlForEndpoint("http", url => url.Url = preview?.Origin(name)
+                    ?? url.Url.Replace("localhost", "127.0.0.1", StringComparison.Ordinal))
                 .WaitFor(edge).WaitForCompletion(migration).WithExplicitStart();
         }
     }
@@ -71,13 +79,11 @@ internal static class CommerceDevelopment
 
     private static async Task RunAsync(IDistributedApplicationBuilder builder, string directory)
     {
-        var settings = new RunSettings(directory, string.Empty, omitTrust: false, interactive: true, requireMfa: builder.Configuration.GetValue<bool>("Commerce:RequireMfa"));
+        var preview = Preview.FromEnvironment();
+        var settings = new RunSettings(directory, string.Empty, omitTrust: false, interactive: true, requireMfa: preview is not null || builder.Configuration.GetValue<bool>("Commerce:RequireMfa"), preview: preview);
         using var development = DevelopmentCertificate();
-        using var paymentCertificate = RunCertificates.Create(directory, development);
-        Realms.Write(directory, settings);
-        CommerceInfrastructure.AddDependencies(builder, directory);
-        builder.AddCommerceApplications(builder.AddFoundationRedisSentinel());
-        settings.Attach(builder);
+        using var paymentCertificate = RunCertificates.Create(directory, development, preview);
+        ConfigureResources(builder, directory, settings, preview);
 
         using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false };
         using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
@@ -86,7 +92,7 @@ internal static class CommerceDevelopment
         await using var paymentLifetime = payment.ConfigureAwait(false);
         await payment.StartAsync(CancellationToken.None).ConfigureAwait(false);
         settings.Payment = payment.Urls.Single();
-        settings.Control = settings.Payment;
+        settings.Control = preview?.Origin("admin") ?? settings.Payment;
         AddDashboardActions(builder, settings, provider);
 
         var app = builder.Build();
@@ -100,6 +106,7 @@ internal static class CommerceDevelopment
             await app.ResourceNotifications.WaitForResourceAsync("keycloak", KnownResourceStates.Running, token).ConfigureAwait(false);
             settings.Resolve((name, endpoint) => builder.Resources.OfType<IResourceWithEndpoints>()
                 .Single(resource => string.Equals(resource.Name, name, StringComparison.Ordinal)).GetEndpoint(endpoint).Port);
+            preview?.Register(settings, directory);
             await Readiness.DiscoveryAsync(http, settings, token).ConfigureAwait(false);
             await Realms.ProvisionAsync(settings, token).ConfigureAwait(false);
             settings.Configure();
@@ -110,6 +117,7 @@ internal static class CommerceDevelopment
                 Readiness.BackendAsync(http, settings, "licensing", negative: false, token)).ConfigureAwait(false);
             await Task.WhenAll(StartEdgeAsync("storefront", "customer-gateway"), StartEdgeAsync("admin", "admin-gateway")).ConfigureAwait(false);
             ShowEndpoints(settings);
+            preview?.Ready();
             await app.WaitForShutdownAsync(payment.Lifetime.ApplicationStopping).ConfigureAwait(false);
 
             async Task StartEdgeAsync(string name, string gateway)
@@ -124,6 +132,14 @@ internal static class CommerceDevelopment
         {
             await app.StopAsync(CancellationToken.None).ConfigureAwait(false);
         }
+    }
+
+    private static void ConfigureResources(IDistributedApplicationBuilder builder, string directory, RunSettings settings, Preview? preview)
+    {
+        Realms.Write(directory, settings);
+        CommerceInfrastructure.AddDependencies(builder, directory, preview?.Slot);
+        builder.AddCommerceApplications(builder.AddFoundationRedisSentinel(), preview);
+        settings.Attach(builder);
     }
 
     private static void AddDashboardActions(IDistributedApplicationBuilder builder, RunSettings settings, Provider provider)
@@ -185,11 +201,11 @@ internal static class CommerceDevelopment
         {
             // Keycloak requires OTP enrollment before the admin client's step-up flow.
             // Never redeem the authorization code returned to this local callback.
-            _ = payment.MapGet("/enroll", () => Results.Redirect(settings.Keycloak
+            _ = payment.MapGet("/enroll", () => Results.Redirect(settings.Issuer
                 + "/realms/commerce-admin/protocol/openid-connect/auth?client_id=admin-enrollment&response_type=code&scope=openid"
                 + "&redirect_uri=" + Uri.EscapeDataString(settings.Control + "/enrolled")
                 + "&code_challenge_method=S256&code_challenge=" + System.Buffers.Text.Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32))));
-            _ = payment.MapGet("/enrolled", () => Microsoft.AspNetCore.Http.Results.Redirect(settings.Origin("admin") + "/sign-in"));
+            _ = payment.MapGet("/enrolled", () => Microsoft.AspNetCore.Http.Results.Redirect(settings.BrowserOrigin("admin") + "/sign-in"));
         }
 
         return payment;
