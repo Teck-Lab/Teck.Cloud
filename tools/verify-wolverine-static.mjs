@@ -15,14 +15,11 @@ const handlerTests = [
 ];
 const testFilter = ["--", "--filter-class", ...handlerTests];
 
-function run(args, command = "dotnet") {
-  const result = spawnSync(command, args, { cwd: root, env: environment, stdio: "inherit" });
+// CI loads the verified Keycloak archive before Nx runs. Locally the test fixture owns its image.
+function run(args) {
+  const result = spawnSync("dotnet", args, { cwd: root, env: environment, stdio: "inherit" });
   if (result.error) throw result.error;
-  if (result.status !== 0) throw new Error(`${command} exited with ${result.status}`);
-}
-
-if (process.env.GITHUB_ACTIONS === "true") {
-  run(["src/apps/keycloak-theme/image/build.mjs", "--if-changed"], process.execPath);
+  if (result.status !== 0) throw new Error(`dotnet exited with ${result.status}`);
 }
 
 // Verify the fixed target before deleting only this script's generated output.

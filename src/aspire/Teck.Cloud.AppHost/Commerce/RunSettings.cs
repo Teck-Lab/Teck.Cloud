@@ -88,6 +88,10 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         {
             _settings["keycloak"]["KC_HOSTNAME"] = preview.Identity;
             _settings["keycloak"]["KC_PROXY_HEADERS"] = "xforwarded";
+            foreach (var app in new[] { "admin", "storefront" })
+            {
+                _settings[app]["TECK_PREVIEW_HOST"] = new Uri(preview.Origin(app)).Host;
+            }
         }
 
         _settings["keycloak"]["KC_DB_PASSWORD"] = Secret("database");

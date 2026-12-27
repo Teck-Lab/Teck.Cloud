@@ -67,6 +67,9 @@ test("image cache fingerprint changes with source but ignores generated outputs"
     const initial = fingerprintTree(root, ["source"]);
     mkdirSync(join(root, "source", "dist_keycloak"));
     writeFileSync(join(root, "source", "dist_keycloak", "theme.jar"), "generated");
+    const generated = join(root, "source", "public", "keycloakify-dev-resources");
+    mkdirSync(generated, { recursive: true });
+    writeFileSync(join(generated, "account.css"), "generated");
     assert.equal(fingerprintTree(root, ["source"]), initial);
     writeFileSync(join(root, "source", "page.tsx"), "changed");
     assert.notEqual(fingerprintTree(root, ["source"]), initial);

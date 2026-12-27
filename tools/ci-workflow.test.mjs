@@ -159,6 +159,21 @@ test("every selected mode runs fresh with verified tools and propagates failure"
   assert(diagnostics.with.path.split("\n").includes(`\${{ runner.temp }}/kind-results/`));
 });
 
+test("static Wolverine verification consumes the shared Keycloak image without rebuilding it", () => {
+  const job = workflow.jobs.static;
+  assert.ok(job.needs.includes("identity"));
+  const download = job.steps.findIndex(
+    (step) => step.name === "Download the shared Keycloak image",
+  );
+  const load = job.steps.findIndex((step) => step.name === "Load the shared Keycloak image");
+  const verify = job.steps.findIndex((step) => step.name === "Affected static Wolverine handlers");
+  assert.ok(download >= 0 && download < load && load < verify);
+  assert.equal(job.steps[download].with.name, `\${{ needs.identity.outputs.archive }}`);
+  assert.equal(job.steps[load].run, 'docker load -i "$RUNNER_TEMP/identity/keycloak.tar"');
+  const script = fs.readFileSync(new URL("./verify-wolverine-static.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(script, /keycloak-theme\/image\/build\.mjs|docker build/);
+});
+
 test("only steps building or pulling DHI images receive the registry secrets", () => {
   const security = parse(
     fs.readFileSync(new URL("../.github/workflows/security.yml", import.meta.url), "utf8"),

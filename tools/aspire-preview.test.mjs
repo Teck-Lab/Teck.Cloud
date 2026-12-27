@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { preview, render, reserve } from "./aspire-preview.mjs";
+import { preview, previewCertDirs, render, reserve } from "./aspire-preview.mjs";
+
+test("Linux preview children trust .NET development certificates alongside existing roots", () => {
+  const home = "/home/agent";
+  const trust = "/home/agent/.aspnet/dev-certs/trust";
+  assert.equal(previewCertDirs(home), `${trust}:/etc/ssl/certs`);
+  assert.equal(previewCertDirs(home, ""), `${trust}:/etc/ssl/certs`);
+  const custom = `${trust}:/custom/roots:/etc/ssl/certs`;
+  assert.equal(previewCertDirs(home, "/custom/roots:/etc/ssl/certs"), custom);
+  assert.equal(previewCertDirs(home, custom), custom);
+});
 
 test("each launch has an exclusive slot until release", async () => {
   const claim = () => reserve(`test-preview-${process.pid}`);

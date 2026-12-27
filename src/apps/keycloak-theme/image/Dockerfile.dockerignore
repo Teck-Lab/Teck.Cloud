@@ -9,4 +9,5 @@
 **/node_modules
 **/dist
 **/dist_keycloak
+**/keycloakify-dev-resources
 **/.git

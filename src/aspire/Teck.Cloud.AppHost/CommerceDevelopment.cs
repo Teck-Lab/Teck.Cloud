@@ -115,6 +115,10 @@ internal static class CommerceDevelopment
             await Task.WhenAll(
                 Readiness.BackendAsync(http, settings, "orders", negative: false, token),
                 Readiness.BackendAsync(http, settings, "licensing", negative: false, token)).ConfigureAwait(false);
+
+            // The first GET compiles each Next.js page. Use the bounded setup token for
+            // that cold start without changing the timeout for API and gateway probes.
+            using var pages = new HttpClient(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
             await Task.WhenAll(StartEdgeAsync("storefront", "customer-gateway"), StartEdgeAsync("admin", "admin-gateway")).ConfigureAwait(false);
             ShowEndpoints(settings);
             preview?.Ready();
@@ -125,7 +129,7 @@ internal static class CommerceDevelopment
                 await Task.WhenAll(StartAsync(app, gateway, token), StartAsync(app, name + "-migrate", token)).ConfigureAwait(false);
                 await Readiness.WebAsync(http, settings.Origin(gateway, "https"), "/health/ready", token).ConfigureAwait(false);
                 await StartAsync(app, name, token).ConfigureAwait(false);
-                await Readiness.WebAsync(http, settings.Origin(name), "/sign-in", token).ConfigureAwait(false);
+                await Readiness.WebAsync(pages, settings.Origin(name), "/sign-in", token).ConfigureAwait(false);
             }
         }
         finally
