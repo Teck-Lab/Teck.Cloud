@@ -90,17 +90,29 @@ all selected image builds. Static handler verification exercises generated paths
 
 | Change                                                | PR targeting integration/*                                              | PR targeting main, push to main or other target               |
 | ----------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------- |
-| Backend or shared build inputs                        | Affected build and architecture checks, full unit and integration tests | Affected build, full architecture, unit and integration tests |
+| Preview scripts and tooling tests only                | Tooling, layout, formatting and OpenSpec checks                         | Same                                                          |
+| Ordinary service, unit or integration C# source       | Affected build, architecture and test suites                            | Affected build, full architecture and affected suites         |
+| Shared or uncertain backend inputs                    | Affected build and architecture checks, full unit and integration tests | Affected build, full architecture, unit and integration tests |
 | Shared web controls, styles or tokens only            | Affected components, image and identity browser                         | Same                                                          |
 | Cluster, deployment, AppHost or deployed build inputs | No KIND                                                                 | Fresh `full` KIND                                             |
 | Mode selection or sandbox-specific platform inputs    | No KIND                                                                 | Fresh `full` and `sandbox` KIND                               |
 | Documentation only                                    | Workspace, formatting, tooling and layout checks                        | Same                                                          |
 
-Use the target branch, never the source branch, to select child behavior. Mixed
-changes retain the applicable backend checks. The unit job starts after scope selection, builds the full solution in Release
-and runs all .NET unit projects. The integration matrix discovers every project
-under `tests/integration` and runs each on a separate runner. Each runner restores
-its project in locked mode and builds its dependencies. Only the Infrastructure
+Use the target branch to select child behavior. The [tooling allowlist](../../tools/documentation-only.mjs)
+covers the Aspire and Steel preview scripts and top-level tooling tests, optionally
+with documentation. The shortcut requires no affected project beyond the workspace root.
+The fast job always runs the tooling suite.
+
+For ordinary C# changes in services and backend tests, CI matches discovered
+project directories to affected Nx roots, including transitive consumers with
+custom project names. Deleted source, shared inputs, unrecognized owners,
+unmapped suites and empty affected test selections retain the full backend
+inventory. If Nx cannot produce a valid graph, planning fails.
+
+Unit and integration jobs start independently when selected. The unit job
+builds the solution in Release and runs selected unit projects. Each selected
+integration project has its own runner, restores in locked mode and builds its
+dependencies. Only the Infrastructure
 integration job installs Chromium. Persistence skips the Keycloak download.
 A failed project leaves its siblings running so the PR shows all failures.
 
@@ -240,8 +252,8 @@ on Monday at 05:23 UTC. Only a newer run for the same PR cancels a prior run.
 | Trigger                            | Gitleaks history         | Dependency checks                                   | Images and manifests                                        |
 | ---------------------------------- | ------------------------ | --------------------------------------------------- | ----------------------------------------------------------- |
 | PR into a branch other than `main` | Commits unique to the PR | Dependency Review and new Bun and NuGet resolutions | Nx-affected images and deployment checks when inputs change |
-| PR into `main`                     | Commits unique to the PR | Dependency Review and full audits                   | All unless documentation only                               |
-| Merge queue                        | Group base to group head | Full audits                                         | All unless documentation only                               |
+| PR into `main`                     | Commits unique to the PR | Dependency Review and full audits                   | Full by default, with the path exceptions below             |
+| Merge queue                        | Group base to group head | Full audits                                         | Full by default, with the path exceptions below             |
 | Push to `main`                     | All commits in the push  | Full audits                                         | All                                                         |
 | Weekly or manual                   | All fetched refs         | Full audits                                         | All                                                         |
 
@@ -249,7 +261,10 @@ For PRs and merge groups, a nonempty diff containing only Markdown anywhere
 or PNG, JPEG, WebP, GIF and Mermaid diagrams under `docs/` or `openspec/` skips
 image, configuration and rendered manifest scans. The [shared check](../../tools/documentation-only.mjs)
 includes deletions and treats renames as delete/add pairs. MDX, configuration
-files and mixed changes follow normal selection. CodeQL, Gitleaks and dependency
+files and mixed changes follow normal selection. For a tooling-only PR or
+merge group, the image matrix uses Nx-affected container builds. Full dependency
+and configuration checks still apply to PRs into main and to merge groups.
+CodeQL, Gitleaks and dependency
 checks still run. Security scans on `main` pushes, weekly runs and manual runs
 keep their full scope.
 

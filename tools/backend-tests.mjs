@@ -12,7 +12,7 @@ const cleanupWaitMs = 2000;
 const externalCancellationGraceMs = 2000;
 const cancellationCodes = { SIGINT: 130, SIGTERM: 143 };
 
-async function projectsUnder(root) {
+export async function projectsUnder(root) {
   const projects = [];
   async function walk(directory) {
     let entries;
@@ -202,7 +202,19 @@ async function runProject(project, signal, timeoutMs, graceMs, cancellation) {
 }
 
 async function selectedProjects(selection) {
-  if (selection === "--unit") return projectsUnder("tests/unit");
+  if (selection === "--unit") {
+    const available = await projectsUnder("tests/unit");
+    if (process.env.TECK_CI_UNIT_PROJECTS === undefined) return available;
+    const requested = JSON.parse(process.env.TECK_CI_UNIT_PROJECTS);
+    if (
+      !Array.isArray(requested) ||
+      !requested.length ||
+      requested.some((file) => !available.includes(file)) ||
+      new Set(requested).size !== requested.length
+    )
+      throw Error("Invalid unit test project selection");
+    return requested;
+  }
   if (selection !== undefined) {
     const available = await projectsUnder("tests/integration");
     if (!available.includes(selection)) throw Error("Unknown integration test project");

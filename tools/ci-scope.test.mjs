@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import kind from "../tests/e2e/kubernetes/Kind.E2ETests/project.json" with { type: "json" };
-import { selectLanes, uncertainDeletion } from "./ci-scope.mjs";
+import { selectBackend, selectLanes, uncertainDeletion } from "./ci-scope.mjs";
 
 const pr = { eventName: "pull_request" };
 const push = { eventName: "push" };
@@ -242,4 +242,97 @@ test("service images and backend tests run independently even with no affected t
   assert.equal(plan.images, true);
   assert.equal(plan.backend, true);
   assert.equal(plan.kubernetes, false);
+});
+
+test("preview scripts, tooling tests and prose do not start backend or identity jobs", () => {
+  for (const eventName of ["pull_request", "merge_group", "push"]) {
+    for (const file of [
+      "tools/steel-preview.mjs",
+      "tools/steel-viewer.mjs",
+      "tools/aspire-preview.test.mjs",
+      "tools/steel-viewer.test.mjs",
+      "tools/example.test.mjs",
+    ]) {
+      const plan = selectLanes([file, "docs/guide.md"], empty, "main", { eventName });
+      assert.equal(plan.toolingOnly, true);
+      assert.equal(plan.docsOnly, false);
+      assert.equal(plan.backend || plan.identity || plan.kubernetes, false);
+    }
+  }
+  for (const file of [
+    "tools/build-service-image.mjs",
+    "tools/foo.mjs",
+    "tools/steel-preview-other.mjs",
+    "src/shared/Thing.cs",
+    "nx.json",
+    "tools/ci-scope.mjs",
+  ]) {
+    const plan = selectLanes(["tools/steel-preview.mjs", file], empty, "main", pr);
+    assert.equal(plan.toolingOnly, false);
+    assert.equal(plan.backend, true);
+  }
+});
+
+const unit = "tests/unit/Core/Core.csproj";
+const orders = "tests/integration/Orders/Orders.csproj";
+const commerce = "tests/integration/Commerce/Commerce.csproj";
+const inventory = { unit: [unit], integration: [orders, commerce] };
+const source = "src/services/orders/Host/App.cs";
+const project = (root, target) => ({ data: { root, targets: { [target]: {} } } });
+const nodes = {
+  Host: project("src/services/orders/Host", "build"),
+  Core: project("tests/unit/Core", "test"),
+  Orders: project("tests/integration/Orders", "test:integration"),
+  "custom-commerce": project("tests/integration/Commerce", "test:integration"),
+};
+function subset(files, affected, graph = nodes, head = files) {
+  return selectBackend(files, inventory, graph, new Set(affected), new Set(head));
+}
+test("affected projects map by root even when the Nx name differs from the csproj", () => {
+  assert.deepEqual(subset([source], ["Host", "custom-commerce"]), {
+    unit: [],
+    integration: [commerce],
+  });
+  assert.deepEqual(subset([source, "docs/guide.md"], ["Host", "Core", "Orders"]), {
+    unit: [unit],
+    integration: [orders],
+  });
+  assert.deepEqual(subset(["tests/unit/Core/A.cs"], ["Core"]), { unit: [unit], integration: [] });
+  assert.deepEqual(subset(["tests/integration/Orders/T.cs"], ["Orders"]), {
+    unit: [],
+    integration: [orders],
+  });
+});
+test("shared, deleted, unmapped and ambiguous inputs preserve complete test coverage", () => {
+  for (const file of [
+    "src/shared/SharedKernel.Core/Core.cs",
+    "Directory.Build.props",
+    "src/services/orders/Host/Host.csproj",
+    "tools/ci-scope.mjs",
+    "contracts/x.proto",
+    "src/services/Unmapped/File.cs",
+    "tests/fixtures/Fixture.cs",
+  ]) {
+    assert.deepEqual(subset([source, file], ["Host", "Orders"]), inventory, file);
+  }
+  assert.deepEqual(subset([source], ["Host", "Orders"], nodes, []), inventory);
+  assert.deepEqual(subset([source], ["Orders"]), inventory);
+  assert.deepEqual(subset([source], ["Host"]), inventory);
+  assert.deepEqual(
+    subset([source], ["Host", "Orders"], { ...nodes, Core: project("tests/unit/Core", "wrong") }),
+    inventory,
+  );
+  assert.deepEqual(
+    subset([source], ["Host", "Orders"], { ...nodes, duplicate: nodes.Core }),
+    inventory,
+  );
+});
+
+test("a real project hit or uncertain deletion takes priority over a tooling shortcut", () => {
+  const files = ["tools/steel-preview.mjs"];
+  assert.equal(selectLanes(files, { ...empty, affectedProject: true }, "main", pr).backend, true);
+  assert.equal(
+    selectLanes(files, empty, "main", { ...pr, uncertainPlatformImpact: true }).backend,
+    true,
+  );
 });

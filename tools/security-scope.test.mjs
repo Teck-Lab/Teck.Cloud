@@ -337,3 +337,29 @@ test("OpenSSF publication rejects workflow and Scorecard job env or defaults", (
   const action = scorecard.steps.find((step) => step.uses?.startsWith("ossf/scorecard-action@"));
   assert.equal(action.with.publish_results, true);
 });
+
+test("tooling-only PRs and queued groups use affected images without reducing other main checks", () => {
+  const files = ["tools/steel-viewer.mjs", "tools/steel-preview.test.mjs", "docs/guide.md"];
+  for (const event of ["pull_request", "merge_group"]) {
+    const meta = { event, target: "main", base, head };
+    const plan = scope(meta, files);
+    assert.ok(plan.full && plan.config && plan.affectedImages && !plan.docsOnly);
+    for (const path of [
+      "tools/build-service-image.mjs",
+      "src/services/orders/Program.cs",
+      "bun.lock",
+      "Dockerfile",
+    ]) {
+      assert.equal(scope(meta, [...files, path]).affectedImages, false);
+    }
+  }
+  for (const event of ["push", "schedule", "workflow_dispatch"])
+    assert.equal(scope({ event }, files).affectedImages, false);
+  const { steps } = readWorkflow("security").jobs.scope;
+  const env = steps.find((s) => s.id === "selection").env;
+  assert.equal(
+    env.FULL_SCAN,
+    `\${{ steps.plan.outputs.full == 'true' && steps.plan.outputs.affectedImages != 'true' }}`,
+  );
+  assert.match(env.BASE_SHA, /merge_group.base_sha/);
+});

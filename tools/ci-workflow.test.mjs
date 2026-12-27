@@ -295,19 +295,35 @@ test("affected builds and Trivy fan out by image and keep the two required check
   assert.match(scan.run, /exit 1/);
 });
 
-test("unit tests start immediately and every integration project gets an independent runner", () => {
+test("unit and integration selections are independent and every selected project has a runner", () => {
   const { unit, backend, scope } = workflow.jobs;
   assert.equal(unit.needs, "scope");
-  assert.equal(unit.if, "needs.scope.outputs.backend == 'true'");
-  assert.equal(backend.if, unit.if);
-  assert.equal(scope.outputs.unit, scope.outputs.backend);
+  assert.equal(unit.if, "needs.scope.outputs.unit == 'true'");
+  assert.equal(backend.if, "needs.scope.outputs.backend == 'true'");
+  assert.equal(scope.outputs.unit, `\${{ steps.plan.outputs.unit }}`);
+  assert.equal(scope.outputs.backend, `\${{ steps.plan.outputs.backend }}`);
+  assert.equal(scope.outputs.unit_projects, `\${{ steps.plan.outputs.unit_projects }}`);
+  assert.equal(
+    scope.outputs.integration_projects,
+    `\${{ steps.plan.outputs.integration_projects }}`,
+  );
+  assert.equal(
+    unit.steps.find((s) => s.name === "Run unit tests").env.TECK_CI_UNIT_PROJECTS,
+    `\${{ needs.scope.outputs.unit_projects }}`,
+  );
   assert.equal(backend.strategy["fail-fast"], false);
   assert.equal(
     backend.strategy.matrix.project,
     `\${{ fromJSON(needs.scope.outputs.integration_projects) }}`,
   );
   assert.equal(backend.env.PROJECT, `\${{ matrix.project }}`);
-  assert.match(scope.steps.find((s) => s.id === "inventory").run, /backend-tests.mjs --matrix/);
+  assert.match(scope.outputs.lightweight, /steps.plan.outputs.toolingOnly/);
+  const fast = workflow.jobs.fast.steps;
+  assert.equal(fast.find((step) => step.run === "bun run test:tooling").if, undefined);
+  assert.equal(
+    fast.find((step) => step.name === "Restore .NET projects").if,
+    "needs.scope.outputs.lightweight != 'true'",
+  );
   const commands = (job) => job.steps.map((step) => step.run).join("\n");
   assert.match(commands(unit), /dotnet restore Teck.Cloud.slnx --locked-mode/);
   assert.match(commands(unit), /dotnet build Teck.Cloud.slnx -c Release --no-restore/);

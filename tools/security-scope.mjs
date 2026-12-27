@@ -4,7 +4,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serviceImages } from "./build-service-image.mjs";
-import { documentationOnly } from "./documentation-only.mjs";
+import { documentationOnly, toolingOnly } from "./documentation-only.mjs";
 
 const sha = /^[a-f0-9]{40}$/;
 const git = (...args) =>
@@ -47,6 +47,9 @@ export function scope({ event, target, base, head }, changed) {
     });
   return {
     full,
+    // Preserve full dependency and configuration checks. Only the image
+    // matrix may use the affected graph for verified tooling changes.
+    affectedImages: (event === "pull_request" || event === "merge_group") && toolingOnly(changed),
     manifests,
     config,
     docsOnly,

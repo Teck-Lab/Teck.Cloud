@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { documentationOnly } from "./documentation-only.mjs";
+import { projectsUnder } from "./backend-tests.mjs";
+import { documentationOnly, toolingOnly } from "./documentation-only.mjs";
 
 const documentation = /^(?:docs\/|openspec\/|\.github\/(?!workflows\/ci\.yml$))|\.mdx?$/;
 const contract = /^contracts\/.*\.(?:proto|json|yaml)$/;
@@ -71,7 +72,16 @@ export function selectLanes(
   const child = eventName === "pull_request" && baseRef.startsWith("integration/");
   const docsOnly = eventName !== "workflow_dispatch" && documentationOnly(files);
   const changed = docsOnly ? [] : files.filter(nonDoc);
-  const backend = changed.some((file) => !web.test(file) && !file.startsWith("deployment/"));
+  const tooling =
+    eventName !== "workflow_dispatch" &&
+    !uncertainPlatformImpact &&
+    toolingOnly(files) &&
+    !targets.affectedProject &&
+    !targets.images.length &&
+    !targets.aspire.length &&
+    !targets.static.length;
+  const backend =
+    !tooling && changed.some((file) => !web.test(file) && !file.startsWith("deployment/"));
   const modes = kindModes(
     changed,
     targets.images,
@@ -89,6 +99,7 @@ export function selectLanes(
   return {
     child,
     docsOnly,
+    toolingOnly: tooling,
     web:
       changed.length > 0 &&
       changed.every((file) => web.test(file)) &&
@@ -105,6 +116,41 @@ export function selectLanes(
   };
 }
 
+// Match roots, not project names. Commerce.IntegrationTests has a custom Nx name.
+// Only narrow ordinary source edits when both the owner and test graph are known.
+export function selectBackend(files, inventory, nodes, affected, head) {
+  const changes = files.filter((file) => !documentationOnly([file]));
+  const roots = new Map();
+  for (const [name, { data }] of Object.entries(nodes)) {
+    if (roots.has(data.root)) return inventory;
+    roots.set(data.root, name);
+  }
+  if (!changes.length) return inventory;
+  const selected = { unit: [], integration: [] };
+  for (const lane of ["unit", "integration"]) {
+    const target = lane === "unit" ? "test" : "test:integration";
+    for (const file of inventory[lane]) {
+      const owner = roots.get(path.posix.dirname(file));
+      if (!owner || !nodes[owner].data.targets?.[target]) return inventory;
+      if (affected.has(owner)) selected[lane].push(file);
+    }
+  }
+  for (const file of changes) {
+    if (!head.has(file) || !/^(?:src\/services|tests\/(?:unit|integration))\/.+\.cs$/.test(file))
+      return inventory;
+    let dir = path.posix.dirname(file);
+    while (dir !== "." && !roots.has(dir)) dir = path.posix.dirname(dir);
+    if (dir === "." || !affected.has(roots.get(dir))) return inventory;
+  }
+  return selected.unit.length || selected.integration.length ? selected : inventory;
+}
+
+function nx(...args) {
+  return JSON.parse(
+    execFileSync("bun", ["run", "nx", ...args], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 }),
+  );
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { NX_BASE, NX_HEAD, GITHUB_EVENT_NAME, GITHUB_BASE_REF, TECK_CI_KIND_MODE } = process.env;
   const paths = (...args) =>
@@ -113,34 +159,46 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       .filter(Boolean);
   const files = paths("diff", "--no-renames", "--name-only", "-z", NX_BASE, NX_HEAD);
   const snapshot = (ref) => paths("ls-tree", "-r", "--name-only", "-z", ref);
-  const affected = (target) => {
-    const names = JSON.parse(
-      execFileSync(
-        "bun",
-        ["run", "nx", "show", "projects", "--affected", `--with-target=${target}`, "--json"],
-        { encoding: "utf8" },
-      ),
-    );
-    assert(
-      Array.isArray(names) && names.every((name) => typeof name === "string" && name),
-      "Invalid Nx project list",
-    );
-    return names;
-  };
+  const before = snapshot(NX_BASE);
+  const after = snapshot(NX_HEAD);
+  const {
+    graph: { nodes },
+  } = nx("graph", "--print");
+  const names = nx("show", "projects", "--affected", "--json");
+  assert(
+    Array.isArray(names) &&
+      names.every((name) => typeof name === "string" && Object.hasOwn(nodes, name)),
+    "Invalid Nx project list",
+  );
+  const affected = new Set(names);
+  const withTarget = (target) => names.filter((name) => nodes[name].data.targets?.[target]);
   const plan = selectLanes(
     files,
     {
-      images: affected("container:build"),
-      aspire: affected("test:e2e"),
-      static: affected("verify:static"),
+      affectedProject: names.some((name) => nodes[name].data.root !== "."),
+      images: withTarget("container:build"),
+      aspire: withTarget("test:e2e"),
+      static: withTarget("verify:static"),
     },
     GITHUB_BASE_REF ?? "",
     {
       eventName: GITHUB_EVENT_NAME,
       manualKindMode: TECK_CI_KIND_MODE,
-      uncertainPlatformImpact: uncertainDeletion(files, snapshot(NX_BASE), snapshot(NX_HEAD)),
+      uncertainPlatformImpact: uncertainDeletion(files, before, after),
     },
   );
+  const inventory = {
+    unit: await projectsUnder("tests/unit"),
+    integration: await projectsUnder("tests/integration"),
+  };
+  const suites = plan.backend
+    ? selectBackend(files, inventory, nodes, affected, new Set(after))
+    : { unit: [], integration: [] };
+  plan.unit_projects = suites.unit;
+  plan.integration_projects = suites.integration;
+  plan.unit = suites.unit.length > 0;
+  plan.backend = suites.integration.length > 0;
+  plan.identity = plan.backend || plan.static || plan.aspire || plan.kubernetes || plan.theme;
   console.table(plan);
   fs.appendFileSync(
     process.env.GITHUB_OUTPUT,
