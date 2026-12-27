@@ -38,3 +38,11 @@ selecting Aspire Dashboard. Keep the restricted Access policy in place.
 - On the candidate checkout run Node tooling tests for exact names, allocation, capacity, release and invalid inputs. Build the AppHost using the locked SDK and check generated routes with Caddy. Exercise the local worker boundary with disposable listeners.
 - Check mock OpenTofu plans, Compose configuration and worker packaging on the matching repository branches. Required PR and merge queue checks in docs/delivery/ci.md apply to each head.
 - After deployment use two disposable task checkouts. Verify anonymous denial, one-click dashboard access, both tiers, staff MFA, Scalar and test payment navigation. Stop one, verify stale access fails while the other works, then expire the other. Only the deployed endpoints can prove the external identity and tunnel flow.
+
+## Three-tab review
+
+Use the existing agent-browser session for all three tabs. Discover its tab IDs at launch, restore Storefront and pass only Chrome target IDs to the protected viewer. Keep follow opt-in per viewer. Publish only a validated target ID after wrapper commands. Use the existing per-session GET with a query for that ID, with no new public route. Keep Steel's active-tab binary stream and coalesce pointer updates per animation frame.
+
+Test command order and invalid targets in Node, exercise the pinned viewer with a disposable browser and compare continuous pointer delivery. Verify deployed routing and the browser UI independently. Preserve the existing resource limits absent evidence of sustained contention.
+
+The pinned viewer uses a tab bar and a separate binary stream for the selected tab. Adapt its returned HTML only after validating the session. A changed template must fail the compatibility check rather than silently serve broken controls. When upgrading Steel, exercise the viewer with three tabs, switch six times rapidly and check that one stream remains and frames keep arriving. Replay a continuous mouse movement at 8 ms intervals and check for intermediate motion messages. Check that a manual selection cancels follow and a stale viewer cannot read the focus target.
