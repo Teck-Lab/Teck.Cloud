@@ -7,6 +7,7 @@ namespace SharedKernel.Infrastructure.IntegrationTests;
 
 /// <summary>Exercises the shared themed realm with real browser credentials and native MFA protocols.</summary>
 /// <param name="fixture">Owned PostgreSQL and Keycloak test containers.</param>
+[Collection(KeycloakBrowserGroup.Name)]
 public sealed class KeycloakMfaTests(KeycloakFixture fixture) : IClassFixture<KeycloakFixture>
 {
     /// <summary>Customer enrollment is optional and customer SSO cannot bypass admin MFA.</summary>
