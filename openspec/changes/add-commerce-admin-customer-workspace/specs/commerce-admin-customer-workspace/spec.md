@@ -10,10 +10,10 @@ Let Commerce staff find customers and triage their orders without disclosing dat
 
 Commerce Admin SHALL allow authorized staff to find active customer organizations by display name or an order by exact ID. Both paths SHALL use the organization's canonical Keycloak UUID and display name. Workspace SHALL show a bounded recent-order list with recorded subscription reference and order activation state where available.
 
-#### Scenario: Name search handles duplicate names and empty workspaces
+#### Scenario: Name search distinguishes matching organizations and opens an empty workspace
 
-- **WHEN** an authorized staff operator searches a case-insensitive portion of an organization name shared by two authorized organizations
-- **THEN** results identify each organization separately and opening one uses its UUID, not its name, including when that organization has no orders.
+- **WHEN** staff enter a case-insensitive substring that matches two distinct authorized canonical organization names
+- **THEN** results identify both by their own UUID and name, and opening the result for an organization with no orders shows that organization's workspace with an empty recent-order list.
 
 #### Scenario: Exact order lookup opens the owning organization
 
