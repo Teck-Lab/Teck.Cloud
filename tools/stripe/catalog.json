@@ -1,0 +1,5 @@
+[
+  { "key": "postgres-shared-monthly", "name": "PostgreSQL shared monthly", "amount": 1000 },
+  { "key": "postgres-dedicated-monthly", "name": "PostgreSQL dedicated monthly", "amount": 3000 },
+  { "key": "replicaReadAccess", "name": "Read replica access", "amount": 500 }
+]

@@ -34,10 +34,14 @@ Follow the [service layout](../../../../../docs/architecture/service-structure.m
   secret source. A malformed key ring stops ordinary startup.
 - Before startup run the same Release host with `--migrate` and only
   `ConnectionStrings:LicensingWrite` against the pre-created primary. This applies
-  the write-context migrations and validates the `licensing_messages` schema.
+  the write-context migrations and lets Wolverine provision `licensing_messages`.
   Normal startup and restart never migrate or repair storage.
 - Wolverine consumes `commerce.license-desired.v1` and publishes
   `commerce.license-state.v1`; durable inbox/outbox and generation fencing carry
   restart/replay behavior. Health/OTEL/Serilog come from the shared foundation.
 - Use `tests/integration/Licensing.IntegrationTests` for the private service and
   `tests/integration/Commerce.IntegrationTests` for cross-service acceptance.
+
+Follow [database migrations](../../../../../docs/development/database-migrations.md).
+Scaffold EF changes from the write context. Let Wolverine provision its own
+storage during `--migrate`. Keep DDL out of normal startup.

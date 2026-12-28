@@ -514,6 +514,9 @@ References:
 
 ## Migrations, hosting and deployment
 
+Follow [database migrations](../development/database-migrations.md) for EF scaffolding,
+Wolverine resource provisioning and upgrade verification.
+
 Retain the same Host image with a bounded --migrate mode, with generated EF
 migrations under Infrastructure/Database/Migrations and the write context as migration target.
 The normal server mode and migration mode use the same candidate version. Migration

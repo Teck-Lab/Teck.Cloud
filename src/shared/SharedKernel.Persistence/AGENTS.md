@@ -29,3 +29,7 @@ Read [shared runtime](../../../docs/shared-kernel/runtime.md) before persistence
   and invalidation are not atomic with the database or final authorization.
 - Verify storage/filter/outbox/cache effects with Testcontainers integration tests,
   including cross-tenant rejection and rollback, rather than mocked DbContext.
+
+Follow [database migrations](../../../docs/development/database-migrations.md).
+Scaffold EF changes from the write context. Let Wolverine provision its own
+storage during `--migrate`. Keep DDL out of normal startup.
