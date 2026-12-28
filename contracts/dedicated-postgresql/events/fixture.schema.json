@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["kind", "stale", "overlapping", "reconnect", "subscriptionFailureExamples"],
+  "properties": {
+    "kind": {
+      "const": "notificationRace"
+    },
+    "stale": {
+      "$ref": "https://api.teck.cloud/contracts/dedicated-postgresql/v1/signalr-events.schema.json"
+    },
+    "overlapping": {
+      "$ref": "https://api.teck.cloud/contracts/dedicated-postgresql/v1/signalr-events.schema.json"
+    },
+    "reconnect": {
+      "type": "object",
+      "required": ["subscribe", "completion"],
+      "properties": {
+        "subscribe": {
+          "$ref": "https://api.teck.cloud/contracts/dedicated-postgresql/v1/realtime-subscription.schema.json"
+        },
+        "completion": {
+          "$ref": "https://api.teck.cloud/contracts/dedicated-postgresql/v1/signalr-events.schema.json#/$defs/completionMessage"
+        }
+      }
+    },
+    "subscriptionFailureExamples": {
+      "type": "object",
+      "required": ["notVisible", "unavailable"],
+      "properties": {
+        "notVisible": {
+          "$ref": "https://api.teck.cloud/contracts/dedicated-postgresql/v1/signalr-events.schema.json#/$defs/completionMessage"
+        },
+        "unavailable": {
+          "$ref": "https://api.teck.cloud/contracts/dedicated-postgresql/v1/signalr-events.schema.json#/$defs/completionMessage"
+        }
+      }
+    }
+  }
+}
