@@ -2,7 +2,8 @@ name: Stripe sandbox
 on:
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
   checkout:
@@ -11,6 +12,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/stripe
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
       - name: Install verified Stripe CLI
         env:
           VERSION: "1.57.0"
@@ -35,19 +44,10 @@ jobs:
             echo "::error::Set the CI sandbox test key and account ID in stripe-ci."
             exit 1
           }
-          stripe get /v1/account | jq -e --arg id "$EXPECTED_ACCOUNT" '.id == $id' >/dev/null || {
-            echo "::error::Stripe account verification failed. Check the CI sandbox key, account ID and read permission."
-            exit 1
-          }
+          price=$(node tools/stripe/seed.mjs --ci |
+            jq -er '.prices.data[] | select(.lookup_key == "postgres-shared-monthly") | .id')
           stripe listen --print-secret | grep -Eq '^whsec_[[:alnum:]]+$' || {
             echo "::error::Stripe CLI could not obtain a sandbox webhook signing secret."
-            exit 1
-          }
-          price=$(stripe get /v1/prices -d 'lookup_keys[]=postgres-shared-monthly' -d active=true |
-            jq -er '.data | select(length == 1) | .[0] |
-              select(.livemode == false and .currency == "usd" and .unit_amount == 1000 and
-                .recurring.interval == "month" and .recurring.interval_count == 1) | .id') || {
-            echo "::error::Configure the sandbox monthly USD 10 price with lookup key postgres-shared-monthly."
             exit 1
           }
           [[ "$price" =~ ^price_[[:alnum:]_]+$ ]]

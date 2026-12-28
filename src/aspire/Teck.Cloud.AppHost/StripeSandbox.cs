@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Net.Http.Headers;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Teck.Cloud.AppHost.Commerce;
@@ -82,18 +81,20 @@ internal sealed class StripeSandbox : IDisposable
         return result;
     }
 
-    internal async Task StartAsync(RunSettings settings, string returnOrigin, Action stop, CancellationToken token)
+    internal async Task StartAsync(RunSettings settings, string appHostDirectory, string returnOrigin, Action stop, CancellationToken token)
     {
+        var seed = new ProcessStartInfo(PreflightCommand.Find("node"))
+        {
+            ArgumentList = { Path.GetFullPath(Path.Combine(appHostDirectory, "../../../tools/stripe/seed.mjs")) },
+        };
+        seed.Environment["STRIPE_API_KEY"] = _key;
+        seed.Environment["TECK_STRIPE_API_BASE"] = _api;
+        var output = await PreflightCommand.RunAsync(
+            seed, "Stripe catalog setup failed. Run node tools/stripe/seed.mjs from the repository root to diagnose.", 75, token).ConfigureAwait(false);
+        using var catalog = JsonDocument.Parse(output);
+        var values = Catalog(catalog.RootElement.GetProperty("account"), catalog.RootElement.GetProperty("prices"));
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(45));
-        using var handler = new HttpClientHandler { AllowAutoRedirect = false, CheckCertificateRevocationList = true };
-        using var client = new HttpClient(handler) { BaseAddress = new Uri(_api) };
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _key);
-        var account = await client.GetFromJsonAsync<JsonElement>("/v1/account", limit.Token).ConfigureAwait(false);
-        var prices = await client.GetFromJsonAsync<JsonElement>(
-            "/v1/prices?active=true&lookup_keys[]=postgres-shared-monthly&lookup_keys[]=postgres-dedicated-monthly&lookup_keys[]=replicaReadAccess",
-            limit.Token).ConfigureAwait(false);
-        var values = Catalog(account, prices);
         values["ApiBaseUrl"] = _api;
         values["CheckoutOrigin"] = Checkout;
         values["SecretKey"] = _key;
