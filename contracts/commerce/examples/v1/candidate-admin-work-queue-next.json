@@ -1,0 +1,29 @@
+{
+  "kind": "candidateQueuePage",
+  "pageClock": "2026-11-25T20:30:00Z",
+  "request": {
+    "status": "paid_not_ready",
+    "minAgeHours": 24,
+    "limit": 1,
+    "cursor": "cursor_work_queue_paid_not_ready_2"
+  },
+  "page": {
+    "items": [
+      {
+        "organization": {
+          "tenantId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+          "displayName": "Example North"
+        },
+        "order": {
+          "orderId": "e5f6a7b8-c9d0-4e1f-8a2b-4c5d6e7f8091",
+          "subscriptionId": "f6a7b8c9-d0e1-4f2a-9b3c-5d6e7f8091a2",
+          "status": "pendingReadiness",
+          "createdAt": "2026-11-23T19:15:00Z",
+          "fulfillmentStatus": "verifying"
+        },
+        "queueStatus": "paid_not_ready"
+      }
+    ],
+    "nextCursor": null
+  }
+}
