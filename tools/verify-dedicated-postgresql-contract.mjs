@@ -348,8 +348,16 @@ const requiredFixtures = [
 ];
 for (const name of requiredFixtures)
   assert.ok(exampleFiles.includes(name), `missing required example fixture ${name}`);
+const snapshots = {
+  MigrationProgress: "example-migration-progress.json",
+  OperationComplete: "example-operation-complete.json",
+};
 for (const [name, example] of Object.entries(openApi.components.examples)) {
-  const schemaName = name === "PaymentPendingOrder" ? "CustomerOrder" : "Problem";
+  const schemaName = Object.hasOwn(snapshots, name)
+    ? "OperationSnapshot"
+    : name === "PaymentPendingOrder"
+      ? "CustomerOrder"
+      : "Problem";
   assertMatches(
     { $ref: `#/components/schemas/${schemaName}` },
     example.value,
@@ -563,6 +571,15 @@ for (const invocation of clientInvocations)
     [],
     `Client invocation ${invocation.target} must match the realtime subscription schema`,
   );
+
+for (const [name, file] of Object.entries(snapshots)) {
+  const { snapshot } = JSON.parse(fs.readFileSync(path.join(root, "examples/v1", file), "utf8"));
+  assert.deepEqual(
+    openApi.components.examples[name]?.value,
+    snapshot,
+    `${name} must match ${file}`,
+  );
+}
 
 console.log(
   `Validated ${Object.keys(openApi.paths).length} paths, ${operations.length} operations, ${exampleFiles.length} fixtures, SignalR event schema and v1 additive compatibility.`,
