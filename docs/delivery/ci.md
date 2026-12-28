@@ -19,9 +19,13 @@ the repeated title from that comment and keeps the file walkthrough collapsed.
 The PR title, description and closing links stay intact.
 
 Grant Teck.Cloud access to the organization Actions secret `LITELLM_API_KEY`.
-Use a dedicated virtual key for `deepseek-v4.1-flash` and its gateway fallback
-`gpt-6-luna`. PR Agent sends the diff and relevant context to LiteLLM with a
-PR-specific session ID. Feedback is advisory and does not satisfy independent review.
+Allow the dedicated virtual key to call both `deepseek-v4.1-flash` and
+`gpt-6-luna` directly. PR Agent streams requests through LiteLLM with a
+PR-specific session ID and requests high reasoning effort. If DeepSeek hits
+its output limit without returning any text, PR Agent tries Luna without
+repeating the request on DeepSeek. The 20-minute job limit covers the summary,
+review and fallback together. Feedback is advisory and does not satisfy
+independent review.
 
 ## Independent PR reviews
 
