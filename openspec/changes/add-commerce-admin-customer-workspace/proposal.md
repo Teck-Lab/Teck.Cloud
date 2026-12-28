@@ -23,4 +23,6 @@ None.
 
 ## Impact
 
+Stage 1's Admin v1 candidate was accepted and merged in #155. This replan covers only Stage 2 and assembled acceptance after #171. The grant relation is additive Orders business schema; shared Wolverine storage ownership and Licensing behavior do not change.
+
 Teck.Cloud only: Commerce Admin v1 contracts, Admin Gateway, Orders read and staff authorization paths, Admin UI, and their tests. Keycloak remains the organization authority; Orders owns order facts and the company does not need a data backfill or a new identity registry. The contract, implementation, and assembled verification are staged in [tasks.md](tasks.md). Product outcome: [Teck-Lab/Teck.Cloud#154](https://github.com/Teck-Lab/Teck.Cloud/issues/154).

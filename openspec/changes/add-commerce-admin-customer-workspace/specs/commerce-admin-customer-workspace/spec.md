@@ -48,6 +48,11 @@ The system SHALL require explicit staff authorization, apply organization access
 - **WHEN** the operator opens a link for B directly or reuses a workspace, order-detail or continuation link after losing its tenant grant
 - **THEN** Commerce denies access without returning protected data, and cannot use a cursor to widen the current scope.
 
+#### Scenario: Revoked staff grants do not survive in an existing session
+
+- **WHEN** an operator with a still-valid staff session loses the assignment for an organization and sends a new direct detail, decision or placement-evidence request for that organization
+- **THEN** Commerce denies the request before reading the organization or order or dispatching an action; the staff role or prior session does not restore the assignment.
+
 #### Scenario: Missing authorization authority fails closed
 
 - **WHEN** the server cannot determine a trustworthy grant set or verify the applicable organization authority due to service failure
