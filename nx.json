@@ -3,6 +3,51 @@
   "defaultBase": "main",
   "plugins": [
     {
+      "plugin": "./tools/nx-tooling.cjs",
+      "options": {
+        "aspire-preview": ["tools/steel-preview.mjs", "tools/steel-viewer.mjs"],
+        "ci-scope": [
+          "tools/backend-tests.mjs",
+          "tests/integration/**/*.csproj",
+          "tools/documentation-only.mjs",
+          "tests/e2e/kubernetes/Kind.E2ETests/project.json"
+        ],
+        "ci-workflow": [
+          ".github/workflows/security.yml",
+          "tools/check-ci-results.mjs",
+          "tools/ci-scope.mjs"
+        ],
+        "commerce-contract": [
+          "tools/verify-commerce-contract.mjs",
+          "contracts/commerce/**/*",
+          "src/services/commerce/orders/Orders.Host/Orders.Host.csproj",
+          "src/services/commerce/orders/Orders.Host/dotnet-tools.json"
+        ],
+        "commerce-wire": ["contracts/commerce/http/v1/customer.openapi.yaml"],
+        "coverage": [
+          "tools/coverage-lib.mjs",
+          "tools/coverage-process.mjs",
+          "tools/coverage-cache.mjs"
+        ],
+        "coverage-cache": ["tools/coverage-lib.mjs"],
+        "dedicated-postgresql-contract": [
+          "tools/verify-dedicated-postgresql-contract.mjs",
+          "contracts/dedicated-postgresql/**/*"
+        ],
+        "generate-service": ["tools/verify-service-layout.mjs", "templates/**/*"],
+        "git-hooks": ["tools/pre-push.mjs", "tools/check-yaml.mjs", "lefthook.yml"],
+        "pr-agent": [".github/workflows/pr-agent.yml"],
+        "security-scope": [
+          "tools/documentation-only.mjs",
+          "tools/build-service-image.mjs",
+          "tools/gitleaks-range.mjs",
+          ".github/workflows/security.yml"
+        ],
+        "steel-preview": ["tools/aspire-preview.mjs", "tools/steel-viewer.mjs"],
+        "verify-service-layout": ["templates/**/*"]
+      }
+    },
+    {
       "plugin": "@nx/dotnet",
       "include": [
         "src/**/*.csproj",

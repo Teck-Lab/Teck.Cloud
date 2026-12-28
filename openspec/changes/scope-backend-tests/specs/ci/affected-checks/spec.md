@@ -14,7 +14,17 @@ CI SHALL preserve tooling checks on preview changes and select backend suites fr
 - **WHEN** changed service source has a known owner and affected tests
 - **THEN** the matrix includes affected consumers even if their Nx names differ from their project names
 
-#### Scenario: Uncertain input
+#### Scenario: Shared inputs
 
-- **WHEN** a shared input changes or ownership is uncertain
-- **THEN** all backend suites remain selected or planning fails explicitly
+- **WHEN** a shared input changes
+- **THEN** only suites affected through the Nx graph run
+
+#### Scenario: Candidate contracts
+
+- **WHEN** a PR adds Commerce candidate examples, a candidate OpenAPI document and updates their verifier and tests
+- **THEN** the Commerce contract tooling suite runs without backend or identity tests
+
+#### Scenario: Invalid graph
+
+- **WHEN** project roots are ambiguous or a backend test project lacks its expected target
+- **THEN** planning fails explicitly

@@ -80,8 +80,7 @@ export function selectLanes(
     !targets.images.length &&
     !targets.aspire.length &&
     !targets.static.length;
-  const backend =
-    !tooling && changed.some((file) => !web.test(file) && !file.startsWith("deployment/"));
+  const backend = !docsOnly && targets.integration.length > 0;
   const modes = kindModes(
     changed,
     targets.images,
@@ -92,7 +91,7 @@ export function selectLanes(
   );
   const kubernetes = modes.length > 0;
   const aspire = !docsOnly && targets.aspire.length > 0;
-  const staticHandlers = backend && targets.static.length > 0;
+  const staticHandlers = !docsOnly && targets.static.length > 0;
   const theme = !docsOnly && targets.images.includes("keycloak-theme");
   const imageProjects = docsOnly ? [] : targets.images.filter((name) => name !== "keycloak-theme");
   for (const project of imageProjects) assert.match(project, /^[A-Za-z0-9][\w.-]*$/);
@@ -110,39 +109,24 @@ export function selectLanes(
     kubernetes,
     modes,
     theme,
-    identity: backend || aspire || kubernetes || theme,
+    identity: backend || staticHandlers || aspire || kubernetes || theme,
     images: imageProjects.length > 0,
     image_projects: imageProjects,
   };
 }
 
 // Match roots, not project names. Commerce.IntegrationTests has a custom Nx name.
-// Only narrow ordinary source edits when both the owner and test graph are known.
-export function selectBackend(files, inventory, nodes, affected, head) {
-  const changes = files.filter((file) => !documentationOnly([file]));
-  const roots = new Map();
+export function affectedTests(projects, target, nodes, affected) {
+  const owners = new Map();
   for (const [name, { data }] of Object.entries(nodes)) {
-    if (roots.has(data.root)) return inventory;
-    roots.set(data.root, name);
+    assert(!owners.has(data.root), `Ambiguous Nx root: ${data.root}`);
+    owners.set(data.root, name);
   }
-  if (!changes.length) return inventory;
-  const selected = { unit: [], integration: [] };
-  for (const lane of ["unit", "integration"]) {
-    const target = lane === "unit" ? "test" : "test:integration";
-    for (const file of inventory[lane]) {
-      const owner = roots.get(path.posix.dirname(file));
-      if (!owner || !nodes[owner].data.targets?.[target]) return inventory;
-      if (affected.has(owner)) selected[lane].push(file);
-    }
-  }
-  for (const file of changes) {
-    if (!head.has(file) || !/^(?:src\/services|tests\/(?:unit|integration))\/.+\.cs$/.test(file))
-      return inventory;
-    let dir = path.posix.dirname(file);
-    while (dir !== "." && !roots.has(dir)) dir = path.posix.dirname(dir);
-    if (dir === "." || !affected.has(roots.get(dir))) return inventory;
-  }
-  return selected.unit.length || selected.integration.length ? selected : inventory;
+  return projects.filter((file) => {
+    const owner = owners.get(path.posix.dirname(file));
+    assert(owner && nodes[owner].data.targets?.[target], `Missing Nx ${target} target for ${file}`);
+    return affected.has(owner);
+  });
 }
 
 function nx(...args) {
@@ -172,10 +156,20 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   );
   const affected = new Set(names);
   const withTarget = (target) => names.filter((name) => nodes[name].data.targets?.[target]);
+  const unit = affectedTests(await projectsUnder("tests/unit"), "test", nodes, affected);
+  const integration = affectedTests(
+    await projectsUnder("tests/integration"),
+    "test:integration",
+    nodes,
+    affected,
+  );
   const plan = selectLanes(
     files,
     {
-      affectedProject: names.some((name) => nodes[name].data.root !== "."),
+      affectedProject: names.some(
+        (name) => nodes[name].data.root !== "." && !nodes[name].data.targets?.["test:tooling"],
+      ),
+      integration,
       images: withTarget("container:build"),
       aspire: withTarget("test:e2e"),
       static: withTarget("verify:static"),
@@ -187,18 +181,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       uncertainPlatformImpact: uncertainDeletion(files, before, after),
     },
   );
-  const inventory = {
-    unit: await projectsUnder("tests/unit"),
-    integration: await projectsUnder("tests/integration"),
-  };
-  const suites = plan.backend
-    ? selectBackend(files, inventory, nodes, affected, new Set(after))
-    : { unit: [], integration: [] };
-  plan.unit_projects = suites.unit;
-  plan.integration_projects = suites.integration;
-  plan.unit = suites.unit.length > 0;
-  plan.backend = suites.integration.length > 0;
-  plan.identity = plan.backend || plan.static || plan.aspire || plan.kubernetes || plan.theme;
+  plan.unit_projects = plan.docsOnly ? [] : unit;
+  plan.integration_projects = plan.docsOnly ? [] : integration;
+  plan.unit = plan.unit_projects.length > 0;
   console.table(plan);
   fs.appendFileSync(
     process.env.GITHUB_OUTPUT,
