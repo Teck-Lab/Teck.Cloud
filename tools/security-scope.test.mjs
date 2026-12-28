@@ -274,6 +274,18 @@ test("advisory lookup rejects findings, malformed reports and unavailable feeds"
     assert.equal(url.searchParams.get("affects"), items.join(","));
     return Response.json([]);
   });
+  await checkAdvisories("npm", items, async () =>
+    Response.json([{ ghsa_id: "GHSA-withdrawn", withdrawn_at: "2026-10-22T19:21:04Z" }]),
+  );
+  await assert.rejects(
+    checkAdvisories("npm", items, async () =>
+      Response.json([
+        { ghsa_id: "GHSA-withdrawn", withdrawn_at: "2026-10-22T19:21:04Z" },
+        { ghsa_id: "GHSA-active", withdrawn_at: null },
+      ]),
+    ),
+    /GHSA-active/,
+  );
   for (const response of [
     Response.json([{ ghsa_id: "GHSA-test" }]),
     Response.json({}),

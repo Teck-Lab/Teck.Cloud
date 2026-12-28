@@ -107,6 +107,11 @@ export async function checkAdvisories(ecosystem, items, request = fetch) {
     assert(Array.isArray(results), "Invalid advisory response");
     for (const advisory of results) {
       assert(advisory.ghsa_id, "Missing advisory ID");
+      assert(
+        advisory.withdrawn_at == null || typeof advisory.withdrawn_at === "string",
+        "Invalid advisory withdrawal",
+      );
+      if (advisory.withdrawn_at) continue;
       findings.add(advisory.ghsa_id);
     }
   }
