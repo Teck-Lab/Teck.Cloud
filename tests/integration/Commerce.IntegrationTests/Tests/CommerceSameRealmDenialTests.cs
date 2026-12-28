@@ -24,6 +24,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
     private const string AdminDetailHandler = "Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetAdminOrder.V1.GetAdminOrderHandler";
     private const string DecideHandler = "Teck.Cloud.Commerce.Orders.Application.Orders.Features.DecideOrder.V1.DecideOrderHandler";
     private const string PlacementHandler = "Teck.Cloud.Commerce.Orders.Application.Orders.Features.RecordPlacementEvidence.V1.RecordPlacementEvidenceHandler";
+    private const string CatalogHandler = "Teck.Cloud.Commerce.Orders.Application.Catalog.Features.GetCatalog.V1.GetCatalogHandler";
     private const string EntitlementHandler = "Teck.Cloud.Commerce.Orders.Application.Orders.Features.CheckCurrentEntitlement.V1.CheckCurrentEntitlementHandler";
     private const string LicenseReadHandler = "Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.GetCurrentLicense.V1.GetCurrentLicenseHandler";
     private const string LicenseVerifyHandler = "Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.VerifyLicense.V1.VerifyLicenseHandler";
@@ -47,6 +48,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         AdminDetailHandler,
         DecideHandler,
         PlacementHandler,
+        CatalogHandler,
     ];
 
     private static readonly string[] PrivateHandlers =
@@ -150,6 +152,11 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         var tenantOrdersPath = TenantOrdersPath(tenant.ToString("D"));
         var orderPath = tenantOrdersPath + "/" + scenario.StaffTarget.OrderId.ToString("D");
         var listCall = new OperationCall(Method: HttpMethod.Get, Path: tenantOrdersPath, Body: null, Handler: ListAdminHandler);
+        var catalogCall = new OperationCall(
+            Method: HttpMethod.Get,
+            Path: TenantCatalogPath(tenant.ToString("D")),
+            Body: null,
+            Handler: CatalogHandler);
         var detailCall = new OperationCall(Method: HttpMethod.Get, Path: orderPath, Body: null, Handler: AdminDetailHandler);
         var decisionCall = new OperationCall(
             Method: HttpMethod.Post,
@@ -177,6 +184,10 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, decideOnlyOrdersToken, listCall, cancellationToken).ConfigureAwait(true);
         await AssertEdgeOperationRoleDeniedAsync(scenario, observed, decideOnlyToken, detailCall, cancellationToken).ConfigureAwait(true);
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, decideOnlyOrdersToken, detailCall, cancellationToken).ConfigureAwait(true);
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, decideOnlyToken, catalogCall, cancellationToken).ConfigureAwait(true);
+        await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, decideOnlyOrdersToken, catalogCall, cancellationToken).ConfigureAwait(true);
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, placementOnlyToken, catalogCall, cancellationToken).ConfigureAwait(true);
+        await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, placementOnlyOrdersToken, catalogCall, cancellationToken).ConfigureAwait(true);
         await AssertEdgeOperationRoleDeniedAsync(scenario, observed, placementOnlyToken, decisionCall, cancellationToken).ConfigureAwait(true);
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, placementOnlyOrdersToken, decisionCall, cancellationToken).ConfigureAwait(true);
         await AssertEdgeOperationRoleDeniedAsync(scenario, observed, decideOnlyToken, evidenceCall, cancellationToken).ConfigureAwait(true);
@@ -186,6 +197,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         // gateway bucket. The edge must ignore the wrong-resource grants for every operation.
         await AssertEdgeOperationRoleDeniedAsync(scenario, observed, wrongResourceToken, listCall, cancellationToken).ConfigureAwait(true);
         await AssertEdgeOperationRoleDeniedAsync(scenario, observed, wrongResourceToken, detailCall, cancellationToken).ConfigureAwait(true);
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, wrongResourceToken, catalogCall, cancellationToken).ConfigureAwait(true);
         await AssertEdgeOperationRoleDeniedAsync(scenario, observed, wrongResourceToken, decisionCall, cancellationToken).ConfigureAwait(true);
         await AssertEdgeOperationRoleDeniedAsync(scenario, observed, wrongResourceToken, evidenceCall, cancellationToken).ConfigureAwait(true);
 
@@ -206,10 +218,114 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             keycloak.StaffIngressOnly.SubjectId);
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, ingressOnlyOrdersToken, listCall, cancellationToken).ConfigureAwait(true);
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, ingressOnlyOrdersToken, detailCall, cancellationToken).ConfigureAwait(true);
+        await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, ingressOnlyOrdersToken, catalogCall, cancellationToken).ConfigureAwait(true);
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, ingressOnlyOrdersToken, decisionCall, cancellationToken).ConfigureAwait(true);
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, ingressOnlyOrdersToken, evidenceCall, cancellationToken).ConfigureAwait(true);
     }
 #pragma warning restore MA0051
+
+#pragma warning disable MA0051 // The denial matrix and authorized controls share one isolated scenario.
+    /// <summary>Staff catalog denials never dispatch the query while the authorized control dispatches once.</summary>
+    /// <returns>The marked direct-listener assertion task.</returns>
+    [Fact]
+    public async Task MarkedStaffCatalogDirectDenialsNeverDispatchAndAuthorizedControlDispatchesOnce()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        using var orders = new CommerceHttp(stack.OrdersHttpAddress);
+        var tenantOne = keycloak.TenantOneId;
+        var tenantTwo = keycloak.TenantTwoId;
+
+        var readPrimary = await keycloak.StaffTokenAsync(keycloak.StaffReadOnly, cancellationToken).ConfigureAwait(true);
+        var decidePrimary = await keycloak.StaffTokenAsync(keycloak.StaffDecideOnly, cancellationToken).ConfigureAwait(true);
+        var wrongResourcePrimary = await keycloak.StaffTokenWrongResourceAsync(cancellationToken).ConfigureAwait(true);
+        var readOrders = await CommerceFlow.AdminOrdersTokenAsync(keycloak, readPrimary, cancellationToken).ConfigureAwait(true);
+        var decideOrders = await CommerceFlow.AdminOrdersTokenAsync(keycloak, decidePrimary, cancellationToken).ConfigureAwait(true);
+        var umaOrders = await CommerceFlow.AdminOrdersTokenAsync(keycloak, wrongResourcePrimary, cancellationToken).ConfigureAwait(true);
+
+        ResourceRoles(decideOrders, CommerceAuth.OrdersHttpAudience).ShouldContain(CommerceAuth.OrdersDecidePermission, StringComparer.Ordinal);
+        ResourceRoles(decideOrders, CommerceAuth.OrdersHttpAudience).ShouldNotContain(CommerceAuth.OrdersReadPermission, StringComparer.Ordinal);
+        ResourceRoles(umaOrders, CommerceAuth.OrdersHttpAudience).ShouldContain(CommerceAuth.OrdersReadPermission, StringComparer.Ordinal);
+        RealmRoles(umaOrders).ShouldNotContain(CommerceAuth.OrdersReadPermission, StringComparer.Ordinal);
+        ResourceRoles(readOrders, CommerceAuth.OrdersHttpAudience).ShouldContain(CommerceAuth.OrdersReadPermission, StringComparer.Ordinal);
+
+        // Role denial: authenticated staff lacks the read role for this route.
+        var (roleDenied, roleMarker) = await stack.CatalogDispatch.SendMarkedAsync(
+            orders,
+            HttpMethod.Get,
+            TenantCatalogPath(tenantOne.ToString("D")),
+            decideOrders,
+            body: null,
+            cancellationToken).ConfigureAwait(true);
+        AssertMarkedCatalogDenied(roleDenied, roleMarker, "missing read role");
+
+        // UMA denial: the client role is present, but no realm role satisfies the protected-resource policy.
+        var (umaDenied, umaMarker) = await stack.CatalogDispatch.SendMarkedAsync(
+            orders,
+            HttpMethod.Get,
+            TenantCatalogPath(tenantOne.ToString("D")),
+            umaOrders,
+            body: null,
+            cancellationToken).ConfigureAwait(true);
+        AssertMarkedCatalogDenied(umaDenied, umaMarker, "UMA denial");
+
+        // Tenant denial: the authenticated read role cannot establish an unknown well-formed tenant.
+        var (tenantDenied, tenantMarker) = await stack.CatalogDispatch.SendMarkedAsync(
+            orders,
+            HttpMethod.Get,
+            TenantCatalogPath(Guid.NewGuid().ToString("D")),
+            readOrders,
+            body: null,
+            cancellationToken).ConfigureAwait(true);
+        AssertMarkedCatalogDenied(tenantDenied, tenantMarker, "unknown tenant");
+
+        // Authorized control: one real query dispatch per active tenant, with tenant-specific offers.
+        var (tenantOneResponse, tenantOneMarker) = await stack.CatalogDispatch.SendMarkedAsync(
+            orders,
+            HttpMethod.Get,
+            TenantCatalogPath(tenantOne.ToString("D")),
+            readOrders,
+            body: null,
+            cancellationToken).ConfigureAwait(true);
+        tenantOneResponse.Status.ShouldBe(HttpStatusCode.OK, tenantOneResponse.Body);
+        tenantOneMarker.Dispatches.ShouldBe(1);
+        var tenantOneOffers = tenantOneResponse.Json()["offers"]!.AsArray();
+        tenantOneOffers.Count.ShouldBe(2);
+        tenantOneOffers.ShouldContain(offer =>
+            string.Equals((string?)offer!["offerId"], CommerceTestConfiguration.DedicatedOfferId, StringComparison.Ordinal)
+            && string.Equals((string?)offer["productFamilyId"], CommerceTestConfiguration.FixtureProductFamilyId, StringComparison.Ordinal)
+            && string.Equals((string?)offer["tier"], "dedicated", StringComparison.Ordinal));
+        tenantOneOffers.ShouldContain(offer =>
+            string.Equals((string?)offer!["offerId"], CommerceTestConfiguration.SharedOfferId, StringComparison.Ordinal)
+            && string.Equals((string?)offer["productFamilyId"], CommerceTestConfiguration.FixtureProductFamilyId, StringComparison.Ordinal));
+
+        var (tenantTwoResponse, tenantTwoMarker) = await stack.CatalogDispatch.SendMarkedAsync(
+            orders,
+            HttpMethod.Get,
+            TenantCatalogPath(tenantTwo.ToString("D")),
+            readOrders,
+            body: null,
+            cancellationToken).ConfigureAwait(true);
+        tenantTwoResponse.Status.ShouldBe(HttpStatusCode.OK, tenantTwoResponse.Body);
+        tenantTwoMarker.Dispatches.ShouldBe(1);
+        var tenantTwoOffer = tenantTwoResponse.Json()["offers"]!.AsArray().ShouldHaveSingleItem()!;
+        tenantTwoOffer["offerId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.SharedOfferId);
+        tenantTwoOffer["productFamilyId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.FixtureProductFamilyId);
+    }
+#pragma warning restore MA0051
+
+    private static void AssertMarkedCatalogDenied(
+        ApiResponse response,
+        CommerceCatalogDispatchWitness.DispatchMarker marker,
+        string because)
+    {
+        response.Status.ShouldBe(HttpStatusCode.Forbidden, because + " " + response.Body);
+        response.IsProblem().ShouldBeTrue(because + " must return Problem Details");
+        response.Code().ShouldBe(CommerceErrorCodes.Forbidden, because);
+        response.Body.ShouldNotContain(CommerceTestConfiguration.SharedOfferId, Case.Insensitive);
+        response.Body.ShouldNotContain(CommerceTestConfiguration.DedicatedOfferId, Case.Insensitive);
+        marker.Dispatches.ShouldBe(0, because + " must not dispatch GetCatalogQuery");
+    }
 
 #pragma warning disable SA1202, SA1204 // Public scenarios and static helpers sit beside the private scenarios that use them.
     private static async Task<DenialScenario> PrepareScenarioAsync(
@@ -293,7 +409,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         return target;
     }
 
-#pragma warning disable MA0051 // The four ordered gateway operations read as one acceptance proof.
+#pragma warning disable MA0051 // The five ordered gateway operations read as one acceptance proof.
     private static async Task AssertAllStaffRoutesAuthorizedAsync(
         DenialScenario scenario,
         Checkout evidenceTarget,
@@ -307,6 +423,11 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         var list = await scenario.Admin.GetAsync(tenantOrdersPath, staffToken, cancellationToken).ConfigureAwait(true);
         list.Status.ShouldBe(HttpStatusCode.OK, list.Body);
         _ = list.Json()["items"].ShouldNotBeNull();
+        var catalog = await scenario.Admin.GetAsync(TenantCatalogPath(tenant.ToString("D")), staffToken, cancellationToken).ConfigureAwait(true);
+        catalog.Status.ShouldBe(HttpStatusCode.OK, catalog.Body);
+        catalog.Json()["offers"]!.AsArray().ShouldContain(offer =>
+            string.Equals((string?)offer!["offerId"], CommerceTestConfiguration.SharedOfferId, StringComparison.Ordinal)
+            && string.Equals((string?)offer["productFamilyId"], CommerceTestConfiguration.FixtureProductFamilyId, StringComparison.Ordinal));
         _ = await CommerceFlow.AdminOrderAsync(
             scenario.Admin,
             staffToken,
@@ -482,6 +603,11 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         string.Equals((string?)directAdmin["status"], "active", StringComparison.Ordinal).ShouldBeTrue();
         _ = await observed.WaitForServerRootsAsync(stack.OrdersHttpAddress.Port, CommerceFlow.AdminPath(tenant, scenario.LicenseOrder.OrderId), directStarted, cancellationToken).ConfigureAwait(true);
         (observed.DirectoryRequestCount() - directoryBefore).ShouldBeGreaterThan(0, "The tenant-directory observer was not live.");
+        var directCatalog = await orders.GetAsync(TenantCatalogPath(tenant.ToString("D")), staffOrdersToken, cancellationToken).ConfigureAwait(true);
+        directCatalog.Status.ShouldBe(HttpStatusCode.OK, directCatalog.Body);
+        directCatalog.Json()["offers"]!.AsArray().ShouldContain(offer =>
+            string.Equals((string?)offer!["offerId"], CommerceTestConfiguration.SharedOfferId, StringComparison.Ordinal)
+            && string.Equals((string?)offer["productFamilyId"], CommerceTestConfiguration.FixtureProductFamilyId, StringComparison.Ordinal));
 
         // The private handler and downstream gRPC observers are live on fully authorized calls.
         // Wolverine dispatches the handler on its own activity trace, so handler-side observations are
@@ -574,6 +700,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         var calls = new (HttpMethod Method, string Path, JsonObject? Body, string Handler)[]
         {
             (HttpMethod.Get, tenantOrdersPath, null, ListAdminHandler),
+            (HttpMethod.Get, TenantCatalogPath(tenant.ToString("D")), null, CatalogHandler),
             (HttpMethod.Get, orderPath, null, AdminDetailHandler),
             (HttpMethod.Post, orderPath + "/decision", new JsonObject
             {
@@ -644,6 +771,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             var calls = new (HttpMethod Method, string Path, JsonObject? Body, string Handler)[]
             {
                 (HttpMethod.Get, prefix, null, ListAdminHandler),
+                (HttpMethod.Get, TenantCatalogPath(tenantValue), null, CatalogHandler),
                 (HttpMethod.Get, orderPath, null, AdminDetailHandler),
                 (HttpMethod.Post, orderPath + "/decision", new JsonObject
                 {
@@ -893,6 +1021,9 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
 
     private static string TenantOrdersPath(string tenantValue) =>
         "/v1/admin/commerce/tenants/" + tenantValue + "/orders";
+
+    private static string TenantCatalogPath(string tenantValue) =>
+        "/v1/admin/commerce/tenants/" + tenantValue + "/catalog";
 
     private static void AssertForbidden(ApiResponse response, string because)
     {

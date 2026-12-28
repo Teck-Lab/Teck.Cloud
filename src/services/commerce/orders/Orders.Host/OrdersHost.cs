@@ -16,6 +16,7 @@ using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Settings;
 using Teck.Cloud.Commerce.Orders.Host.Composition;
 using Teck.Cloud.Commerce.Orders.Host.Grpc;
+using Teck.Cloud.Commerce.Orders.Host.Http;
 using Teck.Cloud.Commerce.Orders.Host.Workers;
 using Teck.Cloud.Commerce.Orders.Infrastructure;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Clients.Licensing;
@@ -96,6 +97,7 @@ public static class OrdersHost
         _ = builder.Services.AddOrdersApplication();
         _ = builder.Services.AddOrdersInfrastructure(configuration);
         _ = builder.Services.Configure<CatalogOptions>(section.GetSection("Catalog"));
+        _ = builder.Services.Configure<OrderProductFamilyHistoryOptions>(section.GetSection("ProductFamilyHistory"));
         _ = builder.Services.Configure<PlacementProbeOptions>(section.GetSection("Probe"));
         _ = builder.Services.Configure<ProviderWorkOptions>(section.GetSection("ProviderWork"));
         _ = builder.Services.Configure<OrderCursorOptions>(section.GetSection("Cursor"));
@@ -246,6 +248,8 @@ public static class OrdersHost
             return next(context);
         });
         _ = app.UseForwardedHeaders();
+        _ = app.UseOrdersProblemStatusPages();
+        _ = app.UseOrdersDependencyFailurePages();
         _ = app.UseAuthentication();
         _ = app.UseAuthorization();
         _ = app.UseMiddleware<OperationScopeMiddleware>();

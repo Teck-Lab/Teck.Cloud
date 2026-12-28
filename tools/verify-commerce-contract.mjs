@@ -41,7 +41,7 @@ const MAX_UINT32 = 4294967295;
 // pinned to this single HTTPS origin with no variables and no second entry.
 const FROZEN_PUBLIC_SERVERS = [{ url: "https://api.teck.cloud" }];
 
-// Frozen public v1 wire. This hardcoded inventory is the authority for the ten
+// Frozen public v1 wire. This hardcoded inventory is the authority for the eleven
 // public operations; the verifier must never derive the expected surface from
 // the OpenAPI documents or the edge topology it is validating. Each entry also
 // freezes the exact response status set so a status cannot be silently added or
@@ -104,6 +104,13 @@ const FROZEN_PUBLIC_OPERATIONS = [
     "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence",
     "recordAdminPlacementEvidence",
     ["200", "400", "401", "403", "404", "409", "503"],
+  ],
+  [
+    "admin",
+    "GET",
+    "/v1/admin/commerce/tenants/{tenantId}/catalog",
+    "getAdminCommerceCatalog",
+    ["200", "400", "401", "403", "503"],
   ],
 ];
 const frozenOperationKey = (operation) => operation.slice(0, 4).join(" ");
@@ -216,6 +223,15 @@ const FROZEN_OPERATION_ERROR_CODES = new Map([
       503: ["dependency_unavailable"],
     },
   ],
+  [
+    "getAdminCommerceCatalog",
+    {
+      400: ["invalid_request"],
+      401: ["unauthenticated"],
+      403: ["forbidden"],
+      503: ["dependency_unavailable"],
+    },
+  ],
 ]);
 const FROZEN_OPERATION_409_CODES = {
   createCommerceOrder: ["idempotency_conflict", "invalid_transition", "stale_revision"],
@@ -238,6 +254,7 @@ const FROZEN_SUCCESS_RESPONSES = new Map([
   ["getAdminCommerceOrder", { status: "200", mediaType: "application/json" }],
   ["decideAdminCommerceOrder", { status: "200", mediaType: "application/json" }],
   ["recordAdminPlacementEvidence", { status: "200", mediaType: "application/json" }],
+  ["getAdminCommerceCatalog", { status: "200", mediaType: "application/json" }],
 ]);
 
 // Approved documentation prose. Section 1.1 of edge-and-service-http.md
@@ -473,6 +490,14 @@ const FROZEN_STRUCTURAL_DESCRIPTION_DIGESTS = new Map([
         "d410f301710e2144b6408f077f64ac06823002d0066dd9480bf5988654bc868c",
       ],
       [
+        "/paths/~1v1~1admin~1commerce~1tenants~1{tenantId}~1catalog/get/description",
+        "259032a4902cf9a35491bec7867d0f9c29edb3304f5f1df3706cabe26497f3a6",
+      ],
+      [
+        "/paths/~1v1~1admin~1commerce~1tenants~1{tenantId}~1catalog/get/responses/200/description",
+        "a69d3b6f098990d4062ec4f484f5c91bef68d3c9b527e310495853c62e6df396",
+      ],
+      [
         "/components/schemas/TenantId/description",
         "10bcb5e818a463983c908f790882f560b40b7af4ba8270d472fe3b2cfe07ba33",
       ],
@@ -491,6 +516,14 @@ const FROZEN_STRUCTURAL_DESCRIPTION_DIGESTS = new Map([
       [
         "/components/schemas/OrderStatus/description",
         "8b14e63e7254a3917db6b426151dec9c9026c14ca8abb1abcee280e0d842ebd6",
+      ],
+      [
+        "/components/schemas/ProductFamilyId/description",
+        "fa05ee75ad62de16c5d4c306caf41958ee86e64113e76d7ae390332d7e6d68d7",
+      ],
+      [
+        "/components/schemas/Offer/properties/offerId/description",
+        "d93c4e8b4cf90453d80285d230472b0588a67055d3cfee3cb6c8e5386e4bb816",
       ],
       [
         "/components/schemas/Fulfillment/properties/status/description",
@@ -551,21 +584,12 @@ const FROZEN_STRUCTURAL_DESCRIPTION_DIGESTS = new Map([
 // other description does.
 const CUSTOMER_STRUCTURE_SHA256 =
   "6310e71a8da99e961126402ae43f45f5b524b44e2ece137255b7ae17244b9395";
-const ADMIN_STRUCTURE_SHA256 = "79b424de8c7b29d50a5dda88f4430fd0e82b8db20e0fcb6c7669b10f48d94675";
+const ADMIN_STRUCTURE_SHA256 = "8b982375705305b8c7cb988d8ac25c6e728cd51930ab37efc8ebcf089298bb9e";
 const FROZEN_OPENAPI_STRUCTURE_DIGESTS = new Map([
   ["customer.openapi.yaml", CUSTOMER_STRUCTURE_SHA256],
   ["admin.openapi.yaml", ADMIN_STRUCTURE_SHA256],
 ]);
 
-// Staged PF-1 amendment. It is validated separately and is never an active
-// route, permission, error inventory, topology, documentation or codegen entry
-// until PF-2 activates it.
-const PROPOSED_ADMIN_CATALOG_FILE = "proposed-admin-catalog.openapi.yaml";
-// Exact structural pin for the staged amendment. No description leaves are
-// excluded because the whole proposed document is the agreed wire amendment
-// and may not drift before PF-2 promotes or removes it.
-const PROPOSED_ADMIN_CATALOG_STRUCTURE_SHA256 =
-  "d54372ecbed43cb5d11aa80d6fd48c49787acdebea330cf7de00ce3338696cee";
 const PRODUCT_FAMILY_PATTERN = "^[a-z][a-z0-9-]{0,63}$";
 const FIXTURE_OFFER_BY_TIER = new Map([
   ["shared", "postgres-shared-monthly"],
@@ -831,7 +855,7 @@ function assertNoWebhooks(document, label) {
   assert.equal(
     Object.hasOwn(document, "webhooks"),
     false,
-    `${label} OpenAPI must not declare webhooks; the frozen public v1 wire has exactly ten path operations and no webhook operations; found ${JSON.stringify(Object.keys(document.webhooks ?? {}))}`,
+    `${label} OpenAPI must not declare webhooks; the frozen public v1 wire has exactly eleven path operations and no webhook operations; found ${JSON.stringify(Object.keys(document.webhooks ?? {}))}`,
   );
   assert.equal(
     Object.hasOwn(document.components ?? {}, "callbacks"),
@@ -1577,9 +1601,6 @@ export function verifyCommerceContract({
   const examples = path.join(root, "examples/v1");
   const customer = parse(fs.readFileSync(path.join(http, "customer.openapi.yaml"), "utf8"));
   const admin = parse(fs.readFileSync(path.join(http, "admin.openapi.yaml"), "utf8"));
-  const stagedOpenApi = parse(
-    fs.readFileSync(path.join(http, PROPOSED_ADMIN_CATALOG_FILE), "utf8"),
-  );
   const licenseDesired = JSON.parse(
     fs.readFileSync(path.join(root, "events/v1/license-desired.schema.json"), "utf8"),
   );
@@ -1778,6 +1799,7 @@ export function verifyCommerceContract({
       { verifying: "AdminOrderVerifying" },
       "AdminOrder",
     ],
+    [admin, "getAdminCommerceCatalog", "200", { catalog: "AdminCatalog" }, "CatalogResponse"],
   ];
   const mountedResponses = [];
   for (const [document, operationId, status, slots, schemaName] of requiredResponseExamples) {
@@ -1878,12 +1900,13 @@ export function verifyCommerceContract({
     ["getAdminCommerceOrder", "CommerceOrdersRead"],
     ["decideAdminCommerceOrder", "CommerceOrdersDecide"],
     ["recordAdminPlacementEvidence", "CommercePlacementRecord"],
+    ["getAdminCommerceCatalog", "CommerceOrdersRead"],
   ]);
   const adminOperations = operationsOf(admin);
   assert.equal(
     adminOperations.length,
     adminPermissions.size,
-    "admin exposes exactly four operations",
+    "admin exposes exactly five operations",
   );
   for (const { route, operation } of adminOperations) {
     assert.equal(
@@ -1893,7 +1916,7 @@ export function verifyCommerceContract({
     );
     assert.match(
       route,
-      /^\/v1\/admin\/commerce\/tenants\/\{tenantId\}\/orders/,
+      /^\/v1\/admin\/commerce\/tenants\/\{tenantId\}\/(?:orders(?:\/|$)|catalog$)/,
       "admin route scope",
     );
   }
@@ -2269,6 +2292,7 @@ export function verifyCommerceContract({
     UnavailableProblem: "Problem",
   };
   const adminExampleSchemas = {
+    AdminCatalog: "CatalogResponse",
     AdminOrdersPage: "AdminOrderPage",
     AdminOrderApproved: "AdminOrder",
     AdminOrderGrantPending: "AdminOrder",
@@ -3304,77 +3328,26 @@ export function verifyCommerceContract({
   assert.equal(failedFulfillment.status, "failed", "the failed fulfillment state has an example");
   assert.equal(failedFulfillment.failureCode, "binding_mismatch", "failed fulfillment sets a code");
 
-  // Staged PF-1 amendment validation. The proposed staff catalog GET is
-  // machine-checked here, but remains absent from the active routes,
-  // permissions, error inventory, topology, documentation and generated clients.
+  // Active staff catalog exception. PF-2 promotes the tenant catalog GET into
+  // the published admin surface; its wire shape and staff-only scope stay
+  // pinned here while the customer surface must not expose it.
   {
-    const label = "proposed admin catalog amendment";
-    assert.equal(stagedOpenApi.openapi, "3.1.0", `${label} must use OpenAPI 3.1.0`);
-    assert.equal(stagedOpenApi.info?.version, "1.0.0", `${label} must be versioned 1.0.0`);
-    assert.equal(
-      stagedOpenApi.info?.title,
-      "Proposed Commerce admin catalog amendment",
-      `${label} title`,
-    );
-    assertNoWebhooks(stagedOpenApi, label);
-    assertLocalReferenceBoundary(stagedOpenApi, label);
-    assertFrozenEdgeOrigin(stagedOpenApi, label);
-    assertBearerAuthScheme(stagedOpenApi, label);
-    assert.deepEqual(
-      stagedOpenApi.security,
-      [{ bearerAuth: [] }],
-      `${label} must require bearerAuth`,
-    );
-    const metadata = stagedOpenApi["x-commerce-amendment"];
-    assert.ok(
-      metadata && typeof metadata === "object" && !Array.isArray(metadata),
-      `${label} must declare x-commerce-amendment metadata`,
-    );
-    assert.deepEqual(
-      Object.keys(metadata).sort(),
-      ["activation", "documentationScope", "status", "targetDocument"],
-      `${label} x-commerce-amendment must declare exactly its four fields`,
-    );
-    assert.equal(metadata.status, "proposed", `${label} status must be proposed`);
-    assert.equal(metadata.activation, "PF-2", `${label} activation must be PF-2`);
-    assert.equal(
-      metadata.targetDocument,
-      "admin.openapi.yaml",
-      `${label} targetDocument must be admin.openapi.yaml`,
-    );
-    assert.equal(
-      metadata.documentationScope,
-      "loopback",
-      `${label} documentation scope must be loopback`,
-    );
+    const label = "admin catalog";
     const catalogPath = "/v1/admin/commerce/tenants/{tenantId}/catalog";
-    assert.deepEqual(
-      Object.keys(stagedOpenApi.paths ?? {}),
-      [catalogPath],
-      `${label} must declare exactly the tenant catalog path`,
-    );
-    const pathItem = stagedOpenApi.paths[catalogPath];
+    const pathItem = admin.paths?.[catalogPath];
     assert.ok(
       pathItem && typeof pathItem === "object" && !Array.isArray(pathItem),
-      `${label} catalog path must be a path item object`,
+      `${label} must declare the tenant catalog path`,
     );
-    assert.deepEqual(
-      Object.keys(pathItem).sort(),
-      ["get"],
-      `${label} catalog path must expose only GET`,
-    );
+    assert.deepEqual(Object.keys(pathItem).sort(), ["get"], `${label} exposes only GET`);
     const operation = pathItem.get;
-    assert.equal(
-      operation.operationId,
-      "getAdminCommerceCatalog",
-      `${label} operationId must be getAdminCommerceCatalog`,
-    );
+    assert.equal(operation.operationId, "getAdminCommerceCatalog", `${label} operationId`);
     assert.equal(
       operation["x-required-permission"],
       "CommerceOrdersRead",
       `${label} permission must be CommerceOrdersRead`,
     );
-    assert.deepEqual(operation.tags, ["Admin catalog"], `${label} tag must be Admin catalog`);
+    assert.deepEqual(operation.tags, ["Admin catalog"], `${label} tag`);
     assert.equal(Object.hasOwn(operation, "requestBody"), false, `${label} has no request body`);
     assert.equal(Object.hasOwn(operation, "callbacks"), false, `${label} has no callbacks`);
     assert.equal(
@@ -3385,44 +3358,64 @@ export function verifyCommerceContract({
     assert.deepEqual(
       operation.parameters,
       [{ $ref: "#/components/parameters/TenantId" }],
-      `${label} must require only the TenantId path parameter`,
+      `${label} requires only the TenantId path parameter`,
     );
-    const tenantParameter = stagedOpenApi.components?.parameters?.TenantId;
+    assert.match(
+      operation.description ?? "",
+      /documentation is loopback-only and is never exposed on the customer/u,
+      `${label} documentation must remain loopback-only and staff-only`,
+    );
+    const tenantParameter = admin.components.parameters.TenantId;
     assert.equal(tenantParameter?.name, "tenantId", `${label} TenantId parameter name`);
     assert.equal(tenantParameter?.in, "path", `${label} TenantId parameter in path`);
-    assert.equal(tenantParameter?.required, true, `${label} TenantId parameter must be required`);
+    assert.equal(tenantParameter?.required, true, `${label} TenantId parameter required`);
     assert.equal(
       tenantParameter?.schema?.$ref,
       "#/components/schemas/TenantId",
-      `${label} TenantId parameter schema must reference TenantId`,
+      `${label} TenantId parameter schema reference`,
     );
-    const tenantSchema = stagedOpenApi.components?.schemas?.TenantId;
-    assert.equal(tenantSchema?.type, "string", `${label} TenantId must be a string`);
-    assert.equal(tenantSchema?.format, "uuid", `${label} TenantId must use uuid format`);
+    const tenantSchema = admin.components.schemas.TenantId;
+    assert.equal(tenantSchema?.type, "string", `${label} TenantId type`);
+    assert.equal(tenantSchema?.format, "uuid", `${label} TenantId format`);
     assert.equal(
       tenantSchema?.pattern,
       "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-      `${label} TenantId must preserve the lowercase UUID shape`,
+      `${label} TenantId lowercase UUID shape`,
     );
     assert.equal(
       Object.hasOwn(tenantSchema ?? {}, "enum"),
       false,
-      `${label} TenantId must remain an unrestricted lowercase UUID, not an enum of particular UUIDs`,
+      `${label} TenantId must remain an unrestricted UUID, not an enum`,
     );
     assert.equal(
       Object.hasOwn(tenantSchema ?? {}, "const"),
       false,
-      `${label} TenantId must remain an unrestricted lowercase UUID, not a single const value`,
+      `${label} TenantId must remain an unrestricted UUID, not a const`,
     );
     assert.deepEqual(
       Object.keys(operation.responses ?? {}).sort(),
       ["200", "400", "401", "403", "503"],
       `${label} must declare exactly 200, 400, 401, 403 and 503 responses`,
     );
+    for (const [status, responseName] of [
+      ["400", "ValidationProblem"],
+      ["401", "Unauthenticated"],
+      ["403", "Forbidden"],
+      ["503", "Unavailable"],
+    ])
+      assert.equal(
+        operation.responses[status]?.$ref,
+        `#/components/responses/${responseName}`,
+        `${label} ${status} response must reference ${responseName}`,
+      );
+    assert.ok(
+      Object.hasOwn(admin.components.responses.Unavailable.headers ?? {}, "Retry-After"),
+      `${label} 503 response must keep the Retry-After header`,
+    );
     const success = resolveResponseObject(
-      stagedOpenApi,
+      admin,
       operation.responses["200"],
-      `${label} 200`,
+      `${label} 200 response`,
     );
     assert.deepEqual(
       Object.keys(success.content ?? {}),
@@ -3440,73 +3433,25 @@ export function verifyCommerceContract({
       "#/components/examples/AdminCatalog",
       `${label} 200 example must reference AdminCatalog`,
     );
-    const schemas = stagedOpenApi.components?.schemas;
-    assert.ok(schemas && typeof schemas === "object", `${label} must define components.schemas`);
-    assert.deepEqual(
-      schemas.Problem,
-      adminSchemas.Problem,
-      `${label} Problem schema must match the active Admin Problem schema`,
-    );
-    const errorResponses = new Map([
-      ["400", ["invalid_request", "ValidationProblem"]],
-      ["401", ["unauthenticated", "Unauthenticated"]],
-      ["403", ["forbidden", "Forbidden"]],
-      ["503", ["dependency_unavailable", "Unavailable"]],
-    ]);
-    for (const [status, [code, responseName]] of errorResponses) {
-      const declared = operation.responses[status];
-      assert.equal(
-        declared?.$ref,
-        `#/components/responses/${responseName}`,
-        `${label} ${status} response must reference ${responseName}`,
-      );
-      const response = resolveResponseObject(stagedOpenApi, declared, `${label} ${status}`);
-      assert.deepEqual(
-        Object.keys(response.content ?? {}),
-        ["application/problem+json"],
-        `${label} ${status} response must use only application/problem+json`,
-      );
-      const media = response.content["application/problem+json"];
-      assert.equal(
-        media?.schema?.$ref,
-        "#/components/schemas/Problem",
-        `${label} ${status} response schema must reference Problem`,
-      );
-      const exampleSlots = Object.entries(media?.examples ?? {});
-      assert.ok(exampleSlots.length > 0, `${label} ${status} response must include an example`);
-      const codes = new Set();
-      for (const [slot, example] of exampleSlots) {
-        const exampleLabel = `${label} ${status} example ${slot}`;
-        const value = resolveExampleValue(stagedOpenApi, example, exampleLabel);
-        assertMatches(stagedOpenApi, media?.schema, value, exampleLabel);
-        assert.equal(value.status, Number(status), `${exampleLabel} status must match ${status}`);
-        assert.equal(value.code, code, `${exampleLabel} code must be ${code}`);
-        codes.add(value.code);
-      }
-      assert.deepEqual(
-        [...codes],
-        [code],
-        `${label} ${status} response must advertise only ${code}`,
-      );
-    }
-    assert.ok(
-      Object.hasOwn(stagedOpenApi.components?.responses?.Unavailable?.headers ?? {}, "Retry-After"),
-      `${label} 503 response must keep the Retry-After header`,
-    );
+    const schemas = admin.components.schemas;
     assert.equal(schemas.Money?.type, "object", `${label} Money schema`);
     assert.deepEqual(
       schemas.Money?.required,
       ["amountMinor", "currency"],
-      `${label} Money required fields`,
+      `${label} Money required`,
     );
-    assert.equal(schemas.Money?.properties?.amountMinor?.type, "integer", `${label} amountMinor`);
-    assert.equal(schemas.Money?.properties?.amountMinor?.minimum, 1, `${label} amountMinor min`);
+    assert.equal(schemas.Money?.properties?.amountMinor?.type, "integer", `${label} Money amount`);
+    assert.equal(schemas.Money?.properties?.amountMinor?.minimum, 1, `${label} Money min`);
     assert.equal(
       schemas.Money?.properties?.amountMinor?.maximum,
       SAFE_INTEGER,
-      `${label} amountMinor max`,
+      `${label} Money max`,
     );
-    assert.equal(schemas.Money?.properties?.currency?.pattern, "^[A-Z]{3}$", `${label} currency`);
+    assert.equal(
+      schemas.Money?.properties?.currency?.pattern,
+      "^[A-Z]{3}$",
+      `${label} Money currency`,
+    );
     assert.equal(schemas.Money?.additionalProperties, false, `${label} Money additionalProperties`);
     assert.deepEqual(schemas.Tier?.enum, ["shared", "dedicated"], `${label} Tier enum`);
     assert.equal(
@@ -3528,22 +3473,18 @@ export function verifyCommerceContract({
     assert.equal(
       Object.hasOwn(schemas.ProductFamilyId ?? {}, "const"),
       false,
-      `${label} ProductFamilyId must remain extensible, not be restricted by const`,
+      `${label} ProductFamilyId must remain extensible`,
     );
     assert.deepEqual(
       schemas.CatalogResponse?.required,
       ["offers"],
-      `${label} CatalogResponse required fields`,
+      `${label} CatalogResponse required`,
     );
     const offersProperty = schemas.CatalogResponse?.properties?.offers;
-    assert.equal(offersProperty?.type, "array", `${label} offers must be an array`);
+    assert.equal(offersProperty?.type, "array", `${label} offers type`);
     assert.equal(offersProperty?.minItems, 1, `${label} offers minItems`);
     assert.equal(offersProperty?.maxItems, 20, `${label} offers maxItems`);
-    assert.equal(
-      offersProperty?.items?.$ref,
-      "#/components/schemas/Offer",
-      `${label} offers must reference Offer`,
-    );
+    assert.equal(offersProperty?.items?.$ref, "#/components/schemas/Offer", `${label} offers item`);
     assert.equal(
       schemas.CatalogResponse?.additionalProperties,
       true,
@@ -3554,7 +3495,7 @@ export function verifyCommerceContract({
       ["offerId", "productFamilyId", "tier", "displayName", "basePrice", "addOns"],
       `${label} Offer must require productFamilyId`,
     );
-    assert.equal(schemas.Offer?.properties?.offerId?.type, "string", `${label} Offer offerId`);
+    assert.equal(schemas.Offer?.properties?.offerId?.type, "string", `${label} Offer offerId type`);
     assert.equal(schemas.Offer?.properties?.offerId?.minLength, 1, `${label} Offer offerId min`);
     assert.equal(schemas.Offer?.properties?.offerId?.maxLength, 64, `${label} Offer offerId max`);
     assert.equal(
@@ -3567,27 +3508,19 @@ export function verifyCommerceContract({
       "#/components/schemas/Tier",
       `${label} Offer tier reference`,
     );
-    assert.equal(
-      schemas.Offer?.properties?.displayName?.minLength,
-      1,
-      `${label} Offer displayName min`,
-    );
-    assert.equal(
-      schemas.Offer?.properties?.displayName?.maxLength,
-      120,
-      `${label} Offer displayName max`,
-    );
+    assert.equal(schemas.Offer?.properties?.displayName?.minLength, 1, `${label} Offer name min`);
+    assert.equal(schemas.Offer?.properties?.displayName?.maxLength, 120, `${label} Offer name max`);
     assert.equal(
       schemas.Offer?.properties?.basePrice?.$ref,
       "#/components/schemas/Money",
-      `${label} Offer basePrice reference`,
+      `${label} Offer price reference`,
     );
-    assert.equal(schemas.Offer?.properties?.addOns?.type, "array", `${label} Offer addOns`);
+    assert.equal(schemas.Offer?.properties?.addOns?.type, "array", `${label} Offer addOns type`);
     assert.equal(schemas.Offer?.properties?.addOns?.maxItems, 20, `${label} Offer addOns max`);
     assert.equal(
       schemas.Offer?.properties?.addOns?.items?.$ref,
       "#/components/schemas/AddOn",
-      `${label} Offer addOns item reference`,
+      `${label} Offer addOns item`,
     );
     assert.equal(schemas.Offer?.additionalProperties, true, `${label} Offer additionalProperties`);
     assert.deepEqual(
@@ -3605,11 +3538,7 @@ export function verifyCommerceContract({
       "#/components/schemas/ProductFamilyId",
       `${label} AddOn productFamilyId reference`,
     );
-    assert.equal(
-      schemas.AddOn?.properties?.displayName?.maxLength,
-      120,
-      `${label} AddOn displayName max`,
-    );
+    assert.equal(schemas.AddOn?.properties?.displayName?.maxLength, 120, `${label} AddOn name max`);
     assert.equal(
       schemas.AddOn?.properties?.price?.$ref,
       "#/components/schemas/Money",
@@ -3617,12 +3546,12 @@ export function verifyCommerceContract({
     );
     assert.equal(schemas.AddOn?.additionalProperties, true, `${label} AddOn additionalProperties`);
     const adminCatalogExample = resolveExampleValue(
-      stagedOpenApi,
-      stagedOpenApi.components?.examples?.AdminCatalog,
+      admin,
+      admin.components.examples?.AdminCatalog,
       `${label} AdminCatalog example`,
     );
     assertMatches(
-      stagedOpenApi,
+      admin,
       successMedia?.schema,
       adminCatalogExample,
       `${label} AdminCatalog example`,
@@ -3649,31 +3578,18 @@ export function verifyCommerceContract({
       customer.components.examples.Catalog.value,
       `${label} AdminCatalog example must match the customer catalog example with families`,
     );
-    for (const [name, document] of [
-      ["customer", customer],
-      ["admin", admin],
-    ]) {
-      assert.equal(
-        Object.hasOwn(document.paths ?? {}, catalogPath),
-        false,
-        `${label}: active ${name} OpenAPI must not mount the staged catalog path before PF-2`,
-      );
-      assert.equal(
-        operationsOf(document, name).some(
-          ({ operation: activeOperation }) =>
-            activeOperation.operationId === "getAdminCommerceCatalog",
-        ),
-        false,
-        `${label}: active ${name} OpenAPI must not expose getAdminCommerceCatalog before PF-2`,
-      );
-    }
-    const stagedStructure = createHash("sha256")
-      .update(JSON.stringify(canonicalStructure(stagedOpenApi, new Set())))
-      .digest("hex");
     assert.equal(
-      stagedStructure,
-      PROPOSED_ADMIN_CATALOG_STRUCTURE_SHA256,
-      `${label} structural digest ${stagedStructure} must equal the agreed staged OpenAPI structure ${PROPOSED_ADMIN_CATALOG_STRUCTURE_SHA256}; any unapproved change to the staged wire shape is structural drift`,
+      Object.hasOwn(customer.paths ?? {}, catalogPath),
+      false,
+      "customer OpenAPI must not mount the staff catalog path",
+    );
+    assert.equal(
+      operationsOf(customer).some(
+        ({ operation: activeOperation }) =>
+          activeOperation.operationId === "getAdminCommerceCatalog",
+      ),
+      false,
+      "customer OpenAPI must not expose getAdminCommerceCatalog",
     );
   }
 
@@ -3936,7 +3852,7 @@ export function verifyCommerceContract({
   );
 
   // Frozen public operation inventory: the topology must match the hardcoded
-  // ten-operation surface exactly, so a route mutation cannot be validated
+  // eleven-operation surface exactly, so a route mutation cannot be validated
   // against a coordinated document mutation.
   const observedTopologyOperations = new Set();
   for (const [index, route] of topology.routes.entries()) {

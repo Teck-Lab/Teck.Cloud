@@ -7,6 +7,7 @@ using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Catalog.Features.GetCatalog.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
+using Teck.Cloud.Commerce.Orders.Host.Http.Common;
 using Wolverine;
 
 namespace Teck.Cloud.Commerce.Orders.Host.Http.GetCommerceCatalog;

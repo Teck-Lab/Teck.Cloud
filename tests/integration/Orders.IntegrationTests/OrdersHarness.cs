@@ -140,6 +140,12 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, OrdersData
 
     internal Task RestartOrdersAsync(CancellationToken cancellationToken) => Orders.RestartAsync(cancellationToken);
 
+    internal Task RestartOrdersAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken) =>
+        Orders.RestartAsync([.. arguments], cancellationToken);
+
+    internal Task RestartOrdersWithArgumentsAsync(IEnumerable<string> additionalArguments, CancellationToken cancellationToken) =>
+        Orders.RestartAsync([.. Arguments(), .. additionalArguments], cancellationToken);
+
     internal Task RestartOrdersWithReadConnectionAsync(string? connection, CancellationToken cancellationToken) =>
         Orders.RestartAsync(Arguments(connection), cancellationToken);
 

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json.Nodes;
 using Commerce.IntegrationTests.Infrastructure;
 using Npgsql;
 using Shouldly;
@@ -13,6 +14,41 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
     private const string Custom = "regional_orders";
     private const string Rejected = "messaging catalog";
     private const string OrdersBusinessMigration = "20261209030000_RestoreProvableNoDispatchCheckout";
+    private const string PriorOrderColumns =
+        "\"Id\", \"CreatedAt\", \"IsDeleted\", \"TenantId\", \"SubjectId\", \"SubscriptionId\", \"OfferId\", \"Tier\", " +
+        "\"AddOnCodesCsv\", \"TotalAmountMinor\", \"Currency\", \"Revision\", \"SortKey\", \"CheckoutRequestedAt\", " +
+        "\"CheckoutCreateAttempts\", \"CatalogPriceSnapshot\", \"ProviderIdempotencyKey\", \"PaymentStatus\", " +
+        "\"EvidenceRevision\", \"FulfillmentStatus\", \"ProofEvidenceRevision\", \"DesiredRevision\", " +
+        "\"DesiredEnabled\", \"DesiredTier\", \"DesiredAddOnCodesCsv\", \"LicenseState\", \"AppliedDesiredRevision\", " +
+        "\"ApprovalStatus\"";
+
+    private const string PriorOrderInsertFirst =
+        "INSERT INTO orders.\"Orders\" (" + PriorOrderColumns + ") VALUES " +
+        "('11111111-1111-4111-8111-111111111111', '2026-01-15T12:00:00Z', false, 'migration-tenant', " +
+        "'migration-subject', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'postgres-shared-monthly', 1, " +
+        "'', 1000, 'USD', 1, '11111111-1111-4111-8111-111111111111', '2026-01-15T12:00:00Z', 0, " +
+        "'{}', 'checkout-11111111', 0, 0, 0, 0, 0, false, 1, '', 0, 0, 0);";
+
+    private const string PriorOrderInsertSecond =
+        "INSERT INTO orders.\"Orders\" (" + PriorOrderColumns + ") VALUES " +
+        "('22222222-2222-4222-8222-222222222222', '2026-01-16T12:00:00Z', false, 'migration-tenant', " +
+        "'migration-subject', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'postgres-dedicated-monthly', 2, " +
+        "'', 3000, 'USD', 1, '22222222-2222-4222-8222-222222222222', '2026-01-16T12:00:00Z', 0, " +
+        "'{}', 'checkout-22222222', 0, 0, 0, 0, 0, false, 2, '', 0, 0, 0);";
+
+    private const string PriorOrderInsertThird =
+        "INSERT INTO orders.\"Orders\" (" + PriorOrderColumns + ") VALUES " +
+        "('33333333-3333-4333-8333-333333333333', '2026-01-17T12:00:00Z', false, 'migration-tenant', " +
+        "'migration-subject', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'postgres-shared-monthly', 1, " +
+        "'', 1000, 'USD', 1, '33333333-3333-4333-8333-333333333333', '2026-01-17T12:00:00Z', 0, " +
+        "'{}', 'checkout-33333333', 0, 0, 0, 0, 0, false, 1, '', 0, 0, 0);";
+
+    private const string PriorOrderUpdate =
+        "UPDATE orders.\"Orders\" " +
+        "SET \"UpdatedOn\"='2026-02-02T00:00:00Z', \"UpdatedBy\"='old-writer', \"Revision\"=2, " +
+        "\"ApprovalStatus\"=1, \"ApprovalActorId\"='old-writer', \"ApprovalReason\"='old-shape-update', " +
+        "\"ApprovalOccurredAt\"='2026-02-02T00:00:00Z' " +
+        "WHERE \"Id\"='22222222-2222-4222-8222-222222222222';";
 
     /// <summary>Fresh stores exactly match the frozen catalog and stay bound across reruns.</summary>
     /// <param name="orders">Whether to use Orders instead of Licensing.</param>
@@ -374,6 +410,68 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         await database.MigrateInProcessAsync(application, deadline.Token).ConfigureAwait(true);
         await database.AssertCurrentAsync().ConfigureAwait(true);
     }
+
+#pragma warning disable CA2100, MA0051 // Every statement is a fixed fixture constant with no external input.
+    /// <summary>The additive family column preserves prior Orders rows and supports old-shape inserts and updates.</summary>
+    /// <returns>The prior-schema migration evidence task.</returns>
+    [Fact]
+    public async Task OrdersProductFamilyMigrationPreservesPriorRowsAndHistory()
+    {
+        using var deadline = Deadline();
+        var database = await CreateAsync(orders: true, schema: null, deadline.Token).ConfigureAwait(true);
+        await using var lifetime = database.ConfigureAwait(true);
+        await database.SeedPriorAsync().ConfigureAwait(true);
+        await database.MoveHistoryAndSeedBusinessAsync().ConfigureAwait(true);
+        var fullHistory = (await database.HistoryAsync(database.Owner).ConfigureAwait(true)).ShouldNotBeNull();
+        fullHistory.ShouldContain("20261216000000_AddOrderProductFamily");
+        await database.ExecuteAsync(static sql => sql.CommandText =
+            "ALTER TABLE orders.\"Orders\" DROP COLUMN IF EXISTS \"ProductFamilyId\"; " +
+            "DELETE FROM orders.\"__EFMigrationsHistory\" WHERE \"MigrationId\"='20261216000000_AddOrderProductFamily';").ConfigureAwait(true);
+        var priorHistory = (await database.HistoryAsync(database.Owner).ConfigureAwait(true)).ShouldNotBeNull();
+        priorHistory.ShouldNotContain("20261216000000_AddOrderProductFamily");
+        var businessBefore = await database.BusinessRowsAsync().ConfigureAwait(true);
+        await database.ExecuteAsync(static sql => sql.CommandText = PriorOrderInsertFirst + PriorOrderInsertSecond).ConfigureAwait(true);
+
+        await database.MigrateAsync(searchPath: "public,orders").ConfigureAwait(true);
+        var expectedHistory = string.Join(
+            ',',
+            fullHistory.Split(',').Append(database.HistoryEntry).Order(StringComparer.Ordinal));
+        (await database.HistoryAsync(database.Owner).ConfigureAwait(true)).ShouldBe(expectedHistory);
+        (await database.BusinessRowsAsync().ConfigureAwait(true)).ShouldBe(businessBefore);
+        var migratedRows = JsonNode.Parse((await database.OrderRowsAsync().ConfigureAwait(true)).ShouldNotBeNull())!.AsArray();
+        migratedRows.Count.ShouldBe(2);
+        foreach (var row in migratedRows)
+        {
+            row!["productFamilyId"].ShouldBeNull();
+        }
+
+        await database.ExecuteAsync(static sql => sql.CommandText =
+            "UPDATE orders.\"Orders\" SET \"ProductFamilyId\"='postgresql' WHERE \"Id\"='22222222-2222-4222-8222-222222222222';").ConfigureAwait(true);
+        await database.ExecuteAsync(static sql => sql.CommandText = PriorOrderInsertThird).ConfigureAwait(true);
+        await database.ExecuteAsync(static sql => sql.CommandText = PriorOrderUpdate).ConfigureAwait(true);
+
+        var rowsText = (await database.OrderRowsAsync().ConfigureAwait(true)).ShouldNotBeNull();
+        var rows = JsonNode.Parse(rowsText)!.AsArray();
+        rows.Count.ShouldBe(3);
+        var historical = rows.Single(row => string.Equals(row!["id"]!.GetValue<string>(), "11111111-1111-4111-8111-111111111111", StringComparison.Ordinal))!;
+        historical["productFamilyId"].ShouldBeNull();
+        historical["offerId"]!.GetValue<string>().ShouldBe("postgres-shared-monthly");
+        var captured = rows.Single(row => string.Equals(row!["id"]!.GetValue<string>(), "22222222-2222-4222-8222-222222222222", StringComparison.Ordinal))!;
+        captured["productFamilyId"]!.GetValue<string>().ShouldBe("postgresql");
+        captured["approvalReason"]!.GetValue<string>().ShouldBe("old-shape-update");
+        captured["approvalActorId"]!.GetValue<string>().ShouldBe("old-writer");
+        captured["revision"]!.GetValue<long>().ShouldBe(2L);
+        var inserted = rows.Single(row => string.Equals(row!["id"]!.GetValue<string>(), "33333333-3333-4333-8333-333333333333", StringComparison.Ordinal))!;
+        inserted["productFamilyId"].ShouldBeNull();
+
+        var snapshot = await database.SnapshotAsync().ConfigureAwait(true);
+        await database.MigrateAsync(searchPath: "public,orders").ConfigureAwait(true);
+        await database.AssertCurrentAsync(database.Owner).ConfigureAwait(true);
+        (await database.HistoryAsync(database.Owner).ConfigureAwait(true)).ShouldBe(expectedHistory);
+        (await database.SnapshotAsync().ConfigureAwait(true)).ShouldBe(snapshot);
+        (await database.OrderRowsAsync().ConfigureAwait(true)).ShouldBe(rowsText);
+    }
+#pragma warning restore CA2100, MA0051
 
     /// <summary>Unknown predecessors and expanded-but-unbound targets fail before any DDL.</summary>
     /// <param name="orders">Whether to use Orders instead of Licensing.</param>

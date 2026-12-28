@@ -56,7 +56,7 @@ function runVerifier(root, internalRoot = path.resolve(root, "grpc/v2"), args = 
 // copies stay byte-identical without reimplementing the projection here.
 const CUSTOMER_STRUCTURE_SHA256 =
   "6310e71a8da99e961126402ae43f45f5b524b44e2ece137255b7ae17244b9395";
-const ADMIN_STRUCTURE_SHA256 = "79b424de8c7b29d50a5dda88f4430fd0e82b8db20e0fcb6c7669b10f48d94675";
+const ADMIN_STRUCTURE_SHA256 = "8b982375705305b8c7cb988d8ac25c6e728cd51930ab37efc8ebcf089298bb9e";
 const PUBLISHED_STRUCTURE_DIGESTS = {
   "customer.openapi.yaml": CUSTOMER_STRUCTURE_SHA256,
   "admin.openapi.yaml": ADMIN_STRUCTURE_SHA256,
@@ -93,7 +93,7 @@ function expectStructureVariantAccepted(contract) {
   });
   assert.equal(summary.fixtures, 38, "the accepted fixture variant validates all 38 fixtures");
   assert.equal(summary.licenseMatrix, true, "the accepted fixture variant validates the matrix");
-  assert.equal(summary.operations, 10, "the accepted fixture variant validates ten operations");
+  assert.equal(summary.operations, 11, "the accepted fixture variant validates eleven operations");
 }
 
 function expectRejected(mutate, label, expectedDiagnostic) {
@@ -1789,7 +1789,7 @@ test("verifier CLI validates without arguments and rejects every argument with u
   assert.equal(untouched.status, 0, `${untouched.stdout}${untouched.stderr}`);
   assert.equal(
     untouched.stdout,
-    "Validated 10 operations, 10 edge routes, 2 service documents, 6 transport profiles, 38 fixtures, 2 event schemas, 38 protobuf messages and the license verification matrix.\n",
+    "Validated 11 operations, 11 edge routes, 2 service documents, 6 transport profiles, 38 fixtures, 2 event schemas, 38 protobuf messages and the license verification matrix.\n",
   );
   assert.equal(untouched.stderr, "");
 
@@ -1833,7 +1833,7 @@ test("imported verifier accepts a structural variant with explicit fixture diges
     });
     assert.equal(variant.fixtures, 38);
     assert.equal(variant.licenseMatrix, true);
-    assert.equal(variant.operations, 10);
+    assert.equal(variant.operations, 11);
     assert.throws(
       () =>
         verifyCommerceContract({
@@ -2011,7 +2011,7 @@ test("product-family additions keep old payloads valid and reject bad values", (
   );
 });
 
-test("generated commerce clients keep only optional public additions and omit the staged GET", () => {
+test("generated commerce clients expose the active staff catalog and keep order identity optional", () => {
   const adminClient = fs.readFileSync(
     path.join(repoRoot, "src/apps/admin/src/server/commerce/api.generated.ts"),
     "utf8",
@@ -2020,10 +2020,20 @@ test("generated commerce clients keep only optional public additions and omit th
     path.join(repoRoot, "src/apps/storefront/src/server/commerce/api.generated.ts"),
     "utf8",
   );
-  assert.doesNotMatch(
+  assert.match(
     adminClient,
+    /"\/v1\/admin\/commerce\/tenants\/\{tenantId\}\/catalog"/u,
+    "the generated Admin client exposes the active staff catalog path",
+  );
+  assert.match(
+    adminClient,
+    /getAdminCommerceCatalog/u,
+    "the generated Admin client exposes the active staff catalog operation",
+  );
+  assert.doesNotMatch(
+    storefrontClient,
     /getAdminCommerceCatalog|\/tenants\/\{tenantId\}\/catalog/u,
-    "the generated Admin client must not expose the staged staff catalog operation before PF-2",
+    "the generated Storefront client must not expose the staff catalog operation",
   );
   assert.match(
     adminClient,
@@ -2086,47 +2096,48 @@ test("checker rejects a legacy unresolved order that guesses or returns a family
   );
 });
 
-test("checker rejects a staged admin catalog amendment without loopback documentation", () => {
+test("checker rejects an active admin catalog without loopback documentation", () => {
   expectRejected(
     (directory) =>
-      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
-        document["x-commerce-amendment"].documentationScope = "gateway";
+      mutateOpenApi(directory, "admin.openapi.yaml", (document) => {
+        document.paths["/v1/admin/commerce/tenants/{tenantId}/catalog"].get.description =
+          "List one selected tenant's catalog.";
       }),
-    "staged amendment documentation scope",
-    /proposed admin catalog amendment documentation scope must be loopback/u,
+    "active catalog documentation scope",
+    /admin catalog documentation must remain loopback-only and staff-only/u,
   );
 });
 
-test("checker rejects a staged admin catalog amendment with a changed permission", () => {
+test("checker rejects an active admin catalog with a changed permission", () => {
   expectRejected(
     (directory) =>
-      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+      mutateOpenApi(directory, "admin.openapi.yaml", (document) => {
         document.paths["/v1/admin/commerce/tenants/{tenantId}/catalog"].get[
           "x-required-permission"
         ] = "CommerceOrdersDecide";
       }),
-    "staged amendment permission",
-    /proposed admin catalog amendment permission must be CommerceOrdersRead/u,
+    "active catalog permission",
+    /getAdminCommerceCatalog permission/u,
   );
 });
 
-test("checker rejects a staged admin catalog amendment with an unapproved error status", () => {
+test("checker rejects an active admin catalog with an unapproved error status", () => {
   expectRejected(
     (directory) =>
-      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+      mutateOpenApi(directory, "admin.openapi.yaml", (document) => {
         document.paths["/v1/admin/commerce/tenants/{tenantId}/catalog"].get.responses["404"] = {
           $ref: "#/components/responses/Forbidden",
         };
       }),
-    "staged amendment error inventory",
-    /proposed admin catalog amendment must declare exactly 200, 400, 401, 403 and 503 responses/u,
+    "active catalog error inventory",
+    /getAdminCommerceCatalog.*declares error response status 404, but the per-operation error allowlist/u,
   );
 });
 
-test("checker rejects a staged admin catalog amendment without required family on offers", () => {
+test("checker rejects an active admin catalog without required family on offers", () => {
   expectRejected(
     (directory) =>
-      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+      mutateOpenApi(directory, "admin.openapi.yaml", (document) => {
         document.components.schemas.Offer.required = [
           "offerId",
           "tier",
@@ -2135,97 +2146,73 @@ test("checker rejects a staged admin catalog amendment without required family o
           "addOns",
         ];
       }),
-    "staged amendment required family",
-    /proposed admin catalog amendment Offer must require productFamilyId/u,
+    "active catalog required family",
+    /admin catalog Offer must require productFamilyId/u,
   );
 });
 
-test("checker rejects a staged admin catalog example missing productFamilyId", () => {
+test("checker rejects an active admin catalog example missing productFamilyId", () => {
   expectRejected(
     (directory) =>
-      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+      mutateOpenApi(directory, "admin.openapi.yaml", (document) => {
         delete document.components.examples.AdminCatalog.value.offers[0].productFamilyId;
       }),
-    "staged amendment example family",
-    /proposed admin catalog amendment AdminCatalog example: \$\.offers\[0\]\.productFamilyId is required/u,
+    "active catalog example family",
+    /AdminCatalog: \$\.offers\[0\]\.productFamilyId is required/u,
   );
 });
 
-test("checker rejects a staged admin catalog response schema sibling that invalidates the example", () => {
+test("checker rejects an active admin catalog response schema sibling that invalidates the example", () => {
   expectRejected(
     (directory) =>
-      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+      mutateOpenApi(directory, "admin.openapi.yaml", (document) => {
         document.paths["/v1/admin/commerce/tenants/{tenantId}/catalog"].get.responses[
           "200"
         ].content["application/json"].schema.type = "array";
       }),
-    "staged response schema sibling",
-    /proposed admin catalog amendment AdminCatalog example: \$ must be array/u,
+    "active catalog response schema sibling",
+    /getAdminCommerceCatalog 200 application\/json response schema for catalog \(AdminCatalog\): \$ must be array/u,
   );
 });
 
-test("checker rejects a constrained staged ProductFamilyId const", () => {
+test("checker rejects a constrained active ProductFamilyId const", () => {
   expectRejected(
     (directory) =>
-      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+      mutateOpenApi(directory, "admin.openapi.yaml", (document) => {
         document.components.schemas.ProductFamilyId.const = "postgresql";
       }),
-    "staged ProductFamilyId const",
-    /proposed admin catalog amendment ProductFamilyId must remain extensible, not be restricted by const/u,
+    "active ProductFamilyId const",
+    /admin catalog ProductFamilyId must remain extensible/u,
   );
 });
 
-test("checker rejects narrowing the staged TenantId to particular UUIDs", () => {
+test("checker rejects narrowing the active TenantId to particular UUIDs", () => {
   expectRejected(
     (directory) =>
-      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+      mutateOpenApi(directory, "admin.openapi.yaml", (document) => {
         document.components.schemas.TenantId.enum = ["0f0e0d0c-0b0a-4999-8877-665544332211"];
       }),
-    "staged TenantId UUID narrowing",
-    /proposed admin catalog amendment TenantId must remain an unrestricted lowercase UUID, not an enum of particular UUIDs/u,
+    "active TenantId UUID narrowing",
+    /admin catalog TenantId must remain an unrestricted UUID, not an enum/u,
   );
 });
 
-test("checker rejects unprotected drift in the staged admin catalog wire shape", () => {
+test("checker rejects unprotected drift in the active admin catalog wire shape", () => {
   expectRejected(
     (directory) =>
-      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+      mutateOpenApi(directory, "admin.openapi.yaml", (document) => {
         document.components.schemas.Money.properties.amountMinor.multipleOf = 500;
       }),
-    "staged wire structure drift",
-    /proposed admin catalog amendment structural digest [0-9a-f]{64} must equal the agreed staged OpenAPI structure/u,
+    "active admin wire structure drift",
+    /admin\.openapi\.yaml structural digest [0-9a-f]{64} must equal the published v1 contract structure/u,
   );
 });
 
-test("checker rejects activating the staged staff catalog operation before PF-2", () => {
-  expectRejected(
-    (directory) =>
-      mutateOpenApi(directory, "admin.openapi.yaml", ({ paths }) => {
-        paths["/v1/admin/commerce/tenants/{tenantId}/catalog"] = {
-          get: {
-            operationId: "getAdminCommerceCatalog",
-            tags: ["Admin catalog"],
-            "x-required-permission": "CommerceOrdersRead",
-            parameters: [{ $ref: "#/components/parameters/TenantId" }],
-            responses: {
-              200: {
-                description: "A bounded catalog",
-                content: {
-                  "application/json": {
-                    schema: { $ref: "#/components/schemas/AdminOrder" },
-                  },
-                },
-              },
-              400: { $ref: "#/components/responses/ValidationProblem" },
-              401: { $ref: "#/components/responses/Unauthenticated" },
-              403: { $ref: "#/components/responses/Forbidden" },
-              503: { $ref: "#/components/responses/Unavailable" },
-            },
-          },
-        };
-      }),
-    "staged operation cannot be active",
-    /getAdminCommerceCatalog is not a frozen operation|admin exposes exactly four operations/u,
+test("staged admin catalog amendment file is removed after activation", () => {
+  assert.equal(
+    fs.existsSync(path.join(contractRoot, "http/v1/proposed-admin-catalog.openapi.yaml")),
+    false,
+    "the staged proposed-admin-catalog document must not remain after activation",
   );
 });
 

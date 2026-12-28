@@ -34,6 +34,13 @@ internal static class OrdersFlow
             .Single(offer => string.Equals((string?)offer["offerId"], offerId, StringComparison.Ordinal));
     }
 
+    internal static async Task<JsonObject> CatalogAsync(CommerceHttp customer, HttpBearer token, CancellationToken cancellationToken)
+    {
+        var response = await customer.GetAsync("/v1/commerce/catalog", token, cancellationToken).ConfigureAwait(false);
+        response.Status.ShouldBe(HttpStatusCode.OK, response.Body);
+        return response.Json().AsObject();
+    }
+
     internal static async Task<BasketState> PutBasketAsync(
         CommerceHttp customer,
         HttpBearer token,
@@ -97,6 +104,8 @@ internal static class OrdersFlow
 
         _ = response.ShouldNotBeNull();
         var order = response["order"]!.AsObject();
+        order["offerId"]!.GetValue<string>().ShouldBe(offerId);
+        order["productFamilyId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.FixtureProductFamilyId);
         var orderId = Guid.Parse(order["orderId"]!.GetValue<string>());
         await BoundedWait.UntilAsync(
             _ => Task.FromResult(TryProviderState(stack, orderId) is not null),
@@ -219,6 +228,8 @@ internal static class OrdersFlow
         var decision = await AdminDecisionAsync(admin, staffToken, tenantId, orderId, "approve", reason, revision, cancellationToken).ConfigureAwait(false);
         decision.Status.ShouldBe(HttpStatusCode.OK, decision.Body);
         var approved = decision.Json().AsObject();
+        approved["offerId"]!.GetValue<string>().ShouldNotBeNullOrWhiteSpace();
+        approved["productFamilyId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.FixtureProductFamilyId);
         approved["approval"]!["status"]!.GetValue<string>().ShouldBe("approved");
         approved["approval"]!["actorId"]!.GetValue<string>().ShouldNotBeNullOrWhiteSpace();
         approved["approval"]!["reason"]!.GetValue<string>().ShouldBe(reason);
@@ -268,7 +279,10 @@ internal static class OrdersFlow
             revision,
             cancellationToken).ConfigureAwait(false);
         evidence.Status.ShouldBe(HttpStatusCode.OK, evidence.Body);
-        return evidence.Json().AsObject();
+        var recorded = evidence.Json().AsObject();
+        recorded["offerId"]!.GetValue<string>().ShouldNotBeNullOrWhiteSpace();
+        recorded["productFamilyId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.FixtureProductFamilyId);
+        return recorded;
     }
 
     internal static async Task<JsonObject> WaitActiveAsync(
@@ -1185,7 +1199,8 @@ internal static class OrdersFlow
             cancellationToken,
             orderId);
 
-    private static ProviderState? TryProviderState(OrdersHarness stack, Guid orderId)
+#pragma warning disable SA1202 // Test helper stays beside the provider reconciliation helpers it supports.
+    internal static ProviderState? TryProviderState(OrdersHarness stack, Guid orderId)
     {
         try
         {
@@ -1196,4 +1211,5 @@ internal static class OrdersFlow
             return null;
         }
     }
+#pragma warning restore SA1202
 }

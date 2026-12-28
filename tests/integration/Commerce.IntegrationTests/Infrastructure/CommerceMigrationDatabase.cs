@@ -274,6 +274,13 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
         ? ReadAsync(static sql => sql.CommandText = "SELECT jsonb_agg(jsonb_build_array(b.xmin, to_jsonb(b)))::text FROM orders.\"Baskets\" b WHERE b.\"TenantId\"='history-witness'")
         : ReadAsync(static sql => sql.CommandText = "SELECT jsonb_agg(jsonb_build_array(g.xmin, to_jsonb(g)))::text FROM licensing.license_generations g WHERE g.tenant_id='history-witness'");
 
+    internal Task<string?> OrderRowsAsync() => orders
+        ? ReadAsync(static sql => sql.CommandText = "SELECT jsonb_agg(jsonb_build_object(" +
+            "'id', o.\"Id\", 'offerId', o.\"OfferId\", 'tier', o.\"Tier\", 'productFamilyId', o.\"ProductFamilyId\", " +
+            "'revision', o.\"Revision\", 'approvalStatus', o.\"ApprovalStatus\", 'approvalActorId', o.\"ApprovalActorId\", " +
+            "'approvalReason', o.\"ApprovalReason\") ORDER BY o.\"Id\")::text FROM orders.\"Orders\" o")
+        : throw new NotSupportedException("Order rows are owned by the Orders migration database.");
+
     internal Task<string?> SnapshotAsync() => ReadAsync(static sql => sql.CommandText = CommerceMessagingStoreSql.CatalogSnapshot);
 
     internal Task<string?> MarkerAsync(string schema) => ReadAsync(static sql => sql.CommandText = Marker, schema);
@@ -306,6 +313,11 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
         var history = await HistoryAsync(historySchema).ConfigureAwait(false);
         _ = history.ShouldNotBeNull();
         history.ShouldContain(orders ? "20261127000000_InitialOrders" : "20261127120000_InitialLicensing");
+        if (orders)
+        {
+            history.ShouldContain("20261216000000_AddOrderProductFamily");
+        }
+
         history.Split(',').Count(row => string.Equals(row, HistoryEntry, StringComparison.Ordinal)).ShouldBe(1);
     }
 
