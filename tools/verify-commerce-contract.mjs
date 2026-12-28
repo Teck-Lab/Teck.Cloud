@@ -4159,6 +4159,10 @@ const CANDIDATE_ORGANIZATION_NAME_PATTERN = "^\\s*\\S[\\s\\S]{0,98}\\S\\s*$";
 const CANDIDATE_UTC_DATE_TIME_PATTERN =
   "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?Z$";
 const CANDIDATE_PROBLEM_ALLOWED_FIELDS = ["type", "title", "status", "code", "detail", "instance"];
+const CANDIDATE_PROBLEM_TYPE_PREFIX = `${FROZEN_PUBLIC_SERVERS[0].url}/problems/`;
+const CANDIDATE_PROBLEM_INSTANCE_PATTERN =
+  /^\/v1\/admin\/commerce(?:\/[A-Za-z0-9][A-Za-z0-9._~-]*)+$/u;
+const CANDIDATE_UTC_TIMESTAMP_PARTS = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$/u;
 const EMBEDDED_UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/iu;
 const CANDIDATE_UNSAFE_PROBLEM_TEXT =
   /Exception|\bat [A-Z][\w.]+\b|stack trace|inner exception|connection string|secret|password|https?:\/\//iu;
@@ -4174,15 +4178,41 @@ function candidateCompareOrganizations(left, right) {
   );
 }
 
-function candidateCompareOrderSummaries(left, right) {
-  return (
-    Date.parse(right.createdAt) - Date.parse(left.createdAt) ||
-    candidateCompareText(left.orderId, right.orderId)
+function candidateUtcInstantNanoseconds(value, label = "UTC timestamp") {
+  assert.equal(typeof value, "string", `${label} must be a string`);
+  const match = CANDIDATE_UTC_TIMESTAMP_PARTS.exec(value);
+  assert.ok(
+    match,
+    `${label} must be an RFC 3339 UTC timestamp ending in Z with at most nine fractional digits; found ${JSON.stringify(value)}`,
   );
+  const wholeMilliseconds = Date.parse(`${match[1]}Z`);
+  assert.ok(
+    Number.isFinite(wholeMilliseconds),
+    `${label} must be a valid UTC date-time; found ${JSON.stringify(value)}`,
+  );
+  const fractionalNanoseconds = BigInt((match[2] ?? "").padEnd(9, "0"));
+  return BigInt(wholeMilliseconds) * 1_000_000n + fractionalNanoseconds;
+}
+
+function candidateCompareOrderSummaries(left, right) {
+  const leftInstant = candidateUtcInstantNanoseconds(left.createdAt, "order.createdAt");
+  const rightInstant = candidateUtcInstantNanoseconds(right.createdAt, "order.createdAt");
+  if (leftInstant !== rightInstant) {
+    return leftInstant < rightInstant ? 1 : -1;
+  }
+  return candidateCompareText(left.orderId, right.orderId);
 }
 
 function candidateWholeHoursSince(createdAt, pageClock) {
-  return Math.floor((Date.parse(pageClock) - Date.parse(createdAt)) / 3_600_000);
+  const ageNanoseconds =
+    candidateUtcInstantNanoseconds(pageClock, "pageClock") -
+    candidateUtcInstantNanoseconds(createdAt, "order.createdAt");
+  const hourNanoseconds = 3_600_000_000_000n;
+  const wholeHours =
+    ageNanoseconds >= 0n
+      ? ageNanoseconds / hourNanoseconds
+      : -((-ageNanoseconds + hourNanoseconds - 1n) / hourNanoseconds);
+  return Number(wholeHours);
 }
 
 function resolveCandidateParameter(document, parameter, label) {
@@ -4266,6 +4296,26 @@ function assertSanitizedCandidateProblem(value, label) {
     `${label} detail must be bounded to 1-1024 characters`,
   );
   assert.equal(typeof value.title, "string", `${label} title must be a string`);
+  assert.equal(typeof value.code, "string", `${label} code must be a string`);
+  assert.ok(
+    PROBLEM_CODES.has(value.code),
+    `${label} code must be one of the published Problem codes; found ${JSON.stringify(value.code)}`,
+  );
+  assert.equal(typeof value.type, "string", `${label} type must be a string`);
+  const expectedType = `${CANDIDATE_PROBLEM_TYPE_PREFIX}${value.code.replaceAll("_", "-")}`;
+  assert.equal(
+    value.type,
+    expectedType,
+    `${label} type must use the public Problem URI ${expectedType}; found ${JSON.stringify(value.type)}`,
+  );
+  if (Object.hasOwn(value, "instance")) {
+    assert.equal(typeof value.instance, "string", `${label} instance must be a string`);
+    assert.match(
+      value.instance,
+      CANDIDATE_PROBLEM_INSTANCE_PATTERN,
+      `${label} instance must be a public /v1/admin/commerce path without scheme, authority, query or fragment`,
+    );
+  }
   for (const [field, fieldValue] of Object.entries(value)) {
     if (typeof fieldValue !== "string") continue;
     assert.equal(

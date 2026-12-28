@@ -3848,6 +3848,22 @@ test("candidate verifier rejects invalid status and failure examples", () => {
   );
   expectCandidateRejected(
     (directory) =>
+      mutateOpenApiExample(directory, CANDIDATE_ADMIN_FILE, "NotFoundProblem", (problem) => {
+        problem.type = "https://orders.internal.teck.cloud/problems/not-found";
+      }),
+    "candidate Problem example internal diagnostic type URL",
+    /type must use the public Problem URI https:\/\/api\.teck\.cloud\/problems\/not-found/u,
+  );
+  expectCandidateRejected(
+    (directory) =>
+      mutateOpenApiExample(directory, CANDIDATE_ADMIN_FILE, "InvalidRequestProblem", (problem) => {
+        problem.instance = "https://orders.internal.teck.cloud/v1/admin/commerce/organizations";
+      }),
+    "candidate Problem example internal diagnostic instance URL",
+    /instance must be a public \/v1\/admin\/commerce path/u,
+  );
+  expectCandidateRejected(
+    (directory) =>
       mutateJson(directory, "candidate-admin-problems.json", ({ examples }) => {
         examples[3].tenantId = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
       }),
@@ -3899,6 +3915,111 @@ test("candidate verifier rejects invalid continuation and ordering examples", ()
     "candidate queue unsorted page",
     /candidate queue outcomes items must sort createdAt DESC, orderId ASC/u,
   );
+  expectCandidateRejected(
+    (directory) => {
+      const applySubMillisecondTimestamps = (items) => {
+        const older = items.find(
+          ({ order }) => order.orderId === "0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d",
+        );
+        const newer = items.find(
+          ({ order }) => order.orderId === "e5f6a7b8-c9d0-4e1f-8a2b-4c5d6e7f8091",
+        );
+        assert.ok(older && newer, "candidate queue fixture contains both sub-millisecond orders");
+        older.order.createdAt = "2026-11-23T19:15:00.000000001Z";
+        newer.order.createdAt = "2026-11-23T19:15:00.000000002Z";
+      };
+      mutateJson(directory, "candidate-admin-work-queue-outcomes.json", ({ page }) =>
+        applySubMillisecondTimestamps(page.items),
+      );
+      mutateOpenApiExample(directory, CANDIDATE_ADMIN_FILE, "AdminWorkQueueOutcomes", ({ items }) =>
+        applySubMillisecondTimestamps(items),
+      );
+    },
+    "candidate queue sub-millisecond createdAt ordering",
+    /candidate queue outcomes items must sort createdAt DESC, orderId ASC/u,
+  );
+  {
+    const subMillisecondContract = copyContract();
+    try {
+      const olderOrderId = "0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d";
+      const newerOrderId = "e5f6a7b8-c9d0-4e1f-8a2b-4c5d6e7f8091";
+      const olderCreatedAt = "2026-11-23T19:15:00.000000001Z";
+      const newerCreatedAt = "2026-11-23T19:15:00.000000002Z";
+      const newerOrder = {
+        orderId: newerOrderId,
+        subscriptionId: "f6a7b8c9-d0e1-4f2a-9b3c-5d6e7f8091a2",
+        status: "pendingReadiness",
+        createdAt: newerCreatedAt,
+        fulfillmentStatus: "verifying",
+      };
+      const olderOrder = {
+        orderId: olderOrderId,
+        subscriptionId: null,
+        status: "pendingReadiness",
+        createdAt: olderCreatedAt,
+        fulfillmentStatus: "ready",
+      };
+      const arrangeOutcomesByTimestamp = (items) => {
+        const older = items.find(({ order }) => order.orderId === olderOrderId);
+        const newer = items.find(({ order }) => order.orderId === newerOrderId);
+        assert.ok(older && newer, "candidate queue fixture contains both sub-millisecond orders");
+        older.order.createdAt = olderCreatedAt;
+        newer.order.createdAt = newerCreatedAt;
+        const olderIndex = items.indexOf(older);
+        const newerIndex = items.indexOf(newer);
+        if (newerIndex > olderIndex) {
+          [items[olderIndex], items[newerIndex]] = [items[newerIndex], items[olderIndex]];
+        }
+      };
+      mutateJson(
+        subMillisecondContract.root,
+        "candidate-admin-work-queue-outcomes.json",
+        ({ page }) => arrangeOutcomesByTimestamp(page.items),
+      );
+      mutateOpenApiExample(
+        subMillisecondContract.root,
+        CANDIDATE_ADMIN_FILE,
+        "AdminWorkQueueOutcomes",
+        ({ items }) => arrangeOutcomesByTimestamp(items),
+      );
+      mutateJson(
+        subMillisecondContract.root,
+        "candidate-admin-work-queue-first.json",
+        ({ page }) => {
+          page.items[0].order = { ...newerOrder };
+        },
+      );
+      mutateOpenApiExample(
+        subMillisecondContract.root,
+        CANDIDATE_ADMIN_FILE,
+        "AdminWorkQueueFirstPage",
+        ({ items }) => {
+          items[0].order = { ...newerOrder };
+        },
+      );
+      mutateJson(
+        subMillisecondContract.root,
+        "candidate-admin-work-queue-next.json",
+        ({ page }) => {
+          page.items[0].order = { ...olderOrder };
+        },
+      );
+      mutateOpenApiExample(
+        subMillisecondContract.root,
+        CANDIDATE_ADMIN_FILE,
+        "AdminWorkQueueNextPage",
+        ({ items }) => {
+          items[0].order = { ...olderOrder };
+        },
+      );
+      assert.deepEqual(
+        verifyCommerceAdminWorkspaceCandidate({ root: subMillisecondContract.root }),
+        { operations: 4, schemas: 11, examples: 12, fixtures: 9, errors: 5 },
+      );
+    } finally {
+      subMillisecondContract.cleanup();
+    }
+  }
   expectCandidateRejected(
     (directory) =>
       mutateJson(directory, "candidate-admin-order-lookup-no-match.json", ({ cases }) => {
