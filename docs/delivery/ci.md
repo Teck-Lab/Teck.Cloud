@@ -134,6 +134,9 @@ reports remain optional. To reproduce a lane from a Release build, run
 `node tools/backend-tests.mjs --unit` or pass one project path from
 `node tools/backend-tests.mjs --matrix`. With no argument, the local runner
 still runs both suites with two project slots.
+The affected Commerce architecture tests check [EF migration completeness](../development/database-migrations.md)
+for both write contexts offline. PostgreSQL integration tests exercise the Host migration path.
+
 The fast job still runs affected component tests. UI-only changes skip Redis
 failover but can affect the deployed Keycloak image. Outside integration-target
 PRs, KIND selection includes platform paths, identity fixtures, shared build

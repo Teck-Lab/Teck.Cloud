@@ -16,6 +16,7 @@ internal sealed class CommerceMigrationProcess : IDisposable
         {
             UseShellExecute = false,
             RedirectStandardError = true,
+            RedirectStandardOutput = true,
         };
         info.ArgumentList.Add((orders ? typeof(OrdersHost) : typeof(LicensingHost)).Assembly.Location);
         info.ArgumentList.Add("--migrate");
@@ -45,8 +46,11 @@ internal sealed class CommerceMigrationProcess : IDisposable
 
     internal async Task ExpectExitAsync(string? rejection, CancellationToken cancellationToken)
     {
-        var errors = await _process.StandardError.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+        var output = _process.StandardOutput.ReadToEndAsync(cancellationToken);
+        var error = _process.StandardError.ReadToEndAsync(cancellationToken);
         await _process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        var errors = await error.ConfigureAwait(false);
+        var log = await output.ConfigureAwait(false);
         if (rejection is null)
         {
             _process.ExitCode.ShouldBe(0, errors);
@@ -54,7 +58,9 @@ internal sealed class CommerceMigrationProcess : IDisposable
         else
         {
             _process.ExitCode.ShouldNotBe(0);
-            errors.ShouldContain(rejection);
+
+            // Wolverine reports the original PostgreSQL error through its console logger.
+            (errors + log).ShouldContain(rejection);
         }
     }
 }
