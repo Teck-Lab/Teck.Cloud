@@ -114,7 +114,7 @@ internal static class CommerceDevelopment
 
             if (sandbox is not null)
             {
-                await sandbox.StartAsync(settings, preview?.Origin("storefront") ?? settings.Payment, payment.Lifetime.StopApplication, token).ConfigureAwait(false);
+                await sandbox.StartAsync(settings, builder.AppHostDirectory, preview?.Origin("storefront") ?? settings.Payment, payment.Lifetime.StopApplication, token).ConfigureAwait(false);
             }
 
             await Provisioning.InitializeAsync(settings, (_, ct) => Task.WhenAll(StartAsync(app, "orders-migrate", ct), StartAsync(app, "licensing-migrate", ct)), token).ConfigureAwait(false);

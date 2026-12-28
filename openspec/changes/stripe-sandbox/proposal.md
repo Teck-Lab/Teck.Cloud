@@ -9,3 +9,5 @@ Add an explicit sandbox option to the Commerce AppHost and a manual CI sandbox c
 ## Impact
 
 Teck.AiTools supplies the CLI and Stripe skills. Teck.Coolify keeps the development credential in the worker's private proxy. CI uses its own Stripe sandbox.
+
+Provision missing catalog entries automatically for both sandbox runs. Retain the current simulator default, manual CI trigger and production boundaries.
