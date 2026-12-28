@@ -91,7 +91,7 @@ test("dispatch and target are passed as data; fast checks precede restore", () =
     "bun install --frozen-lockfile",
     "bun run check",
     "bun run verify:openspec",
-    "bun run test:tooling",
+    "bun run nx affected -t test:tooling --parallel=2",
     "dotnet restore Teck.Cloud.slnx --locked-mode",
   ];
   assert.deepEqual(
@@ -340,7 +340,10 @@ test("unit and integration selections are independent and every selected project
   assert.equal(backend.env.PROJECT, `\${{ matrix.project }}`);
   assert.match(scope.outputs.lightweight, /steps.plan.outputs.toolingOnly/);
   const fast = workflow.jobs.fast.steps;
-  assert.equal(fast.find((step) => step.run === "bun run test:tooling").if, undefined);
+  assert.equal(
+    fast.find((step) => step.run === "bun run nx affected -t test:tooling --parallel=2").if,
+    undefined,
+  );
   assert.equal(
     fast.find((step) => step.name === "Restore .NET projects").if,
     "needs.scope.outputs.lightweight != 'true'",

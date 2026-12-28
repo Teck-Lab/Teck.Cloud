@@ -94,26 +94,28 @@ build prerequisites. Nx still follows project dependencies when selecting images
 These jobs can start while other affected images build. The final gate requires
 all selected image builds. Static handler verification exercises generated paths independently.
 
-| Change                                                | PR targeting integration/*                                              | PR targeting main, push to main or other target               |
-| ----------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------- |
-| Preview scripts and tooling tests only                | Tooling, layout, formatting and OpenSpec checks                         | Same                                                          |
-| Ordinary service, unit or integration C# source       | Affected build, architecture and test suites                            | Affected build, full architecture and affected suites         |
-| Shared or uncertain backend inputs                    | Affected build and architecture checks, full unit and integration tests | Affected build, full architecture, unit and integration tests |
-| Shared web controls, styles or tokens only            | Affected components, image and identity browser                         | Same                                                          |
-| Cluster, deployment, AppHost or deployed build inputs | No KIND                                                                 | Fresh `full` KIND                                             |
-| Mode selection or sandbox-specific platform inputs    | No KIND                                                                 | Fresh `full` and `sandbox` KIND                               |
-| Documentation only                                    | Workspace, formatting, tooling and layout checks                        | Same                                                          |
+| Change                                                | PR targeting integration/*                        | PR targeting main, push to main or other target |
+| ----------------------------------------------------- | ------------------------------------------------- | ----------------------------------------------- |
+| Preview scripts and tooling tests only                | Tooling, layout, formatting and OpenSpec checks   | Same                                            |
+| Ordinary service, unit or integration C# source       | Affected build, architecture and test suites      | Affected build, architecture and test suites    |
+| Shared inputs and contracts                           | Nx-selected consumers and tooling tests           | Same                                            |
+| Shared web controls, styles or tokens only            | Affected components, image and identity browser   | Same                                            |
+| Cluster, deployment, AppHost or deployed build inputs | No KIND                                           | Fresh `full` KIND                               |
+| Mode selection or sandbox-specific platform inputs    | No KIND                                           | Fresh `full` and `sandbox` KIND                 |
+| Documentation only                                    | Workspace, formatting, OpenSpec and layout checks | Same                                            |
 
 Use the target branch to select child behavior. The [tooling allowlist](../../tools/documentation-only.mjs)
 covers the Aspire and Steel preview scripts and top-level tooling tests, optionally
-with documentation. The shortcut requires no affected project beyond the workspace root.
-The fast job always runs the tooling suite.
+with documentation. The shortcut permits only the root and tooling suites.
+The fast job runs `bun run nx affected -t test:tooling`. Each `tools/*.test.mjs`
+suite tracks itself and its matching script. Declare additional inputs in
+the tooling plugin options in `nx.json`. Use `bun run test:tooling` locally for all suites.
 
-For ordinary C# changes in services and backend tests, CI matches discovered
-project directories to affected Nx roots, including transitive consumers with
-custom project names. Deleted source, shared inputs, unrecognized owners,
-unmapped suites and empty affected test selections retain the full backend
-inventory. If Nx cannot produce a valid graph, planning fails.
+CI matches unit and integration projects to Nx by directory, including custom
+project names. Only affected consumers run. An empty selection skips the job.
+A broken graph, duplicate root or missing test target fails planning.
+List each published OpenAPI input explicitly in the consuming project. Candidate
+contracts and examples run the contract verifier without starting unrelated hosts.
 
 Unit and integration jobs start independently when selected. The unit job
 builds the solution in Release and runs selected unit projects. Each selected
