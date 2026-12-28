@@ -90,6 +90,17 @@ test("checker rejects tenant-supplied scope in customer order requests", () => {
   assert.match(result.stderr, /tenant scope input/);
 });
 
+test("published operation examples match the executable snapshots", () => {
+  const result = verify((directory) => {
+    const file = path.join(directory, "examples/v1/example-operation-complete.json");
+    const example = JSON.parse(fs.readFileSync(file, "utf8"));
+    example.snapshot.revision = "9007199254740994";
+    fs.writeFileSync(file, JSON.stringify(example));
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /OperationComplete must match/);
+});
+
 test("checker rejects wrong progress totals in a fixture", () => {
   const result = verify((directory) => {
     const fixturePath = path.join(directory, "examples/v1", "example-migration-progress.json");

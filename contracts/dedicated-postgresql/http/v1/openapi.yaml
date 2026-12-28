@@ -1062,6 +1062,46 @@ components:
           schema:
             $ref: "#/components/schemas/ActionAccepted"
   examples:
+    MigrationProgress:
+      value:
+        operationId: "op_migration_demo"
+        orderId: "ord_demo_02"
+        revision: "12"
+        status: "needsAttention"
+        phase: "copy"
+        requiredStepCount: 10
+        succeededStepCount: 3
+        failedStepCount: 1
+        steps:
+          - { stepId: copy-schema, status: succeeded }
+          - { stepId: copy-data, status: succeeded }
+          - { stepId: validate-source, status: succeeded }
+          - { stepId: validate-target, status: failed, failedCode: TARGET_VALIDATION_FAILED }
+          - { stepId: prepare-cutover, status: pending }
+          - { stepId: pause-writes, status: pending }
+          - { stepId: final-copy, status: pending }
+          - { stepId: switch-endpoint, status: pending }
+          - { stepId: verify-cutover, status: pending }
+          - { stepId: resume-writes, status: pending }
+        createdAt: "2026-11-20T12:00:00Z"
+        updatedAt: "2026-11-20T12:03:00Z"
+    OperationComplete:
+      value:
+        operationId: "op_provision_demo"
+        orderId: "ord_demo_03"
+        revision: "9007199254740993"
+        status: "complete"
+        phase: "provisioning"
+        requiredStepCount: 4
+        succeededStepCount: 4
+        failedStepCount: 0
+        steps:
+          - { stepId: reserve-placement, status: succeeded }
+          - { stepId: create-storage, status: succeeded }
+          - { stepId: create-database, status: succeeded }
+          - { stepId: verify-endpoint, status: succeeded }
+        createdAt: "2026-11-20T12:00:00Z"
+        updatedAt: "2026-11-20T12:04:00Z"
     PaymentPendingOrder:
       value:
         orderId: ord_demo_01
