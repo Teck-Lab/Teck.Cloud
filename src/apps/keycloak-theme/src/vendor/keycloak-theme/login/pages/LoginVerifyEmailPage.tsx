@@ -1,3 +1,4 @@
+import { messageText } from "#message-text";
 import { type KcContext } from "../KcContext";
 import { useI18n } from "../i18n";
 import { KcCard, KcButton, KcAlert } from "../components";
@@ -19,8 +20,7 @@ export default function LoginVerifyEmailPage({
 
     // Set document title
     useEffect(() => {
-        const titleText = typeof title === "string" ? title.replace(/<[^>]*>/g, "") : title;
-        document.title = titleText || "Email Verification";
+        document.title = messageText(title) || "Email Verification";
     }, [title]);
 
     return (

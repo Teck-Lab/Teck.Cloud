@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -16,6 +25,7 @@ import {
   accountProfileFields,
 } from "./src/account-presentation.ts";
 import { useThemeConfig } from "./src/branding.ts";
+import { messageText } from "./src/message-text.ts";
 import { i18nToString as accountMessage } from "./src/vendor/keycloak-theme/account/utils/i18n.ts";
 import { parseRealmLogoConfig } from "./src/vendor/keycloak-theme/lib/realmLogoConfig.ts";
 import { hexToHslTuple } from "./src/vendor/keycloak-theme/lib/themeColors.ts";
@@ -28,6 +38,24 @@ for (const [area, message] of Object.entries({ login: loginMessage, account: acc
     assert.equal(message({ msg: () => createElement("span", null, 0) }, "count"), "0");
   });
 }
+
+test("account messages extract only display text from translated HTML", () => {
+  const html = "  Sign <strong>in &amp; continue</strong><!-- tip --><br>2 &lt; 3  ";
+  const message = { props: { dangerouslySetInnerHTML: { __html: html } } };
+  assert.equal(
+    accountMessage({ msg: () => message }, "accountTitleHtml"),
+    "Sign in & continue2 < 3",
+  );
+});
+
+test("titles keep readable text, handle broken markup and allow a fallback", () => {
+  assert.equal(messageText("  Welcome <b>Ada &amp; <i>Jo</i>"), "Welcome Ada & Jo");
+  assert.equal(messageText("1 < 2 &lt;literal&gt;"), "1 < 2 <literal>");
+  assert.equal(messageText("<style>p{}</style><script>hidden</script><img>"), "");
+  assert.equal(messageText(" <span> </span> "), "");
+  const i18n = { msg: () => "<b>{0}</b> &amp; Co" };
+  assert.equal(accountMessage(i18n, "accountTitleHtml", undefined, "Ada"), "Ada & Co");
+});
 
 test("static branding does not consult network or browser storage", () => {
   assert.deepEqual(useThemeConfig("tenant-a"), {});
@@ -81,6 +109,43 @@ test("image cache fingerprint changes with source but ignores generated outputs"
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("fingerprinting rejects a file replaced between open and read", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "teck-theme-replaced-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, "source");
+  const replacement = join(root, "replacement");
+  writeFileSync(file, "first");
+  writeFileSync(replacement, "second");
+  const open = fs.openSync;
+  const hook = t.mock.method(fs, "openSync", (path, flags) => {
+    const fd = open(path, flags);
+    if (path === file) fs.renameSync(replacement, file);
+    return fd;
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => fingerprintTree(root, ["source"]), /Fingerprint input changed/);
+  } finally {
+    hook.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test("fingerprinting a symlink hashes the link without opening its target", {
+  skip: process.platform === "win32",
+}, (t) => {
+  const root = mkdtempSync(join(tmpdir(), "teck-theme-link-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const link = join(root, "link");
+  symlinkSync("absent", link);
+  const initial = fingerprintTree(root, ["link"]);
+  writeFileSync(join(root, "absent"), "new target content");
+  assert.equal(fingerprintTree(root, ["link"]), initial);
+  rmSync(link);
+  symlinkSync("different", link);
+  assert.notEqual(fingerprintTree(root, ["link"]), initial);
 });
 
 test("Keycloak image fingerprint changes for a preset-only edit", () => {

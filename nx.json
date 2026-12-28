@@ -17,23 +17,17 @@
           "tools/check-ci-results.mjs",
           "tools/ci-scope.mjs"
         ],
-        "commerce-contract": [
-          "tools/verify-commerce-contract.mjs",
-          "contracts/commerce/**/*",
-          "src/services/commerce/orders/Orders.Host/Orders.Host.csproj",
-          "src/services/commerce/orders/Orders.Host/dotnet-tools.json"
+        "contract-breaking": [
+          "contracts/**/project.json",
+          "redocly.yaml",
+          "contracts/commerce/grpc/buf.yaml"
         ],
-        "commerce-wire": ["contracts/commerce/http/v1/customer.openapi.yaml"],
         "coverage": [
           "tools/coverage-lib.mjs",
           "tools/coverage-process.mjs",
           "tools/coverage-cache.mjs"
         ],
         "coverage-cache": ["tools/coverage-lib.mjs"],
-        "dedicated-postgresql-contract": [
-          "tools/verify-dedicated-postgresql-contract.mjs",
-          "contracts/dedicated-postgresql/**/*"
-        ],
         "generate-service": ["tools/verify-service-layout.mjs", "templates/**/*"],
         "git-hooks": ["tools/pre-push.mjs", "tools/check-yaml.mjs", "lefthook.yml"],
         "pr-agent": [".github/workflows/pr-agent.yml"],
@@ -152,6 +146,14 @@
     ]
   },
   "targetDefaults": {
+    "contract-lint": {
+      "cache": true,
+      "inputs": ["default", "workspaceDependencies"]
+    },
+    "contract-breaking": {
+      "cache": false,
+      "inputs": ["default", "workspaceDependencies"]
+    },
     "build": {
       "dependsOn": ["^build"],
       "cache": true
@@ -186,6 +188,10 @@
     "container:push": {
       "dependsOn": ["container:build"],
       "cache": false
+    },
+    "contract-test": {
+      "cache": false,
+      "inputs": ["default", "workspaceDependencies"]
     }
   }
 }

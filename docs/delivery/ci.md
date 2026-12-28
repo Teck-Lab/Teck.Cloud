@@ -111,6 +111,11 @@ all selected image builds. Static handler verification exercises generated paths
 Use the target branch to select child behavior. The [tooling allowlist](../../tools/documentation-only.mjs)
 covers the Aspire and Steel preview scripts and top-level tooling tests, optionally
 with documentation. The shortcut permits only the root and tooling suites.
+The fast job runs [affected contract checks](../../contracts/README.md#verify-from-the-repository-root)
+with `bun run verify:contracts` using the same baseline. Nx caches validation
+per transport. Compatibility checks read the selected Git baseline. Each
+transport's `contract-test` runs its domain tests without a cached result.
+
 The fast job runs `bun run nx affected -t test:tooling`. Each `tools/*.test.mjs`
 suite tracks itself and its matching script. Declare additional inputs in
 the tooling plugin options in `nx.json`. Use `bun run test:tooling` locally for all suites.
@@ -119,7 +124,7 @@ CI matches unit and integration projects to Nx by directory, including custom
 project names. Only affected consumers run. An empty selection skips the job.
 A broken graph, duplicate root or missing test target fails planning.
 List each published OpenAPI input explicitly in the consuming project. Candidate
-contracts and examples run the contract verifier without starting unrelated hosts.
+contracts and examples select their transport checks without starting unrelated hosts.
 
 Unit and integration jobs start independently when selected. The unit job
 builds the solution in Release and runs selected unit projects. Each selected

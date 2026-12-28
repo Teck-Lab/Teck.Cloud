@@ -113,8 +113,7 @@ export default function AccountPage({
 
     // Set document title
     useEffect(() => {
-        const titleText = typeof title === "string" ? title.replace(/<[^>]*>/g, "") : title;
-        document.title = titleText || "Account";
+        document.title = title.trim() || "Account";
     }, [title]);
 
     // State for statistics
