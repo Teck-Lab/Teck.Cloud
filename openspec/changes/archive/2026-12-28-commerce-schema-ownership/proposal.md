@@ -6,6 +6,7 @@ Business DDL was maintained by hand and the services duplicated a previous versi
 
 - Generate both services' write migrations with EF Core and verify model drift.
 - Provision each message store through Wolverine only in the explicit migration process.
+- Give each service a dedicated migrator and a restricted runtime login in the Aspire development and assembled test environments.
 
 ## Capabilities
 

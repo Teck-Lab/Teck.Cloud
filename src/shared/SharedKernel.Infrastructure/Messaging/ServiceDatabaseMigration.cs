@@ -2,6 +2,7 @@ using System.Data.Common;
 using JasperFx;
 using JasperFx.Resources;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -18,7 +19,6 @@ public static class ServiceDatabaseMigration
 {
     private const string LockKey = "hashtextextended('teck.cloud.messaging-migration:' || @owner || ':' || current_database(), 0)";
     private const string Acquire = "SET lock_timeout = '30000ms'; SELECT pg_advisory_lock(" + LockKey + ");";
-    private const string HistoryTable = "__EFMigrationsHistory";
     private const string FindHistory = "SELECT n.nspname, n.nspname = ANY(current_schemas(false)) " +
         "FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace " +
         "WHERE c.relname = @table AND c.relkind IN ('r', 'p') AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'";
@@ -28,7 +28,6 @@ public static class ServiceDatabaseMigration
     /// <param name="args">Host arguments including the migration switch.</param>
     /// <param name="connectionName">Named primary connection.</param>
     /// <param name="service">Business schema owner.</param>
-    /// <param name="legacyHistoryEntry">An existing non-EF history entry accepted for this owner only.</param>
     /// <param name="selectSchema">Resolves the validated runtime message schema.</param>
     /// <param name="configure">Binds the EF provider to the locked session.</param>
     /// <param name="cancellationToken">Migration cancellation.</param>
@@ -37,7 +36,6 @@ public static class ServiceDatabaseMigration
         string[] args,
         string connectionName,
         string service,
-        string? legacyHistoryEntry,
         Func<IConfiguration, string> selectSchema,
         Action<DbContextOptionsBuilder, DbConnection, string?> configure,
         CancellationToken cancellationToken)
@@ -45,14 +43,13 @@ public static class ServiceDatabaseMigration
     {
         ArgumentNullException.ThrowIfNull(selectSchema);
         ArgumentNullException.ThrowIfNull(configure);
-        return RunCoreAsync<TWrite>(args, connectionName, service, legacyHistoryEntry, selectSchema, configure, cancellationToken);
+        return RunCoreAsync<TWrite>(args, connectionName, service, selectSchema, configure, cancellationToken);
     }
 
     private static async Task RunCoreAsync<TWrite>(
         string[] args,
         string connectionName,
         string service,
-        string? legacyHistoryEntry,
         Func<IConfiguration, string> selectSchema,
         Action<DbContextOptionsBuilder, DbConnection, string?> configure,
         CancellationToken cancellationToken)
@@ -95,21 +92,6 @@ public static class ServiceDatabaseMigration
         await using var scopeLifetime = scope.ConfigureAwait(false);
         scope.ServiceProvider.GetRequiredService<OperationContext>().Initialize(DataScope.Global);
         var context = scope.ServiceProvider.GetRequiredService<TWrite>();
-        var owned = context.Database.GetMigrations().ToHashSet(StringComparer.Ordinal);
-
-        // Previous releases recorded a non-EF marker. Accept it only for its original owner.
-        if (legacyHistoryEntry is not null)
-        {
-            _ = owned.Add(legacyHistoryEntry);
-        }
-
-        var applied = await context.Database.GetAppliedMigrationsAsync(cancellationToken).ConfigureAwait(false);
-        var unknown = applied.FirstOrDefault(id => !owned.Contains(id));
-        if (unknown is not null)
-        {
-            throw new InvalidOperationException($"EF migration '{unknown}' is not owned by service '{service}'.");
-        }
-
         await context.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
         await host.SetupResources(cancellationToken).ConfigureAwait(false);
     }
@@ -152,7 +134,7 @@ public static class ServiceDatabaseMigration
         var command = connection.CreateCommand();
         await using var lifetime = command.ConfigureAwait(false);
         command.CommandText = FindHistory;
-        Bind(command, "table", HistoryTable);
+        Bind(command, "table", HistoryRepository.DefaultTableName);
         var rows = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         await using var rowsLifetime = rows.ConfigureAwait(false);
         if (!await rows.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -165,8 +147,8 @@ public static class ServiceDatabaseMigration
         var duplicate = await rows.ReadAsync(cancellationToken).ConfigureAwait(false);
         return (duplicate, visible) switch
         {
-            (true, _) => throw new InvalidOperationException($"Multiple {HistoryTable} tables exist in this database; the migration requires a single history table."),
-            (_, false) => throw new InvalidOperationException($"The {HistoryTable} table in schema '{historySchema}' is outside the connection's effective search_path."),
+            (true, _) => throw new InvalidOperationException($"Multiple {HistoryRepository.DefaultTableName} tables exist in this database; the migration requires a single history table."),
+            (_, false) => throw new InvalidOperationException($"The {HistoryRepository.DefaultTableName} table in schema '{historySchema}' is outside the connection's effective search_path."),
             _ => historySchema,
         };
     }

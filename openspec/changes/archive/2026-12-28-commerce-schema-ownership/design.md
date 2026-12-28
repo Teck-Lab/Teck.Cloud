@@ -8,7 +8,7 @@ Preserve business migration IDs and data-only repairs. Keep ordinary startup DDL
 
 ## Decisions
 
-Use EF Core scaffolding against the real write contexts. Keep the existing primary and history ownership guards. Use explicit JasperFx resource setup on a migration-only host with the same Wolverine PostgreSQL storage profile as runtime. Do not copy Wolverine DDL into EF or record new messaging migrations in EF history.
+Use EF Core scaffolding against the real write contexts. Use database-scoped PostgreSQL logins for runtime and migration jobs. Keep the primary connection, advisory lock and history schema resolution. Leave migration IDs to EF. Use explicit JasperFx resource setup on a migration-only host with the same Wolverine PostgreSQL storage profile as runtime. Do not copy Wolverine DDL into EF or record new messaging migrations in EF history.
 
 ## Risks / Trade-offs
 

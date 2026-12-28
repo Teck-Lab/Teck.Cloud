@@ -48,7 +48,23 @@ new write context.
 
 Run the release Host once with `--migrate` before starting its ordinary replicas.
 Supply only the named primary connection through the deployment secret store.
-Keep the runtime identity restricted to its normal read/write privileges.
+Aspire generates separate PostgreSQL logins for each Commerce service. Use
+equivalent roles in each deployment. Only inject the migrator's connection into
+the migration job. Give running replicas the runtime login and use a separate
+read connection where configured.
+
+| Service   | Database  | Runtime        | Migration job      |
+| --------- | --------- | -------------- | ------------------ |
+| Orders    | orders    | orders_user    | orders_migrator    |
+| Licensing | licensing | licensing_user | licensing_migrator |
+
+Revoke public database access and grant each pair access only to its own
+database. The migrator owns the database and creates or alters tables. Configure
+default privileges as that owner in the business and messaging schemas so the
+runtime can read and write future tables and use their sequences. Keep schema
+creation, table ownership and EF history writes out of runtime privileges.
+PostgreSQL enforces access. The Host does not maintain a list of migration IDs
+for authorization. Keep each complete connection string scoped to its service.
 
 | Service   | Primary configuration               | Messaging schema                                                            |
 | --------- | ----------------------------------- | --------------------------------------------------------------------------- |

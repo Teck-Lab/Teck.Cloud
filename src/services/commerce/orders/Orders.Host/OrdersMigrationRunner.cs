@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Migrations;
 using SharedKernel.Infrastructure.Messaging;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
 
@@ -24,10 +25,8 @@ internal static class OrdersMigrationRunner
             args,
             "orders",
             "orders",
-            "20261217000000_AddOrdersMessagingCompatibility",
             ResolveSchema,
             static (options, connection, historySchema) => options.UseNpgsql(connection, contextOwnsConnection: false, provider => provider
-                .MigrationsAssembly(typeof(OrdersWriteDbContext).Assembly)
-                .MigrationsHistoryTable("__EFMigrationsHistory", historySchema)),
+                .MigrationsHistoryTable(HistoryRepository.DefaultTableName, historySchema)),
             cancellationToken);
 }

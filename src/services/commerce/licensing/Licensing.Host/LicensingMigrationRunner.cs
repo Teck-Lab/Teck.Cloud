@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Migrations;
 using SharedKernel.Infrastructure.Messaging;
 using Teck.Cloud.Commerce.Licensing.Infrastructure.Database;
 
@@ -13,10 +14,8 @@ internal static class LicensingMigrationRunner
             args,
             "LicensingWrite",
             "licensing",
-            "20261217000000_AddLicensingMessagingCompatibility",
             static _ => MessagingSchema,
             static (options, connection, historySchema) => options.UseNpgsql(connection, contextOwnsConnection: false, provider => provider
-                .MigrationsAssembly(typeof(LicensingWriteDbContext).Assembly)
-                .MigrationsHistoryTable("__EFMigrationsHistory", historySchema)),
+                .MigrationsHistoryTable(HistoryRepository.DefaultTableName, historySchema)),
             cancellationToken);
 }

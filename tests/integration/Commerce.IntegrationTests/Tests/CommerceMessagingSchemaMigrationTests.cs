@@ -276,7 +276,7 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         }
     }
 
-    /// <summary>Former messaging markers can remain in existing EF histories without being rewritten.</summary>
+    /// <summary>EF leaves retired history entries intact without a service-specific allowlist.</summary>
     /// <param name="orders">Whether to migrate Orders.</param>
     /// <returns>The verification task.</returns>
     [Theory]
@@ -288,36 +288,12 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         var database = await CreateAsync(orders, schema: null, deadline.Token).ConfigureAwait(true);
         await using var lifetime = database.ConfigureAwait(true);
         await database.MigrateAsync().ConfigureAwait(true);
-        await database.ExecuteAsync(sql =>
-        {
-            sql.CommandText = """INSERT INTO public."__EFMigrationsHistory" ("MigrationId","ProductVersion") VALUES ($1,'10.0.15')""";
-            _ = sql.Parameters.AddWithValue(orders
-                ? "20261217000000_AddOrdersMessagingCompatibility"
-                : "20261217000000_AddLicensingMessagingCompatibility");
-        }).ConfigureAwait(true);
+        await database.ExecuteAsync(static sql => sql.CommandText =
+            """INSERT INTO public."__EFMigrationsHistory" ("MigrationId","ProductVersion") VALUES ('RetiredHistoryEntry','10.0.15')""").ConfigureAwait(true);
 
         var history = await database.HistoryAsync().ConfigureAwait(true);
         await database.MigrateAsync().ConfigureAwait(true);
         (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history);
-    }
-
-    /// <summary>One foreign migration among owned rows invalidates an otherwise current, visible business history.</summary>
-    /// <returns>The verification task.</returns>
-    [Fact]
-    public async Task MixedHistoryRejectsEvenOnRerun()
-    {
-        using var deadline = Deadline();
-        var database = await CreateAsync(orders: true, schema: null, deadline.Token).ConfigureAwait(true);
-        await using var lifetime = database.ConfigureAwait(true);
-        await database.MigrateAsync().ConfigureAwait(true);
-        await database.MoveHistoryAndSeedBusinessAsync().ConfigureAwait(true);
-        await database.ExecuteAsync(static sql => sql.CommandText = "INSERT INTO orders.\"__EFMigrationsHistory\" (\"MigrationId\",\"ProductVersion\") " +
-            "VALUES ('20261127120000_InitialLicensing','10.0.15')").ConfigureAwait(true);
-        var history = await database.HistoryAsync(database.Owner).ConfigureAwait(true);
-        var snapshot = await database.SnapshotAsync().ConfigureAwait(true);
-        await database.MigrateAsync("'20261127120000_InitialLicensing' is not owned by service 'orders'", searchPath: "public,orders").ConfigureAwait(true);
-        (await database.HistoryAsync(database.Owner).ConfigureAwait(true)).ShouldBe(history);
-        (await database.SnapshotAsync().ConfigureAwait(true)).ShouldBe(snapshot);
     }
 
     /// <summary>First-time history cannot be created inside a populated messaging catalog.</summary>
