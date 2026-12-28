@@ -295,7 +295,7 @@ test("advisory lookup rejects findings, malformed reports and unavailable feeds"
   }
 });
 
-test("advisory lookup follows pagination and fails on later active or failed pages", async () => {
+test("advisory lookup follows same-origin pagination and fails closed", async () => {
   const items = ["@org/a@1.2.3"];
   const withdrawn = { ghsa_id: "GHSA-withdrawn", withdrawn_at: "2026-10-22T19:21:04Z" };
   const next = "https://api.github.com/advisories?after=page-2";
@@ -330,6 +330,24 @@ test("advisory lookup follows pagination and fails on later active or failed pag
     return firstPage();
   });
   assert.equal(pages, 2);
+
+  for (const continuation of [
+    "https://evil.example/advisories?after=page-2",
+    "http://api.github.com/advisories?after=page-2",
+  ]) {
+    const seen = [];
+    await assert.rejects(
+      checkAdvisories("npm", items, async (url) => {
+        seen.push(url.origin);
+        if (seen.length > 1) return Response.json([]);
+        return Response.json([withdrawn], {
+          headers: { link: `<${continuation}>; rel="next"` },
+        });
+      }),
+      /GitHub advisory pagination must remain on https:\/\/api\.github\.com/,
+    );
+    assert.deepEqual(seen, ["https://api.github.com"]);
+  }
 });
 
 test("weekly runs stay independent from pushes and each scanner is required", () => {

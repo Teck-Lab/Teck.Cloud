@@ -94,14 +94,19 @@ export function addedPackages(ecosystem, previous, current) {
 // Ask the advisory API only about new resolutions, grouped by ecosystem.
 export async function checkAdvisories(ecosystem, items, request = fetch) {
   const findings = new Set();
+  const advisoryOrigin = "https://api.github.com";
   const headers = { Accept: "application/vnd.github+json" };
   if (process.env.GH_TOKEN) headers.Authorization = `Bearer ${process.env.GH_TOKEN}`;
   for (let i = 0; i < items.length; i += 25) {
-    let url = new URL("https://api.github.com/advisories");
+    let url = new URL(`${advisoryOrigin}/advisories`);
     url.searchParams.set("ecosystem", ecosystem);
     url.searchParams.set("affects", items.slice(i, i + 25).join(","));
     url.searchParams.set("per_page", "100");
     while (url) {
+      assert(
+        url.origin === advisoryOrigin,
+        `GitHub advisory pagination must remain on ${advisoryOrigin}`,
+      );
       const response = await request(url, { headers, signal: AbortSignal.timeout(30000) });
       assert(response.ok, `GitHub advisory lookup failed: ${response.status}`);
       const results = await response.json();
