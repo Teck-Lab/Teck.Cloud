@@ -1,0 +1,63 @@
+name: Stripe sandbox
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  checkout:
+    if: github.ref == 'refs/heads/main'
+    environment: stripe-ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Install verified Stripe CLI
+        env:
+          VERSION: "1.57.0"
+          SHA256: 6928521fa1cdffa49948c4aafc56283642b0d8b822ce75db1023686dc6a22458
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 "https://github.com/stripe/stripe-cli/releases/download/v$VERSION/stripe_${VERSION}_linux_x86_64.tar.gz" -o stripe.tar.gz
+          echo "$SHA256  stripe.tar.gz" | sha256sum --check
+          tar -xzf stripe.tar.gz stripe
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Verify the CI sandbox, webhook authorization and recurring Checkout
+        env:
+          STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY }}
+          EXPECTED_ACCOUNT: ${{ vars.STRIPE_ACCOUNT_ID }}
+          STRIPE_NO_UPDATE_CHECK: "1"
+          STRIPE_CLI_TELEMETRY_OPTOUT: "1"
+        run: |
+          set -euo pipefail
+          [[ "$STRIPE_API_KEY" =~ ^(rk|sk)_test_.+ && "$EXPECTED_ACCOUNT" == acct_?* ]] || {
+            echo "::error::Set the CI sandbox test key and account ID in stripe-ci."
+            exit 1
+          }
+          stripe get /v1/account | jq -e --arg id "$EXPECTED_ACCOUNT" '.id == $id' >/dev/null || {
+            echo "::error::Stripe account verification failed. Check the CI sandbox key, account ID and read permission."
+            exit 1
+          }
+          stripe listen --print-secret | grep -Eq '^whsec_[[:alnum:]]+$' || {
+            echo "::error::Stripe CLI could not obtain a sandbox webhook signing secret."
+            exit 1
+          }
+          price=$(stripe get /v1/prices -d 'lookup_keys[]=postgres-shared-monthly' -d active=true |
+            jq -er '.data | select(length == 1) | .[0] |
+              select(.livemode == false and .currency == "usd" and .unit_amount == 1000 and
+                .recurring.interval == "month" and .recurring.interval_count == 1) | .id') || {
+            echo "::error::Configure the sandbox monthly USD 10 price with lookup key postgres-shared-monthly."
+            exit 1
+          }
+          [[ "$price" =~ ^price_[[:alnum:]_]+$ ]]
+          session=$(stripe post /v1/checkout/sessions --confirm \
+            -i "teck-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            -d mode=subscription -d success_url=https://example.com/success \
+            -d "line_items[0][price]=$price" \
+            -d 'line_items[0][quantity]=1' |
+            jq -er 'select(.livemode == false and .mode == "subscription" and .status == "open") | .id')
+          [[ "$session" =~ ^cs_test_[[:alnum:]]+$ ]]
+          stripe post "/v1/checkout/sessions/$session/expire" --confirm |
+            jq -e '.livemode == false and .status == "expired"' >/dev/null
+          echo "Verified sandbox account, webhook session and Checkout creation and expiration."

@@ -70,20 +70,53 @@ internal static class Provisioning
             return false;
         }
 
+        await BindPlacementAsync(run, tier, payment.TenantId, payment.OrderId, subscription, token).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>Bind only sandbox orders that Orders has marked paid and approved for a seeded tenant.</summary>
+    /// <param name="run">The current Commerce stack.</param>
+    /// <param name="token">Dashboard command cancellation.</param>
+    internal static async Task<int> BindApprovedSandboxAsync(RunSettings run, CancellationToken token)
+    {
+        const string sql = """SELECT "Id", "SubscriptionId" FROM orders."Orders" WHERE "TenantId" = $1 AND "PaymentStatus" = 2 AND "ApprovalStatus" = 2 AND "CheckoutProviderSessionId" IS NOT NULL AND "SubscriptionId" IS NOT NULL""";
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(45));
+        var orders = new NpgsqlConnection(run.Database("orders"));
+        await using var lifetime = orders.ConfigureAwait(false);
+        await orders.OpenAsync(limit.Token).ConfigureAwait(false);
+        var count = 0;
+        foreach (var (tier, tenant) in run.Tenants)
+        {
+            var query = new NpgsqlCommand(sql, orders);
+            await using var queryLifetime = query.ConfigureAwait(false);
+            _ = query.Parameters.AddWithValue(tenant.ToString("D"));
+            var reader = await query.ExecuteReaderAsync(limit.Token).ConfigureAwait(false);
+            await using var readerLifetime = reader.ConfigureAwait(false);
+            while (await reader.ReadAsync(limit.Token).ConfigureAwait(false))
+            {
+                await BindPlacementAsync(run, tier, tenant, reader.GetGuid(0), reader.GetGuid(1), limit.Token).ConfigureAwait(false);
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    private static async Task BindPlacementAsync(RunSettings run, string tier, Guid tenantId, Guid orderId, Guid subscriptionId, CancellationToken token)
+    {
         var marker = run.Placements[tier].ToString("D");
-        _ = await MarkerAsync(run, tier, payment, marker, token).ConfigureAwait(false);
+        _ = await MarkerAsync(run, tier, tenantId, orderId, subscriptionId, marker, token).ConfigureAwait(false);
         if (string.Equals(tier, "dedicated", StringComparison.Ordinal))
         {
-            while (!await MarkerAsync(run, "standby", payment, marker, token).ConfigureAwait(false))
+            while (!await MarkerAsync(run, "standby", tenantId, orderId, subscriptionId, marker, token).ConfigureAwait(false))
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(250), token).ConfigureAwait(false);
             }
         }
-
-        return true;
     }
 
-    private static async Task<bool> MarkerAsync(RunSettings run, string target, Payment payment, string marker, CancellationToken token)
+    private static async Task<bool> MarkerAsync(RunSettings run, string target, Guid tenantId, Guid orderId, Guid subscriptionId, string marker, CancellationToken token)
     {
         const string insert = "INSERT INTO teck_commerce.placement_binding (tenant_id, order_id, subscription_id, placement_id) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING true";
         const string replay = "SELECT pg_is_in_recovery() FROM teck_commerce.placement_binding WHERE tenant_id=$1 AND order_id=$2 AND subscription_id=$3 AND placement_id=$4";
@@ -92,9 +125,9 @@ internal static class Provisioning
         await connection.OpenAsync(token).ConfigureAwait(false);
         var command = string.Equals(target, "standby", StringComparison.Ordinal) ? new NpgsqlCommand(replay, connection) : new NpgsqlCommand(insert, connection);
         await using var commandLifetime = command.ConfigureAwait(false);
-        _ = command.Parameters.AddWithValue(payment.TenantId);
-        _ = command.Parameters.AddWithValue(payment.OrderId);
-        _ = command.Parameters.AddWithValue(payment.SubscriptionId);
+        _ = command.Parameters.AddWithValue(tenantId);
+        _ = command.Parameters.AddWithValue(orderId);
+        _ = command.Parameters.AddWithValue(subscriptionId);
         _ = command.Parameters.AddWithValue(marker);
         return await command.ExecuteScalarAsync(token).ConfigureAwait(false) is true;
     }

@@ -6,6 +6,17 @@ namespace Teck.Cloud.AppHost;
 /// <summary>Runs noninteractive prerequisite probes without echoing runtime configuration.</summary>
 internal static class PreflightCommand
 {
+    internal static string Find(string tool)
+    {
+        var executable = OperatingSystem.IsWindows() ? tool + ".exe" : tool;
+        return (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Where(Path.IsPathFullyQualified)
+            .Select(directory => Path.Combine(directory, executable))
+            .FirstOrDefault(File.Exists)
+            ?? throw new FileNotFoundException(tool + " is required on an absolute PATH entry.");
+    }
+
     internal static async Task<string> RunAsync(string executable, string[] arguments, string guidance, CancellationToken cancellationToken)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

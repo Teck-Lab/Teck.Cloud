@@ -169,6 +169,23 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         ConfigureEdge("admin", "admin-gateway", AdminRealm);
     }
 
+    internal void UseSandbox(Dictionary<string, string> billing, string returnUrl)
+    {
+        if (!interactive)
+        {
+            throw new InvalidOperationException("Stripe sandbox is for interactive development only.");
+        }
+
+        billing["SuccessUrl"] = returnUrl;
+        billing["CancelUrl"] = returnUrl;
+        foreach (var (name, value) in billing)
+        {
+            _settings["orders"]["CommerceOrders__Stripe__" + name] = value;
+        }
+
+        _settings["storefront"]["CHECKOUT_ORIGIN"] = billing["CheckoutOrigin"];
+    }
+
     private static Dictionary<string, string> InitialSecrets()
     {
         var secrets = new Dictionary<string, string>(StringComparer.Ordinal);
