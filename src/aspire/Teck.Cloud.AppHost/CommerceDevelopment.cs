@@ -79,6 +79,7 @@ internal static class CommerceDevelopment
 
     private static async Task RunAsync(IDistributedApplicationBuilder builder, string directory)
     {
+        using var sandbox = StripeSandbox.FromConfiguration(builder.Configuration);
         var preview = Preview.FromEnvironment();
         var settings = new RunSettings(directory, string.Empty, omitTrust: false, interactive: true, requireMfa: preview is not null || builder.Configuration.GetValue<bool>("Commerce:RequireMfa"), preview: preview);
         using var development = DevelopmentCertificate();
@@ -88,12 +89,12 @@ internal static class CommerceDevelopment
         using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false };
         using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
         var provider = new Provider(settings, http);
-        var payment = CreatePaymentApp(development, settings, provider);
+        var payment = CreatePaymentApp(development, settings, sandbox is null ? provider : null);
         await using var paymentLifetime = payment.ConfigureAwait(false);
         await payment.StartAsync(CancellationToken.None).ConfigureAwait(false);
         settings.Payment = payment.Urls.Single();
         settings.Control = preview?.Origin("admin") ?? settings.Payment;
-        AddDashboardActions(builder, settings, provider);
+        AddDashboardActions(builder, settings, sandbox is null ? provider : null);
 
         var app = builder.Build();
         await using var lifetime = app.ConfigureAwait(false);
@@ -110,6 +111,12 @@ internal static class CommerceDevelopment
             await Readiness.DiscoveryAsync(http, settings, token).ConfigureAwait(false);
             await Realms.ProvisionAsync(settings, token).ConfigureAwait(false);
             settings.Configure();
+
+            if (sandbox is not null)
+            {
+                await sandbox.StartAsync(settings, builder.AppHostDirectory, preview?.Origin("storefront") ?? settings.Payment, payment.Lifetime.StopApplication, token).ConfigureAwait(false);
+            }
+
             await Provisioning.InitializeAsync(settings, (_, ct) => Task.WhenAll(StartAsync(app, "orders-migrate", ct), StartAsync(app, "licensing-migrate", ct)), token).ConfigureAwait(false);
             await Task.WhenAll(StartAsync(app, "orders", token), StartAsync(app, "licensing", token)).ConfigureAwait(false);
             await Task.WhenAll(
@@ -119,23 +126,23 @@ internal static class CommerceDevelopment
             // The first GET compiles each Next.js page. Use the bounded setup token for
             // that cold start without changing the timeout for API and gateway probes.
             using var pages = new HttpClient(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
-            await Task.WhenAll(StartEdgeAsync("storefront", "customer-gateway"), StartEdgeAsync("admin", "admin-gateway")).ConfigureAwait(false);
+            await Task.WhenAll(StartEdgeAsync(app, settings, http, pages, "storefront", "customer-gateway", token), StartEdgeAsync(app, settings, http, pages, "admin", "admin-gateway", token)).ConfigureAwait(false);
             ShowEndpoints(settings);
             preview?.Ready();
             await app.WaitForShutdownAsync(payment.Lifetime.ApplicationStopping).ConfigureAwait(false);
-
-            async Task StartEdgeAsync(string name, string gateway)
-            {
-                await Task.WhenAll(StartAsync(app, gateway, token), StartAsync(app, name + "-migrate", token)).ConfigureAwait(false);
-                await Readiness.WebAsync(http, settings.Origin(gateway, "https"), "/health/ready", token).ConfigureAwait(false);
-                await StartAsync(app, name, token).ConfigureAwait(false);
-                await Readiness.WebAsync(pages, settings.Origin(name), "/sign-in", token).ConfigureAwait(false);
-            }
         }
         finally
         {
             await app.StopAsync(CancellationToken.None).ConfigureAwait(false);
         }
+    }
+
+    private static async Task StartEdgeAsync(DistributedApplication app, RunSettings settings, HttpClient http, HttpClient pages, string name, string gateway, CancellationToken token)
+    {
+        await Task.WhenAll(StartAsync(app, gateway, token), StartAsync(app, name + "-migrate", token)).ConfigureAwait(false);
+        await Readiness.WebAsync(http, settings.Origin(gateway, "https"), "/health/ready", token).ConfigureAwait(false);
+        await StartAsync(app, name, token).ConfigureAwait(false);
+        await Readiness.WebAsync(pages, settings.Origin(name), "/sign-in", token).ConfigureAwait(false);
     }
 
     private static void ConfigureResources(IDistributedApplicationBuilder builder, string directory, RunSettings settings, Preview? preview)
@@ -146,7 +153,7 @@ internal static class CommerceDevelopment
         settings.Attach(builder);
     }
 
-    private static void AddDashboardActions(IDistributedApplicationBuilder builder, RunSettings settings, Provider provider)
+    private static void AddDashboardActions(IDistributedApplicationBuilder builder, RunSettings settings, Provider? provider)
     {
         _ = builder.AddParameter("commerce-password", settings.Secret("user"), secret: true);
         _ = builder.AddParameter("keycloak-password", settings.Secret("bootstrap"), secret: true);
@@ -159,7 +166,9 @@ internal static class CommerceDevelopment
         _ = builder.CreateResourceBuilder(builder.Resources.Single(r => string.Equals(r.Name, "orders", StringComparison.Ordinal)))
             .WithCommand("bind-placement", "Bind approved local placements", async context =>
             {
-                var count = await provider.BindApprovedAsync(context.CancellationToken).ConfigureAwait(false);
+                var count = provider is null
+                    ? await Provisioning.BindApprovedSandboxAsync(settings, context.CancellationToken).ConfigureAwait(false)
+                    : await provider.BindApprovedAsync(context.CancellationToken).ConfigureAwait(false);
                 return CommandResults.Success($"Approved placements bound: {count.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
             });
     }
@@ -193,13 +202,21 @@ internal static class CommerceDevelopment
         Console.WriteLine("Storefront " + settings.Origin("storefront") + " | Admin " + settings.Origin("admin") + " | Keycloak " + settings.Keycloak);
     }
 
-    private static WebApplication CreatePaymentApp(X509Certificate2 development, RunSettings settings, Provider provider)
+    private static WebApplication CreatePaymentApp(X509Certificate2 development, RunSettings settings, Provider? provider)
     {
         var web = WebApplication.CreateSlimBuilder();
         _ = web.Logging.ClearProviders();
         _ = web.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(development)));
         var payment = web.Build();
-        provider.Map(payment);
+        if (provider is null)
+        {
+            _ = payment.MapGet("/orders/{orderId:guid}", (Guid orderId) =>
+                Results.Redirect(settings.BrowserOrigin("storefront") + "/orders/" + orderId.ToString("D")));
+        }
+        else
+        {
+            provider.Map(payment);
+        }
 
         if (settings.RequireMfa)
         {

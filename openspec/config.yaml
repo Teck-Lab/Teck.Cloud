@@ -6,6 +6,11 @@ context: |
   AGENTS.md and the scoped instructions for each affected area. Verify existing
   contracts, callers, registrations, tests, and CI targets before choosing a design.
 
+  For database changes follow docs/development/database-migrations.md. Scaffold
+  EF migrations from the Infrastructure write DbContext with dotnet ef. Commit
+  the generated migration, designer and snapshot together. Wolverine owns its
+  PostgreSQL storage and provisions it in the same Host --migrate process.
+
   In planning, review, handoffs and execution, limit initial checks to tools the next
   step needs and the working branch declares. Read .NET SDK selection and roll-forward
   from global.json, Node and package manager constraints from package.json and the
@@ -91,6 +96,7 @@ rules:
     - Resolve questions that would change the contract, design, or task breakdown before tasks are finalized. State remaining deferrable questions explicitly.
 
   tasks:
+    - For schema changes include EF pending-model checks, generated migration review, and fresh, upgrade and repeat-run tests for the affected write database. Verify Wolverine resource setup separately from EF business migrations.
     - Keep UI iteration inside the feature. Track demonstrable implementation outcomes, including affected tests. Keep future PR, merge and deployment logistics outside the implementation checklist.
     - Give each child a focused local check and name any assembled proof reserved for the parent PR. Reuse required CI results for the same revision. A job skipped by scope is not evidence that a behavior passed.
     - Group implementation, tests, and documentation with the behavior they support. Each tracked task must name a feasible verification method at the smallest real boundary that can expose its defect.

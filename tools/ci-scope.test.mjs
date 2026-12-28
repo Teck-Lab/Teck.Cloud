@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import test from "node:test";
 import kind from "../tests/e2e/kubernetes/Kind.E2ETests/project.json" with { type: "json" };
-import { selectBackend, selectLanes, uncertainDeletion } from "./ci-scope.mjs";
+import { affectedTests, selectLanes, uncertainDeletion } from "./ci-scope.mjs";
 
 const pr = { eventName: "pull_request" };
 const push = { eventName: "push" };
-const empty = { images: [], aspire: [], static: [] };
+const empty = { integration: [], images: [], aspire: [], static: [] };
 
 const targets = {
+  integration: ["commerce"],
   images: ["keycloak-theme"],
   aspire: ["Identity.E2ETests"],
   static: ["SharedKernel.Infrastructure.IntegrationTests"],
@@ -50,7 +52,7 @@ test("transitive theme inputs select the deployed image and browser without back
     "src/packages/styles/theme.css",
     "src/packages/design-tokens/palette.json",
   ]) {
-    const plan = selectLanes([file], targets, "main", pr);
+    const plan = selectLanes([file], { ...targets, integration: [], static: [] }, "main", pr);
     assert.equal(plan.aspire, true);
     assert.equal(plan.web, true);
     assert.equal(plan.identity, true);
@@ -61,7 +63,7 @@ test("transitive theme inputs select the deployed image and browser without back
   }
 });
 
-test("mixed edits and unknown inputs keep backend checks, including a baseline-only edit", () => {
+test("mixed edits preserve Nx-selected backend checks", () => {
   for (const file of [
     "src/shared/Orders.cs",
     "tools/coverage-baseline.json",
@@ -85,7 +87,7 @@ test("only same-target integration PRs suppress KIND, not other affected lanes",
     assert.deepEqual(child.modes, []);
     assert.equal(child.kubernetes, false);
     assert.equal(child.aspire, true);
-    assert.equal(child.backend, !file.startsWith("deployment/"));
+    assert.equal(child.backend, true);
   }
   for (const base of ["main", "", "unexpected"]) {
     assert.deepEqual(
@@ -95,7 +97,7 @@ test("only same-target integration PRs suppress KIND, not other affected lanes",
   }
 });
 
-test("prose never selects KIND; machine contracts reach backend and only deployed consumers", () => {
+test("machine contracts run only their affected consumers", () => {
   for (const file of [
     "docs/testing/strategy.md",
     "docs/other.json",
@@ -116,6 +118,7 @@ test("prose never selects KIND; machine contracts reach backend and only deploye
     "contracts/dedicated-postgresql/events/v1/signalr-events.schema.json",
   ]) {
     const files = [file];
+    assert.equal(selectLanes(files, empty, "main", pr).backend, false);
     const plan = selectLanes(files, { ...targets, images: ["Orders"] }, "main", pr);
     assert.equal(plan.backend && plan.static && plan.aspire, true);
     assert.deepEqual(plan.modes, []);
@@ -269,15 +272,31 @@ test("preview scripts, tooling tests and prose do not start backend or identity 
   ]) {
     const plan = selectLanes(["tools/steel-preview.mjs", file], empty, "main", pr);
     assert.equal(plan.toolingOnly, false);
-    assert.equal(plan.backend, true);
+    assert.equal(plan.backend, false);
   }
+});
+
+test("candidate contracts select the verifier without selecting backend consumers", () => {
+  const files = [
+    "contracts/commerce/http/v1/admin-workspace.candidate.openapi.yaml",
+    "contracts/commerce/examples/v1/candidate-admin-workspace-empty.json",
+  ];
+  const projects = JSON.parse(
+    execFileSync(
+      "bun",
+      ["run", "nx", "show", "projects", "--affected", "--json", `--files=${files.join(",")}`],
+      { encoding: "utf8" },
+    ),
+  );
+  assert.deepEqual(
+    projects.filter((name) => name !== "teck-cloud"),
+    ["check-commerce-contract"],
+  );
 });
 
 const unit = "tests/unit/Core/Core.csproj";
 const orders = "tests/integration/Orders/Orders.csproj";
 const commerce = "tests/integration/Commerce/Commerce.csproj";
-const inventory = { unit: [unit], integration: [orders, commerce] };
-const source = "src/services/orders/Host/App.cs";
 const project = (root, target) => ({ data: { root, targets: { [target]: {} } } });
 const nodes = {
   Host: project("src/services/orders/Host", "build"),
@@ -285,54 +304,30 @@ const nodes = {
   Orders: project("tests/integration/Orders", "test:integration"),
   "custom-commerce": project("tests/integration/Commerce", "test:integration"),
 };
-function subset(files, affected, graph = nodes, head = files) {
-  return selectBackend(files, inventory, graph, new Set(affected), new Set(head));
-}
-test("affected projects map by root even when the Nx name differs from the csproj", () => {
-  assert.deepEqual(subset([source], ["Host", "custom-commerce"]), {
-    unit: [],
-    integration: [commerce],
-  });
-  assert.deepEqual(subset([source, "docs/guide.md"], ["Host", "Core", "Orders"]), {
-    unit: [unit],
-    integration: [orders],
-  });
-  assert.deepEqual(subset(["tests/unit/Core/A.cs"], ["Core"]), { unit: [unit], integration: [] });
-  assert.deepEqual(subset(["tests/integration/Orders/T.cs"], ["Orders"]), {
-    unit: [],
-    integration: [orders],
-  });
-});
-test("shared, deleted, unmapped and ambiguous inputs preserve complete test coverage", () => {
-  for (const file of [
-    "src/shared/SharedKernel.Core/Core.cs",
-    "Directory.Build.props",
-    "src/services/orders/Host/Host.csproj",
-    "tools/ci-scope.mjs",
-    "contracts/x.proto",
-    "src/services/Unmapped/File.cs",
-    "tests/fixtures/Fixture.cs",
-  ]) {
-    assert.deepEqual(subset([source, file], ["Host", "Orders"]), inventory, file);
-  }
-  assert.deepEqual(subset([source], ["Host", "Orders"], nodes, []), inventory);
-  assert.deepEqual(subset([source], ["Orders"]), inventory);
-  assert.deepEqual(subset([source], ["Host"]), inventory);
-  assert.deepEqual(
-    subset([source], ["Host", "Orders"], { ...nodes, Core: project("tests/unit/Core", "wrong") }),
-    inventory,
-  );
-  assert.deepEqual(
-    subset([source], ["Host", "Orders"], { ...nodes, duplicate: nodes.Core }),
-    inventory,
+test("Nx test targets select only affected owners, including custom project names", () => {
+  const integration = (names, graph = nodes) =>
+    affectedTests([orders, commerce], "test:integration", graph, new Set(names));
+  assert.deepEqual(integration(["Host", "custom-commerce"]), [commerce]);
+  assert.deepEqual(integration(["Orders"]), [orders]);
+  assert.deepEqual(integration(["teck-cloud", "check-commerce-contract"]), []);
+  assert.deepEqual(integration([]), []);
+  assert.deepEqual(affectedTests([unit], "test", nodes, new Set(["Core"])), [unit]);
+  assert.throws(() => integration([], { ...nodes, duplicate: nodes.Core }), /Ambiguous/);
+  assert.throws(() => integration([], { Orders: nodes.Orders }), /Missing Nx/);
+  assert.throws(
+    () => integration([], { ...nodes, Orders: project("tests/integration/Orders", "test") }),
+    /Missing Nx/,
   );
 });
 
 test("a real project hit or uncertain deletion takes priority over a tooling shortcut", () => {
   const files = ["tools/steel-preview.mjs"];
-  assert.equal(selectLanes(files, { ...empty, affectedProject: true }, "main", pr).backend, true);
   assert.equal(
-    selectLanes(files, empty, "main", { ...pr, uncertainPlatformImpact: true }).backend,
-    true,
+    selectLanes(files, { ...empty, affectedProject: true }, "main", pr).toolingOnly,
+    false,
+  );
+  assert.equal(
+    selectLanes(files, empty, "main", { ...pr, uncertainPlatformImpact: true }).toolingOnly,
+    false,
   );
 });

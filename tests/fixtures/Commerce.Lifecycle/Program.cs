@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Aspire.Hosting.Testing;
+using Npgsql;
 using Teck.Cloud.Commerce.Licensing.Host;
 using Teck.Cloud.Commerce.Orders.Host;
 
@@ -167,11 +168,47 @@ internal static class Program
         await OrdersHost.MigrateAsync(
             [
                 "--migrate",
-                "--ConnectionStrings:orders=" + run.Database("orders"),
+                "--ConnectionStrings:orders=" + run.ServiceDatabase("orders", migrate: true),
                 "--CommerceOrders:MessagingSchema=" + RunSettings.OrdersMessagingSchema,
             ],
             token).ConfigureAwait(false);
-        await LicensingHost.MigrateAsync(["--migrate", "--ConnectionStrings:LicensingWrite=" + run.Database("licensing")], token).ConfigureAwait(false);
+        await LicensingHost.MigrateAsync(["--migrate", "--ConnectionStrings:LicensingWrite=" + run.ServiceDatabase("licensing", migrate: true)], token).ConfigureAwait(false);
+
+        // Exercise the real Aspire roles only in the assembled test fixture.
+        await VerifyDatabaseRolesAsync(run, "orders", "licensing", token).ConfigureAwait(false);
+        await VerifyDatabaseRolesAsync(run, "licensing", "orders", token).ConfigureAwait(false);
+    }
+
+    private static async Task VerifyDatabaseRolesAsync(RunSettings run, string service, string other, CancellationToken token)
+    {
+        foreach (var migrate in new[] { false, true })
+        {
+            var settings = new NpgsqlConnectionStringBuilder(run.ServiceDatabase(service, migrate)) { Database = other };
+            var sibling = new NpgsqlConnection(settings.ConnectionString);
+            await using var lifetime = sibling.ConfigureAwait(false);
+            try
+            {
+                await sibling.OpenAsync(token).ConfigureAwait(false);
+                throw new InvalidOperationException($"A {service} login could connect to {other}.");
+            }
+            catch (PostgresException ex) when (string.Equals(ex.SqlState, PostgresErrorCodes.InsufficientPrivilege, StringComparison.Ordinal))
+            {
+                // Authentication succeeded and PostgreSQL denied CONNECT.
+            }
+        }
+
+        var runtime = new NpgsqlConnection(run.ServiceDatabase(service));
+        await using var runtimeLifetime = runtime.ConfigureAwait(false);
+        await runtime.OpenAsync(token).ConfigureAwait(false);
+        var command = runtime.CreateCommand();
+        await using var commandLifetime = command.ConfigureAwait(false);
+        command.CommandText = "SELECT has_database_privilege(current_database(), 'CREATE') OR " +
+            "EXISTS (SELECT FROM pg_namespace WHERE has_schema_privilege(oid, 'CREATE')) OR " +
+            """has_table_privilege('public."__EFMigrationsHistory"', 'INSERT,UPDATE,DELETE')""";
+        if (await command.ExecuteScalarAsync(token).ConfigureAwait(false) is not false)
+        {
+            throw new InvalidOperationException($"The {service} runtime can modify schema or migration history.");
+        }
     }
 
     private static async Task StartEdgeAsync(DistributedApplication app, RunSettings run, HttpClient http, string name, string gateway, CancellationToken token)
