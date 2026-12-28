@@ -13,6 +13,7 @@ using Teck.Cloud.Commerce.Orders.Domain.Aggregates.PlacementProbe;
 using Teck.Cloud.Commerce.Orders.Domain.Aggregates.ProviderEvent;
 using Teck.Cloud.Commerce.Orders.Domain.Aggregates.Reconciliation;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
+using Teck.Cloud.Commerce.Orders.Infrastructure.Security;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Work;
 
 namespace Teck.Cloud.Commerce.Orders.Infrastructure;
@@ -52,6 +53,9 @@ public static class DependencyInjection
         _ = services.AddReadRepository<OrderAuditReadModel, Guid, OrdersReadDbContext>();
         _ = services.AddReadRepository<BasketReadModel, Guid, OrdersReadDbContext>();
         _ = services.AddSingleton<IOrderCursorCodec, HmacOrderCursorCodec>();
+        _ = services.AddSingleton<IStaffDiscoveryCursorCodec, HmacStaffDiscoveryCursorCodec>();
+        _ = services.AddScoped<IStaffGrantReader, StaffGrantReader>();
+        _ = services.AddScoped<IStaffOrganizationDirectory, KeycloakStaffOrganizationDirectory>();
         _ = services.AddScoped<ICheckoutIntentLock, AdvisoryCheckoutIntentLock>();
         _ = services.AddScoped<ProbeWorkStore>();
         _ = services.AddScoped<ReconciliationJobStore>();

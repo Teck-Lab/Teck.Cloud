@@ -219,6 +219,38 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     /// <summary>Gets or sets an externally owned stack disposed with this fixture.</summary>
     internal IAsyncDisposable? AttachedStack { get; set; }
 
+    /// <summary>Creates one disposable organization for an isolated discovery test.</summary>
+    /// <param name="alias">The unique organization alias.</param>
+    /// <param name="name">The canonical organization display name.</param>
+    /// <param name="enabled">Whether the organization is active.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>The immutable organization identifier.</returns>
+    public async Task<Guid> CreateDisposableOrganizationAsync(
+        string alias,
+        string name,
+        bool enabled = true,
+        CancellationToken cancellationToken = default)
+    {
+        using var created = await PostAsync("organizations", new JsonObject { ["name"] = name, ["alias"] = alias, ["enabled"] = enabled }, cancellationToken).ConfigureAwait(false);
+        _ = created;
+        using var organizations = await GetAsync("organizations", cancellationToken).ConfigureAwait(false);
+        var id = organizations.RootElement.EnumerateArray()
+            .Single(item => string.Equals(item.GetProperty("alias").GetString(), alias, StringComparison.Ordinal))
+            .GetProperty("id").GetString();
+        return Guid.Parse(id!);
+    }
+
+    /// <summary>Deletes one disposable organization created for an isolated test.</summary>
+    /// <param name="organizationId">The disposable organization identifier.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>The cleanup task.</returns>
+    public async Task DeleteDisposableOrganizationAsync(Guid organizationId, CancellationToken cancellationToken = default)
+    {
+        await EnsureAdminTokenAsync(cancellationToken).ConfigureAwait(false);
+        using var response = await _http.DeleteAsync(AdminUri("organizations/" + organizationId.ToString("D")), cancellationToken).ConfigureAwait(false);
+        _ = response.EnsureSuccessStatusCode();
+    }
+
     /// <inheritdoc/>
     public async ValueTask InitializeAsync()
     {

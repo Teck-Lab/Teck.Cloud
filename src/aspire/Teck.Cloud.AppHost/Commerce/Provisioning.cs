@@ -1,4 +1,6 @@
+using System.Net.Http.Headers;
 using System.Net.Sockets;
+using System.Text.Json;
 using Npgsql;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Exceptions;
@@ -9,6 +11,10 @@ internal static class Provisioning
 {
     private const string CreateRole = "DO $do$ BEGIN EXECUTE format('CREATE ROLE %I LOGIN PASSWORD %L'," +
         "current_setting('fixture.login'), current_setting('fixture.pass')); END $do$;";
+
+    private const string FixtureActor = "commerce-aspire-fixture";
+
+    private const string FixtureReason = "synthetic disposable Aspire staff grant";
 
     private const string OrdersGrants =
         "CREATE SCHEMA orders; CREATE SCHEMA orders_messaging; " +
@@ -82,7 +88,107 @@ internal static class Provisioning
         }
 
         await migrate(run, token).ConfigureAwait(false);
+        await SeedStaffGrantsAsync(run, token).ConfigureAwait(false);
         await DeclareAsync(run, token).ConfigureAwait(false);
+    }
+
+    private static async Task SeedStaffGrantsAsync(RunSettings run, CancellationToken token)
+    {
+        using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false };
+        using var http = new HttpClient(handler) { BaseAddress = new Uri(run.Keycloak) };
+        using var bootstrap = new FormUrlEncodedContent(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["grant_type"] = "password",
+            ["client_id"] = "admin-cli",
+            ["username"] = "admin",
+            ["password"] = run.Secret("bootstrap"),
+        });
+        using var response = await http.PostAsync("/realms/master/protocol/openid-connect/token", bootstrap, token).ConfigureAwait(false);
+        _ = response.EnsureSuccessStatusCode();
+        using var payload = await JsonDocument.ParseAsync(
+            await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false),
+            cancellationToken: token).ConfigureAwait(false);
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", payload.RootElement.GetProperty("access_token").GetString());
+        var issuer = (run.Issuer + "/realms/" + RunSettings.AdminRealm).TrimEnd('/');
+        var orders = new NpgsqlConnection(run.Database("orders"));
+        await using var lifetime = orders.ConfigureAwait(false);
+        await orders.OpenAsync(token).ConfigureAwait(false);
+        var expected = new HashSet<(string Issuer, string Subject, string TenantId, string Permission)>();
+        foreach (var tier in new[] { "shared", "dedicated" })
+        {
+            var tenantId = run.Tenants[tier].ToString("D");
+            var staff = await UserIdAsync(http, tier + "-staff", token).ConfigureAwait(false);
+            var reader = await UserIdAsync(http, tier + "-reader", token).ConfigureAwait(false);
+            foreach (var permission in new[] { "CommerceOrdersRead", "CommerceOrdersDecide", "CommercePlacementRecord" })
+            {
+                await GrantAsync(orders, issuer, staff, tenantId, permission, token).ConfigureAwait(false);
+                _ = expected.Add((issuer, staff, tenantId, permission));
+            }
+
+            await GrantAsync(orders, issuer, reader, tenantId, "CommerceOrdersRead", token).ConfigureAwait(false);
+            _ = expected.Add((issuer, reader, tenantId, "CommerceOrdersRead"));
+        }
+
+        var actual = await GrantsAsync(orders, token).ConfigureAwait(false);
+        if (!actual.SetEquals(expected))
+        {
+            throw new InvalidOperationException("Synthetic Aspire staff grants did not match the approved fixture roster.");
+        }
+    }
+
+    private static async Task<string> UserIdAsync(HttpClient http, string username, CancellationToken token)
+    {
+        var path = "/admin/realms/" + RunSettings.AdminRealm + "/users?exact=true&username=" + Uri.EscapeDataString(username);
+        using var response = await http.GetAsync(path, token).ConfigureAwait(false);
+        _ = response.EnsureSuccessStatusCode();
+        using var document = await JsonDocument.ParseAsync(
+            await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false),
+            cancellationToken: token).ConfigureAwait(false);
+        var users = document.RootElement.EnumerateArray().ToArray();
+        return users.Length == 1
+            && string.Equals(users[0].GetProperty("username").GetString(), username, StringComparison.Ordinal)
+            && users[0].TryGetProperty("id", out var id)
+            && id.GetString() is { Length: > 0 } subject
+                ? subject
+                : throw new InvalidOperationException("The disposable Aspire staff user is missing.");
+    }
+
+    private static async Task GrantAsync(
+        NpgsqlConnection connection,
+        string issuer,
+        string subject,
+        string tenantId,
+        string permission,
+        CancellationToken token)
+    {
+        const string sql = "SELECT orders.grant_staff_permission($1, $2, $3, $4, $5, $6)";
+        var command = new NpgsqlCommand(sql, connection);
+        await using var lifetime = command.ConfigureAwait(false);
+        _ = command.Parameters.AddWithValue(FixtureActor);
+        _ = command.Parameters.AddWithValue(FixtureReason);
+        _ = command.Parameters.AddWithValue(issuer);
+        _ = command.Parameters.AddWithValue(subject);
+        _ = command.Parameters.AddWithValue(tenantId);
+        _ = command.Parameters.AddWithValue(permission);
+        _ = await command.ExecuteScalarAsync(token).ConfigureAwait(false);
+    }
+
+    private static async Task<HashSet<(string Issuer, string Subject, string TenantId, string Permission)>> GrantsAsync(
+        NpgsqlConnection connection,
+        CancellationToken token)
+    {
+        const string sql = "SELECT \"Issuer\", \"Subject\", \"TenantId\", \"Permission\" FROM orders.\"StaffGrants\"";
+        var command = new NpgsqlCommand(sql, connection);
+        await using var lifetime = command.ConfigureAwait(false);
+        var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
+        await using var readerLifetime = reader.ConfigureAwait(false);
+        var grants = new HashSet<(string Issuer, string Subject, string TenantId, string Permission)>();
+        while (await reader.ReadAsync(token).ConfigureAwait(false))
+        {
+            _ = grants.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3)));
+        }
+
+        return grants;
     }
 
     internal static async Task<bool> TryBindAsync(RunSettings run, string tier, Payment payment, CancellationToken token)

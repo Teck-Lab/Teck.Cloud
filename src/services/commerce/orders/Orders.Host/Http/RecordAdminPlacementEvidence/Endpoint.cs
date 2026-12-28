@@ -33,7 +33,8 @@ public sealed class RecordAdminPlacementEvidenceEndpoint(IMessageBus bus, Operat
             .ProducesProblem(503)
             .RequireProtectedResource("placement-evidence", "record")
             .WithName("recordAdminPlacementEvidence")
-            .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.PlacementRecordPolicy)));
+            .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.PlacementRecordPolicy))
+            .WithMetadata(new StaffGrantRequirement(CommerceAuth.PlacementRecordPermission, "tenantId", Operation: null)));
     }
 
     /// <inheritdoc/>

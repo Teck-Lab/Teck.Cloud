@@ -1,5 +1,9 @@
 using Microsoft.Extensions.DependencyInjection;
 using Teck.Cloud.Commerce.Orders.Application.Catalog;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetAdminWorkspace.V1;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Features.ListAdminOrderWorkQueue.V1;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Features.ResolveAdminOrder.V1;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Features.SearchAdminOrganizations.V1;
 
 namespace Teck.Cloud.Commerce.Orders.Application;
 
@@ -13,6 +17,10 @@ public static class DependencyInjection
     {
         ArgumentNullException.ThrowIfNull(services);
         _ = services.AddSingleton<CatalogService>();
+        _ = services.AddScoped<SearchAdminOrganizationsService>();
+        _ = services.AddScoped<GetAdminWorkspaceService>();
+        _ = services.AddScoped<ResolveAdminOrderService>();
+        _ = services.AddScoped<ListAdminOrderWorkQueueService>();
         return services;
     }
 }

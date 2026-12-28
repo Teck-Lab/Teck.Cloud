@@ -30,7 +30,8 @@ public sealed class GetAdminCommerceOrderEndpoint(IMessageBus bus) : Endpoint<Or
             .ProducesProblem(503)
             .RequireProtectedResource("admin-orders", "read")
             .WithName("getAdminCommerceOrder")
-            .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.OrdersReadPolicy)));
+            .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.OrdersReadPolicy))
+            .WithMetadata(new StaffGrantRequirement(CommerceAuth.OrdersReadPermission, "tenantId", Operation: null)));
     }
 
     /// <inheritdoc/>

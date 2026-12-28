@@ -11,8 +11,10 @@ namespace Orders.IntegrationTests;
 /// <summary>Runs only the real Orders host with disposable dependencies and a typed Licensing boundary.</summary>
 /// <param name="keycloak">The shared disposable identity provider.</param>
 /// <param name="suite">Optional servers for private per-test databases, cache and queues.</param>
-internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, OrdersDatabaseFixture? suite) : IAsyncDisposable
+/// <param name="clock">Optional fixed application clock for deterministic discovery assertions.</param>
+internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, OrdersDatabaseFixture? suite, TimeProvider? clock) : IAsyncDisposable
 {
+    private readonly TimeProvider? _clock = clock;
     private OwnedLoopbackListener? _grpc;
     private OwnedLoopbackListener? _http;
     private OrdersLicensingServer? _licensing;
@@ -61,40 +63,18 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, OrdersData
         return CommerceFixtureCleanup.DisposeAsync(_orders, _licensing, _http, _grpc, Stripe, Redis, Rabbit, Postgres);
     }
 
-    internal static async Task<OrdersHarness> StartAsync(CommerceKeycloakFixture keycloak, CancellationToken cancellationToken, OrdersDatabaseFixture? suite = null)
-    {
-        var harness = new OrdersHarness(keycloak, suite);
-        try
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            await Task.WhenAll(
-                harness.Postgres.InitializeAsync().AsTask(),
-                harness.Redis.InitializeAsync().AsTask(),
-                harness.Rabbit.InitializeAsync().AsTask(),
-                harness.Stripe.InitializeAsync().AsTask()).ConfigureAwait(false);
-            if (suite is null)
-            {
-                await harness.MigrateOrdersAsync(cancellationToken).ConfigureAwait(false);
-            }
+    internal static Task<OrdersHarness> StartAsync(
+        CommerceKeycloakFixture keycloak,
+        CancellationToken cancellationToken,
+        OrdersDatabaseFixture? suite = null) =>
+        StartCoreAsync(keycloak, suite, clock: null, cancellationToken);
 
-            harness._grpc = await OwnedLoopbackListener.AllocateAsync(cancellationToken).ConfigureAwait(false);
-            harness._http = await OwnedLoopbackListener.AllocateAsync(cancellationToken).ConfigureAwait(false);
-            harness._licensing = await OrdersLicensingServer.StartAsync(harness.Licenses, cancellationToken).ConfigureAwait(false);
-            harness._orders = await CommerceHost.StartAsync(
-                args => harness.Build(args, harness.OrdersBind, harness.HttpBind),
-                harness.Arguments(),
-                harness.OrdersHttpAddress,
-                harness.OrdersAddress,
-                cancellationToken).ConfigureAwait(false);
-            await OrdersLicenseDelivery.BindAsync(harness, cancellationToken).ConfigureAwait(false);
-            return harness;
-        }
-        catch (Exception failure)
-        {
-            await CommerceFixtureCleanup.AfterFailureAsync(failure, harness).ConfigureAwait(false);
-            throw;
-        }
-    }
+    internal static Task<OrdersHarness> StartWithClockAsync(
+        CommerceKeycloakFixture keycloak,
+        TimeProvider clock,
+        CancellationToken cancellationToken,
+        OrdersDatabaseFixture? suite = null) =>
+        StartCoreAsync(keycloak, suite, clock, cancellationToken);
 
     internal static Task MigrateAsync(CommercePostgresFixture postgres, CancellationToken cancellationToken) => OrdersHostApi.MigrateAsync(
         [
@@ -160,6 +140,47 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, OrdersData
         ],
         cancellationToken);
 
+    private static async Task<OrdersHarness> StartCoreAsync(
+        CommerceKeycloakFixture keycloak,
+        OrdersDatabaseFixture? suite,
+        TimeProvider? clock,
+        CancellationToken cancellationToken)
+    {
+        var harness = new OrdersHarness(keycloak, suite, clock);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await Task.WhenAll(
+                harness.Postgres.InitializeAsync().AsTask(),
+                harness.Redis.InitializeAsync().AsTask(),
+                harness.Rabbit.InitializeAsync().AsTask(),
+                harness.Stripe.InitializeAsync().AsTask()).ConfigureAwait(false);
+            if (suite is null)
+            {
+                await harness.MigrateOrdersAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            await CommerceStaffGrants.SeedStandardAsync(keycloak, harness.Postgres.Orders.ConnectionString, cancellationToken).ConfigureAwait(false);
+
+            harness._grpc = await OwnedLoopbackListener.AllocateAsync(cancellationToken).ConfigureAwait(false);
+            harness._http = await OwnedLoopbackListener.AllocateAsync(cancellationToken).ConfigureAwait(false);
+            harness._licensing = await OrdersLicensingServer.StartAsync(harness.Licenses, cancellationToken).ConfigureAwait(false);
+            harness._orders = await CommerceHost.StartAsync(
+                args => harness.Build(args, harness.OrdersBind, harness.HttpBind),
+                harness.Arguments(),
+                harness.OrdersHttpAddress,
+                harness.OrdersAddress,
+                cancellationToken).ConfigureAwait(false);
+            await OrdersLicenseDelivery.BindAsync(harness, cancellationToken).ConfigureAwait(false);
+            return harness;
+        }
+        catch (Exception failure)
+        {
+            await CommerceFixtureCleanup.AfterFailureAsync(failure, harness).ConfigureAwait(false);
+            throw;
+        }
+    }
+
     private WebApplication Build(string[] args, OwnedLoopbackListener grpc, OwnedLoopbackListener http)
     {
         _ = OrdersLogs.BeginStart();
@@ -170,6 +191,10 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, OrdersData
                 .SetMinimumLevel(LogLevel.Information)
                 .AddProvider(OrdersLogs)));
             Store.Attach(services);
+            if (_clock is not null)
+            {
+                _ = services.AddSingleton<TimeProvider>(_clock);
+            }
         });
     }
 }

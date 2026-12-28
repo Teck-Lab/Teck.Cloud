@@ -248,6 +248,7 @@ public static class OrdersHost
         _ = app.UseForwardedHeaders();
         _ = app.UseAuthentication();
         _ = app.UseAuthorization();
+        _ = app.UseMiddleware<StaffGrantGuardMiddleware>();
         _ = app.UseMiddleware<OperationScopeMiddleware>();
         app.UseServiceApi(static options => options.AddSerializerContextsFromTeck_Cloud_Commerce_Orders_Host());
         app.MapFoundationHealth();
