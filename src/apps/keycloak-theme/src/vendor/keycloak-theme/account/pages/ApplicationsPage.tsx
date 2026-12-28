@@ -19,8 +19,7 @@ export default function ApplicationsPage({
 
     // Set document title
     useEffect(() => {
-        const titleText = typeof title === "string" ? title.replace(/<[^>]*>/g, "") : title;
-        document.title = titleText || "Applications";
+        document.title = title.trim() || "Applications";
     }, [title]);
 
     return (

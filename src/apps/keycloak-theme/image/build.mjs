@@ -1,6 +1,16 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+} from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,22 +38,45 @@ if (process.env.TECK_PREVIEW_RUN) {
 
 export function fingerprintTree(root, paths) {
   const hash = createHash("sha256");
-  const visit = (path) => {
-    const stat = lstatSync(path);
-    if (stat.isDirectory()) {
-      for (const entry of readdirSync(path, { withFileTypes: true }).sort((a, b) =>
+  const visit = (path, entry) => {
+    if (entry.isDirectory()) {
+      for (const child of readdirSync(path, { withFileTypes: true }).sort((a, b) =>
         a.name.localeCompare(b.name, "en"),
       )) {
-        if (!generatedDirectories.has(entry.name)) visit(join(path, entry.name));
+        if (!generatedDirectories.has(child.name)) visit(join(path, child.name), child);
       }
       return;
     }
     hash.update(relative(root, path).replaceAll("\\", "/"));
     hash.update("\0");
-    hash.update(stat.isSymbolicLink() ? readlinkSync(path) : readFileSync(path));
+    if (entry.isSymbolicLink()) {
+      hash.update(readlinkSync(path));
+    } else {
+      if (!entry.isFile()) throw new Error(`Unsupported fingerprint input: ${path}`);
+      const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const opened = fstatSync(fd, { bigint: true });
+        // The directory entry may be stale. Only read the descriptor if it still names this file.
+        const current = lstatSync(path, { bigint: true });
+        if (
+          !opened.isFile() ||
+          !current.isFile() ||
+          opened.dev !== current.dev ||
+          opened.ino !== current.ino
+        ) {
+          throw new Error(`Fingerprint input changed: ${path}`);
+        }
+        hash.update(readFileSync(fd));
+      } finally {
+        closeSync(fd);
+      }
+    }
     hash.update("\0");
   };
-  for (const path of [...paths].sort()) visit(join(root, path));
+  for (const input of [...paths].sort()) {
+    const path = join(root, input);
+    visit(path, lstatSync(path));
+  }
   return hash.digest("hex");
 }
 

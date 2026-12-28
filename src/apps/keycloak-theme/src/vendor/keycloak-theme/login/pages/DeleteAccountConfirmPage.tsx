@@ -1,3 +1,4 @@
+import { messageText } from "#message-text";
 import { type KcContext } from "../KcContext";
 import { useI18n } from "../i18n";
 import { KcForm, KcButton, KcCard, KcAlert } from "../components";
@@ -18,8 +19,7 @@ export default function DeleteAccountConfirmPage({
 
     // Set document title
     useEffect(() => {
-        const titleText = typeof title === "string" ? title.replace(/<[^>]*>/g, "") : title;
-        document.title = titleText || "Delete Account";
+        document.title = messageText(title) || "Delete Account";
     }, [title]);
 
     return (
