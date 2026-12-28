@@ -2151,6 +2151,52 @@ test("checker rejects a staged admin catalog example missing productFamilyId", (
   );
 });
 
+test("checker rejects a staged admin catalog response schema sibling that invalidates the example", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+        document.paths["/v1/admin/commerce/tenants/{tenantId}/catalog"].get.responses[
+          "200"
+        ].content["application/json"].schema.type = "array";
+      }),
+    "staged response schema sibling",
+    /proposed admin catalog amendment AdminCatalog example: \$ must be array/u,
+  );
+});
+
+test("checker rejects a constrained staged ProductFamilyId const", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+        document.components.schemas.ProductFamilyId.const = "postgresql";
+      }),
+    "staged ProductFamilyId const",
+    /proposed admin catalog amendment ProductFamilyId must remain extensible, not be restricted by const/u,
+  );
+});
+
+test("checker rejects narrowing the staged TenantId to particular UUIDs", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+        document.components.schemas.TenantId.enum = ["0f0e0d0c-0b0a-4999-8877-665544332211"];
+      }),
+    "staged TenantId UUID narrowing",
+    /proposed admin catalog amendment TenantId must remain an unrestricted lowercase UUID, not an enum of particular UUIDs/u,
+  );
+});
+
+test("checker rejects unprotected drift in the staged admin catalog wire shape", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+        document.components.schemas.Money.properties.amountMinor.multipleOf = 500;
+      }),
+    "staged wire structure drift",
+    /proposed admin catalog amendment structural digest [0-9a-f]{64} must equal the agreed staged OpenAPI structure/u,
+  );
+});
+
 test("checker rejects activating the staged staff catalog operation before PF-2", () => {
   expectRejected(
     (directory) =>

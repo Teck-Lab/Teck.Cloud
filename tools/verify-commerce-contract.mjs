@@ -561,6 +561,11 @@ const FROZEN_OPENAPI_STRUCTURE_DIGESTS = new Map([
 // route, permission, error inventory, topology, documentation or codegen entry
 // until PF-2 activates it.
 const PROPOSED_ADMIN_CATALOG_FILE = "proposed-admin-catalog.openapi.yaml";
+// Exact structural pin for the staged amendment. No description leaves are
+// excluded because the whole proposed document is the agreed wire amendment
+// and may not drift before PF-2 promotes or removes it.
+const PROPOSED_ADMIN_CATALOG_STRUCTURE_SHA256 =
+  "d54372ecbed43cb5d11aa80d6fd48c49787acdebea330cf7de00ce3338696cee";
 const PRODUCT_FAMILY_PATTERN = "^[a-z][a-z0-9-]{0,63}$";
 const FIXTURE_OFFER_BY_TIER = new Map([
   ["shared", "postgres-shared-monthly"],
@@ -3399,6 +3404,16 @@ export function verifyCommerceContract({
       "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
       `${label} TenantId must preserve the lowercase UUID shape`,
     );
+    assert.equal(
+      Object.hasOwn(tenantSchema ?? {}, "enum"),
+      false,
+      `${label} TenantId must remain an unrestricted lowercase UUID, not an enum of particular UUIDs`,
+    );
+    assert.equal(
+      Object.hasOwn(tenantSchema ?? {}, "const"),
+      false,
+      `${label} TenantId must remain an unrestricted lowercase UUID, not a single const value`,
+    );
     assert.deepEqual(
       Object.keys(operation.responses ?? {}).sort(),
       ["200", "400", "401", "403", "503"],
@@ -3463,7 +3478,7 @@ export function verifyCommerceContract({
       for (const [slot, example] of exampleSlots) {
         const exampleLabel = `${label} ${status} example ${slot}`;
         const value = resolveExampleValue(stagedOpenApi, example, exampleLabel);
-        assertMatches(stagedOpenApi, { $ref: "#/components/schemas/Problem" }, value, exampleLabel);
+        assertMatches(stagedOpenApi, media?.schema, value, exampleLabel);
         assert.equal(value.status, Number(status), `${exampleLabel} status must match ${status}`);
         assert.equal(value.code, code, `${exampleLabel} code must be ${code}`);
         codes.add(value.code);
@@ -3509,6 +3524,11 @@ export function verifyCommerceContract({
       Object.hasOwn(schemas.ProductFamilyId ?? {}, "enum"),
       false,
       `${label} ProductFamilyId must not be an enum`,
+    );
+    assert.equal(
+      Object.hasOwn(schemas.ProductFamilyId ?? {}, "const"),
+      false,
+      `${label} ProductFamilyId must remain extensible, not be restricted by const`,
     );
     assert.deepEqual(
       schemas.CatalogResponse?.required,
@@ -3603,7 +3623,7 @@ export function verifyCommerceContract({
     );
     assertMatches(
       stagedOpenApi,
-      { $ref: "#/components/schemas/CatalogResponse" },
+      successMedia?.schema,
       adminCatalogExample,
       `${label} AdminCatalog example`,
     );
@@ -3647,6 +3667,14 @@ export function verifyCommerceContract({
         `${label}: active ${name} OpenAPI must not expose getAdminCommerceCatalog before PF-2`,
       );
     }
+    const stagedStructure = createHash("sha256")
+      .update(JSON.stringify(canonicalStructure(stagedOpenApi, new Set())))
+      .digest("hex");
+    assert.equal(
+      stagedStructure,
+      PROPOSED_ADMIN_CATALOG_STRUCTURE_SHA256,
+      `${label} structural digest ${stagedStructure} must equal the agreed staged OpenAPI structure ${PROPOSED_ADMIN_CATALOG_STRUCTURE_SHA256}; any unapproved change to the staged wire shape is structural drift`,
+    );
   }
 
   // Structural freeze of the two published OpenAPI documents. This runs after
