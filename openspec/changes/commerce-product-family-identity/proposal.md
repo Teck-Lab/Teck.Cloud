@@ -23,4 +23,4 @@ Commerce currently identifies PostgreSQL offers by checkout selection and deploy
 
 ## Impact
 
-Teck.Cloud only. Orders owns classification and purchase history, the customer and Admin gateways carry additive v1 contracts, and Admin and Storefront own their generated consumers. The work includes an additive Orders migration, a versioned contract agreement, and one assembled verification of the existing two-tier journey. Coordination owns implementation and final integration after independent plan review.
+Teck.Cloud only. Orders owns classification and purchase history, the customer and Admin gateways carry the additive v1 contracts, and Admin and Storefront own their generated consumers. The v1 agreement is already complete in #157. This revision retains that agreement after sync PR #170, reconciles the existing Orders implementation PR #166 with the current migration and fixture rules, and keeps Admin and assembled verification in their existing stages. No provider, price-seed or rollout changes. Coordination owns implementation handoff and final integration after independent plan review.
