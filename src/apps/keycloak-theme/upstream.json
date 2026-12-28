@@ -92,6 +92,118 @@
     {
       "file": "login/components/KcCard.tsx",
       "upstreamSha256": "bc9ff42a47598e015e85c8e0ae8e947f3892d0650c63b2dc36531e961a440a48"
+    },
+    {
+      "file": "account/pages/ApplicationsPage.tsx",
+      "upstreamSha256": "fdf2b3f4079a28be0552ff17804967d5bd894aafa02ff3b8b11b055aee1cb335"
+    },
+    {
+      "file": "account/pages/FederatedIdentityPage.tsx",
+      "upstreamSha256": "90a355c4f9d229b7dc240f0caa53d05121defc66622d7dba859ce0355049f7f6"
+    },
+    {
+      "file": "account/pages/LogPage.tsx",
+      "upstreamSha256": "33d29e69f5fb765e3cec997aadf06e5c014ce05969ed0b22e4db61ca47b1f78e"
+    },
+    {
+      "file": "account/pages/PasswordPage.tsx",
+      "upstreamSha256": "68cbf85bfd7404665515d9c108d459ca3dc830fc615527ae829df03fd19eb994"
+    },
+    {
+      "file": "account/pages/SessionsPage.tsx",
+      "upstreamSha256": "e5e599c9613935e328d110c7c70e522132038e04035340c5a7742a1ce5fe4eb8"
+    },
+    {
+      "file": "account/pages/TotpPage.tsx",
+      "upstreamSha256": "e6638ccf566cbe61351da7f0086228afe75020599c993c49be31e60f4edf18ae"
+    },
+    {
+      "file": "login/pages/CodePage.tsx",
+      "upstreamSha256": "3bcd9d60b121501f52fcece3edd466119a4b97a50c3f8fc47e137efb2487a3e1"
+    },
+    {
+      "file": "login/pages/DeleteAccountConfirmPage.tsx",
+      "upstreamSha256": "fad99cb48a7d5a7997323983d10d96a5b34a61f1fd69399a4029cc10fc2bd31b"
+    },
+    {
+      "file": "login/pages/DeleteCredentialPage.tsx",
+      "upstreamSha256": "17b7089d438566b3ba0b6eb7250afca974f5bc1b23c1d3e4e3b03093083c8c08"
+    },
+    {
+      "file": "login/pages/ErrorPage.tsx",
+      "upstreamSha256": "432215032de1303b704be2da6a7f71760e8c49897d13aeeb257069feab5191cf"
+    },
+    {
+      "file": "login/pages/InfoPage.tsx",
+      "upstreamSha256": "a233fd76758c7d03c4f512b5372969972970dac2824e3bb64f4b111dada26155"
+    },
+    {
+      "file": "login/pages/LoginConfigTotpPage.tsx",
+      "upstreamSha256": "db86a6663861a409253a6d864cd0ebb63b0f125eaaa7c192b85fc1250700303d"
+    },
+    {
+      "file": "login/pages/LoginIdpLinkEmailPage.tsx",
+      "upstreamSha256": "f2e5ca1be9f3b4264d36e386a6c3a1ad9937c2fc7befdc0c28c6850ecae53aae"
+    },
+    {
+      "file": "login/pages/LoginOauthGrantPage.tsx",
+      "upstreamSha256": "31e48723b3e401e3548257b4880d783c8d76c96424159bcfc81f74648fbeec9a"
+    },
+    {
+      "file": "login/pages/LoginPage.tsx",
+      "upstreamSha256": "8e87ac9318ba8de4d77aaf2049fc07dbd1c034d60dcd4132668ccb8dbf4260fb"
+    },
+    {
+      "file": "login/pages/LoginPageExpiredPage.tsx",
+      "upstreamSha256": "ceba21d083bead8b541257affca6796f517c70aa4722c12dcf30906403518dd3"
+    },
+    {
+      "file": "login/pages/LoginPasswordPage.tsx",
+      "upstreamSha256": "5e64a5b97ea5de3c546396b813480ed768b28c6c8dd00008d055b86e33576a21"
+    },
+    {
+      "file": "login/pages/LoginUpdatePasswordPage.tsx",
+      "upstreamSha256": "8416991b5c13c534d1a6af8cf917cfcf647504cca5b39d0cbfa833720ed748b5"
+    },
+    {
+      "file": "login/pages/LoginUpdateProfilePage.tsx",
+      "upstreamSha256": "82b0212f70f2a02be07a251da6e0b23b9e493d4fb8476027ce45304fa266b361"
+    },
+    {
+      "file": "login/pages/LoginUsernamePage.tsx",
+      "upstreamSha256": "1f33a6e51275c0708f8dc3c646bd256a77434a18a246a2933766157b23898a45"
+    },
+    {
+      "file": "login/pages/LoginVerifyEmailPage.tsx",
+      "upstreamSha256": "3fc26dced4dd13a04b212fa7b2d02e26aed1ed0db8b89bd58d577ccafe1c0635"
+    },
+    {
+      "file": "login/pages/LogoutConfirmPage.tsx",
+      "upstreamSha256": "e1701651ab8d04a0f20b5f7da899afa271972090d976a05743e35a41f1ccd620"
+    },
+    {
+      "file": "login/pages/RegisterPage.tsx",
+      "upstreamSha256": "0da81e7bae8916d2fb7e8c3f04e5e5daf1e15d9161b383f1dad33a6097dc2c21"
+    },
+    {
+      "file": "login/pages/ResetPasswordPage.tsx",
+      "upstreamSha256": "13e25e80f50303dcefe933261e658902492ef2092eaeb874e00b01d27ad20442"
+    },
+    {
+      "file": "login/pages/TermsPage.tsx",
+      "upstreamSha256": "694406e252f9a179a1d915f1edebc28eafc5e2bb679c908552fc9d0502b0885c"
+    },
+    {
+      "file": "login/pages/UpdateEmailPage.tsx",
+      "upstreamSha256": "18a2e080ca7c38072c90b3c9d829d24f09608a269efa57b6d805b973ef99eae6"
+    },
+    {
+      "file": "login/pages/WebauthnErrorPage.tsx",
+      "upstreamSha256": "2ef6abdb0fd4bca8de74d56386cfe3bc97debc01311bd89257bd7ca64047ad02"
+    },
+    {
+      "file": "login/pages/WebauthnRegisterPage.tsx",
+      "upstreamSha256": "75757d3334da353ae1ec8071ec1ac9c620da2b43708d65ca92499007cfc7980b"
     }
   ]
 }

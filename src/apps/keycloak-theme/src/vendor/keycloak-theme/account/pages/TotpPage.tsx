@@ -19,8 +19,7 @@ export default function TotpPage({
 
     // Set document title
     useEffect(() => {
-        const titleText = typeof title === "string" ? title.replace(/<[^>]*>/g, "") : title;
-        document.title = titleText || "Authenticator";
+        document.title = title.trim() || "Authenticator";
     }, [title]);
 
     // Get referrer parameters from URL
