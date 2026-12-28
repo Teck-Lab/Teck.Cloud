@@ -1,0 +1,41 @@
+{
+  "kind": "candidateProblemCatalog",
+  "examples": [
+    {
+      "type": "https://api.teck.cloud/problems/invalid-request",
+      "title": "Request validation failed",
+      "status": 400,
+      "code": "invalid_request",
+      "detail": "The request query does not match the published schema.",
+      "instance": "/v1/admin/commerce/organizations"
+    },
+    {
+      "type": "https://api.teck.cloud/problems/unauthenticated",
+      "title": "Authentication required",
+      "status": 401,
+      "code": "unauthenticated",
+      "detail": "A valid staff access token is required."
+    },
+    {
+      "type": "https://api.teck.cloud/problems/forbidden",
+      "title": "Not permitted",
+      "status": 403,
+      "code": "forbidden",
+      "detail": "The staff principal is not permitted to access this route or organization."
+    },
+    {
+      "type": "https://api.teck.cloud/problems/not-found",
+      "title": "Resource not available",
+      "status": 404,
+      "code": "not_found",
+      "detail": "The order does not exist or is not visible to this principal."
+    },
+    {
+      "type": "https://api.teck.cloud/problems/dependency-unavailable",
+      "title": "Dependency unavailable",
+      "status": 503,
+      "code": "dependency_unavailable",
+      "detail": "A required dependency is temporarily unavailable; retry with backoff."
+    }
+  ]
+}

@@ -1,0 +1,694 @@
+openapi: 3.1.0
+info:
+  title: Commerce admin gateway API - customer workspace and order work queue candidate
+  version: 1.0.0-candidate.1
+  description: >-
+    Stage-1 contract-only candidate for the additive Commerce Admin v1 customer
+    workspace and order work queue agreement. It freezes the four proposed GET
+    operations and synthetic examples for provider and Admin web consumer
+    agreement. It is not mounted by the live gateway: admin.openapi.yaml,
+    edge-topology.json and the generated Admin client stay unchanged until the
+    delivery stage implements and promotes these routes.
+
+    When promoted, the three existing staff roles and the four live staff
+    routes keep their paths, response shapes and action semantics. Every staff
+    route, including the existing four and the new tenant workspace route,
+    requires an explicit Orders-owned primary staff grant keyed by exact
+    trusted admin issuer, immutable staff subject, canonical customer
+    organization UUID and operation permission. Existing role and UMA
+    authorization checks still run before the grant check and before tenant
+    resolution or any tenant read. No wildcard, implicit global access, role
+    inference, customer membership or second organization registry grants
+    access; an oversized grant set fails closed, and disabled or absent
+    organizations are excluded from discovery and denied on direct access.
+    Known authorized scope with no matches returns an empty page, not an
+    outage.
+
+    The three discovery routes (/organizations, /order-lookup/{orderId} and
+    /order-work-queue) are the bounded discovery exception to the one-tenant
+    URL rule. They accept no tenant hint and resolve only the active
+    organizations explicitly assigned to the staff principal. Name search
+    matches only within that set, exact order lookup searches order primary
+    keys only inside authorized active tenants, and the queue queries each
+    active authorized tenant separately. Discovery never invokes unbounded
+    organization enumeration, derives names from orders or returns partial
+    data. Exact order lookup returns the same sanitized 404 not_found response
+    for an unknown order and an order outside the principal's grants. Required
+    grant, directory or read failures return sanitized 503
+    dependency_unavailable. Every call, including a continuation, rechecks
+    tenant access, and no response cache is shared across staff sessions.
+
+    Search and queue limits default to 25 and allow 1-100; nextCursor is null
+    at the end. Continuations are opaque, expiring, and bound to the exact
+    operation, trusted admin issuer, immutable staff subject, effective grant
+    scope, normalized query or filters and page size, plus the name sort
+    position for search and the order position and first-page reference clock
+    for the queue; an altered, expired, cross-operation, cross-issuer,
+    cross-subject or cross-scope cursor returns 400 invalid_request. Queue and
+    recent orders sort by immutable UTC createdAt descending, then orderId
+    ascending; timestamps are RFC 3339 UTC ending in Z. Queue age is elapsed
+    whole hours from UTC createdAt at first-page time; optional integer bounds
+    are inclusive from 0 to 8760, and minAgeHours <= maxAgeHours is required
+    (minAgeHours > maxAgeHours returns 400 invalid_request). Null means
+    unavailable and is not guessed. There is no audit, license payload,
+    provider or evidence identifier, or actor data in summary rows; workspace
+    and queue rows link to the existing order detail for decisions. Failures use
+    the existing Problem Details codes 400 invalid_request, 401 unauthenticated,
+    403 forbidden, 404 not_found for exact lookup, and 503
+    dependency_unavailable, with bounded sanitized details. These GET
+    operations add no approval controls, payment overrides, forced readiness,
+    impersonation or write semantics.
+servers:
+  - url: https://api.teck.cloud
+security:
+  - bearerAuth: []
+tags:
+  - name: Admin customer workspace
+paths:
+  /v1/admin/commerce/organizations:
+    get:
+      operationId: searchAdminCommerceOrganizations
+      tags: [Admin customer workspace]
+      summary: Search authorized customer organizations by display name
+      description: >-
+        Searches active customer organizations assigned to the authenticated
+        staff principal by a display-name substring trimmed to 2-100 characters
+        (raw length 2-100 with at least two non-whitespace characters after
+        trimming) and matched case-insensitively. Results are distinct by
+        canonical tenant UUID and ordered by normalized displayName ascending
+        (case-insensitive), then tenantId ascending. Limit defaults to 25 and
+        allows 1-100. Cursors are opaque, expiring, and bound to the exact
+        operation, trusted admin issuer, immutable staff subject, effective
+        grant scope, normalized trimmed query, page size and name sort
+        position; an altered, expired, cross-operation, cross-issuer,
+        cross-subject or cross-scope cursor returns 400 invalid_request. No
+        match within authorized scope returns an empty page. Requires
+        CommerceOrdersRead and a primary read grant; no tenant hint is
+        accepted.
+      x-required-permission: CommerceOrdersRead
+      parameters:
+        - $ref: "#/components/parameters/OrganizationName"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A bounded page of matching active authorized organizations
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationPage"
+              examples:
+                mixedCase:
+                  $ref: "#/components/examples/OrganizationSearchMixedCase"
+        "400":
+          $ref: "#/components/responses/ValidationProblem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/admin/commerce/order-lookup/{orderId}:
+    get:
+      operationId: resolveAdminCommerceOrder
+      tags: [Admin customer workspace]
+      summary: Resolve the owning organization for an exact order ID
+      description: >-
+        Resolves the owning active customer organization for an exact order
+        UUID without a tenant hint. Searches order primary keys only inside the
+        principal's authorized active tenants and returns only the organization
+        tenantId and displayName, never order, customer, subscription, license
+        or audit data. An unknown order and an order outside the principal's
+        grants return the identical sanitized 404 not_found response. Requires
+        CommerceOrdersRead and a primary read grant.
+      x-required-permission: CommerceOrdersRead
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200":
+          description: The owning active organization for the exact order
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Organization"
+              examples:
+                found:
+                  $ref: "#/components/examples/OrderLookupOrganization"
+        "400":
+          $ref: "#/components/responses/ValidationProblem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/admin/commerce/tenants/{tenantId}/workspace:
+    get:
+      operationId: getAdminCommerceWorkspace
+      tags: [Admin customer workspace]
+      summary: Open one authorized organization workspace
+      description: >-
+        Opens one active customer organization by its canonical Keycloak
+        organization UUID. Returns the canonical organization identity and at
+        most the ten most recent order summaries for that organization, newest
+        createdAt first with orderId ascending as tie-breaker. An empty
+        recentOrders array is a successful workspace. Null subscriptionId or
+        fulfillmentStatus means unavailable and is not guessed. The route
+        requires CommerceOrdersRead and a primary grant matching the route
+        tenant after role and UMA admission; an unauthorized, disabled or
+        absent organization is 403 forbidden.
+      x-required-permission: CommerceOrdersRead
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+      responses:
+        "200":
+          description: The authorized organization workspace with at most ten recent orders
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Workspace"
+              examples:
+                empty:
+                  $ref: "#/components/examples/AdminWorkspaceEmpty"
+                recent:
+                  $ref: "#/components/examples/AdminWorkspaceRecent"
+        "400":
+          $ref: "#/components/responses/ValidationProblem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /v1/admin/commerce/order-work-queue:
+    get:
+      operationId: listAdminCommerceOrderWorkQueue
+      tags: [Admin customer workspace]
+      summary: List the bounded scoped order work queue
+      description: >-
+        Lists a bounded, paginated work queue over the principal's active
+        authorized organizations. Optional status selects awaiting_approval
+        (effective pendingApproval), paid_not_ready (effective pendingReadiness,
+        including retryable verification or grant-pending cases and never
+        terminal failure), or activation_failed (effective failed with current
+        terminal activation failure). Optional minAgeHours and maxAgeHours are
+        inclusive elapsed-whole-hour bounds from UTC createdAt at first-page
+        time, 0-8760; omitted bounds do not limit age. When both age bounds are
+        supplied, minAgeHours <= maxAgeHours is required;
+        minAgeHours > maxAgeHours returns 400 invalid_request. Limit defaults to
+        25 and allows 1-100. Rows sort by createdAt descending then orderId
+        ascending. Filters and authorization apply before paging. Cursors are
+        opaque, expiring, and bound to the exact operation, trusted admin
+        issuer, immutable staff subject, effective grant scope, normalized
+        filters, page size, first-page reference clock and order position; an
+        altered, expired, cross-operation, cross-issuer, cross-subject,
+        cross-scope or context-changed cursor returns 400 invalid_request. The
+        continuation rechecks current tenant access and keeps the first-page
+        clock. PendingPayment, Rejected and Active orders are never listed.
+        Requires CommerceOrdersRead and a primary read grant; no tenant hint is
+        accepted.
+      x-required-permission: CommerceOrdersRead
+      parameters:
+        - $ref: "#/components/parameters/QueueStatus"
+        - $ref: "#/components/parameters/MinAgeHours"
+        - $ref: "#/components/parameters/MaxAgeHours"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A bounded page of eligible authorized work-queue rows
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QueuePage"
+              examples:
+                continuationFirst:
+                  $ref: "#/components/examples/AdminWorkQueueFirstPage"
+                continuationNext:
+                  $ref: "#/components/examples/AdminWorkQueueNextPage"
+                outcomes:
+                  $ref: "#/components/examples/AdminWorkQueueOutcomes"
+        "400":
+          $ref: "#/components/responses/ValidationProblem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        A commerce-admin-realm access token validated and exchanged by the
+        Admin edge with the existing audience, authorized-party and MFA rules.
+        The token carries identity and role, not the current staff grant set;
+        Orders reads the current primary grant on each request.
+  parameters:
+    TenantId:
+      name: tenantId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/TenantId"
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+        pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    OrganizationName:
+      name: name
+      in: query
+      required: true
+      description: >-
+        Display-name substring; the query value is trimmed and must contain
+        2-100 characters after trimming, matched case-insensitively. Raw values
+        outside 2-100 characters or with fewer than two non-whitespace
+        characters after trimming return 400 invalid_request.
+      schema:
+        type: string
+        minLength: 2
+        maxLength: 100
+        pattern: "^\\s*\\S[\\s\\S]{0,98}\\S\\s*$"
+    QueueStatus:
+      name: status
+      in: query
+      required: false
+      description: Optional effective queue-state filter.
+      schema:
+        $ref: "#/components/schemas/QueueStatus"
+    MinAgeHours:
+      name: minAgeHours
+      in: query
+      required: false
+      description: >-
+        Inclusive minimum whole hours since UTC createdAt at first-page time;
+        when both bounds are supplied, must not exceed maxAgeHours or the
+        request returns 400 invalid_request.
+      schema:
+        type: integer
+        minimum: 0
+        maximum: 8760
+    MaxAgeHours:
+      name: maxAgeHours
+      in: query
+      required: false
+      description: >-
+        Inclusive maximum whole hours since UTC createdAt at first-page time;
+        when both bounds are supplied, must be greater than or equal to
+        minAgeHours or the request returns 400 invalid_request.
+      schema:
+        type: integer
+        minimum: 0
+        maximum: 8760
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 25
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 512
+  schemas:
+    TenantId:
+      type: string
+      format: uuid
+      pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      description: Immutable Keycloak organization UUID.
+    OrderStatus:
+      type: string
+      enum: [pendingPayment, pendingApproval, pendingReadiness, active, rejected, failed]
+      description: >-
+        `pendingReadiness` covers missing, stale or retrying placement proof and
+        fresh proof without a matching current grant. `active` requires paid and
+        approved state, fresh current proof and the matching current grant.
+        `failed` follows terminal binding or capability failure; probe_unavailable
+        remains retryable and nonterminal.
+    FulfillmentStatus:
+      type: string
+      enum: [awaitingEvidence, verifying, ready, failed]
+      description: >-
+        `verifying` includes the retryable nonterminal probe_unavailable
+        outcome; `failed` is the terminal activation failure.
+    Organization:
+      type: object
+      required: [tenantId, displayName]
+      properties:
+        tenantId:
+          $ref: "#/components/schemas/TenantId"
+        displayName:
+          type: string
+          minLength: 1
+      additionalProperties: false
+    OrganizationPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/Organization"
+        nextCursor:
+          oneOf:
+            - type: string
+              minLength: 1
+              maxLength: 512
+            - type: "null"
+      additionalProperties: false
+    OrderSummary:
+      type: object
+      required: [orderId, subscriptionId, status, createdAt, fulfillmentStatus]
+      properties:
+        orderId:
+          type: string
+          format: uuid
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        subscriptionId:
+          oneOf:
+            - type: string
+              format: uuid
+              pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            - type: "null"
+        status:
+          $ref: "#/components/schemas/OrderStatus"
+        createdAt:
+          type: string
+          format: date-time
+          pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z$'
+          description: RFC 3339 UTC timestamp ending in Z; offsets are rejected.
+        fulfillmentStatus:
+          oneOf:
+            - $ref: "#/components/schemas/FulfillmentStatus"
+            - type: "null"
+      additionalProperties: false
+    QueueStatus:
+      type: string
+      enum: [awaiting_approval, paid_not_ready, activation_failed]
+    QueueRow:
+      type: object
+      required: [organization, order, queueStatus]
+      properties:
+        organization:
+          $ref: "#/components/schemas/Organization"
+        order:
+          $ref: "#/components/schemas/OrderSummary"
+        queueStatus:
+          $ref: "#/components/schemas/QueueStatus"
+      additionalProperties: false
+    QueuePage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/QueueRow"
+        nextCursor:
+          oneOf:
+            - type: string
+              minLength: 1
+              maxLength: 512
+            - type: "null"
+      additionalProperties: false
+    Workspace:
+      type: object
+      required: [organization, recentOrders]
+      properties:
+        organization:
+          $ref: "#/components/schemas/Organization"
+        recentOrders:
+          type: array
+          maxItems: 10
+          items:
+            $ref: "#/components/schemas/OrderSummary"
+      additionalProperties: false
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          minLength: 1
+        title:
+          type: string
+          minLength: 1
+        status:
+          type: integer
+          enum: [400, 401, 403, 404, 409, 422, 503]
+        code:
+          type: string
+          enum:
+            - invalid_request
+            - unauthenticated
+            - forbidden
+            - not_found
+            - idempotency_conflict
+            - stale_revision
+            - invalid_transition
+            - unsupported_option
+            - dependency_unavailable
+        detail:
+          type: string
+          maxLength: 1024
+        instance:
+          type: string
+          maxLength: 512
+      additionalProperties: true
+  responses:
+    ValidationProblem:
+      description: Invalid input (400 invalid_request)
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            invalidRequest:
+              $ref: "#/components/examples/InvalidRequestProblem"
+    Unauthenticated:
+      description: Missing or invalid credentials (401 unauthenticated)
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            unauthenticated:
+              $ref: "#/components/examples/UnauthenticatedProblem"
+    Forbidden:
+      description: Authenticated staff principal without the route permission or an active tenant grant (403 forbidden)
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            forbidden:
+              $ref: "#/components/examples/ForbiddenProblem"
+    NotFound:
+      description: Absent or out-of-scope exact order lookup (404 not_found; identical sanitized response for both)
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            notFound:
+              $ref: "#/components/examples/NotFoundProblem"
+    Unavailable:
+      description: Transient dependency failure (503 dependency_unavailable)
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            unavailable:
+              $ref: "#/components/examples/UnavailableProblem"
+  examples:
+    OrganizationSearchMixedCase:
+      value:
+        items:
+          - tenantId: a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
+            displayName: Example North
+          - tenantId: b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e
+            displayName: Example South
+        nextCursor: null
+    OrderLookupOrganization:
+      value:
+        tenantId: a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
+        displayName: Example North
+    AdminWorkspaceEmpty:
+      value:
+        organization:
+          tenantId: b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e
+          displayName: Example South
+        recentOrders: []
+    AdminWorkspaceRecent:
+      value:
+        organization:
+          tenantId: a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
+          displayName: Example North
+        recentOrders:
+          - orderId: c3d4e5f6-a7b8-4c9d-8e0f-2a3b4c5d6e7f
+            subscriptionId: d4e5f6a7-b8c9-4d0e-9f1a-3b4c5d6e7f80
+            status: pendingApproval
+            createdAt: 2026-11-23T19:30:00Z
+            fulfillmentStatus: awaitingEvidence
+          - orderId: 0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d
+            subscriptionId: null
+            status: pendingReadiness
+            createdAt: 2026-11-23T19:15:00Z
+            fulfillmentStatus: ready
+          - orderId: e5f6a7b8-c9d0-4e1f-8a2b-4c5d6e7f8091
+            subscriptionId: f6a7b8c9-d0e1-4f2a-9b3c-5d6e7f8091a2
+            status: pendingReadiness
+            createdAt: 2026-11-23T19:15:00Z
+            fulfillmentStatus: verifying
+          - orderId: 1b2c3d4e-5f6a-4b7c-9d8e-9f0a1b2c3d4e
+            subscriptionId: 2c3d4e5f-6a7b-4c8d-8e9f-0a1b2c3d4e5f
+            status: failed
+            createdAt: 2026-11-23T19:05:00Z
+            fulfillmentStatus: failed
+          - orderId: 3d4e5f6a-7b8c-4d9e-9f0a-1b2c3d4e5f60
+            subscriptionId: 4e5f6a7b-8c9d-4e0a-8b1c-2d3e4f5a6b7c
+            status: active
+            createdAt: 2026-11-23T18:55:00Z
+            fulfillmentStatus: ready
+          - orderId: 5f6a7b8c-9d0e-4f1a-9b2c-3d4e5f6a7b8c
+            subscriptionId: null
+            status: rejected
+            createdAt: 2026-11-23T18:45:00Z
+            fulfillmentStatus: null
+          - orderId: 6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d
+            subscriptionId: null
+            status: pendingPayment
+            createdAt: 2026-11-23T18:35:00Z
+            fulfillmentStatus: awaitingEvidence
+    AdminWorkQueueFirstPage:
+      value:
+        items:
+          - organization:
+              tenantId: a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
+              displayName: Example North
+            order:
+              orderId: 0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d
+              subscriptionId: null
+              status: pendingReadiness
+              createdAt: 2026-11-23T19:15:00Z
+              fulfillmentStatus: ready
+            queueStatus: paid_not_ready
+        nextCursor: cursor_work_queue_paid_not_ready_2
+    AdminWorkQueueNextPage:
+      value:
+        items:
+          - organization:
+              tenantId: a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
+              displayName: Example North
+            order:
+              orderId: e5f6a7b8-c9d0-4e1f-8a2b-4c5d6e7f8091
+              subscriptionId: f6a7b8c9-d0e1-4f2a-9b3c-5d6e7f8091a2
+              status: pendingReadiness
+              createdAt: 2026-11-23T19:15:00Z
+              fulfillmentStatus: verifying
+            queueStatus: paid_not_ready
+        nextCursor: null
+    AdminWorkQueueOutcomes:
+      value:
+        items:
+          - organization:
+              tenantId: a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
+              displayName: Example North
+            order:
+              orderId: c3d4e5f6-a7b8-4c9d-8e0f-2a3b4c5d6e7f
+              subscriptionId: d4e5f6a7-b8c9-4d0e-9f1a-3b4c5d6e7f80
+              status: pendingApproval
+              createdAt: 2026-11-23T19:30:00Z
+              fulfillmentStatus: awaitingEvidence
+            queueStatus: awaiting_approval
+          - organization:
+              tenantId: a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
+              displayName: Example North
+            order:
+              orderId: 0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d
+              subscriptionId: null
+              status: pendingReadiness
+              createdAt: 2026-11-23T19:15:00Z
+              fulfillmentStatus: ready
+            queueStatus: paid_not_ready
+          - organization:
+              tenantId: a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
+              displayName: Example North
+            order:
+              orderId: e5f6a7b8-c9d0-4e1f-8a2b-4c5d6e7f8091
+              subscriptionId: f6a7b8c9-d0e1-4f2a-9b3c-5d6e7f8091a2
+              status: pendingReadiness
+              createdAt: 2026-11-23T19:15:00Z
+              fulfillmentStatus: verifying
+            queueStatus: paid_not_ready
+          - organization:
+              tenantId: a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
+              displayName: Example North
+            order:
+              orderId: 1b2c3d4e-5f6a-4b7c-9d8e-9f0a1b2c3d4e
+              subscriptionId: 2c3d4e5f-6a7b-4c8d-8e9f-0a1b2c3d4e5f
+              status: failed
+              createdAt: 2026-11-23T19:05:00Z
+              fulfillmentStatus: failed
+            queueStatus: activation_failed
+        nextCursor: null
+    InvalidRequestProblem:
+      value:
+        type: https://api.teck.cloud/problems/invalid-request
+        title: Request validation failed
+        status: 400
+        code: invalid_request
+        detail: The request query does not match the published schema.
+        instance: /v1/admin/commerce/organizations
+    UnauthenticatedProblem:
+      value:
+        type: https://api.teck.cloud/problems/unauthenticated
+        title: Authentication required
+        status: 401
+        code: unauthenticated
+        detail: A valid staff access token is required.
+    ForbiddenProblem:
+      value:
+        type: https://api.teck.cloud/problems/forbidden
+        title: Not permitted
+        status: 403
+        code: forbidden
+        detail: The staff principal is not permitted to access this route or organization.
+    NotFoundProblem:
+      value:
+        type: https://api.teck.cloud/problems/not-found
+        title: Resource not available
+        status: 404
+        code: not_found
+        detail: The order does not exist or is not visible to this principal.
+    UnavailableProblem:
+      value:
+        type: https://api.teck.cloud/problems/dependency-unavailable
+        title: Dependency unavailable
+        status: 503
+        code: dependency_unavailable
+        detail: A required dependency is temporarily unavailable; retry with backoff.

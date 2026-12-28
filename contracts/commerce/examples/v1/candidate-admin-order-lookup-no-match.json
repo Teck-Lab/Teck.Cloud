@@ -1,0 +1,26 @@
+{
+  "kind": "candidateOrderLookupNoMatch",
+  "cases": [
+    {
+      "condition": "unknown",
+      "orderId": "f7a8b9c0-d1e2-4f3a-8b4c-5d6e7f8091a2",
+      "authorizedTenantIds": [
+        "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+        "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e"
+      ]
+    },
+    {
+      "condition": "out_of_scope",
+      "orderId": "c3d4e5f6-a7b8-4c9d-8e0f-2a3b4c5d6e7f",
+      "ownerTenantId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+      "authorizedTenantIds": ["b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e"]
+    }
+  ],
+  "response": {
+    "type": "https://api.teck.cloud/problems/not-found",
+    "title": "Resource not available",
+    "status": 404,
+    "code": "not_found",
+    "detail": "The order does not exist or is not visible to this principal."
+  }
+}
