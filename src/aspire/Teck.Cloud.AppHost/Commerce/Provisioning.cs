@@ -10,12 +10,24 @@ internal static class Provisioning
     private const string CreateRole = "DO $do$ BEGIN EXECUTE format('CREATE ROLE %I LOGIN PASSWORD %L'," +
         "current_setting('fixture.login'), current_setting('fixture.pass')); END $do$;";
 
-    internal static async Task InitializeAsync(RunSettings run, Func<RunSettings, CancellationToken, Task> migrate, CancellationToken token)
+    private const string OrdersGrants =
+        "CREATE SCHEMA orders; CREATE SCHEMA orders_messaging; " +
+        "GRANT USAGE ON SCHEMA orders, orders_messaging TO orders_user; " +
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA orders, orders_messaging GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO orders_user; " +
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA orders, orders_messaging GRANT USAGE, SELECT ON SEQUENCES TO orders_user;";
+
+    private const string LicensingGrants =
+        "CREATE SCHEMA licensing; CREATE SCHEMA licensing_messages; " +
+        "GRANT USAGE ON SCHEMA licensing, licensing_messages TO licensing_user; " +
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA licensing, licensing_messages GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO licensing_user; " +
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA licensing, licensing_messages GRANT USAGE, SELECT ON SEQUENCES TO licensing_user;";
+
+    internal static async Task ProvisionDatabasesAsync(RunSettings run, CancellationToken token)
     {
         var connection = new NpgsqlConnection(run.Database("postgres"));
         await using var lifetime = connection.ConfigureAwait(false);
         await connection.OpenAsync(token).ConfigureAwait(false);
-        foreach (var name in new[] { "storefront_auth", "admin_auth" })
+        foreach (var name in new[] { "storefront_auth", "admin_auth", "orders_user", "orders_migrator", "licensing_user", "licensing_migrator" })
         {
             var settings = new NpgsqlCommand("SELECT set_config('fixture.login', $1, false), set_config('fixture.pass', $2, false)", connection);
             await using var settingsLifetime = settings.ConfigureAwait(false);
@@ -31,11 +43,13 @@ internal static class Provisioning
         {
             BatchCommands =
             {
-                new NpgsqlBatchCommand("CREATE DATABASE orders"),
-                new NpgsqlBatchCommand("CREATE DATABASE licensing"),
+                new NpgsqlBatchCommand("CREATE DATABASE orders OWNER orders_migrator"),
+                new NpgsqlBatchCommand("CREATE DATABASE licensing OWNER licensing_migrator"),
                 new NpgsqlBatchCommand("CREATE DATABASE storefront_auth OWNER storefront_auth"),
                 new NpgsqlBatchCommand("CREATE DATABASE admin_auth OWNER admin_auth"),
-                new NpgsqlBatchCommand("REVOKE CONNECT ON DATABASE orders, licensing, keycloak, storefront_auth, admin_auth FROM PUBLIC"),
+                new NpgsqlBatchCommand("REVOKE ALL ON DATABASE orders, licensing, keycloak, storefront_auth, admin_auth, postgres, template1 FROM PUBLIC"),
+                new NpgsqlBatchCommand("GRANT CONNECT ON DATABASE orders TO orders_user"),
+                new NpgsqlBatchCommand("GRANT CONNECT ON DATABASE licensing TO licensing_user"),
                 new NpgsqlBatchCommand("GRANT CONNECT ON DATABASE storefront_auth TO storefront_auth"),
                 new NpgsqlBatchCommand("GRANT CONNECT ON DATABASE admin_auth TO admin_auth"),
             },
@@ -44,6 +58,23 @@ internal static class Provisioning
         await using var createLifetime = create.ConfigureAwait(false);
         _ = await create.ExecuteNonQueryAsync(token).ConfigureAwait(false);
 
+        // Default grants cover future EF and Wolverine objects, excluding the public EF history table.
+        foreach (var service in new[] { "orders", "licensing" })
+        {
+            var owner = new NpgsqlConnection(run.ServiceDatabase(service, migrate: true));
+            await using var ownerLifetime = owner.ConfigureAwait(false);
+            await owner.OpenAsync(token).ConfigureAwait(false);
+            var grant = string.Equals(service, "orders", StringComparison.Ordinal)
+                ? new NpgsqlCommand(OrdersGrants, owner)
+                : new NpgsqlCommand(LicensingGrants, owner);
+            await using var grantLifetime = grant.ConfigureAwait(false);
+            _ = await grant.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+        }
+    }
+
+    internal static async Task InitializeAsync(RunSettings run, Func<RunSettings, CancellationToken, Task> migrate, CancellationToken token)
+    {
+        await ProvisionDatabasesAsync(run, token).ConfigureAwait(false);
         foreach (var target in new[] { "shared", "dedicated", "standby" })
         {
             var standby = string.Equals(target, "standby", StringComparison.Ordinal);
@@ -57,7 +88,7 @@ internal static class Provisioning
     internal static async Task<bool> TryBindAsync(RunSettings run, string tier, Payment payment, CancellationToken token)
     {
         const string approved = """SELECT "SubscriptionId" FROM orders."Orders" WHERE "Id" = $1 AND "TenantId" = $2 AND "PaymentStatus" = 2 AND "ApprovalStatus" = 2 AND "CheckoutProviderSessionId" = $3""";
-        var orders = new NpgsqlConnection(run.Database("orders"));
+        var orders = new NpgsqlConnection(run.ServiceDatabase("orders"));
         await using var lifetime = orders.ConfigureAwait(false);
         await orders.OpenAsync(token).ConfigureAwait(false);
         var query = new NpgsqlCommand(approved, orders);
@@ -82,7 +113,7 @@ internal static class Provisioning
         const string sql = """SELECT "Id", "SubscriptionId" FROM orders."Orders" WHERE "TenantId" = $1 AND "PaymentStatus" = 2 AND "ApprovalStatus" = 2 AND "CheckoutProviderSessionId" IS NOT NULL AND "SubscriptionId" IS NOT NULL""";
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(45));
-        var orders = new NpgsqlConnection(run.Database("orders"));
+        var orders = new NpgsqlConnection(run.ServiceDatabase("orders"));
         await using var lifetime = orders.ConfigureAwait(false);
         await orders.OpenAsync(limit.Token).ConfigureAwait(false);
         var count = 0;
