@@ -1,8 +1,7 @@
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
-using SharedKernel.Persistence.Database;
+using Microsoft.EntityFrameworkCore.Migrations;
+using SharedKernel.Infrastructure.Messaging;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
-using Teck.Cloud.Commerce.Orders.Infrastructure.Database.Migrations;
 
 namespace Teck.Cloud.Commerce.Orders.Host;
 
@@ -22,13 +21,12 @@ internal static class OrdersMigrationRunner
     }
 
     internal static Task RunAsync(string[] args, CancellationToken cancellationToken) =>
-        PostgresMessagingMigration.RunAsync<OrdersWriteDbContext>(
+        ServiceDatabaseMigration.RunAsync<OrdersWriteDbContext>(
             args,
             "orders",
-            static configuration => new AddOrdersMessagingCompatibility(ResolveSchema(configuration)),
-            static connection => new NpgsqlConnection(new NpgsqlConnectionStringBuilder(connection) { Pooling = false }.ConnectionString),
+            "orders",
+            ResolveSchema,
             static (options, connection, historySchema) => options.UseNpgsql(connection, contextOwnsConnection: false, provider => provider
-                .MigrationsAssembly(typeof(OrdersWriteDbContext).Assembly)
-                .MigrationsHistoryTable("__EFMigrationsHistory", historySchema)),
+                .MigrationsHistoryTable(HistoryRepository.DefaultTableName, historySchema)),
             cancellationToken);
 }

@@ -38,11 +38,13 @@ test("PR Agent uses the coding route and leaves approval, title and description 
   assert.match(env.OPENAI_KEY, /^\$\{\{ secrets\.LITELLM_API_KEY \}\}$/);
   assert.equal(env["OPENAI.API_BASE"], "https://litellm.tecklab.dk/v1");
   assert.equal(env["CONFIG.MODEL"], "openai/deepseek-v4.1-flash");
-  assert.deepEqual(JSON.parse(env["CONFIG.FALLBACK_MODELS"]), []);
+  assert.deepEqual(JSON.parse(env["CONFIG.FALLBACK_MODELS"]), ["openai/gpt-6-luna"]);
+  assert.equal(env["CONFIG.RETRY_SAME_MODEL_ON_LENGTH"], "false");
+  assert.equal(job["timeout-minutes"], 20);
   assert.deepEqual(JSON.parse(env["CONFIG.ADDITIONAL_REASONING_EFFORT_MODELS"]), [
     env["CONFIG.MODEL"],
   ]);
-  assert.equal(env["CONFIG.REASONING_EFFORT"], "max");
+  assert.equal(env["CONFIG.REASONING_EFFORT"], "high");
   assert.equal(env["LITELLM.CUSTOM_LLM_PROVIDER"], "openai");
   assert.equal(env["LITELLM.FORCE_STREAMING_CUSTOM_LLM_PROVIDER"], "openai");
   assert.deepEqual(JSON.parse(env["LITELLM.FORCE_STREAMING_API_BASE_SUBSTRINGS"]), [

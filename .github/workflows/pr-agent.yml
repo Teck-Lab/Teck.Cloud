@@ -23,7 +23,7 @@ jobs:
        (contains(fromJSON('["/review","/describe","/improve"]'), github.event.comment.body) ||
         startsWith(github.event.comment.body, '/ask ')))
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: write
@@ -37,9 +37,11 @@ jobs:
           OPENAI.API_BASE: https://litellm.tecklab.dk/v1
           CONFIG.MODEL: openai/deepseek-v4.1-flash
           CONFIG.ADDITIONAL_REASONING_EFFORT_MODELS: '["openai/deepseek-v4.1-flash"]'
-          CONFIG.REASONING_EFFORT: max
-          # LiteLLM owns provider retries and the Luna fallback.
-          CONFIG.FALLBACK_MODELS: "[]"
+          CONFIG.REASONING_EFFORT: high
+          # A completed stream can hit the output limit before returning any review text.
+          # Only PR Agent sees that failure after LiteLLM has finished streaming.
+          CONFIG.RETRY_SAME_MODEL_ON_LENGTH: "false"
+          CONFIG.FALLBACK_MODELS: '["openai/gpt-6-luna"]'
           CONFIG.CUSTOM_MODEL_MAX_TOKENS: "700000"
           CONFIG.AI_TIMEOUT: "180"
           # Stream long reviews so the proxy receives data while DeepSeek reasons.

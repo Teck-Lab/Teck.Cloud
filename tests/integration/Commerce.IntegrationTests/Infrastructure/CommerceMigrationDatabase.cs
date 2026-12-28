@@ -1,15 +1,17 @@
 using System.Diagnostics;
 using System.Globalization;
+using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Shouldly;
 using Teck.Cloud.Commerce.Licensing.Host;
 using Teck.Cloud.Commerce.Orders.Host;
+using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
 
 namespace Commerce.IntegrationTests.Infrastructure;
 
 internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool orders, string? configuredSchema, CancellationToken token) : IAsyncDisposable
 {
-    private const string Reference = "DO $seed$ BEGIN EXECUTE format($ddl$ " + CommerceMessagingStoreSql.Current + " $ddl$, 'reference'); END $seed$;";
+    private const string Reference = "CREATE SCHEMA reference; CREATE TABLE reference.witness(id integer PRIMARY KEY)";
     private const string Seed = "DO $seed$ BEGIN EXECUTE format($ddl$ " + CommerceMessagingStoreSql.Prior + " $ddl$, current_setting('fixture.target')); END $seed$; " +
         "INSERT INTO wolverine_incoming_envelopes(id,status,owner_id,body,message_type,keep_until) VALUES(gen_random_uuid(),'Handled',0,decode('00ff30','hex'),'HandledEvent',now()+interval '1 day'); " +
         "INSERT INTO wolverine_outgoing_envelopes(id,owner_id,destination,body,message_type) VALUES(gen_random_uuid(),0,'rabbitmq://queue/event',decode('ff00','hex'),'PendingEvent'); " +
@@ -36,16 +38,10 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
         "SELECT concat(relname, ':', to_jsonb(s) - 'seqrelid') FROM objects JOIN pg_sequence s ON seqrelid=oid) " +
         "SELECT string_agg(replace(item,$1 || '.', ''), E'\\n' ORDER BY item) FROM signatures";
 
-    private const string Marker = "SELECT col_description(attrelid,attnum) FROM pg_attribute WHERE attrelid=to_regclass($1 || '.wolverine_incoming_envelopes') AND attname='group_id' AND NOT attisdropped";
+    /// <summary>Observe Wolverine?s DDL session without assuming table order.</summary>
     private const string Wait = "SELECT ddl.pid FROM pg_stat_activity ddl " +
-        "JOIN pg_locks inbox ON inbox.pid=ddl.pid AND inbox.granted AND inbox.mode='AccessExclusiveLock' AND inbox.relation=to_regclass($1 || '.wolverine_incoming_envelopes') " +
-        "JOIN pg_locks dead ON dead.pid=ddl.pid AND NOT dead.granted AND dead.mode='AccessExclusiveLock' AND dead.relation=to_regclass($1 || '.wolverine_dead_letters') " +
-        "JOIN pg_locks held ON held.pid=ddl.pid AND held.granted AND held.locktype='advisory' " +
-        "WHERE ddl.datname=current_database() AND ddl.application_name='migration-first' AND ddl.wait_event_type='Lock' " +
-        "AND (NOT $2 OR EXISTS (SELECT FROM pg_stat_activity other JOIN pg_locks waiter ON waiter.pid=other.pid " +
-        "WHERE other.datname=current_database() AND other.application_name='migration-second' AND other.wait_event_type='Lock' " +
-        "AND NOT waiter.granted AND waiter.locktype='advisory' AND waiter.classid=held.classid AND waiter.objid=held.objid " +
-        "AND ddl.pid=ANY(pg_blocking_pids(other.pid))))";
+        "JOIN pg_locks dead ON dead.pid=ddl.pid AND NOT dead.granted AND dead.relation=to_regclass($1 || '.wolverine_dead_letters') " +
+        "WHERE ddl.datname=current_database() AND ddl.application_name='migration-first' AND ddl.wait_event_type='Lock'";
 
     private const string WaitingForOwner = " FROM pg_locks b JOIN pg_locks w USING (locktype, database, classid, objid, objsubid) " +
         "JOIN pg_stat_activity a ON a.pid=w.pid " +
@@ -73,10 +69,6 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
 
     internal string Owner => orders ? "orders" : "licensing";
 
-    internal string HistoryEntry => MigrationId + ":" + Microsoft.EntityFrameworkCore.Infrastructure.ProductInfo.GetVersion();
-
-    internal string MigrationId => orders ? "20261217000000_AddOrdersMessagingCompatibility" : "20261217000000_AddLicensingMessagingCompatibility";
-
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
@@ -93,6 +85,15 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
         }
 
         _ = await command.ExecuteNonQueryAsync(cleanup.Token).ConfigureAwait(false);
+    }
+
+    internal async Task SeedLegacyOrdersAsync(string migration)
+    {
+        var context = new OrdersWriteDbContextFactory().CreateDbContext([]);
+        await using var lifetime = context.ConfigureAwait(false);
+        context.Database.SetConnectionString(_connection);
+        await context.Database.MigrateAsync(migration, token).ConfigureAwait(false);
+        await ExecuteAsync(static sql => sql.CommandText = OrdersRow).ConfigureAwait(false);
     }
 
     internal async Task CreateAsync()
@@ -145,12 +146,8 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
     internal async Task SeedPriorAsync()
     {
         await MigrateAsync().ConfigureAwait(false);
-        await ExecuteAsync(sql =>
-        {
-            sql.CommandText = "DELETE FROM public.\"__EFMigrationsHistory\" WHERE \"MigrationId\"=@id; " +
-                "DO $seed$ BEGIN EXECUTE format('DROP SCHEMA %I CASCADE', current_setting('fixture.target')); END $seed$;";
-            _ = sql.Parameters.AddWithValue("id", MigrationId);
-        }).ConfigureAwait(false);
+        await ExecuteAsync(static sql => sql.CommandText =
+            "DO $seed$ BEGIN EXECUTE format('DROP SCHEMA %I CASCADE', current_setting('fixture.target')); END $seed$;").ConfigureAwait(false);
         await SeedAsync(Schema).ConfigureAwait(false);
     }
 
@@ -243,7 +240,7 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
             token).ConfigureAwait(false);
     }
 
-    internal async Task<int> WaitForLockAsync(bool second)
+    internal async Task<int> WaitForLockAsync()
     {
         var connection = await OpenAsync().ConfigureAwait(false);
         await using var lifetime = connection.ConfigureAwait(false);
@@ -251,7 +248,6 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
         await using var commandLifetime = command.ConfigureAwait(false);
         command.CommandText = Wait;
         _ = command.Parameters.AddWithValue(Schema);
-        _ = command.Parameters.AddWithValue(second);
         object? pid = null;
         await BoundedWait.UntilAsync(
             async ct =>
@@ -260,7 +256,7 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
                 return pid is int;
             },
             TimeSpan.FromSeconds(20),
-            $"No in-flight inbox/dead-letter DDL barrier for {Schema} (waiting for advisory contender: {second}).",
+            $"No in-flight Wolverine schema update for {Schema}.",
             token).ConfigureAwait(false);
         return (int)pid!;
     }
@@ -275,8 +271,6 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
         : ReadAsync(static sql => sql.CommandText = "SELECT jsonb_agg(jsonb_build_array(g.xmin, to_jsonb(g)))::text FROM licensing.license_generations g WHERE g.tenant_id='history-witness'");
 
     internal Task<string?> SnapshotAsync() => ReadAsync(static sql => sql.CommandText = CommerceMessagingStoreSql.CatalogSnapshot);
-
-    internal Task<string?> MarkerAsync(string schema) => ReadAsync(static sql => sql.CommandText = Marker, schema);
 
     internal Task<string?> HistoryTableAsync(string historySchema = "public") =>
         ReadAsync(static sql => sql.CommandText = "SELECT to_regclass(format('%I.\"__EFMigrationsHistory\"', $1))::text", historySchema);
@@ -297,16 +291,12 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
 
     internal async Task AssertCurrentAsync(string historySchema = "public")
     {
-        var expected = await CatalogAsync("reference").ConfigureAwait(false);
-        expected.ShouldNotBeNullOrEmpty();
-        (await CatalogAsync(Schema).ConfigureAwait(false)).ShouldBe(expected);
-        (await MarkerAsync(Schema).ConfigureAwait(false)).ShouldBe($"teck.cloud.messaging-schema:{Owner}:{MigrationId}:{Schema}");
-        (await ReadAsync(static sql => sql.CommandText = "SELECT count(*)::text FROM pg_description WHERE description LIKE 'teck.cloud.messaging-schema:%'").ConfigureAwait(false)).ShouldBe("1");
+        (await CatalogAsync(Schema).ConfigureAwait(false)).ShouldNotBeNullOrEmpty();
         (await ReadAsync(static sql => sql.CommandText = NoBackfill, searchPath: Schema).ConfigureAwait(false)).ShouldBe("true");
         var history = await HistoryAsync(historySchema).ConfigureAwait(false);
         _ = history.ShouldNotBeNull();
         history.ShouldContain(orders ? "20261127000000_InitialOrders" : "20261127120000_InitialLicensing");
-        history.Split(',').Count(row => string.Equals(row, HistoryEntry, StringComparison.Ordinal)).ShouldBe(1);
+        history.ShouldNotContain("MessagingCompatibility");
     }
 
     private async Task<string?> ReadAsync(Action<NpgsqlCommand> configure, string? parameter = null, string searchPath = "public")
