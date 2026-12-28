@@ -376,6 +376,22 @@ const FROZEN_STRUCTURAL_DESCRIPTION_DIGESTS = new Map([
         "d93c4e8b4cf90453d80285d230472b0588a67055d3cfee3cb6c8e5386e4bb816",
       ],
       [
+        "/components/schemas/Offer/properties/productFamilyId/description",
+        "fa05ee75ad62de16c5d4c306caf41958ee86e64113e76d7ae390332d7e6d68d7",
+      ],
+      [
+        "/components/schemas/AddOn/properties/productFamilyId/description",
+        "fa05ee75ad62de16c5d4c306caf41958ee86e64113e76d7ae390332d7e6d68d7",
+      ],
+      [
+        "/components/schemas/CustomerOrder/properties/offerId/description",
+        "37c1319ea227884e2d557c3a3655b8d4c5cb8e77fa0910554970acf62b6eb8da",
+      ],
+      [
+        "/components/schemas/CustomerOrder/properties/productFamilyId/description",
+        "c71bb0829d533661b82e187e9a92cbfd3da5ffc70a352680921df8b50460937f",
+      ],
+      [
         "/components/schemas/License/properties/document/description",
         "5546dd230b34cb5049e2cee14612c16bc2d04dc94be0bb1ea2a0ec4f80740984",
       ],
@@ -489,6 +505,14 @@ const FROZEN_STRUCTURAL_DESCRIPTION_DIGESTS = new Map([
         "0159f513a975a33d8b32ec416d6c8461c8d87d8c01deb68a88c0277f567f8b6c",
       ],
       [
+        "/components/schemas/AdminOrder/properties/offerId/description",
+        "37c1319ea227884e2d557c3a3655b8d4c5cb8e77fa0910554970acf62b6eb8da",
+      ],
+      [
+        "/components/schemas/AdminOrder/properties/productFamilyId/description",
+        "c71bb0829d533661b82e187e9a92cbfd3da5ffc70a352680921df8b50460937f",
+      ],
+      [
         "/components/responses/ValidationProblem/description",
         "3060c63f9e54f125c8b9ab0f60a36e215d53da8e67b59d11240bdcb8540f205a",
       ],
@@ -526,11 +550,33 @@ const FROZEN_STRUCTURAL_DESCRIPTION_DIGESTS = new Map([
 // prose leaf does not change this digest; adding, removing or editing any
 // other description does.
 const CUSTOMER_STRUCTURE_SHA256 =
-  "33e0448427f38beb88af62933580e46284c46a2d1a6af0d2b05271fea271bc8d";
-const ADMIN_STRUCTURE_SHA256 = "321df8d16aafc210e7314ad3d7ceea2f638a6d974d90d28561c7eced6cdf3d00";
+  "6310e71a8da99e961126402ae43f45f5b524b44e2ece137255b7ae17244b9395";
+const ADMIN_STRUCTURE_SHA256 = "79b424de8c7b29d50a5dda88f4430fd0e82b8db20e0fcb6c7669b10f48d94675";
 const FROZEN_OPENAPI_STRUCTURE_DIGESTS = new Map([
   ["customer.openapi.yaml", CUSTOMER_STRUCTURE_SHA256],
   ["admin.openapi.yaml", ADMIN_STRUCTURE_SHA256],
+]);
+
+// Staged PF-1 amendment. It is validated separately and is never an active
+// route, permission, error inventory, topology, documentation or codegen entry
+// until PF-2 activates it.
+const PROPOSED_ADMIN_CATALOG_FILE = "proposed-admin-catalog.openapi.yaml";
+// Exact structural pin for the staged amendment. No description leaves are
+// excluded because the whole proposed document is the agreed wire amendment
+// and may not drift before PF-2 promotes or removes it.
+const PROPOSED_ADMIN_CATALOG_STRUCTURE_SHA256 =
+  "d54372ecbed43cb5d11aa80d6fd48c49787acdebea330cf7de00ce3338696cee";
+const PRODUCT_FAMILY_PATTERN = "^[a-z][a-z0-9-]{0,63}$";
+const FIXTURE_OFFER_BY_TIER = new Map([
+  ["shared", "postgres-shared-monthly"],
+  ["dedicated", "postgres-dedicated-monthly"],
+]);
+const FIXTURE_KNOWN_OFFER_IDS = new Set(FIXTURE_OFFER_BY_TIER.values());
+const LEGACY_UNRESOLVED_LABELS = new Set([
+  "example-order-legacy-unresolved.json",
+  "customer OpenAPI example LegacyUnresolvedOrder",
+  "example-admin-order-legacy-unresolved.json",
+  "admin OpenAPI example AdminOrderLegacyUnresolved",
 ]);
 
 // The inventory half of the per-operation allowlist: exactly one entry for
@@ -1199,6 +1245,14 @@ function assertMatches(document, schema, value, label) {
   assert.deepEqual(errors, [], `${label}: ${errors.join("; ")}`);
 }
 
+// Test-side schema validation for consumer compatibility payloads. Returns the
+// same errors the contract verifier reports for a named component schema.
+export function commerceSchemaErrors(document, schemaName, value) {
+  const schema = document?.components?.schemas?.[schemaName];
+  assert.ok(schema, `schema ${schemaName} exists`);
+  return schemaErrors(schema, value, "$", new Set(), document);
+}
+
 const HTTP_METHODS = ["get", "put", "post", "delete", "patch", "head", "options", "trace"];
 
 function operationsOf(document, label = "OpenAPI") {
@@ -1523,6 +1577,9 @@ export function verifyCommerceContract({
   const examples = path.join(root, "examples/v1");
   const customer = parse(fs.readFileSync(path.join(http, "customer.openapi.yaml"), "utf8"));
   const admin = parse(fs.readFileSync(path.join(http, "admin.openapi.yaml"), "utf8"));
+  const stagedOpenApi = parse(
+    fs.readFileSync(path.join(http, PROPOSED_ADMIN_CATALOG_FILE), "utf8"),
+  );
   const licenseDesired = JSON.parse(
     fs.readFileSync(path.join(root, "events/v1/license-desired.schema.json"), "utf8"),
   );
@@ -1691,6 +1748,7 @@ export function verifyCommerceContract({
         pendingPayment: "PaymentPendingOrder",
         readinessFailed: "ReadinessFailedOrder",
         rejected: "RejectedOrder",
+        legacyUnresolved: "LegacyUnresolvedOrder",
       },
       "CustomerOrder",
     ],
@@ -1708,6 +1766,7 @@ export function verifyCommerceContract({
         grantPending: "AdminOrderGrantPending",
         probeRetrying: "AdminOrderProbeRetrying",
         rejected: "AdminOrderRejected",
+        legacyUnresolved: "AdminOrderLegacyUnresolved",
       },
       "AdminOrder",
     ],
@@ -1934,6 +1993,53 @@ export function verifyCommerceContract({
     false,
     "CustomerOrder hides desiredRevision",
   );
+  const assertInlineProductFamilyId = (schema, label) => {
+    const field = schema?.properties?.productFamilyId;
+    assert.ok(field, `${label} must declare productFamilyId`);
+    assert.equal(field.type, "string", `${label} productFamilyId must be a string`);
+    assert.equal(
+      field.pattern,
+      PRODUCT_FAMILY_PATTERN,
+      `${label} productFamilyId must match ${PRODUCT_FAMILY_PATTERN}`,
+    );
+    assert.equal(
+      Object.hasOwn(field, "enum"),
+      false,
+      `${label} productFamilyId must stay opaque and extensible, not an enum`,
+    );
+    assert.equal(
+      Object.hasOwn(field, "nullable"),
+      false,
+      `${label} productFamilyId must be absent rather than nullable`,
+    );
+    assert.equal(
+      schema.required.includes("productFamilyId"),
+      false,
+      `${label} productFamilyId must stay optional`,
+    );
+  };
+  const assertOptionalOrderIdentity = (schema, label) => {
+    const offerId = schema?.properties?.offerId;
+    assert.ok(offerId, `${label} must declare offerId`);
+    assert.equal(offerId.type, "string", `${label} offerId must be a string`);
+    assert.equal(offerId.minLength, 1, `${label} offerId must be nonempty`);
+    assert.equal(offerId.maxLength, 64, `${label} offerId must keep the catalog offer ID bound`);
+    assert.equal(schema.required.includes("offerId"), false, `${label} offerId must stay optional`);
+    assertInlineProductFamilyId(schema, label);
+  };
+  assert.deepEqual(
+    customerSchemas.Offer.required,
+    ["offerId", "tier", "displayName", "basePrice", "addOns"],
+    "customer Offer keeps its required fields",
+  );
+  assertInlineProductFamilyId(customerSchemas.Offer, "customer Offer");
+  assert.deepEqual(
+    customerSchemas.AddOn.required,
+    ["code", "displayName", "price"],
+    "customer AddOn keeps its required fields",
+  );
+  assertInlineProductFamilyId(customerSchemas.AddOn, "customer AddOn");
+  assertOptionalOrderIdentity(customerOrder, "CustomerOrder");
   assert.equal(customerSchemas.BasketRevision.minimum, 0);
   assert.equal(customerSchemas.BasketRevision.maximum, MAX_UINT32);
   assert.equal(customerSchemas.PutBasketRequest.additionalProperties, false);
@@ -1977,6 +2083,26 @@ export function verifyCommerceContract({
     "audit",
   ])
     assert.ok(adminOrder.required.includes(required), `AdminOrder requires ${required}`);
+  assert.deepEqual(
+    adminOrder.required,
+    [
+      "orderId",
+      "subscriptionId",
+      "tier",
+      "addOnCodes",
+      "total",
+      "status",
+      "revision",
+      "createdAt",
+      "updatedAt",
+      "payment",
+      "approval",
+      "fulfillment",
+      "audit",
+    ],
+    "AdminOrder keeps its required fields",
+  );
+  assertOptionalOrderIdentity(adminOrder, "AdminOrder");
   assert.equal("license" in adminOrder.properties, false, "AdminOrder omits the license");
   assert.equal(
     "desiredRevision" in adminOrder.properties,
@@ -2026,7 +2152,16 @@ export function verifyCommerceContract({
     const document = plane === "customer" ? customer : admin;
     for (const name of names) {
       const schema = document.components.schemas[name];
-      for (const forbidden of ["tenantId", "tenantSlug", "actorId", "price", "total", "status"])
+      for (const forbidden of [
+        "tenantId",
+        "tenantSlug",
+        "actorId",
+        "price",
+        "total",
+        "status",
+        "offerId",
+        "productFamilyId",
+      ])
         assert.equal(forbidden in schema.properties, false, `${name} must not accept ${forbidden}`);
       assert.equal(schema.additionalProperties, false, `${name} rejects unknown properties`);
     }
@@ -2122,6 +2257,7 @@ export function verifyCommerceContract({
     PaymentPendingOrder: "CustomerOrder",
     ReadinessFailedOrder: "CustomerOrder",
     RejectedOrder: "CustomerOrder",
+    LegacyUnresolvedOrder: "CustomerOrder",
     InvalidRequestProblem: "Problem",
     UnauthenticatedProblem: "Problem",
     ForbiddenProblem: "Problem",
@@ -2143,6 +2279,7 @@ export function verifyCommerceContract({
     AdminOrderSharedReady: "AdminOrder",
     AdminOrderApprovalPending: "AdminOrder",
     AdminOrderFailed: "AdminOrder",
+    AdminOrderLegacyUnresolved: "AdminOrder",
     ApproveDecision: "DecisionRequest",
     RejectDecision: "DecisionRequest",
     RecordPlacementEvidence: "PlacementEvidenceRequest",
@@ -2175,6 +2312,7 @@ export function verifyCommerceContract({
     ["example-checkout-pending.json", [customer, "CreatedCheckoutPending"]],
     ["example-checkout-replay-paid.json", [customer, "PaidCheckoutReplay"]],
     ["example-orders-page.json", [customer, "OrdersPage"]],
+    ["example-order-legacy-unresolved.json", [customer, "LegacyUnresolvedOrder"]],
     ["example-order-payment-pending.json", [customer, "PaymentPendingOrder"]],
     ["example-order-shared-active.json", [customer, "SharedActiveOrder"]],
     ["example-order-dedicated-active.json", [customer, "DedicatedActiveOrder"]],
@@ -2194,6 +2332,7 @@ export function verifyCommerceContract({
     ["example-admin-order-approval-pending.json", [admin, "AdminOrderApprovalPending"]],
     ["example-admin-order-failed.json", [admin, "AdminOrderFailed"]],
     ["example-admin-order-rejected.json", [admin, "AdminOrderRejected"]],
+    ["example-admin-order-legacy-unresolved.json", [admin, "AdminOrderLegacyUnresolved"]],
     ["example-admin-decision-approve.json", [admin, "ApproveDecision"]],
     ["example-admin-decision-reject.json", [admin, "RejectDecision"]],
     ["example-admin-placement-evidence.json", [admin, "RecordPlacementEvidence"]],
@@ -2232,6 +2371,7 @@ export function verifyCommerceContract({
     "example-order-readiness-failed.json",
     "example-order-pending-approval.json",
     "example-order-rejected.json",
+    "example-order-legacy-unresolved.json",
     "example-admin-orders-page.json",
     "example-admin-order-approved.json",
     "example-admin-order-verifying.json",
@@ -2242,6 +2382,7 @@ export function verifyCommerceContract({
     "example-admin-order-approval-pending.json",
     "example-admin-order-failed.json",
     "example-admin-order-rejected.json",
+    "example-admin-order-legacy-unresolved.json",
     "example-admin-decision-approve.json",
     "example-admin-decision-reject.json",
     "example-admin-placement-evidence.json",
@@ -2303,12 +2444,43 @@ export function verifyCommerceContract({
   const initialCheckoutSnapshots = [];
   const checkoutResponses = [];
 
+  function assertOrderIdentity(order, label) {
+    if (LEGACY_UNRESOLVED_LABELS.has(label)) {
+      assert.ok(
+        typeof order.offerId === "string" && order.offerId.length > 0 && order.offerId.length <= 64,
+        `${label} unresolved legacy order must keep its original offerId`,
+      );
+      assert.equal(
+        FIXTURE_KNOWN_OFFER_IDS.has(order.offerId),
+        false,
+        `${label} unresolved legacy offerId must not be a fixture-classified offer`,
+      );
+      assert.equal(
+        Object.hasOwn(order, "productFamilyId"),
+        false,
+        `${label} unresolved legacy order must omit productFamilyId instead of guessing or returning null`,
+      );
+      return;
+    }
+    assert.equal(
+      order.offerId,
+      FIXTURE_OFFER_BY_TIER.get(order.tier),
+      `${label} order offerId must preserve the fixture offer for its tier`,
+    );
+    assert.equal(
+      order.productFamilyId,
+      "postgresql",
+      `${label} order productFamilyId must be postgresql`,
+    );
+  }
+
   function validateCustomerOrder(order, label) {
     assertProjection(order, CUSTOMER_FORBIDDEN, label);
     assert.ok(
       ORDER_STATUSES.includes(order.status),
       `${label} status must be one of ${ORDER_STATUSES.join(", ")}`,
     );
+    assertOrderIdentity(order, label);
     assert.deepEqual(order.total, priceFor(order.tier, order.addOnCodes), `${label} order total`);
     if (order.status === "active") {
       assert.notEqual(order.license, null, `${label} active license`);
@@ -2324,6 +2496,7 @@ export function verifyCommerceContract({
       ORDER_STATUSES.includes(order.status),
       `${label} status must be one of ${ORDER_STATUSES.join(", ")}`,
     );
+    assertOrderIdentity(order, label);
     assert.deepEqual(order.total, priceFor(order.tier, order.addOnCodes), `${label} order total`);
     const updatedAt = Date.parse(order.updatedAt);
     assert.ok(Number.isFinite(updatedAt), `${label} updatedAt is valid`);
@@ -2510,6 +2683,18 @@ export function verifyCommerceContract({
     switch (fixture.kind) {
       case "catalog":
         for (const offer of fixture.response.offers) {
+          assert.match(
+            offer.productFamilyId,
+            new RegExp(PRODUCT_FAMILY_PATTERN, "u"),
+            `${file}.${offer.tier} productFamilyId`,
+          );
+          assert.equal(offer.productFamilyId, "postgresql", `${file}.${offer.tier} product family`);
+          for (const addOn of offer.addOns)
+            assert.equal(
+              addOn.productFamilyId,
+              offer.productFamilyId,
+              `${file}.${offer.tier} add-on ${addOn.code} inherits its offer family`,
+            );
           assert.ok(offer.basePrice.amountMinor > 0, `${file}.${offer.tier} base price`);
           assert.ok(
             offer.basePrice.amountMinor <= SAFE_INTEGER,
@@ -2829,7 +3014,15 @@ export function verifyCommerceContract({
     const immutableReference = history[0]?.customer[0]?.order ?? history[0]?.admin[0]?.order;
     assert.ok(immutableReference, `${orderId} has a historical snapshot`);
     for (const { order, label } of [...customerHistory, ...adminHistory])
-      for (const field of ["subscriptionId", "tier", "addOnCodes", "total", "createdAt"])
+      for (const field of [
+        "subscriptionId",
+        "offerId",
+        "productFamilyId",
+        "tier",
+        "addOnCodes",
+        "total",
+        "createdAt",
+      ])
         assert.deepEqual(
           order[field],
           immutableReference[field],
@@ -2847,6 +3040,8 @@ export function verifyCommerceContract({
         for (const field of [
           "orderId",
           "subscriptionId",
+          "offerId",
+          "productFamilyId",
           "tier",
           "addOnCodes",
           "total",
@@ -2879,6 +3074,8 @@ export function verifyCommerceContract({
           for (const field of [
             "orderId",
             "subscriptionId",
+            "offerId",
+            "productFamilyId",
             "tier",
             "total",
             "createdAt",
@@ -3106,6 +3303,379 @@ export function verifyCommerceContract({
   const failedFulfillment = readJson("example-admin-order-failed.json").order.fulfillment;
   assert.equal(failedFulfillment.status, "failed", "the failed fulfillment state has an example");
   assert.equal(failedFulfillment.failureCode, "binding_mismatch", "failed fulfillment sets a code");
+
+  // Staged PF-1 amendment validation. The proposed staff catalog GET is
+  // machine-checked here, but remains absent from the active routes,
+  // permissions, error inventory, topology, documentation and generated clients.
+  {
+    const label = "proposed admin catalog amendment";
+    assert.equal(stagedOpenApi.openapi, "3.1.0", `${label} must use OpenAPI 3.1.0`);
+    assert.equal(stagedOpenApi.info?.version, "1.0.0", `${label} must be versioned 1.0.0`);
+    assert.equal(
+      stagedOpenApi.info?.title,
+      "Proposed Commerce admin catalog amendment",
+      `${label} title`,
+    );
+    assertNoWebhooks(stagedOpenApi, label);
+    assertLocalReferenceBoundary(stagedOpenApi, label);
+    assertFrozenEdgeOrigin(stagedOpenApi, label);
+    assertBearerAuthScheme(stagedOpenApi, label);
+    assert.deepEqual(
+      stagedOpenApi.security,
+      [{ bearerAuth: [] }],
+      `${label} must require bearerAuth`,
+    );
+    const metadata = stagedOpenApi["x-commerce-amendment"];
+    assert.ok(
+      metadata && typeof metadata === "object" && !Array.isArray(metadata),
+      `${label} must declare x-commerce-amendment metadata`,
+    );
+    assert.deepEqual(
+      Object.keys(metadata).sort(),
+      ["activation", "documentationScope", "status", "targetDocument"],
+      `${label} x-commerce-amendment must declare exactly its four fields`,
+    );
+    assert.equal(metadata.status, "proposed", `${label} status must be proposed`);
+    assert.equal(metadata.activation, "PF-2", `${label} activation must be PF-2`);
+    assert.equal(
+      metadata.targetDocument,
+      "admin.openapi.yaml",
+      `${label} targetDocument must be admin.openapi.yaml`,
+    );
+    assert.equal(
+      metadata.documentationScope,
+      "loopback",
+      `${label} documentation scope must be loopback`,
+    );
+    const catalogPath = "/v1/admin/commerce/tenants/{tenantId}/catalog";
+    assert.deepEqual(
+      Object.keys(stagedOpenApi.paths ?? {}),
+      [catalogPath],
+      `${label} must declare exactly the tenant catalog path`,
+    );
+    const pathItem = stagedOpenApi.paths[catalogPath];
+    assert.ok(
+      pathItem && typeof pathItem === "object" && !Array.isArray(pathItem),
+      `${label} catalog path must be a path item object`,
+    );
+    assert.deepEqual(
+      Object.keys(pathItem).sort(),
+      ["get"],
+      `${label} catalog path must expose only GET`,
+    );
+    const operation = pathItem.get;
+    assert.equal(
+      operation.operationId,
+      "getAdminCommerceCatalog",
+      `${label} operationId must be getAdminCommerceCatalog`,
+    );
+    assert.equal(
+      operation["x-required-permission"],
+      "CommerceOrdersRead",
+      `${label} permission must be CommerceOrdersRead`,
+    );
+    assert.deepEqual(operation.tags, ["Admin catalog"], `${label} tag must be Admin catalog`);
+    assert.equal(Object.hasOwn(operation, "requestBody"), false, `${label} has no request body`);
+    assert.equal(Object.hasOwn(operation, "callbacks"), false, `${label} has no callbacks`);
+    assert.equal(
+      Object.hasOwn(operation, "security"),
+      false,
+      `${label} inherits document bearerAuth`,
+    );
+    assert.deepEqual(
+      operation.parameters,
+      [{ $ref: "#/components/parameters/TenantId" }],
+      `${label} must require only the TenantId path parameter`,
+    );
+    const tenantParameter = stagedOpenApi.components?.parameters?.TenantId;
+    assert.equal(tenantParameter?.name, "tenantId", `${label} TenantId parameter name`);
+    assert.equal(tenantParameter?.in, "path", `${label} TenantId parameter in path`);
+    assert.equal(tenantParameter?.required, true, `${label} TenantId parameter must be required`);
+    assert.equal(
+      tenantParameter?.schema?.$ref,
+      "#/components/schemas/TenantId",
+      `${label} TenantId parameter schema must reference TenantId`,
+    );
+    const tenantSchema = stagedOpenApi.components?.schemas?.TenantId;
+    assert.equal(tenantSchema?.type, "string", `${label} TenantId must be a string`);
+    assert.equal(tenantSchema?.format, "uuid", `${label} TenantId must use uuid format`);
+    assert.equal(
+      tenantSchema?.pattern,
+      "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      `${label} TenantId must preserve the lowercase UUID shape`,
+    );
+    assert.equal(
+      Object.hasOwn(tenantSchema ?? {}, "enum"),
+      false,
+      `${label} TenantId must remain an unrestricted lowercase UUID, not an enum of particular UUIDs`,
+    );
+    assert.equal(
+      Object.hasOwn(tenantSchema ?? {}, "const"),
+      false,
+      `${label} TenantId must remain an unrestricted lowercase UUID, not a single const value`,
+    );
+    assert.deepEqual(
+      Object.keys(operation.responses ?? {}).sort(),
+      ["200", "400", "401", "403", "503"],
+      `${label} must declare exactly 200, 400, 401, 403 and 503 responses`,
+    );
+    const success = resolveResponseObject(
+      stagedOpenApi,
+      operation.responses["200"],
+      `${label} 200`,
+    );
+    assert.deepEqual(
+      Object.keys(success.content ?? {}),
+      ["application/json"],
+      `${label} 200 must use only application/json`,
+    );
+    const successMedia = success.content["application/json"];
+    assert.equal(
+      successMedia?.schema?.$ref,
+      "#/components/schemas/CatalogResponse",
+      `${label} 200 schema must reference CatalogResponse`,
+    );
+    assert.equal(
+      successMedia?.examples?.catalog?.$ref,
+      "#/components/examples/AdminCatalog",
+      `${label} 200 example must reference AdminCatalog`,
+    );
+    const schemas = stagedOpenApi.components?.schemas;
+    assert.ok(schemas && typeof schemas === "object", `${label} must define components.schemas`);
+    assert.deepEqual(
+      schemas.Problem,
+      adminSchemas.Problem,
+      `${label} Problem schema must match the active Admin Problem schema`,
+    );
+    const errorResponses = new Map([
+      ["400", ["invalid_request", "ValidationProblem"]],
+      ["401", ["unauthenticated", "Unauthenticated"]],
+      ["403", ["forbidden", "Forbidden"]],
+      ["503", ["dependency_unavailable", "Unavailable"]],
+    ]);
+    for (const [status, [code, responseName]] of errorResponses) {
+      const declared = operation.responses[status];
+      assert.equal(
+        declared?.$ref,
+        `#/components/responses/${responseName}`,
+        `${label} ${status} response must reference ${responseName}`,
+      );
+      const response = resolveResponseObject(stagedOpenApi, declared, `${label} ${status}`);
+      assert.deepEqual(
+        Object.keys(response.content ?? {}),
+        ["application/problem+json"],
+        `${label} ${status} response must use only application/problem+json`,
+      );
+      const media = response.content["application/problem+json"];
+      assert.equal(
+        media?.schema?.$ref,
+        "#/components/schemas/Problem",
+        `${label} ${status} response schema must reference Problem`,
+      );
+      const exampleSlots = Object.entries(media?.examples ?? {});
+      assert.ok(exampleSlots.length > 0, `${label} ${status} response must include an example`);
+      const codes = new Set();
+      for (const [slot, example] of exampleSlots) {
+        const exampleLabel = `${label} ${status} example ${slot}`;
+        const value = resolveExampleValue(stagedOpenApi, example, exampleLabel);
+        assertMatches(stagedOpenApi, media?.schema, value, exampleLabel);
+        assert.equal(value.status, Number(status), `${exampleLabel} status must match ${status}`);
+        assert.equal(value.code, code, `${exampleLabel} code must be ${code}`);
+        codes.add(value.code);
+      }
+      assert.deepEqual(
+        [...codes],
+        [code],
+        `${label} ${status} response must advertise only ${code}`,
+      );
+    }
+    assert.ok(
+      Object.hasOwn(stagedOpenApi.components?.responses?.Unavailable?.headers ?? {}, "Retry-After"),
+      `${label} 503 response must keep the Retry-After header`,
+    );
+    assert.equal(schemas.Money?.type, "object", `${label} Money schema`);
+    assert.deepEqual(
+      schemas.Money?.required,
+      ["amountMinor", "currency"],
+      `${label} Money required fields`,
+    );
+    assert.equal(schemas.Money?.properties?.amountMinor?.type, "integer", `${label} amountMinor`);
+    assert.equal(schemas.Money?.properties?.amountMinor?.minimum, 1, `${label} amountMinor min`);
+    assert.equal(
+      schemas.Money?.properties?.amountMinor?.maximum,
+      SAFE_INTEGER,
+      `${label} amountMinor max`,
+    );
+    assert.equal(schemas.Money?.properties?.currency?.pattern, "^[A-Z]{3}$", `${label} currency`);
+    assert.equal(schemas.Money?.additionalProperties, false, `${label} Money additionalProperties`);
+    assert.deepEqual(schemas.Tier?.enum, ["shared", "dedicated"], `${label} Tier enum`);
+    assert.equal(
+      schemas.AddOnCode?.pattern,
+      "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+      `${label} AddOnCode pattern`,
+    );
+    assert.equal(schemas.ProductFamilyId?.type, "string", `${label} ProductFamilyId type`);
+    assert.equal(
+      schemas.ProductFamilyId?.pattern,
+      PRODUCT_FAMILY_PATTERN,
+      `${label} ProductFamilyId pattern`,
+    );
+    assert.equal(
+      Object.hasOwn(schemas.ProductFamilyId ?? {}, "enum"),
+      false,
+      `${label} ProductFamilyId must not be an enum`,
+    );
+    assert.equal(
+      Object.hasOwn(schemas.ProductFamilyId ?? {}, "const"),
+      false,
+      `${label} ProductFamilyId must remain extensible, not be restricted by const`,
+    );
+    assert.deepEqual(
+      schemas.CatalogResponse?.required,
+      ["offers"],
+      `${label} CatalogResponse required fields`,
+    );
+    const offersProperty = schemas.CatalogResponse?.properties?.offers;
+    assert.equal(offersProperty?.type, "array", `${label} offers must be an array`);
+    assert.equal(offersProperty?.minItems, 1, `${label} offers minItems`);
+    assert.equal(offersProperty?.maxItems, 20, `${label} offers maxItems`);
+    assert.equal(
+      offersProperty?.items?.$ref,
+      "#/components/schemas/Offer",
+      `${label} offers must reference Offer`,
+    );
+    assert.equal(
+      schemas.CatalogResponse?.additionalProperties,
+      true,
+      `${label} CatalogResponse must allow additive fields`,
+    );
+    assert.deepEqual(
+      schemas.Offer?.required,
+      ["offerId", "productFamilyId", "tier", "displayName", "basePrice", "addOns"],
+      `${label} Offer must require productFamilyId`,
+    );
+    assert.equal(schemas.Offer?.properties?.offerId?.type, "string", `${label} Offer offerId`);
+    assert.equal(schemas.Offer?.properties?.offerId?.minLength, 1, `${label} Offer offerId min`);
+    assert.equal(schemas.Offer?.properties?.offerId?.maxLength, 64, `${label} Offer offerId max`);
+    assert.equal(
+      schemas.Offer?.properties?.productFamilyId?.$ref,
+      "#/components/schemas/ProductFamilyId",
+      `${label} Offer productFamilyId reference`,
+    );
+    assert.equal(
+      schemas.Offer?.properties?.tier?.$ref,
+      "#/components/schemas/Tier",
+      `${label} Offer tier reference`,
+    );
+    assert.equal(
+      schemas.Offer?.properties?.displayName?.minLength,
+      1,
+      `${label} Offer displayName min`,
+    );
+    assert.equal(
+      schemas.Offer?.properties?.displayName?.maxLength,
+      120,
+      `${label} Offer displayName max`,
+    );
+    assert.equal(
+      schemas.Offer?.properties?.basePrice?.$ref,
+      "#/components/schemas/Money",
+      `${label} Offer basePrice reference`,
+    );
+    assert.equal(schemas.Offer?.properties?.addOns?.type, "array", `${label} Offer addOns`);
+    assert.equal(schemas.Offer?.properties?.addOns?.maxItems, 20, `${label} Offer addOns max`);
+    assert.equal(
+      schemas.Offer?.properties?.addOns?.items?.$ref,
+      "#/components/schemas/AddOn",
+      `${label} Offer addOns item reference`,
+    );
+    assert.equal(schemas.Offer?.additionalProperties, true, `${label} Offer additionalProperties`);
+    assert.deepEqual(
+      schemas.AddOn?.required,
+      ["code", "productFamilyId", "displayName", "price"],
+      `${label} AddOn must require productFamilyId`,
+    );
+    assert.equal(
+      schemas.AddOn?.properties?.code?.$ref,
+      "#/components/schemas/AddOnCode",
+      `${label} AddOn code reference`,
+    );
+    assert.equal(
+      schemas.AddOn?.properties?.productFamilyId?.$ref,
+      "#/components/schemas/ProductFamilyId",
+      `${label} AddOn productFamilyId reference`,
+    );
+    assert.equal(
+      schemas.AddOn?.properties?.displayName?.maxLength,
+      120,
+      `${label} AddOn displayName max`,
+    );
+    assert.equal(
+      schemas.AddOn?.properties?.price?.$ref,
+      "#/components/schemas/Money",
+      `${label} AddOn price reference`,
+    );
+    assert.equal(schemas.AddOn?.additionalProperties, true, `${label} AddOn additionalProperties`);
+    const adminCatalogExample = resolveExampleValue(
+      stagedOpenApi,
+      stagedOpenApi.components?.examples?.AdminCatalog,
+      `${label} AdminCatalog example`,
+    );
+    assertMatches(
+      stagedOpenApi,
+      successMedia?.schema,
+      adminCatalogExample,
+      `${label} AdminCatalog example`,
+    );
+    assert.ok(
+      Array.isArray(adminCatalogExample.offers) && adminCatalogExample.offers.length > 0,
+      `${label} AdminCatalog example must include offers`,
+    );
+    for (const offer of adminCatalogExample.offers) {
+      assert.match(
+        offer.productFamilyId,
+        new RegExp(PRODUCT_FAMILY_PATTERN, "u"),
+        `${label} example offer family`,
+      );
+      for (const addOn of offer.addOns)
+        assert.equal(
+          addOn.productFamilyId,
+          offer.productFamilyId,
+          `${label} example add-on ${addOn.code} must inherit its offer family`,
+        );
+    }
+    assert.deepEqual(
+      adminCatalogExample,
+      customer.components.examples.Catalog.value,
+      `${label} AdminCatalog example must match the customer catalog example with families`,
+    );
+    for (const [name, document] of [
+      ["customer", customer],
+      ["admin", admin],
+    ]) {
+      assert.equal(
+        Object.hasOwn(document.paths ?? {}, catalogPath),
+        false,
+        `${label}: active ${name} OpenAPI must not mount the staged catalog path before PF-2`,
+      );
+      assert.equal(
+        operationsOf(document, name).some(
+          ({ operation: activeOperation }) =>
+            activeOperation.operationId === "getAdminCommerceCatalog",
+        ),
+        false,
+        `${label}: active ${name} OpenAPI must not expose getAdminCommerceCatalog before PF-2`,
+      );
+    }
+    const stagedStructure = createHash("sha256")
+      .update(JSON.stringify(canonicalStructure(stagedOpenApi, new Set())))
+      .digest("hex");
+    assert.equal(
+      stagedStructure,
+      PROPOSED_ADMIN_CATALOG_STRUCTURE_SHA256,
+      `${label} structural digest ${stagedStructure} must equal the agreed staged OpenAPI structure ${PROPOSED_ADMIN_CATALOG_STRUCTURE_SHA256}; any unapproved change to the staged wire shape is structural drift`,
+    );
+  }
 
   // Structural freeze of the two published OpenAPI documents. This runs after
   // every targeted OpenAPI check so a specific regression keeps its actionable

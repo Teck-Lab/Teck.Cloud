@@ -1,0 +1,290 @@
+openapi: 3.1.0
+info:
+  title: Proposed Commerce admin catalog amendment
+  version: 1.0.0
+  description: >-
+    Proposed, not live, additive v1 amendment for the tenant-scoped staff Offers
+    operation. PF-1 stages this exact operation so its tenant path, permission,
+    error matrix, catalog schema, examples and loopback-only staff documentation
+    scope are machine-checked before activation. PF-2 activates the operation in
+    the Orders HTTP host, the Admin gateway, `admin.openapi.yaml`,
+    `edge-topology.json` and the generated Admin client, then folds and removes
+    this staged file. Until then it is not part of the ten public operations,
+    the four live staff routes, the per-operation error inventory, the runtime
+    surface or code generation.
+x-commerce-amendment:
+  status: proposed
+  activation: PF-2
+  targetDocument: admin.openapi.yaml
+  documentationScope: loopback
+servers:
+  - url: https://api.teck.cloud
+security:
+  - bearerAuth: []
+tags:
+  - name: Admin catalog
+paths:
+  /v1/admin/commerce/tenants/{tenantId}/catalog:
+    get:
+      operationId: getAdminCommerceCatalog
+      tags: [Admin catalog]
+      summary: List one selected tenant's currently advertised offers and families
+      description: >-
+        Read-only, tenant-scoped catalog for an explicitly selected active tenant.
+        The response has the same bounded offer and add-on shape as the customer
+        catalog and requires `productFamilyId` on every advertised entry. Staff
+        access uses the existing `CommerceOrdersRead` admission and Orders tenant
+        read policy; no new grant or customer token is accepted. The operation
+        has no request body, write behavior or cross-tenant query. When activated,
+        its staff API documentation is loopback-only and is never exposed on the
+        customer or public partner catalogue. There is no 404 for this route: a
+        malformed tenant is `400 invalid_request`; an unapproved, inactive or
+        unknown tenant or a caller lacking the role is `403 forbidden`; an
+        unavailable dependency or a catalog with no advertised offers is `503
+        dependency_unavailable`.
+      x-required-permission: CommerceOrdersRead
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+      responses:
+        "200":
+          description: A bounded catalog of the selected tenant's advertised offers
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogResponse"
+              examples:
+                catalog:
+                  $ref: "#/components/examples/AdminCatalog"
+        "400":
+          $ref: "#/components/responses/ValidationProblem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        Proposed operation reuses the existing commerce-admin-realm bearer
+        validation and same-realm Orders exchange with no new grant, audience or
+        realm when activated by PF-2.
+  parameters:
+    TenantId:
+      name: tenantId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/TenantId"
+  schemas:
+    TenantId:
+      type: string
+      format: uuid
+      pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      description: Immutable Keycloak organization UUID.
+    Money:
+      type: object
+      required: [amountMinor, currency]
+      properties:
+        amountMinor:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+      additionalProperties: false
+    Tier:
+      type: string
+      enum: [shared, dedicated]
+    AddOnCode:
+      type: string
+      pattern: "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+    ProductFamilyId:
+      type: string
+      pattern: "^[a-z][a-z0-9-]{0,63}$"
+      description: Stable product family identifier; opaque and extensible, not an enumeration.
+    CatalogResponse:
+      type: object
+      required: [offers]
+      properties:
+        offers:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/Offer"
+      additionalProperties: true
+    Offer:
+      type: object
+      required: [offerId, productFamilyId, tier, displayName, basePrice, addOns]
+      properties:
+        offerId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Opaque server-issued offer identifier; clients must not parse it.
+        productFamilyId:
+          $ref: "#/components/schemas/ProductFamilyId"
+        tier:
+          $ref: "#/components/schemas/Tier"
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        basePrice:
+          $ref: "#/components/schemas/Money"
+        addOns:
+          type: array
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/AddOn"
+      additionalProperties: true
+    AddOn:
+      type: object
+      required: [code, productFamilyId, displayName, price]
+      properties:
+        code:
+          $ref: "#/components/schemas/AddOnCode"
+        productFamilyId:
+          $ref: "#/components/schemas/ProductFamilyId"
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        price:
+          $ref: "#/components/schemas/Money"
+      additionalProperties: true
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          minLength: 1
+        title:
+          type: string
+          minLength: 1
+        status:
+          type: integer
+          enum: [400, 401, 403, 404, 409, 422, 503]
+        code:
+          type: string
+          enum:
+            - invalid_request
+            - unauthenticated
+            - forbidden
+            - not_found
+            - idempotency_conflict
+            - stale_revision
+            - invalid_transition
+            - unsupported_option
+            - dependency_unavailable
+        detail:
+          type: string
+          maxLength: 1024
+        instance:
+          type: string
+          maxLength: 512
+      additionalProperties: true
+  responses:
+    ValidationProblem:
+      description: Invalid input (400 invalid_request)
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            invalidRequest:
+              $ref: "#/components/examples/InvalidRequestProblem"
+    Unauthenticated:
+      description: Missing or invalid credentials (401 unauthenticated)
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            unauthenticated:
+              $ref: "#/components/examples/UnauthenticatedProblem"
+    Forbidden:
+      description: Authenticated staff principal without the route permission (403 forbidden)
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            forbidden:
+              $ref: "#/components/examples/ForbiddenProblem"
+    Unavailable:
+      description: Transient dependency failure (503 dependency_unavailable)
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            unavailable:
+              $ref: "#/components/examples/UnavailableProblem"
+  examples:
+    AdminCatalog:
+      value:
+        offers:
+          - offerId: postgres-shared-monthly
+            productFamilyId: postgresql
+            tier: shared
+            displayName: Shared PostgreSQL
+            basePrice:
+              amountMinor: 1000
+              currency: USD
+            addOns: []
+          - offerId: postgres-dedicated-monthly
+            productFamilyId: postgresql
+            tier: dedicated
+            displayName: Dedicated PostgreSQL
+            basePrice:
+              amountMinor: 3000
+              currency: USD
+            addOns:
+              - code: replicaReadAccess
+                productFamilyId: postgresql
+                displayName: Read replica access
+                price:
+                  amountMinor: 500
+                  currency: USD
+    InvalidRequestProblem:
+      value:
+        type: https://api.teck.cloud/problems/invalid-request
+        title: Request validation failed
+        status: 400
+        code: invalid_request
+        detail: The tenant path parameter does not match the published schema.
+        instance: /v1/admin/commerce/tenants/not-a-uuid/catalog
+    UnauthenticatedProblem:
+      value:
+        type: https://api.teck.cloud/problems/unauthenticated
+        title: Authentication required
+        status: 401
+        code: unauthenticated
+        detail: A valid staff access token is required.
+    ForbiddenProblem:
+      value:
+        type: https://api.teck.cloud/problems/forbidden
+        title: Not permitted
+        status: 403
+        code: forbidden
+        detail: The staff principal lacks the permission required by this route.
+    UnavailableProblem:
+      value:
+        type: https://api.teck.cloud/problems/dependency-unavailable
+        title: Dependency unavailable
+        status: 503
+        code: dependency_unavailable
+        detail: A required dependency is temporarily unavailable; retry with backoff.

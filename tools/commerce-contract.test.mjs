@@ -10,6 +10,7 @@ import { parse, stringify } from "yaml";
 
 import {
   assertCommerceSuccessBody,
+  commerceSchemaErrors,
   commerceStructureDigest,
   verifyCommerceContract,
 } from "./verify-commerce-contract.mjs";
@@ -54,8 +55,8 @@ function runVerifier(root, internalRoot = path.resolve(root, "grpc/v2"), args = 
 // tests compute the projection through the verifier's exported digest so both
 // copies stay byte-identical without reimplementing the projection here.
 const CUSTOMER_STRUCTURE_SHA256 =
-  "33e0448427f38beb88af62933580e46284c46a2d1a6af0d2b05271fea271bc8d";
-const ADMIN_STRUCTURE_SHA256 = "321df8d16aafc210e7314ad3d7ceea2f638a6d974d90d28561c7eced6cdf3d00";
+  "6310e71a8da99e961126402ae43f45f5b524b44e2ece137255b7ae17244b9395";
+const ADMIN_STRUCTURE_SHA256 = "79b424de8c7b29d50a5dda88f4430fd0e82b8db20e0fcb6c7669b10f48d94675";
 const PUBLISHED_STRUCTURE_DIGESTS = {
   "customer.openapi.yaml": CUSTOMER_STRUCTURE_SHA256,
   "admin.openapi.yaml": ADMIN_STRUCTURE_SHA256,
@@ -90,7 +91,7 @@ function expectStructureVariantAccepted(contract) {
     internalRoot: contract.internalRoot,
     structureDigests: structureDigestsForFixture(contract.root),
   });
-  assert.equal(summary.fixtures, 36, "the accepted fixture variant validates all 36 fixtures");
+  assert.equal(summary.fixtures, 38, "the accepted fixture variant validates all 38 fixtures");
   assert.equal(summary.licenseMatrix, true, "the accepted fixture variant validates the matrix");
   assert.equal(summary.operations, 10, "the accepted fixture variant validates ten operations");
 }
@@ -1788,7 +1789,7 @@ test("verifier CLI validates without arguments and rejects every argument with u
   assert.equal(untouched.status, 0, `${untouched.stdout}${untouched.stderr}`);
   assert.equal(
     untouched.stdout,
-    "Validated 10 operations, 10 edge routes, 2 service documents, 6 transport profiles, 36 fixtures, 2 event schemas, 38 protobuf messages and the license verification matrix.\n",
+    "Validated 10 operations, 10 edge routes, 2 service documents, 6 transport profiles, 38 fixtures, 2 event schemas, 38 protobuf messages and the license verification matrix.\n",
   );
   assert.equal(untouched.stderr, "");
 
@@ -1830,7 +1831,7 @@ test("imported verifier accepts a structural variant with explicit fixture diges
       internalRoot: contract.internalRoot,
       structureDigests: structureDigestsForFixture(contract.root),
     });
-    assert.equal(variant.fixtures, 36);
+    assert.equal(variant.fixtures, 38);
     assert.equal(variant.licenseMatrix, true);
     assert.equal(variant.operations, 10);
     assert.throws(
@@ -1875,7 +1876,7 @@ test("imported verifier keeps per-call structure digests across repeated calls",
       root: contract.root,
       internalRoot: contract.internalRoot,
     });
-    assert.equal(clean.fixtures, 36);
+    assert.equal(clean.fixtures, 38);
     assert.equal(clean.licenseMatrix, true);
     mutateOpenApi(contract.root, "customer.openapi.yaml", ({ paths }) => {
       paths["/v1/commerce/catalog"].get.parameters = [
@@ -1887,7 +1888,7 @@ test("imported verifier keeps per-call structure digests across repeated calls",
       internalRoot: contract.internalRoot,
       structureDigests: structureDigestsForFixture(contract.root),
     });
-    assert.equal(variant.fixtures, 36);
+    assert.equal(variant.fixtures, 38);
     assert.throws(
       () =>
         verifyCommerceContract({
@@ -1913,6 +1914,319 @@ test("imported verifier keeps per-call structure digests across repeated calls",
   } finally {
     independent.cleanup();
   }
+});
+
+test("product-family additions keep old payloads valid and reject bad values", () => {
+  const customer = parse(
+    fs.readFileSync(path.join(contractRoot, "http/v1/customer.openapi.yaml"), "utf8"),
+  );
+  const admin = parse(
+    fs.readFileSync(path.join(contractRoot, "http/v1/admin.openapi.yaml"), "utf8"),
+  );
+  const oldCustomerOrder = structuredClone(customer.components.examples.SharedActiveOrder.value);
+  delete oldCustomerOrder.offerId;
+  delete oldCustomerOrder.productFamilyId;
+  assert.deepEqual(
+    commerceSchemaErrors(customer, "CustomerOrder", oldCustomerOrder),
+    [],
+    "an old CustomerOrder payload without the optional fields still validates",
+  );
+  assert.deepEqual(
+    commerceSchemaErrors(customer, "CreateOrderResponse", {
+      order: oldCustomerOrder,
+      checkoutUrl: null,
+    }),
+    [],
+    "an old checkout payload without the optional order fields still validates",
+  );
+  const oldAdminOrder = structuredClone(admin.components.examples.AdminOrderApproved.value);
+  delete oldAdminOrder.offerId;
+  delete oldAdminOrder.productFamilyId;
+  assert.deepEqual(
+    commerceSchemaErrors(admin, "AdminOrder", oldAdminOrder),
+    [],
+    "an old AdminOrder payload without the optional fields still validates",
+  );
+  const oldOffer = {
+    offerId: "postgres-shared-monthly",
+    tier: "shared",
+    displayName: "Shared PostgreSQL",
+    basePrice: { amountMinor: 1000, currency: "USD" },
+    addOns: [
+      {
+        code: "replicaReadAccess",
+        displayName: "Read replica access",
+        price: { amountMinor: 500, currency: "USD" },
+      },
+    ],
+  };
+  assert.deepEqual(
+    commerceSchemaErrors(customer, "CatalogResponse", { offers: [oldOffer] }),
+    [],
+    "an old catalog payload without productFamilyId still validates",
+  );
+  assert.deepEqual(
+    commerceSchemaErrors(admin, "AdminOrder", {
+      ...oldAdminOrder,
+      offerId: "postgres-shared-monthly",
+      productFamilyId: "postgresql",
+    }),
+    [],
+    "a new AdminOrder payload with original offer and family validates",
+  );
+  for (const [label, value] of [
+    ["uppercase family", "PostgreSQL"],
+    ["underscore family", "postgres_ql"],
+    ["overlong family", `a${"b".repeat(64)}`],
+    ["null family", null],
+  ]) {
+    const errors = commerceSchemaErrors(customer, "CustomerOrder", {
+      ...oldCustomerOrder,
+      productFamilyId: value,
+    });
+    assert.ok(
+      errors.some((error) => /productFamilyId/.test(error)),
+      `${label} is rejected by the productFamilyId contract`,
+    );
+  }
+  for (const [label, value] of [
+    ["empty offerId", ""],
+    ["overlong offerId", "o".repeat(65)],
+  ]) {
+    const errors = commerceSchemaErrors(customer, "CustomerOrder", {
+      ...oldCustomerOrder,
+      offerId: value,
+    });
+    assert.ok(
+      errors.some((error) => /offerId/.test(error)),
+      `${label} is rejected by the offerId contract`,
+    );
+  }
+  assert.ok(
+    commerceSchemaErrors(customer, "CreateOrderRequest", {
+      basketRevision: 1,
+      productFamilyId: "postgresql",
+    }).length > 0,
+    "customer order requests cannot supply productFamilyId",
+  );
+});
+
+test("generated commerce clients keep only optional public additions and omit the staged GET", () => {
+  const adminClient = fs.readFileSync(
+    path.join(repoRoot, "src/apps/admin/src/server/commerce/api.generated.ts"),
+    "utf8",
+  );
+  const storefrontClient = fs.readFileSync(
+    path.join(repoRoot, "src/apps/storefront/src/server/commerce/api.generated.ts"),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    adminClient,
+    /getAdminCommerceCatalog|\/tenants\/\{tenantId\}\/catalog/u,
+    "the generated Admin client must not expose the staged staff catalog operation before PF-2",
+  );
+  assert.match(
+    adminClient,
+    /offerId\?: string;/u,
+    "the generated Admin client keeps the order offerId optional",
+  );
+  assert.match(
+    adminClient,
+    /productFamilyId\?: string;/u,
+    "the generated Admin client keeps productFamilyId optional",
+  );
+  assert.match(
+    storefrontClient,
+    /productFamilyId\?: string;/u,
+    "the generated Storefront client keeps productFamilyId optional",
+  );
+});
+
+test("checker rejects an invalid catalog product family", () => {
+  expectRejected(
+    (directory) =>
+      mutateJson(directory, "example-catalog.json", (fixture) => {
+        fixture.response.offers[0].productFamilyId = "PostgreSQL";
+      }),
+    "invalid catalog productFamilyId",
+    /example-catalog\.json: \$\.offers\[0\]\.productFamilyId does not match/u,
+  );
+});
+
+test("checker rejects a catalog add-on whose family differs from its offer", () => {
+  expectRejected(
+    (directory) =>
+      mutateJson(directory, "example-catalog.json", (fixture) => {
+        fixture.response.offers[1].addOns[0].productFamilyId = "other-family";
+      }),
+    "add-on family inheritance",
+    /example-catalog\.json\.dedicated add-on replicaReadAccess inherits its offer family/u,
+  );
+});
+
+test("checker rejects a null order productFamilyId in an example", () => {
+  expectRejected(
+    (directory) =>
+      mutateJson(directory, "example-order-shared-active.json", ({ order }) => {
+        order.productFamilyId = null;
+      }),
+    "null order productFamilyId",
+    /example-order-shared-active\.json: \$\.productFamilyId must be string/u,
+  );
+});
+
+test("checker rejects a legacy unresolved order that guesses or returns a family", () => {
+  expectRejected(
+    (directory) =>
+      mutateJson(directory, "example-order-legacy-unresolved.json", ({ order }) => {
+        order.productFamilyId = "postgresql";
+      }),
+    "legacy unresolved family guess",
+    /example-order-legacy-unresolved\.json unresolved legacy order must omit productFamilyId/u,
+  );
+});
+
+test("checker rejects a staged admin catalog amendment without loopback documentation", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+        document["x-commerce-amendment"].documentationScope = "gateway";
+      }),
+    "staged amendment documentation scope",
+    /proposed admin catalog amendment documentation scope must be loopback/u,
+  );
+});
+
+test("checker rejects a staged admin catalog amendment with a changed permission", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+        document.paths["/v1/admin/commerce/tenants/{tenantId}/catalog"].get[
+          "x-required-permission"
+        ] = "CommerceOrdersDecide";
+      }),
+    "staged amendment permission",
+    /proposed admin catalog amendment permission must be CommerceOrdersRead/u,
+  );
+});
+
+test("checker rejects a staged admin catalog amendment with an unapproved error status", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+        document.paths["/v1/admin/commerce/tenants/{tenantId}/catalog"].get.responses["404"] = {
+          $ref: "#/components/responses/Forbidden",
+        };
+      }),
+    "staged amendment error inventory",
+    /proposed admin catalog amendment must declare exactly 200, 400, 401, 403 and 503 responses/u,
+  );
+});
+
+test("checker rejects a staged admin catalog amendment without required family on offers", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+        document.components.schemas.Offer.required = [
+          "offerId",
+          "tier",
+          "displayName",
+          "basePrice",
+          "addOns",
+        ];
+      }),
+    "staged amendment required family",
+    /proposed admin catalog amendment Offer must require productFamilyId/u,
+  );
+});
+
+test("checker rejects a staged admin catalog example missing productFamilyId", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+        delete document.components.examples.AdminCatalog.value.offers[0].productFamilyId;
+      }),
+    "staged amendment example family",
+    /proposed admin catalog amendment AdminCatalog example: \$\.offers\[0\]\.productFamilyId is required/u,
+  );
+});
+
+test("checker rejects a staged admin catalog response schema sibling that invalidates the example", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+        document.paths["/v1/admin/commerce/tenants/{tenantId}/catalog"].get.responses[
+          "200"
+        ].content["application/json"].schema.type = "array";
+      }),
+    "staged response schema sibling",
+    /proposed admin catalog amendment AdminCatalog example: \$ must be array/u,
+  );
+});
+
+test("checker rejects a constrained staged ProductFamilyId const", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+        document.components.schemas.ProductFamilyId.const = "postgresql";
+      }),
+    "staged ProductFamilyId const",
+    /proposed admin catalog amendment ProductFamilyId must remain extensible, not be restricted by const/u,
+  );
+});
+
+test("checker rejects narrowing the staged TenantId to particular UUIDs", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+        document.components.schemas.TenantId.enum = ["0f0e0d0c-0b0a-4999-8877-665544332211"];
+      }),
+    "staged TenantId UUID narrowing",
+    /proposed admin catalog amendment TenantId must remain an unrestricted lowercase UUID, not an enum of particular UUIDs/u,
+  );
+});
+
+test("checker rejects unprotected drift in the staged admin catalog wire shape", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "proposed-admin-catalog.openapi.yaml", (document) => {
+        document.components.schemas.Money.properties.amountMinor.multipleOf = 500;
+      }),
+    "staged wire structure drift",
+    /proposed admin catalog amendment structural digest [0-9a-f]{64} must equal the agreed staged OpenAPI structure/u,
+  );
+});
+
+test("checker rejects activating the staged staff catalog operation before PF-2", () => {
+  expectRejected(
+    (directory) =>
+      mutateOpenApi(directory, "admin.openapi.yaml", ({ paths }) => {
+        paths["/v1/admin/commerce/tenants/{tenantId}/catalog"] = {
+          get: {
+            operationId: "getAdminCommerceCatalog",
+            tags: ["Admin catalog"],
+            "x-required-permission": "CommerceOrdersRead",
+            parameters: [{ $ref: "#/components/parameters/TenantId" }],
+            responses: {
+              200: {
+                description: "A bounded catalog",
+                content: {
+                  "application/json": {
+                    schema: { $ref: "#/components/schemas/AdminOrder" },
+                  },
+                },
+              },
+              400: { $ref: "#/components/responses/ValidationProblem" },
+              401: { $ref: "#/components/responses/Unauthenticated" },
+              403: { $ref: "#/components/responses/Forbidden" },
+              503: { $ref: "#/components/responses/Unavailable" },
+            },
+          },
+        };
+      }),
+    "staged operation cannot be active",
+    /getAdminCommerceCatalog is not a frozen operation|admin exposes exactly four operations/u,
+  );
 });
 
 test("importing the verifier validates nothing", () => {
