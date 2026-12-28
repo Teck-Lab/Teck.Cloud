@@ -44,3 +44,7 @@ Read only the contracts for the area being changed:
 For signed assurance and freshness on administrative operations, read
 [identity MFA](../../../docs/identity/mfa.md). Do not substitute token issuance time
 for original authentication time or combine claims from separate identities.
+
+Follow [database migrations](../../../docs/development/database-migrations.md).
+Scaffold EF changes from the write context. Let Wolverine provision its own
+storage during `--migrate`. Keep DDL out of normal startup.

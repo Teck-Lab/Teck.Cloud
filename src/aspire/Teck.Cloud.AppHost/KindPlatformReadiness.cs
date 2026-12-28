@@ -34,7 +34,7 @@ internal static class KindPlatformReadiness
 
     private static async Task<string?> KubectlErrorAsync(string[] arguments, CancellationToken cancellationToken)
     {
-        var start = new ProcessStartInfo(FindKubectl())
+        var start = new ProcessStartInfo(PreflightCommand.Find("kubectl"))
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,
@@ -65,16 +65,5 @@ internal static class KindPlatformReadiness
                 await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
             }
         }
-    }
-
-    private static string FindKubectl()
-    {
-        var executable = OperatingSystem.IsWindows() ? "kubectl.exe" : "kubectl";
-        return (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
-            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-            .Where(Path.IsPathFullyQualified)
-            .Select(directory => Path.Combine(directory, executable))
-            .FirstOrDefault(File.Exists)
-            ?? throw new FileNotFoundException("KIND platform readiness requires kubectl on an absolute PATH entry.");
     }
 }

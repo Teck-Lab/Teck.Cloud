@@ -47,7 +47,7 @@ builder.Services.AddDbContext<ReadContext>(options =>
     options.UseNpgsql(readConnection));
 builder.Services.AddDbContextWithWolverineIntegration<WriteContext>(
     options => options.UseNpgsql(writeConnection, provider =>
-        provider.MigrationsAssembly(typeof(Program).Assembly.GetName().Name!)),
+        provider.MigrationsAssembly(typeof(WriteContext).Assembly.GetName().Name!)),
     "orders_messages");
 builder.Services.AddReadRepository<GetOrderByIdReadModel, Guid, ReadContext>();
 builder.Services.AddWriteRepository<Order, Guid, WriteContext>();
@@ -271,6 +271,7 @@ The API fixture uses WebApplicationFactory, generated endpoint discovery and
 standard FastEndpoints to check responses, error mapping, health, OpenAPI and
 Scalar. It is test code, not a sample production service to deploy.
 
+Follow [database migrations](../development/database-migrations.md) for EF and Wolverine.
 Services own their permissions and provider-specific migrations. See the
 [Commerce contract](../../contracts/commerce/http/v1/edge-and-service-http.md) for current
 transport boundaries and [testing](../testing/strategy.md) for Aspire and KIND evidence.

@@ -124,6 +124,8 @@ pauses WAL replay on its own standby. The placement standby remains a separate p
 Orders and Licensing run up to two collections at once. Each gateway permits four.
 Each assembly provisions its own Keycloak realm and users once. Independent classes
 can overlap. The Orders authority collection runs alone for the stale-read snapshot.
+The Licensing denial collection runs alone while removing and restoring roles
+on the shared Orders service account. Other collections can still overlap each other.
 Commerce runs two collections at a time so isolated schema migration tests can
 overlap with the assembled stack. Cases that share that stack still run serially.
 Snapshot tests invalidate only the connection pools for their own database.

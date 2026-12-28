@@ -19,9 +19,13 @@ the repeated title from that comment and keeps the file walkthrough collapsed.
 The PR title, description and closing links stay intact.
 
 Grant Teck.Cloud access to the organization Actions secret `LITELLM_API_KEY`.
-Use a dedicated virtual key for `deepseek-v4.1-flash` and its gateway fallback
-`gpt-6-luna`. PR Agent sends the diff and relevant context to LiteLLM with a
-PR-specific session ID. Feedback is advisory and does not satisfy independent review.
+Allow the dedicated virtual key to call both `deepseek-v4.1-flash` and
+`gpt-6-luna` directly. PR Agent streams requests through LiteLLM with a
+PR-specific session ID and requests high reasoning effort. If DeepSeek hits
+its output limit without returning any text, PR Agent tries Luna without
+repeating the request on DeepSeek. The 20-minute job limit covers the summary,
+review and fallback together. Feedback is advisory and does not satisfy
+independent review.
 
 ## Independent PR reviews
 
@@ -73,9 +77,15 @@ cannot publish releases. Investigate missing checks on the group SHA itself.
 
 ## CI scope
 
-The existing workspace job runs `bun run verify:openspec` on every change.
-It strictly validates active changes and canonical specifications, then checks
-archived task completion. Reviewers still verify actual behavior and evidence.
+**Build and fast checks** runs `bun run verify:openspec` on every PR, including
+those targeting `integration/*`, on merge groups and on pushes to `main`.
+It runs even when the change is limited to documentation or preview tooling.
+The pinned CLI strictly validates active changes and canonical specifications,
+then checks archived changes for unfinished tasks. A failure blocks **Affected checks**.
+
+During plan review, verify that each proposed test can run in its intended
+environment and access the evidence it needs. Passing OpenSpec validation alone
+does not establish that the implementation meets the acceptance criteria.
 
 The scope job resolves NX_BASE and NX_HEAD and uses the Nx graph and changed files
 to select jobs in `tools/ci-scope.mjs`. Fast checks start alongside image builds.
@@ -88,26 +98,28 @@ build prerequisites. Nx still follows project dependencies when selecting images
 These jobs can start while other affected images build. The final gate requires
 all selected image builds. Static handler verification exercises generated paths independently.
 
-| Change                                                | PR targeting integration/*                                              | PR targeting main, push to main or other target               |
-| ----------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------- |
-| Preview scripts and tooling tests only                | Tooling, layout, formatting and OpenSpec checks                         | Same                                                          |
-| Ordinary service, unit or integration C# source       | Affected build, architecture and test suites                            | Affected build, full architecture and affected suites         |
-| Shared or uncertain backend inputs                    | Affected build and architecture checks, full unit and integration tests | Affected build, full architecture, unit and integration tests |
-| Shared web controls, styles or tokens only            | Affected components, image and identity browser                         | Same                                                          |
-| Cluster, deployment, AppHost or deployed build inputs | No KIND                                                                 | Fresh `full` KIND                                             |
-| Mode selection or sandbox-specific platform inputs    | No KIND                                                                 | Fresh `full` and `sandbox` KIND                               |
-| Documentation only                                    | Workspace, formatting, tooling and layout checks                        | Same                                                          |
+| Change                                                | PR targeting integration/*                        | PR targeting main, push to main or other target |
+| ----------------------------------------------------- | ------------------------------------------------- | ----------------------------------------------- |
+| Preview scripts and tooling tests only                | Tooling, layout, formatting and OpenSpec checks   | Same                                            |
+| Ordinary service, unit or integration C# source       | Affected build, architecture and test suites      | Affected build, architecture and test suites    |
+| Shared inputs and contracts                           | Nx-selected consumers and tooling tests           | Same                                            |
+| Shared web controls, styles or tokens only            | Affected components, image and identity browser   | Same                                            |
+| Cluster, deployment, AppHost or deployed build inputs | No KIND                                           | Fresh `full` KIND                               |
+| Mode selection or sandbox-specific platform inputs    | No KIND                                           | Fresh `full` and `sandbox` KIND                 |
+| Documentation only                                    | Workspace, formatting, OpenSpec and layout checks | Same                                            |
 
 Use the target branch to select child behavior. The [tooling allowlist](../../tools/documentation-only.mjs)
 covers the Aspire and Steel preview scripts and top-level tooling tests, optionally
-with documentation. The shortcut requires no affected project beyond the workspace root.
-The fast job always runs the tooling suite.
+with documentation. The shortcut permits only the root and tooling suites.
+The fast job runs `bun run nx affected -t test:tooling`. Each `tools/*.test.mjs`
+suite tracks itself and its matching script. Declare additional inputs in
+the tooling plugin options in `nx.json`. Use `bun run test:tooling` locally for all suites.
 
-For ordinary C# changes in services and backend tests, CI matches discovered
-project directories to affected Nx roots, including transitive consumers with
-custom project names. Deleted source, shared inputs, unrecognized owners,
-unmapped suites and empty affected test selections retain the full backend
-inventory. If Nx cannot produce a valid graph, planning fails.
+CI matches unit and integration projects to Nx by directory, including custom
+project names. Only affected consumers run. An empty selection skips the job.
+A broken graph, duplicate root or missing test target fails planning.
+List each published OpenAPI input explicitly in the consuming project. Candidate
+contracts and examples run the contract verifier without starting unrelated hosts.
 
 Unit and integration jobs start independently when selected. The unit job
 builds the solution in Release and runs selected unit projects. Each selected
@@ -122,6 +134,9 @@ reports remain optional. To reproduce a lane from a Release build, run
 `node tools/backend-tests.mjs --unit` or pass one project path from
 `node tools/backend-tests.mjs --matrix`. With no argument, the local runner
 still runs both suites with two project slots.
+The affected Commerce architecture tests check [EF migration completeness](../development/database-migrations.md)
+for both write contexts offline. PostgreSQL integration tests exercise the Host migration path.
+
 The fast job still runs affected component tests. UI-only changes skip Redis
 failover but can affect the deployed Keycloak image. Outside integration-target
 PRs, KIND selection includes platform paths, identity fixtures, shared build
@@ -427,3 +442,21 @@ See [supply-chain.md](supply-chain.md) for the Keycloak provenance boundary.
 
 [ci-roadmap.md](ci-roadmap.md) records everything deliberately deferred, the trigger
 for implementing it and the evidence needed to accept it.
+
+## Stripe sandbox
+
+Use **Actions ? Stripe sandbox ? Run workflow** on main. This optional
+workflow does not run on pull requests, pushes, or merge groups. Configure
+the `stripe-ci` GitHub environment to allow only the main branch and set
+its secret `STRIPE_API_KEY` and variable `STRIPE_ACCOUNT_ID` (the `acct_`
+identifier). Use a separate CI sandbox. Give its restricted key permission
+to read account, balance, products and prices, create missing products and
+prices, authorize Stripe CLI sessions, and create and expire Checkout sessions.
+
+The workflow checks out the seeder and [shared development catalog](../../tools/stripe/catalog.json)
+from main with read-only repository access. It checks the CI account ID and
+test mode before writing, provisions all three prices, and reuses them on
+later runs. It verifies listener authorization and creates and expires one
+unpaid subscription Checkout session for the shared plan. It never submits
+a payment. Use the assembled [Aspire stack](../development/local-development.md#optional-stripe-sandbox-with-aspire)
+to verify webhook processing. Regular test jobs receive no Stripe key.
