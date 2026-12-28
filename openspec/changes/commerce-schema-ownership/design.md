@@ -12,7 +12,7 @@ Use EF Core scaffolding against the real write contexts. Keep the existing prima
 
 ## Risks / Trade-offs
 
-Old databases can retain differences from their original DDL. Keep backups before deployment, compare existing schemas and stop on incompatibility. Roll back the application separately. Do not reverse checkout data repairs or drop in-flight messages.
+Scaffold the original Orders text types and index names first, then apply the current write model with a forward migration. Take a backup and plan for table locks. Overlong data must abort the transition without truncation. Correct the data before retrying. Roll back the application separately. Do not reverse checkout data repairs or drop in-flight messages.
 
 ## Verification plan
 

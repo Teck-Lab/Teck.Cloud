@@ -15,24 +15,21 @@ public partial class _20261205000000_AddCheckoutRecoveryState : Migration
             name: "CheckoutRecoveryCursor",
             schema: "orders",
             table: "Orders",
-            type: "character varying(256)",
-            maxLength: 256,
+            type: "text",
             nullable: true);
 
         migrationBuilder.AddColumn<string>(
             name: "CheckoutRecoverySessionId",
             schema: "orders",
             table: "Orders",
-            type: "character varying(256)",
-            maxLength: 256,
+            type: "text",
             nullable: true);
 
         migrationBuilder.AddColumn<string>(
             name: "CheckoutRecoverySubscriptionId",
             schema: "orders",
             table: "Orders",
-            type: "character varying(256)",
-            maxLength: 256,
+            type: "text",
             nullable: true);
 
         migrationBuilder.AddColumn<DateTimeOffset>(

@@ -38,7 +38,7 @@ dotnet test --project tests/architecture/Commerce.ArchitectureTests
 ```
 
 The [architecture checks](../../tests/architecture/Commerce.ArchitectureTests/MigrationTests.cs)
-run in affected CI. They require a snapshot, model metadata for every migration,
+run in affected CI. They require a snapshot pointing to the latest ID, model metadata for every migration,
 no pending model changes and no Wolverine tables in EF target models. They do
 not compare a deployed database to the snapshot. Include upgrade and repeat-run
 coverage for changed persistence behavior. Register equivalent checks for each
@@ -74,12 +74,13 @@ for this deployment step. It covers only the business schema.
 
 The transition from the hand-written migrations preserves their business IDs
 and checkout data repairs. Earlier messaging compatibility entries may remain
-in history. No new messaging entry is written. Reapplying a recorded ID does
-not change existing tables. Earlier Orders schemas used different index names
-and some unrestricted text columns. Compare existing databases with a clean
-schema before rollout. Resolve differences with a reviewed forward migration
-when retaining data. Never drop an existing database or rewrite its history
-to make a check pass.
+in history. No new messaging entry is written. The generated Orders migration
+`AlignOrdersWriteModel` renames existing indexes, adds the audit foreign-key
+index and applies the configured string limits to legacy text columns. Review
+the generated SQL and check existing values against those limits before rollout.
+Allow for PostgreSQL table locks. If a value is too long, the migration fails
+and rolls back. Resolve the data with its owner before retrying. Never silently
+truncate data, drop the database or rewrite migration history.
 
 EF and Wolverine commit separately. If either fails, stop rollout, inspect
 the failure and rerun the migration job after correction. Verify history,

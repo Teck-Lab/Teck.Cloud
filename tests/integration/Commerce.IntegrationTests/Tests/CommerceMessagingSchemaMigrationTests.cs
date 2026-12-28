@@ -14,6 +14,32 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
     private const string Rejected = "messaging catalog";
     private const string OrdersBusinessMigration = "20261209030000_RestoreProvableNoDispatchCheckout";
 
+    /// <summary>Old unrestricted values must never be silently truncated when applying write-model limits.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+    public async Task LegacyOrdersRejectsOverlongValuesWithoutTruncation()
+    {
+        using var deadline = Deadline();
+        var database = await CreateAsync(orders: true, schema: null, deadline.Token).ConfigureAwait(true);
+        await using var lifetime = database.ConfigureAwait(true);
+        await database.SeedLegacyOrdersAsync(OrdersBusinessMigration).ConfigureAwait(true);
+        await database.ExecuteAsync(static sql => sql.CommandText =
+            """UPDATE orders."Baskets" SET "SubjectId" = repeat('x', 129)""").ConfigureAwait(true);
+        var before = await database.BusinessRowsAsync().ConfigureAwait(true);
+        before.ShouldNotBeNull().ShouldContain(new string('x', 129));
+        var history = await database.HistoryAsync().ConfigureAwait(true);
+        await database.MigrateAsync(PostgresErrorCodes.StringDataRightTruncation).ConfigureAwait(true);
+        (await database.BusinessRowsAsync().ConfigureAwait(true)).ShouldBe(before);
+        (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history);
+
+        await database.ExecuteAsync(static sql => sql.CommandText =
+            """UPDATE orders."Baskets" SET "SubjectId" = 'corrected-customer'""").ConfigureAwait(true);
+        await database.MigrateAsync().ConfigureAwait(true);
+        (await database.BusinessRowsAsync().ConfigureAwait(true)).ShouldNotBeNull().ShouldContain("corrected-customer");
+        (await database.HistoryAsync().ConfigureAwait(true)).ShouldNotBeNull().ShouldContain("AlignOrdersWriteModel");
+        await AssertNoOpAsync(database).ConfigureAwait(true);
+    }
+
     /// <summary>Fresh stores use the configured schema and stay bound across reruns.</summary>
     /// <param name="orders">Whether to use Orders instead of Licensing.</param>
     /// <param name="schema">Optional Orders schema override.</param>
@@ -402,8 +428,12 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         var unrelated = await database.CatalogAsync("reference").ConfigureAwait(true);
         await database.MigrateAsync().ConfigureAwait(true);
         var history = await database.HistoryAsync().ConfigureAwait(true);
+        var original = await database.CatalogAsync(database.Schema).ConfigureAwait(true);
+        original.ShouldNotBeNull().ShouldContain("wolverine_dead_letters");
         await database.ExecuteAsync(static sql => sql.CommandText = "DROP TABLE wolverine_dead_letters").ConfigureAwait(true);
+        (await database.CatalogAsync(database.Schema).ConfigureAwait(true)).ShouldNotBe(original, StringComparer.Ordinal);
         await database.MigrateAsync().ConfigureAwait(true);
+        (await database.CatalogAsync(database.Schema).ConfigureAwait(true)).ShouldBe(original);
         await AssertNoOpAsync(database).ConfigureAwait(true);
         (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history);
         (await database.CatalogAsync("reference").ConfigureAwait(true)).ShouldBe(unrelated);

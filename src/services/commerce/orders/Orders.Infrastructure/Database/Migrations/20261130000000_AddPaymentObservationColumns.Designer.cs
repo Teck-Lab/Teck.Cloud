@@ -33,8 +33,7 @@ partial class _20261130000000_AddPaymentObservationColumns
 
                 b.Property<string>("AddOnCodesCsv")
                     .IsRequired()
-                    .HasMaxLength(1024)
-                    .HasColumnType("character varying(1024)");
+                    .HasColumnType("text");
 
                 b.Property<DateTimeOffset>("CreatedAt")
                     .HasColumnType("timestamp with time zone");
@@ -52,8 +51,7 @@ partial class _20261130000000_AddPaymentObservationColumns
                     .HasColumnType("boolean");
 
                 b.Property<string>("OfferId")
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                    .HasColumnType("text");
 
                 b.Property<long>("Revision")
                     .IsConcurrencyToken()
@@ -61,21 +59,18 @@ partial class _20261130000000_AddPaymentObservationColumns
 
                 b.Property<string>("SubjectId")
                     .IsRequired()
-                    .HasMaxLength(128)
-                    .HasColumnType("character varying(128)");
+                    .HasColumnType("text");
 
                 b.Property<string>("TenantId")
                     .IsConcurrencyToken()
                     .IsRequired()
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                    .HasColumnType("text");
 
                 b.Property<long?>("TotalAmountMinor")
                     .HasColumnType("bigint");
 
                 b.Property<string>("TotalCurrency")
-                    .HasMaxLength(3)
-                    .HasColumnType("character varying(3)");
+                    .HasColumnType("text");
 
                 b.Property<string>("UpdatedBy")
                     .HasColumnType("text");
@@ -116,8 +111,7 @@ partial class _20261130000000_AddPaymentObservationColumns
 
                 b.Property<string>("IdempotencyKey")
                     .IsRequired()
-                    .HasMaxLength(36)
-                    .HasColumnType("character varying(36)");
+                    .HasColumnType("text");
 
                 b.Property<bool>("IsDeleted")
                     .HasColumnType("boolean");
@@ -127,14 +121,12 @@ partial class _20261130000000_AddPaymentObservationColumns
 
                 b.Property<string>("SubjectId")
                     .IsRequired()
-                    .HasMaxLength(128)
-                    .HasColumnType("character varying(128)");
+                    .HasColumnType("text");
 
                 b.Property<string>("TenantId")
                     .IsConcurrencyToken()
                     .IsRequired()
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                    .HasColumnType("text");
 
                 b.Property<string>("UpdatedBy")
                     .HasColumnType("text");
@@ -147,7 +139,8 @@ partial class _20261130000000_AddPaymentObservationColumns
                 b.HasIndex("OrderId");
 
                 b.HasIndex("TenantId", "SubjectId", "IdempotencyKey")
-                    .IsUnique();
+                    .IsUnique()
+                    .HasDatabaseName("IX_IdempotencyReceipts_Tenant_Subject_Key");
 
                 b.ToTable("IdempotencyReceipts", "orders");
 
@@ -165,8 +158,7 @@ partial class _20261130000000_AddPaymentObservationColumns
 
                 b.Property<string>("ActorId")
                     .IsRequired()
-                    .HasMaxLength(128)
-                    .HasColumnType("character varying(128)");
+                    .HasColumnType("text");
 
                 b.Property<DateTimeOffset>("CreatedAt")
                     .HasColumnType("timestamp with time zone");
@@ -190,14 +182,12 @@ partial class _20261130000000_AddPaymentObservationColumns
                     .HasColumnType("uuid");
 
                 b.Property<string>("Reason")
-                    .HasMaxLength(512)
-                    .HasColumnType("character varying(512)");
+                    .HasColumnType("text");
 
                 b.Property<string>("TenantId")
                     .IsConcurrencyToken()
                     .IsRequired()
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                    .HasColumnType("text");
 
                 b.Property<string>("UpdatedBy")
                     .HasColumnType("text");
@@ -207,9 +197,8 @@ partial class _20261130000000_AddPaymentObservationColumns
 
                 b.HasKey("Id");
 
-                b.HasIndex("OrderId");
-
-                b.HasIndex("TenantId", "OrderId", "OccurredAt");
+                b.HasIndex("TenantId", "OrderId", "OccurredAt")
+                    .HasDatabaseName("IX_OrderAudit_Tenant_Order_Occurred");
 
                 b.ToTable("OrderAudit", "orders");
 
@@ -224,30 +213,26 @@ partial class _20261130000000_AddPaymentObservationColumns
 
                 b.Property<string>("AddOnCodesCsv")
                     .IsRequired()
-                    .HasMaxLength(1024)
-                    .HasColumnType("character varying(1024)");
+                    .HasColumnType("text");
 
                 b.Property<long>("AppliedDesiredRevision")
                     .HasColumnType("bigint");
 
                 b.Property<string>("ApprovalActorId")
-                    .HasMaxLength(128)
-                    .HasColumnType("character varying(128)");
+                    .HasColumnType("text");
 
                 b.Property<DateTimeOffset?>("ApprovalOccurredAt")
                     .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("ApprovalReason")
-                    .HasMaxLength(512)
-                    .HasColumnType("character varying(512)");
+                    .HasColumnType("text");
 
                 b.Property<int>("ApprovalStatus")
                     .HasColumnType("integer");
 
                 b.Property<string>("CatalogPriceSnapshot")
                     .IsRequired()
-                    .HasMaxLength(4096)
-                    .HasColumnType("character varying(4096)");
+                    .HasColumnType("text");
 
                 b.Property<int>("CheckoutCreateAttempts")
                     .HasColumnType("integer");
@@ -256,8 +241,7 @@ partial class _20261130000000_AddPaymentObservationColumns
                     .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("CheckoutLastErrorCategory")
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                    .HasColumnType("text");
 
                 b.Property<Guid?>("CheckoutLeaseToken")
                     .IsConcurrencyToken()
@@ -267,12 +251,10 @@ partial class _20261130000000_AddPaymentObservationColumns
                     .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("CheckoutProviderMode")
-                    .HasMaxLength(16)
-                    .HasColumnType("character varying(16)");
+                    .HasColumnType("text");
 
                 b.Property<string>("CheckoutProviderSessionId")
-                    .HasMaxLength(256)
-                    .HasColumnType("character varying(256)");
+                    .HasColumnType("text");
 
                 b.Property<DateTimeOffset>("CheckoutRequestedAt")
                     .HasColumnType("timestamp with time zone");
@@ -281,8 +263,7 @@ partial class _20261130000000_AddPaymentObservationColumns
                     .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("CheckoutUrl")
-                    .HasMaxLength(2048)
-                    .HasColumnType("character varying(2048)");
+                    .HasColumnType("text");
 
                 b.Property<DateTimeOffset>("CreatedAt")
                     .HasColumnType("timestamp with time zone");
@@ -292,8 +273,7 @@ partial class _20261130000000_AddPaymentObservationColumns
 
                 b.Property<string>("Currency")
                     .IsRequired()
-                    .HasMaxLength(3)
-                    .HasColumnType("character varying(3)");
+                    .HasColumnType("text");
 
                 b.Property<string>("DeletedBy")
                     .HasColumnType("text");
@@ -303,8 +283,7 @@ partial class _20261130000000_AddPaymentObservationColumns
 
                 b.Property<string>("DesiredAddOnCodesCsv")
                     .IsRequired()
-                    .HasMaxLength(1024)
-                    .HasColumnType("character varying(1024)");
+                    .HasColumnType("text");
 
                 b.Property<bool>("DesiredEnabled")
                     .HasColumnType("boolean");
@@ -322,15 +301,13 @@ partial class _20261130000000_AddPaymentObservationColumns
                     .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("EvidencePlacementId")
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                    .HasColumnType("text");
 
                 b.Property<DateTimeOffset?>("EvidenceRecordedAt")
                     .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("EvidenceReference")
-                    .HasMaxLength(512)
-                    .HasColumnType("character varying(512)");
+                    .HasColumnType("text");
 
                 b.Property<long>("EvidenceRevision")
                     .HasColumnType("bigint");
@@ -348,8 +325,7 @@ partial class _20261130000000_AddPaymentObservationColumns
                     .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("LicenseKeyId")
-                    .HasMaxLength(32)
-                    .HasColumnType("character varying(32)");
+                    .HasColumnType("text");
 
                 b.Property<long?>("LicenseRevision")
                     .HasColumnType("bigint");
@@ -359,8 +335,7 @@ partial class _20261130000000_AddPaymentObservationColumns
 
                 b.Property<string>("OfferId")
                     .IsRequired()
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                    .HasColumnType("text");
 
                 b.Property<DateTimeOffset?>("PaidThrough")
                     .HasColumnType("timestamp with time zone");
@@ -385,37 +360,29 @@ partial class _20261130000000_AddPaymentObservationColumns
                     .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("ProofPlacementId")
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                    .HasColumnType("text");
 
                 b.Property<string>("ProviderAccountId")
-                    .HasMaxLength(128)
-                    .HasColumnType("character varying(128)");
+                    .HasColumnType("text");
 
                 b.Property<string>("ProviderChargeId")
-                    .HasMaxLength(256)
-                    .HasColumnType("character varying(256)");
+                    .HasColumnType("text");
 
                 b.Property<string>("ProviderIdempotencyKey")
                     .IsRequired()
-                    .HasMaxLength(128)
-                    .HasColumnType("character varying(128)");
+                    .HasColumnType("text");
 
                 b.Property<string>("ProviderInvoiceId")
-                    .HasMaxLength(256)
-                    .HasColumnType("character varying(256)");
+                    .HasColumnType("text");
 
                 b.Property<string>("ProviderMode")
-                    .HasMaxLength(16)
-                    .HasColumnType("character varying(16)");
+                    .HasColumnType("text");
 
                 b.Property<string>("ProviderPaymentIntentId")
-                    .HasMaxLength(256)
-                    .HasColumnType("character varying(256)");
+                    .HasColumnType("text");
 
                 b.Property<string>("ProviderSubscriptionId")
-                    .HasMaxLength(256)
-                    .HasColumnType("character varying(256)");
+                    .HasColumnType("text");
 
                 b.Property<long>("Revision")
                     .IsConcurrencyToken()
@@ -423,13 +390,11 @@ partial class _20261130000000_AddPaymentObservationColumns
 
                 b.Property<string>("SortKey")
                     .IsRequired()
-                    .HasMaxLength(36)
-                    .HasColumnType("character varying(36)");
+                    .HasColumnType("text");
 
                 b.Property<string>("SubjectId")
                     .IsRequired()
-                    .HasMaxLength(128)
-                    .HasColumnType("character varying(128)");
+                    .HasColumnType("text");
 
                 b.Property<Guid>("SubscriptionId")
                     .HasColumnType("uuid");
@@ -437,8 +402,7 @@ partial class _20261130000000_AddPaymentObservationColumns
                 b.Property<string>("TenantId")
                     .IsConcurrencyToken()
                     .IsRequired()
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                    .HasColumnType("text");
 
                 b.Property<int>("Tier")
                     .HasColumnType("integer");
@@ -453,28 +417,32 @@ partial class _20261130000000_AddPaymentObservationColumns
                     .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("VerifiedPriceKey")
-                    .HasMaxLength(2048)
-                    .HasColumnType("character varying(2048)");
+                    .HasColumnType("text");
 
                 b.Property<string>("VerifiedPriceSnapshot")
-                    .HasMaxLength(4096)
-                    .HasColumnType("character varying(4096)");
+                    .HasColumnType("text");
 
                 b.HasKey("Id");
 
                 b.HasIndex("DesiredEnabled");
 
-                b.HasIndex("TenantId", "CheckoutProviderSessionId");
+                b.HasIndex("TenantId", "CheckoutProviderSessionId")
+                    .HasDatabaseName("IX_Orders_Tenant_Session");
 
-                b.HasIndex("TenantId", "ProviderChargeId");
+                b.HasIndex("TenantId", "ProviderChargeId")
+                    .HasDatabaseName("IX_Orders_Tenant_Charge");
 
-                b.HasIndex("TenantId", "ProviderInvoiceId");
+                b.HasIndex("TenantId", "ProviderInvoiceId")
+                    .HasDatabaseName("IX_Orders_Tenant_Invoice");
 
-                b.HasIndex("TenantId", "ProviderPaymentIntentId");
+                b.HasIndex("TenantId", "ProviderPaymentIntentId")
+                    .HasDatabaseName("IX_Orders_Tenant_PaymentIntent");
 
-                b.HasIndex("TenantId", "ProviderSubscriptionId");
+                b.HasIndex("TenantId", "ProviderSubscriptionId")
+                    .HasDatabaseName("IX_Orders_Tenant_Subscription");
 
-                b.HasIndex("TenantId", "SubjectId", "UpdatedOn", "SortKey");
+                b.HasIndex("TenantId", "SubjectId", "UpdatedOn", "SortKey")
+                    .HasDatabaseName("IX_Orders_Tenant_Subject_Updated_Sort");
 
                 b.ToTable("Orders", "orders");
 
@@ -522,14 +490,12 @@ partial class _20261130000000_AddPaymentObservationColumns
 
                 b.Property<string>("PlacementId")
                     .IsRequired()
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                    .HasColumnType("text");
 
                 b.Property<string>("TenantId")
                     .IsConcurrencyToken()
                     .IsRequired()
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                    .HasColumnType("text");
 
                 b.Property<bool>("Terminal")
                     .HasColumnType("boolean");
@@ -543,9 +509,11 @@ partial class _20261130000000_AddPaymentObservationColumns
                 b.HasKey("Id");
 
                 b.HasIndex("TenantId", "OrderId")
-                    .IsUnique();
+                    .IsUnique()
+                    .HasDatabaseName("IX_PlacementProbeWork_Tenant_Order");
 
-                b.HasIndex("Terminal", "DueAt");
+                b.HasIndex("Terminal", "DueAt")
+                    .HasDatabaseName("IX_PlacementProbeWork_Terminal_Due");
 
                 b.ToTable("PlacementProbeWork", "orders");
 
@@ -560,8 +528,7 @@ partial class _20261130000000_AddPaymentObservationColumns
 
                 b.Property<string>("AccountId")
                     .IsRequired()
-                    .HasMaxLength(128)
-                    .HasColumnType("character varying(128)");
+                    .HasColumnType("text");
 
                 b.Property<int>("Attempts")
                     .HasColumnType("integer");
@@ -580,28 +547,24 @@ partial class _20261130000000_AddPaymentObservationColumns
 
                 b.Property<string>("EventId")
                     .IsRequired()
-                    .HasMaxLength(256)
-                    .HasColumnType("character varying(256)");
+                    .HasColumnType("text");
 
                 b.Property<string>("EventType")
                     .IsRequired()
-                    .HasMaxLength(128)
-                    .HasColumnType("character varying(128)");
+                    .HasColumnType("text");
 
                 b.Property<bool>("IsDeleted")
                     .HasColumnType("boolean");
 
                 b.Property<string>("LastErrorCategory")
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                    .HasColumnType("text");
 
                 b.Property<Guid?>("OrderId")
                     .HasColumnType("uuid");
 
                 b.Property<string>("PayloadHash")
                     .IsRequired()
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                    .HasColumnType("text");
 
                 b.Property<DateTimeOffset?>("ProcessedAt")
                     .HasColumnType("timestamp with time zone");
@@ -613,8 +576,7 @@ partial class _20261130000000_AddPaymentObservationColumns
                     .HasColumnType("integer");
 
                 b.Property<string>("TenantId")
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                    .HasColumnType("text");
 
                 b.Property<string>("UpdatedBy")
                     .HasColumnType("text");
@@ -627,7 +589,8 @@ partial class _20261130000000_AddPaymentObservationColumns
                 b.HasIndex("OrderId");
 
                 b.HasIndex("AccountId", "EventId")
-                    .IsUnique();
+                    .IsUnique()
+                    .HasDatabaseName("IX_ProviderEventReceipts_Account_Event");
 
                 b.ToTable("ProviderEventReceipts", "orders");
             });
@@ -666,8 +629,7 @@ partial class _20261130000000_AddPaymentObservationColumns
                     .HasColumnType("integer");
 
                 b.Property<string>("LastErrorCategory")
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                    .HasColumnType("text");
 
                 b.Property<Guid?>("LeaseToken")
                     .IsConcurrencyToken()
@@ -687,8 +649,7 @@ partial class _20261130000000_AddPaymentObservationColumns
 
                 b.Property<string>("TenantId")
                     .IsRequired()
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                    .HasColumnType("text");
 
                 b.Property<string>("UpdatedBy")
                     .HasColumnType("text");
@@ -700,10 +661,12 @@ partial class _20261130000000_AddPaymentObservationColumns
 
                 b.HasIndex("ProviderEventReceiptId");
 
-                b.HasIndex("Status", "DueAt");
+                b.HasIndex("Status", "DueAt")
+                    .HasDatabaseName("IX_ReconciliationJobs_Status_Due");
 
                 b.HasIndex("TenantId", "OrderId", "Kind")
                     .IsUnique()
+                    .HasDatabaseName("IX_ReconciliationJobs_Tenant_Order_Kind_Pending")
                     .HasFilter("\"Status\" = 1");
 
                 b.ToTable("ReconciliationJobs", "orders");

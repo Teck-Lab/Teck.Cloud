@@ -20,13 +20,13 @@ public partial class _20261127000000_InitialOrders : Migration
             columns: table => new
             {
                 Id = table.Column<Guid>(type: "uuid", nullable: false),
-                TenantId = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
-                SubjectId = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: false),
+                TenantId = table.Column<string>(type: "text", nullable: false),
+                SubjectId = table.Column<string>(type: "text", nullable: false),
                 Revision = table.Column<long>(type: "bigint", nullable: false),
-                OfferId = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true),
-                AddOnCodesCsv = table.Column<string>(type: "character varying(1024)", maxLength: 1024, nullable: false),
+                OfferId = table.Column<string>(type: "text", nullable: true),
+                AddOnCodesCsv = table.Column<string>(type: "text", nullable: false),
                 TotalAmountMinor = table.Column<long>(type: "bigint", nullable: true),
-                TotalCurrency = table.Column<string>(type: "character varying(3)", maxLength: 3, nullable: true),
+                TotalCurrency = table.Column<string>(type: "text", nullable: true),
                 CreatedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
                 CreatedBy = table.Column<string>(type: "text", nullable: true),
                 UpdatedOn = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
@@ -46,9 +46,9 @@ public partial class _20261127000000_InitialOrders : Migration
             columns: table => new
             {
                 Id = table.Column<Guid>(type: "uuid", nullable: false),
-                TenantId = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
-                SubjectId = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: false),
-                IdempotencyKey = table.Column<string>(type: "character varying(36)", maxLength: 36, nullable: false),
+                TenantId = table.Column<string>(type: "text", nullable: false),
+                SubjectId = table.Column<string>(type: "text", nullable: false),
+                IdempotencyKey = table.Column<string>(type: "text", nullable: false),
                 BasketRevision = table.Column<long>(type: "bigint", nullable: false),
                 OrderId = table.Column<Guid>(type: "uuid", nullable: false),
                 CreatedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
@@ -70,61 +70,61 @@ public partial class _20261127000000_InitialOrders : Migration
             columns: table => new
             {
                 Id = table.Column<Guid>(type: "uuid", nullable: false),
-                TenantId = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
-                SubjectId = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: false),
+                TenantId = table.Column<string>(type: "text", nullable: false),
+                SubjectId = table.Column<string>(type: "text", nullable: false),
                 SubscriptionId = table.Column<Guid>(type: "uuid", nullable: false),
-                OfferId = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
+                OfferId = table.Column<string>(type: "text", nullable: false),
                 Tier = table.Column<int>(type: "integer", nullable: false),
-                AddOnCodesCsv = table.Column<string>(type: "character varying(1024)", maxLength: 1024, nullable: false),
+                AddOnCodesCsv = table.Column<string>(type: "text", nullable: false),
                 TotalAmountMinor = table.Column<long>(type: "bigint", nullable: false),
-                Currency = table.Column<string>(type: "character varying(3)", maxLength: 3, nullable: false),
+                Currency = table.Column<string>(type: "text", nullable: false),
                 Revision = table.Column<long>(type: "bigint", nullable: false),
-                SortKey = table.Column<string>(type: "character varying(36)", maxLength: 36, nullable: false),
+                SortKey = table.Column<string>(type: "text", nullable: false),
                 CheckoutRequestedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
                 CheckoutCreateAttempts = table.Column<int>(type: "integer", nullable: false),
                 LastCheckoutAttemptAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
-                VerifiedPriceSnapshot = table.Column<string>(type: "character varying(4096)", maxLength: 4096, nullable: true),
-                CatalogPriceSnapshot = table.Column<string>(type: "character varying(4096)", maxLength: 4096, nullable: false),
-                ProviderIdempotencyKey = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: false),
-                CheckoutProviderSessionId = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
-                CheckoutUrl = table.Column<string>(type: "character varying(2048)", maxLength: 2048, nullable: true),
+                VerifiedPriceSnapshot = table.Column<string>(type: "text", nullable: true),
+                CatalogPriceSnapshot = table.Column<string>(type: "text", nullable: false),
+                ProviderIdempotencyKey = table.Column<string>(type: "text", nullable: false),
+                CheckoutProviderSessionId = table.Column<string>(type: "text", nullable: true),
+                CheckoutUrl = table.Column<string>(type: "text", nullable: true),
                 CheckoutSessionBoundAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                 CheckoutLeaseToken = table.Column<Guid>(type: "uuid", nullable: true),
                 CheckoutLeaseUntil = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
-                CheckoutLastErrorCategory = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true),
-                CheckoutProviderMode = table.Column<string>(type: "character varying(16)", maxLength: 16, nullable: true),
-                ProviderAccountId = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: true),
+                CheckoutLastErrorCategory = table.Column<string>(type: "text", nullable: true),
+                CheckoutProviderMode = table.Column<string>(type: "text", nullable: true),
+                ProviderAccountId = table.Column<string>(type: "text", nullable: true),
                 PaymentStatus = table.Column<int>(type: "integer", nullable: false),
                 PaidThrough = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
-                ProviderSubscriptionId = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
-                ProviderInvoiceId = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
-                ProviderChargeId = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
-                ProviderPaymentIntentId = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: true),
-                ProviderMode = table.Column<string>(type: "character varying(16)", maxLength: 16, nullable: true),
-                VerifiedPriceKey = table.Column<string>(type: "character varying(2048)", maxLength: 2048, nullable: true),
+                ProviderSubscriptionId = table.Column<string>(type: "text", nullable: true),
+                ProviderInvoiceId = table.Column<string>(type: "text", nullable: true),
+                ProviderChargeId = table.Column<string>(type: "text", nullable: true),
+                ProviderPaymentIntentId = table.Column<string>(type: "text", nullable: true),
+                ProviderMode = table.Column<string>(type: "text", nullable: true),
+                VerifiedPriceKey = table.Column<string>(type: "text", nullable: true),
                 PaymentVerifiedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                 ApprovalStatus = table.Column<int>(type: "integer", nullable: false),
-                ApprovalActorId = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: true),
-                ApprovalReason = table.Column<string>(type: "character varying(512)", maxLength: 512, nullable: true),
+                ApprovalActorId = table.Column<string>(type: "text", nullable: true),
+                ApprovalReason = table.Column<string>(type: "text", nullable: true),
                 ApprovalOccurredAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                 EvidenceRevision = table.Column<long>(type: "bigint", nullable: false),
-                EvidencePlacementId = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true),
-                EvidenceReference = table.Column<string>(type: "character varying(512)", maxLength: 512, nullable: true),
+                EvidencePlacementId = table.Column<string>(type: "text", nullable: true),
+                EvidenceReference = table.Column<string>(type: "text", nullable: true),
                 EvidenceRecordedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                 FulfillmentStatus = table.Column<int>(type: "integer", nullable: false),
                 ProofEvidenceRevision = table.Column<long>(type: "bigint", nullable: false),
-                ProofPlacementId = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true),
+                ProofPlacementId = table.Column<string>(type: "text", nullable: true),
                 ProofObservedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                 ProofFailureCode = table.Column<int>(type: "integer", nullable: true),
                 DesiredRevision = table.Column<long>(type: "bigint", nullable: false),
                 DesiredEnabled = table.Column<bool>(type: "boolean", nullable: false),
                 DesiredTier = table.Column<int>(type: "integer", nullable: false),
-                DesiredAddOnCodesCsv = table.Column<string>(type: "character varying(1024)", maxLength: 1024, nullable: false),
+                DesiredAddOnCodesCsv = table.Column<string>(type: "text", nullable: false),
                 DesiredNotAfter = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                 DesiredUpdatedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                 LicenseState = table.Column<int>(type: "integer", nullable: false),
                 LicenseRevision = table.Column<long>(type: "bigint", nullable: true),
-                LicenseKeyId = table.Column<string>(type: "character varying(32)", maxLength: 32, nullable: true),
+                LicenseKeyId = table.Column<string>(type: "text", nullable: true),
                 LicenseExpiresAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                 AppliedDesiredRevision = table.Column<long>(type: "bigint", nullable: false),
                 CreatedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
@@ -146,10 +146,10 @@ public partial class _20261127000000_InitialOrders : Migration
             columns: table => new
             {
                 Id = table.Column<Guid>(type: "uuid", nullable: false),
-                TenantId = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
+                TenantId = table.Column<string>(type: "text", nullable: false),
                 OrderId = table.Column<Guid>(type: "uuid", nullable: false),
                 EvidenceRevision = table.Column<long>(type: "bigint", nullable: false),
-                PlacementId = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
+                PlacementId = table.Column<string>(type: "text", nullable: false),
                 DueAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                 LeaseToken = table.Column<Guid>(type: "uuid", nullable: true),
                 LeaseUntil = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
@@ -174,17 +174,17 @@ public partial class _20261127000000_InitialOrders : Migration
             columns: table => new
             {
                 Id = table.Column<Guid>(type: "uuid", nullable: false),
-                AccountId = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: false),
-                EventId = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: false),
-                EventType = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: false),
-                PayloadHash = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
+                AccountId = table.Column<string>(type: "text", nullable: false),
+                EventId = table.Column<string>(type: "text", nullable: false),
+                EventType = table.Column<string>(type: "text", nullable: false),
+                PayloadHash = table.Column<string>(type: "text", nullable: false),
                 ReceivedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
                 Status = table.Column<int>(type: "integer", nullable: false),
                 Attempts = table.Column<int>(type: "integer", nullable: false),
                 ProcessedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                 OrderId = table.Column<Guid>(type: "uuid", nullable: true),
-                TenantId = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true),
-                LastErrorCategory = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true),
+                TenantId = table.Column<string>(type: "text", nullable: true),
+                LastErrorCategory = table.Column<string>(type: "text", nullable: true),
                 CreatedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
                 CreatedBy = table.Column<string>(type: "text", nullable: true),
                 UpdatedOn = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
@@ -204,7 +204,7 @@ public partial class _20261127000000_InitialOrders : Migration
             columns: table => new
             {
                 Id = table.Column<Guid>(type: "uuid", nullable: false),
-                TenantId = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
+                TenantId = table.Column<string>(type: "text", nullable: false),
                 OrderId = table.Column<Guid>(type: "uuid", nullable: false),
                 Kind = table.Column<int>(type: "integer", nullable: false),
                 ProviderEventReceiptId = table.Column<Guid>(type: "uuid", nullable: true),
@@ -214,7 +214,7 @@ public partial class _20261127000000_InitialOrders : Migration
                 LeaseToken = table.Column<Guid>(type: "uuid", nullable: true),
                 LeaseUntil = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                 CompletedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
-                LastErrorCategory = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true),
+                LastErrorCategory = table.Column<string>(type: "text", nullable: true),
                 CreatedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
                 CreatedBy = table.Column<string>(type: "text", nullable: true),
                 UpdatedOn = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
@@ -234,11 +234,11 @@ public partial class _20261127000000_InitialOrders : Migration
             columns: table => new
             {
                 Id = table.Column<Guid>(type: "uuid", nullable: false),
-                TenantId = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
+                TenantId = table.Column<string>(type: "text", nullable: false),
                 OrderId = table.Column<Guid>(type: "uuid", nullable: false),
-                ActorId = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: false),
+                ActorId = table.Column<string>(type: "text", nullable: false),
                 Action = table.Column<int>(type: "integer", nullable: false),
-                Reason = table.Column<string>(type: "character varying(512)", maxLength: 512, nullable: true),
+                Reason = table.Column<string>(type: "text", nullable: true),
                 OccurredAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
                 CreatedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
                 CreatedBy = table.Column<string>(type: "text", nullable: true),
@@ -274,20 +274,14 @@ public partial class _20261127000000_InitialOrders : Migration
             column: "OrderId");
 
         migrationBuilder.CreateIndex(
-            name: "IX_IdempotencyReceipts_TenantId_SubjectId_IdempotencyKey",
+            name: "IX_IdempotencyReceipts_Tenant_Subject_Key",
             schema: "orders",
             table: "IdempotencyReceipts",
             columns: new[] { "TenantId", "SubjectId", "IdempotencyKey" },
             unique: true);
 
         migrationBuilder.CreateIndex(
-            name: "IX_OrderAudit_OrderId",
-            schema: "orders",
-            table: "OrderAudit",
-            column: "OrderId");
-
-        migrationBuilder.CreateIndex(
-            name: "IX_OrderAudit_TenantId_OrderId_OccurredAt",
+            name: "IX_OrderAudit_Tenant_Order_Occurred",
             schema: "orders",
             table: "OrderAudit",
             columns: new[] { "TenantId", "OrderId", "OccurredAt" });
@@ -299,56 +293,56 @@ public partial class _20261127000000_InitialOrders : Migration
             column: "DesiredEnabled");
 
         migrationBuilder.CreateIndex(
-            name: "IX_Orders_TenantId_CheckoutProviderSessionId",
-            schema: "orders",
-            table: "Orders",
-            columns: new[] { "TenantId", "CheckoutProviderSessionId" });
-
-        migrationBuilder.CreateIndex(
-            name: "IX_Orders_TenantId_ProviderChargeId",
+            name: "IX_Orders_Tenant_Charge",
             schema: "orders",
             table: "Orders",
             columns: new[] { "TenantId", "ProviderChargeId" });
 
         migrationBuilder.CreateIndex(
-            name: "IX_Orders_TenantId_ProviderInvoiceId",
+            name: "IX_Orders_Tenant_Invoice",
             schema: "orders",
             table: "Orders",
             columns: new[] { "TenantId", "ProviderInvoiceId" });
 
         migrationBuilder.CreateIndex(
-            name: "IX_Orders_TenantId_ProviderPaymentIntentId",
+            name: "IX_Orders_Tenant_PaymentIntent",
             schema: "orders",
             table: "Orders",
             columns: new[] { "TenantId", "ProviderPaymentIntentId" });
 
         migrationBuilder.CreateIndex(
-            name: "IX_Orders_TenantId_ProviderSubscriptionId",
+            name: "IX_Orders_Tenant_Session",
             schema: "orders",
             table: "Orders",
-            columns: new[] { "TenantId", "ProviderSubscriptionId" });
+            columns: new[] { "TenantId", "CheckoutProviderSessionId" });
 
         migrationBuilder.CreateIndex(
-            name: "IX_Orders_TenantId_SubjectId_UpdatedOn_SortKey",
+            name: "IX_Orders_Tenant_Subject_Updated_Sort",
             schema: "orders",
             table: "Orders",
             columns: new[] { "TenantId", "SubjectId", "UpdatedOn", "SortKey" });
 
         migrationBuilder.CreateIndex(
-            name: "IX_PlacementProbeWork_TenantId_OrderId",
+            name: "IX_Orders_Tenant_Subscription",
+            schema: "orders",
+            table: "Orders",
+            columns: new[] { "TenantId", "ProviderSubscriptionId" });
+
+        migrationBuilder.CreateIndex(
+            name: "IX_PlacementProbeWork_Tenant_Order",
             schema: "orders",
             table: "PlacementProbeWork",
             columns: new[] { "TenantId", "OrderId" },
             unique: true);
 
         migrationBuilder.CreateIndex(
-            name: "IX_PlacementProbeWork_Terminal_DueAt",
+            name: "IX_PlacementProbeWork_Terminal_Due",
             schema: "orders",
             table: "PlacementProbeWork",
             columns: new[] { "Terminal", "DueAt" });
 
         migrationBuilder.CreateIndex(
-            name: "IX_ProviderEventReceipts_AccountId_EventId",
+            name: "IX_ProviderEventReceipts_Account_Event",
             schema: "orders",
             table: "ProviderEventReceipts",
             columns: new[] { "AccountId", "EventId" },
@@ -367,13 +361,13 @@ public partial class _20261127000000_InitialOrders : Migration
             column: "ProviderEventReceiptId");
 
         migrationBuilder.CreateIndex(
-            name: "IX_ReconciliationJobs_Status_DueAt",
+            name: "IX_ReconciliationJobs_Status_Due",
             schema: "orders",
             table: "ReconciliationJobs",
             columns: new[] { "Status", "DueAt" });
 
         migrationBuilder.CreateIndex(
-            name: "IX_ReconciliationJobs_TenantId_OrderId_Kind",
+            name: "IX_ReconciliationJobs_Tenant_Order_Kind_Pending",
             schema: "orders",
             table: "ReconciliationJobs",
             columns: new[] { "TenantId", "OrderId", "Kind" },

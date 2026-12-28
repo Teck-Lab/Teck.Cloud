@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Globalization;
+using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Shouldly;
 using Teck.Cloud.Commerce.Licensing.Host;
 using Teck.Cloud.Commerce.Orders.Host;
+using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
 
 namespace Commerce.IntegrationTests.Infrastructure;
 
@@ -83,6 +85,15 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
         }
 
         _ = await command.ExecuteNonQueryAsync(cleanup.Token).ConfigureAwait(false);
+    }
+
+    internal async Task SeedLegacyOrdersAsync(string migration)
+    {
+        var context = new OrdersWriteDbContextFactory().CreateDbContext([]);
+        await using var lifetime = context.ConfigureAwait(false);
+        context.Database.SetConnectionString(_connection);
+        await context.Database.MigrateAsync(migration, token).ConfigureAwait(false);
+        await ExecuteAsync(static sql => sql.CommandText = OrdersRow).ConfigureAwait(false);
     }
 
     internal async Task CreateAsync()

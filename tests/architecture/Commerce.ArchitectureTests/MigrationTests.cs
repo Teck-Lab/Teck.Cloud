@@ -31,6 +31,7 @@ public sealed class MigrationTests
         var assembly = context.GetService<IMigrationsAssembly>();
         Assert.NotEmpty(assembly.Migrations);
         Assert.NotNull(assembly.ModelSnapshot);
+        Assert.Equal(assembly.Migrations.Keys.Last(), assembly.ModelSnapshot.LastMigrationId);
         Assert.False(
             context.Database.HasPendingModelChanges(),
             $"Scaffold the missing {context.GetType().Name} migration. See docs/development/database-migrations.md.");
