@@ -12,6 +12,7 @@ namespace Licensing.IntegrationTests;
 /// <summary>Observes the real Licensing listener's authorization, directory, and binding boundaries.</summary>
 /// <param name="keycloak">Disposable identity provider for both fixture realms.</param>
 /// <param name="fixture">The Licensing deployment shared by these sequential denial witnesses.</param>
+[Collection<LicensingSuite>]
 public sealed class LicensingDenialTests(CommerceKeycloakFixture keycloak, LicensingDenialTests.Dependencies fixture)
     : IClassFixture<LicensingDenialTests.Dependencies>
 {
@@ -28,8 +29,15 @@ public sealed class LicensingDenialTests(CommerceKeycloakFixture keycloak, Licen
         var wrongAudience = await scenario.Harness.WrongAudienceTokenAsync(ct);
         var wrongParty = await keycloak.WrongLicensingWorkloadTokenAsync(ct);
         var foreignIssuer = await keycloak.SecondRealmOrdersWorkloadTokenAsync(ct);
+
+        // A parallel collection could mint another test's token while a role is absent.
+        var collection = TestContext.Current.TestCollection as Xunit.v3.ICoreTestCollection;
+        collection.ShouldNotBeNull().DisableParallelization.ShouldBeTrue();
         var noRead = await keycloak.OrdersWorkloadTokenWithoutLicenseRoleAsync(CommerceAuth.LicenseReadPermission, ct);
         var noVerify = await keycloak.OrdersWorkloadTokenWithoutLicenseRoleAsync(CommerceAuth.LicenseVerifyPermission, ct);
+
+        // Check a freshly issued token, since the scenario token predates both role changes.
+        AssertWorkloadProfile(await scenario.Harness.WorkloadTokenAsync(ct), keycloak.Issuer, CommerceAuth.OrdersWorkloadClientId);
 
         foreach (var token in new[] { null, wrongAudience, foreignIssuer })
         {
