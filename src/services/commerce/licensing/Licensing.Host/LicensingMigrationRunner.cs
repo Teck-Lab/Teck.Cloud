@@ -1,8 +1,6 @@
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
-using SharedKernel.Persistence.Database;
+using SharedKernel.Infrastructure.Messaging;
 using Teck.Cloud.Commerce.Licensing.Infrastructure.Database;
-using Teck.Cloud.Commerce.Licensing.Infrastructure.Database.Migrations;
 
 namespace Teck.Cloud.Commerce.Licensing.Host;
 
@@ -11,11 +9,12 @@ internal static class LicensingMigrationRunner
     internal const string MessagingSchema = "licensing_messages";
 
     internal static Task RunAsync(string[] args, CancellationToken cancellationToken) =>
-        PostgresMessagingMigration.RunAsync<LicensingWriteDbContext>(
+        ServiceDatabaseMigration.RunAsync<LicensingWriteDbContext>(
             args,
             "LicensingWrite",
-            static _ => new AddLicensingMessagingCompatibility(MessagingSchema),
-            static connection => new NpgsqlConnection(new NpgsqlConnectionStringBuilder(connection) { Pooling = false }.ConnectionString),
+            "licensing",
+            "20261217000000_AddLicensingMessagingCompatibility",
+            static _ => MessagingSchema,
             static (options, connection, historySchema) => options.UseNpgsql(connection, contextOwnsConnection: false, provider => provider
                 .MigrationsAssembly(typeof(LicensingWriteDbContext).Assembly)
                 .MigrationsHistoryTable("__EFMigrationsHistory", historySchema)),
