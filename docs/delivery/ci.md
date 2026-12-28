@@ -450,13 +450,13 @@ workflow does not run on pull requests, pushes, or merge groups. Configure
 the `stripe-ci` GitHub environment to allow only the main branch and set
 its secret `STRIPE_API_KEY` and variable `STRIPE_ACCOUNT_ID` (the `acct_`
 identifier). Use a separate CI sandbox. Give its restricted key permission
-to read the account and prices, authorize Stripe CLI sessions, and create
-and expire Checkout sessions. Configure only the shared monthly price from
-the [development price table](../development/local-development.md#optional-stripe-sandbox-with-aspire)
-in that sandbox.
+to read account, balance, products and prices, create missing products and
+prices, authorize Stripe CLI sessions, and create and expire Checkout sessions.
 
-The job checks the account and test key, obtains a webhook signing secret
-without printing it, and creates and expires one unpaid subscription Checkout
-session. It does not submit a payment or prove downstream webhook processing.
-For that, use the assembled Aspire stack. The workflow never checks out
-repository code or exposes the key to the regular test jobs.
+The workflow checks out the seeder and [shared development catalog](../../tools/stripe/catalog.json)
+from main with read-only repository access. It checks the CI account ID and
+test mode before writing, provisions all three prices, and reuses them on
+later runs. It verifies listener authorization and creates and expires one
+unpaid subscription Checkout session for the shared plan. It never submits
+a payment. Use the assembled [Aspire stack](../development/local-development.md#optional-stripe-sandbox-with-aspire)
+to verify webhook processing. Regular test jobs receive no Stripe key.

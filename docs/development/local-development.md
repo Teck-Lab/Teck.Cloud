@@ -118,8 +118,14 @@ keys. Keep only one development listener active against a shared Stripe
 sandbox to avoid forwarding other checkouts' events to multiple stacks.
 
 1. Use a dedicated [Stripe development sandbox](https://docs.stripe.com/testing/overview)
-   and create these active, monthly USD prices. Use the exact lookup keys,
-   not product names. The AppHost resolves the current price IDs on startup.
+   shared by the development stacks. On startup the AppHost runs the
+   [catalog seeder](../../tools/stripe/seed.mjs) before the Stripe listener.
+   It verifies test mode, creates missing products and monthly USD prices from
+   [catalog.json](../../tools/stripe/catalog.json) and reuses matching entries.
+   No Dashboard setup is needed for the catalog. For a standalone check and
+   setup, run `node tools/stripe/seed.mjs` from the repository root.
+   If a price is inactive or conflicts with the catalog, resolve it explicitly.
+   The seeder never transfers lookup keys or updates an existing price.
 
    | Lookup key                   | Price per month |
    | ---------------------------- | --------------: |
@@ -129,9 +135,12 @@ sandbox to avoid forwarding other checkouts' events to multiple stacks.
 
 2. Install the [Stripe CLI](https://docs.stripe.com/cli) if working outside
    the AiTools image. Provide `STRIPE_API_KEY` through the development
-   environment's secret manager. Prefer a restricted sandbox key with account,
-   price, customer, Checkout, subscription, invoice and payment evidence read
-   access and permission to create Checkout and Stripe CLI webhook sessions.
+   environment's secret manager. Use a sandbox key with account, balance,
+   product, price, customer, Checkout, subscription, invoice and payment
+   evidence read access. The balance response confirms test mode even when
+   the VM only sees a placeholder. Allow product and price creation for initial
+   setup and repairs, plus creation of Checkout and Stripe CLI webhook sessions.
+   You can remove catalog write access once all entries exist.
    Do not commit keys or pass them in arguments. The Docker Sandbox binding
    uses an API-host placeholder. The Coolify worker uses a private proxy
    at `TECK_STRIPE_API_BASE=http://127.0.0.1:8083` and the worker placeholder.
