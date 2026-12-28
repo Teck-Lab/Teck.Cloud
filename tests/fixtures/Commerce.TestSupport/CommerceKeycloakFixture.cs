@@ -362,14 +362,17 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     {
         var clientUuid = await ClientIdAsync(clientId, cancellationToken).ConfigureAwait(false);
         var resourceUuid = await ClientIdAsync(resourceClientId, cancellationToken).ConfigureAwait(false);
-        await RemoveServiceAccountClientRoleAsync(clientUuid, resourceUuid, role, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         try
         {
+            await RemoveServiceAccountClientRoleAsync(clientUuid, resourceUuid, role, cancellationToken).ConfigureAwait(false);
             return await ClientCredentialsAsync(TokenEndpoint, clientId, clientSecret, audience, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
-            await AssignServiceAccountClientRoleAsync(clientUuid, resourceUuid, role, cancellationToken).ConfigureAwait(false);
+            // Cancellation can arrive after Keycloak applied the removal but before the response.
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await AssignServiceAccountClientRoleAsync(clientUuid, resourceUuid, role, cleanup.Token).ConfigureAwait(false);
         }
     }
 
