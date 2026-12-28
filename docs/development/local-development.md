@@ -109,6 +109,59 @@ private. Use only a trusted local container engine. The local Keycloak
 container receives the development certificate and its private key for HTTPS.
 Stop the stack with Ctrl+C or `aspire stop` before restarting it.
 
+## Optional Stripe sandbox with Aspire
+
+`bun run dev` and regular tests use the local payment simulator even when a
+Stripe key is present. For Stripe Checkout use **`bun run dev:stripe`** in a
+trusted workspace with the normal Commerce prerequisites. Never use live
+keys. Keep only one development listener active against a shared Stripe
+sandbox to avoid forwarding other checkouts' events to multiple stacks.
+
+1. Use a dedicated [Stripe development sandbox](https://docs.stripe.com/testing/overview)
+   shared by the development stacks. On startup the AppHost runs the
+   [catalog seeder](../../tools/stripe/seed.mjs) before the Stripe listener.
+   It verifies test mode, creates missing products and monthly USD prices from
+   [catalog.json](../../tools/stripe/catalog.json) and reuses matching entries.
+   No Dashboard setup is needed for the catalog. For a standalone check and
+   setup, run `node tools/stripe/seed.mjs` from the repository root.
+   If a price is inactive or conflicts with the catalog, resolve it explicitly.
+   The seeder never transfers lookup keys or updates an existing price.
+
+   | Lookup key                   | Price per month |
+   | ---------------------------- | --------------: |
+   | `postgres-shared-monthly`    |             $10 |
+   | `postgres-dedicated-monthly` |             $30 |
+   | `replicaReadAccess`          |              $5 |
+
+2. Install the [Stripe CLI](https://docs.stripe.com/cli) if working outside
+   the AiTools image. Provide `STRIPE_API_KEY` through the development
+   environment's secret manager. Use a sandbox key with account, balance,
+   product, price, customer, Checkout, subscription, invoice and payment
+   evidence read access. The balance response confirms test mode even when
+   the VM only sees a placeholder. Allow product and price creation for initial
+   setup and repairs, plus creation of Checkout and Stripe CLI webhook sessions.
+   You can remove catalog write access once all entries exist.
+   Do not commit keys or pass them in arguments. The Docker Sandbox binding
+   uses an API-host placeholder. The Coolify worker uses a private proxy
+   at `TECK_STRIPE_API_BASE=http://127.0.0.1:8083` and the worker placeholder.
+   Leave the override unset elsewhere. Do not log in interactively on agents.
+3. Start the stack and wait for **Stripe sandbox listener ready** and the
+   storefront. The AppHost owns `stripe listen`, uses the signing secret from
+   that session and forwards events to Orders on its assigned loopback port
+   at `/internal/billing/stripe/v1/webhook`. No public webhook or preset
+   signing secret is needed. Stop the AppHost to release the listener.
+4. Sign in, place an order and use a [Stripe test payment method](https://docs.stripe.com/testing).
+   Verify that the order becomes paid after the signed event, then continue
+   with the same staff approval and placement steps as for the simulator.
+   Checkout returning to the storefront alone does not establish payment.
+   For remote UI use the existing authenticated Commerce preview with
+   `Commerce__StripeSandbox=true` set for that run only. Locally the HTTPS
+   return endpoint redirects to the storefront on the original machine.
+
+If you stop after a successful test, cancel any recurring test subscriptions
+from the Stripe sandbox dashboard. The [manual CI smoke test](../delivery/ci.md#stripe-sandbox)
+uses a separate account.
+
 ## Remote Commerce preview in Multica
 
 Use the full Coolify worker and a trusted issue checkout. In the issue sidebar choose **Environments** and select one mode. Inside an agent run, check `multica env list` and reuse that checkout's instance. The launcher restores locked dependencies, builds the theme and runs Commerce. Leave the environment running during review.

@@ -1,4 +1,7 @@
 using System.Data.Common;
+using Microsoft.Kiota.Abstractions;
+using StackExchange.Redis;
+using ZiggyCreatures.Caching.Fusion;
 
 namespace Teck.Cloud.Commerce.Orders.Host.Http;
 
@@ -14,7 +17,7 @@ public static class OrdersProblemStatusPages
         return app.UseStatusCodePages(async context =>
         {
             var http = context.HttpContext;
-            if (!http.Request.Path.StartsWithSegments("/v1", StringComparison.Ordinal))
+            if (!IsMatchedV1Request(http))
             {
                 return;
             }
@@ -37,7 +40,7 @@ public static class OrdersProblemStatusPages
         ArgumentNullException.ThrowIfNull(app);
         return app.Use(async (http, next) =>
         {
-            if (!http.Request.Path.StartsWithSegments("/v1", StringComparison.Ordinal))
+            if (!IsMatchedV1Request(http))
             {
                 await next(http).ConfigureAwait(false);
                 return;
@@ -54,30 +57,29 @@ public static class OrdersProblemStatusPages
         });
     }
 
+    private static bool IsMatchedV1Request(HttpContext http) =>
+        http.GetEndpoint() is not null
+        && http.Request.Path.StartsWithSegments("/v1", StringComparison.OrdinalIgnoreCase);
+
     private static bool IsDependencyFailure(Exception exception, CancellationToken requestAborted) =>
+        IsRecognizedDependencyException(exception, requestAborted);
+
+    private static bool IsRecognizedDependencyException(Exception exception, CancellationToken requestAborted) =>
         exception switch
         {
             OperationCanceledException => !requestAborted.IsCancellationRequested,
-            HttpRequestException or IOException or TimeoutException or DbException => true,
-            InvalidOperationException invalid when invalid.Message.StartsWith("Tenant ", StringComparison.Ordinal)
-                || invalid.Message.Contains("Keycloak returned", StringComparison.Ordinal) => true,
-            _ => IsKnownDependencyType(exception),
+            AggregateException aggregate => aggregate.InnerExceptions.Any(inner => IsRecognizedDependencyException(inner, requestAborted)),
+            DbException
+                or HttpRequestException
+                or IOException
+                or TimeoutException
+                or ApiException
+                or RedisException
+                or FusionCacheBackplaneException
+                or FusionCacheDistributedCacheException
+                or FusionCacheDistributedLockerException
+                or FusionCacheSerializationException => true,
+            _ => exception.InnerException is not null
+                && IsRecognizedDependencyException(exception.InnerException, requestAborted),
         };
-
-    private static bool IsKnownDependencyType(Exception exception)
-    {
-        for (var current = exception; current is not null; current = current.InnerException)
-        {
-            var name = current.GetType().FullName;
-            if (string.Equals(name, "Microsoft.Kiota.Abstractions.ApiException", StringComparison.Ordinal)
-                || string.Equals(name, "StackExchange.Redis.RedisException", StringComparison.Ordinal)
-                || string.Equals(name, "StackExchange.Redis.RedisTimeoutException", StringComparison.Ordinal)
-                || string.Equals(name, "ZiggyCreatures.Caching.Fusion.FusionCacheException", StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
 }

@@ -556,12 +556,12 @@ internal static class OrdersFlow
 
     internal static async Task MigrateAndStartOrdersAsync(OrdersHarness stack, CancellationToken cancellationToken)
     {
-        const string history = """SELECT xmin::text FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261217000000_AddOrdersMessagingCompatibility'""";
+        const string history = """SELECT string_agg("MigrationId" || ':' || xmin::text, ',' ORDER BY "MigrationId") FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261127000000_InitialOrders'""";
         var connection = stack.Postgres.Orders.ConnectionString;
-        var messagingRow = await Db.TextAsync(connection, history, cancellationToken).ConfigureAwait(false);
-        messagingRow.ShouldNotBeNullOrEmpty();
+        var initialMigration = await Db.TextAsync(connection, history, cancellationToken).ConfigureAwait(false);
+        initialMigration.ShouldNotBeNullOrEmpty();
         await stack.MigrateOrdersAsync(cancellationToken).ConfigureAwait(false);
-        (await Db.TextAsync(connection, history, cancellationToken).ConfigureAwait(false)).ShouldBe(messagingRow);
+        (await Db.TextAsync(connection, history, cancellationToken).ConfigureAwait(false)).ShouldBe(initialMigration);
         await stack.StartOrdersAsync(cancellationToken).ConfigureAwait(false);
     }
 

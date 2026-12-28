@@ -1,8 +1,11 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Options;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Settings;
 using Xunit;
 
 namespace Orders.IntegrationTests;
@@ -68,7 +71,7 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
     {
         var ct = TestContext.Current.CancellationToken;
         var harness = fixture.Harness;
-        await harness.RestartOrdersAsync(ct).ConfigureAwait(true);
+        await harness.RestartOrdersAsync(harness.Arguments(), ct).ConfigureAwait(true);
         using var http = harness.Http();
         var account = harness.Keycloak.CustomerA;
         var customer = await harness.CustomerTokenAsync(account, ct).ConfigureAwait(true);
@@ -125,138 +128,143 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
         var ct = TestContext.Current.CancellationToken;
         var harness = fixture.Harness;
         var standard = harness.Arguments();
-        await harness.RestartOrdersAsync([.. standard, "--CommerceOrders:ProviderWork:ScanIntervalSeconds=3600"], ct).ConfigureAwait(true);
-        using var http = harness.Http();
-        var account = harness.Keycloak.CustomerA;
-        var otherAccount = harness.Keycloak.CustomerB;
-        var customer = await harness.CustomerTokenAsync(account, ct).ConfigureAwait(true);
-        var otherCustomer = await harness.CustomerTokenAsync(otherAccount, ct).ConfigureAwait(true);
-        var admin = await harness.AdminTokenAsync(harness.Keycloak.StaffFull, ct).ConfigureAwait(true);
+        try
+        {
+            await harness.RestartOrdersAsync([.. standard, "--CommerceOrders:ProviderWork:ScanIntervalSeconds=3600"], ct).ConfigureAwait(true);
+            using var http = harness.Http();
+            var account = harness.Keycloak.CustomerA;
+            var otherAccount = harness.Keycloak.CustomerB;
+            var customer = await harness.CustomerTokenAsync(account, ct).ConfigureAwait(true);
+            var otherCustomer = await harness.CustomerTokenAsync(otherAccount, ct).ConfigureAwait(true);
+            var admin = await harness.AdminTokenAsync(harness.Keycloak.StaffFull, ct).ConfigureAwait(true);
 
-        var basket = await OrdersFlow.PutBasketAsync(http, customer, CommerceTestConfiguration.DedicatedOfferId, [], ct).ConfigureAwait(true);
-        var key = Guid.NewGuid().ToString("D");
-        var created = await http.PostAsync(
-            "/v1/commerce/orders",
-            customer,
-            new JsonObject { ["basketRevision"] = basket.Revision },
-            ct,
-            new Dictionary<string, string>(StringComparer.Ordinal) { ["Idempotency-Key"] = key }).ConfigureAwait(true);
-        created.Status.ShouldBe(HttpStatusCode.Created, created.Body);
-        var order = created.Json()["order"]!.AsObject();
-        AssertOrderIdentity(order, CommerceTestConfiguration.DedicatedOfferId, CommerceTestConfiguration.FixtureProductFamilyId);
-        order["tier"]!.GetValue<string>().ShouldBe("dedicated");
-        order["total"]!["amountMinor"]!.GetValue<long>().ShouldBe(3_000L);
-        order["addOnCodes"]!.AsArray().ShouldBeEmpty();
-        var orderId = Guid.Parse(order["orderId"]!.GetValue<string>());
-        const string FactsSql =
-            "SELECT concat_ws('|', " +
-            "\"OfferId\", " +
-            "COALESCE(\"ProductFamilyId\", '<null>'), " +
-            "\"Tier\"::text, " +
-            "\"TotalAmountMinor\"::text, " +
-            "\"Currency\", " +
-            "\"AddOnCodesCsv\", " +
-            "\"CatalogPriceSnapshot\", " +
-            "\"ProviderIdempotencyKey\", " +
-            "\"SubscriptionId\"::text) " +
-            "FROM orders.\"Orders\" WHERE \"Id\" = $1";
-        var factsBefore = (await Db.TextAsync(harness.Postgres.Orders.ConnectionString, FactsSql, ct, orderId).ConfigureAwait(true)).ShouldNotBeNull();
+            var basket = await OrdersFlow.PutBasketAsync(http, customer, CommerceTestConfiguration.DedicatedOfferId, [], ct).ConfigureAwait(true);
+            var key = Guid.NewGuid().ToString("D");
+            var created = await http.PostAsync(
+                "/v1/commerce/orders",
+                customer,
+                new JsonObject { ["basketRevision"] = basket.Revision },
+                ct,
+                new Dictionary<string, string>(StringComparer.Ordinal) { ["Idempotency-Key"] = key }).ConfigureAwait(true);
+            created.Status.ShouldBe(HttpStatusCode.Created, created.Body);
+            var order = created.Json()["order"]!.AsObject();
+            AssertOrderIdentity(order, CommerceTestConfiguration.DedicatedOfferId, CommerceTestConfiguration.FixtureProductFamilyId);
+            order["tier"]!.GetValue<string>().ShouldBe("dedicated");
+            order["total"]!["amountMinor"]!.GetValue<long>().ShouldBe(3_000L);
+            order["addOnCodes"]!.AsArray().ShouldBeEmpty();
+            var orderId = Guid.Parse(order["orderId"]!.GetValue<string>());
+            const string FactsSql =
+                "SELECT concat_ws('|', " +
+                "\"OfferId\", " +
+                "COALESCE(\"ProductFamilyId\", '<null>'), " +
+                "\"Tier\"::text, " +
+                "\"TotalAmountMinor\"::text, " +
+                "\"Currency\", " +
+                "\"AddOnCodesCsv\", " +
+                "\"CatalogPriceSnapshot\", " +
+                "\"ProviderIdempotencyKey\", " +
+                "\"SubscriptionId\"::text) " +
+                "FROM orders.\"Orders\" WHERE \"Id\" = $1";
+            var factsBefore = (await Db.TextAsync(harness.Postgres.Orders.ConnectionString, FactsSql, ct, orderId).ConfigureAwait(true)).ShouldNotBeNull();
 
-        // A saved basket selection can outlive the retired offer without rewriting its stored selection.
-        var savedBasket = await OrdersFlow.PutBasketAsync(http, otherCustomer, CommerceTestConfiguration.DedicatedOfferId, [], ct).ConfigureAwait(true);
+            // A saved basket selection can outlive the retired offer without rewriting its stored selection.
+            var savedBasket = await OrdersFlow.PutBasketAsync(http, otherCustomer, CommerceTestConfiguration.DedicatedOfferId, [], ct).ConfigureAwait(true);
 
-        // The first replay happens before provider work can bind a session or resolve a current catalog price.
-        OrdersFlow.TryProviderState(harness, orderId).ShouldBeNull();
-        var replayBeforeProvider = await http.PostAsync(
-            "/v1/commerce/orders",
-            customer,
-            new JsonObject { ["basketRevision"] = basket.Revision },
-            ct,
-            new Dictionary<string, string>(StringComparer.Ordinal) { ["Idempotency-Key"] = key }).ConfigureAwait(true);
-        replayBeforeProvider.Status.ShouldBe(HttpStatusCode.Created, replayBeforeProvider.Body);
-        AssertOrderIdentity(replayBeforeProvider.Json()["order"]!.AsObject(), CommerceTestConfiguration.DedicatedOfferId, CommerceTestConfiguration.FixtureProductFamilyId);
-        replayBeforeProvider.Json()["checkoutUrl"].ShouldBeNull();
+            // The first replay happens before provider work can bind a session or resolve a current catalog price.
+            OrdersFlow.TryProviderState(harness, orderId).ShouldBeNull();
+            var replayBeforeProvider = await http.PostAsync(
+                "/v1/commerce/orders",
+                customer,
+                new JsonObject { ["basketRevision"] = basket.Revision },
+                ct,
+                new Dictionary<string, string>(StringComparer.Ordinal) { ["Idempotency-Key"] = key }).ConfigureAwait(true);
+            replayBeforeProvider.Status.ShouldBe(HttpStatusCode.Created, replayBeforeProvider.Body);
+            AssertOrderIdentity(replayBeforeProvider.Json()["order"]!.AsObject(), CommerceTestConfiguration.DedicatedOfferId, CommerceTestConfiguration.FixtureProductFamilyId);
+            replayBeforeProvider.Json()["checkoutUrl"].ShouldBeNull();
 
-        var retired = standard
-            .Where(static arg => !arg.StartsWith("--CommerceOrders:Catalog:", StringComparison.Ordinal))
-            .Concat(
-            [
-                "--CommerceOrders:Catalog:Currency=USD",
-                "--CommerceOrders:Catalog:Offers:0:OfferId=" + CommerceTestConfiguration.SharedOfferId,
-                "--CommerceOrders:Catalog:Offers:0:ProductFamilyId=" + CommerceTestConfiguration.FixtureProductFamilyId,
-                "--CommerceOrders:Catalog:Offers:0:Tier=shared",
-                "--CommerceOrders:Catalog:Offers:0:DisplayName=Renamed shared PostgreSQL",
-                "--CommerceOrders:Catalog:Offers:0:AmountMinor=1500",
-                "--CommerceOrders:ProviderWork:ScanIntervalSeconds=1",
-            ])
-            .ToArray();
-        await harness.RestartOrdersAsync(retired, ct).ConfigureAwait(true);
-        harness.Orders.Application.Configuration["CommerceOrders:Stripe:PriceIds:" + CommerceTestConfiguration.DedicatedOfferId]
-            .ShouldNotBeNullOrWhiteSpace("provider price identity must remain available after retirement");
+            var retired = standard
+                .Where(static arg => !arg.StartsWith("--CommerceOrders:Catalog:", StringComparison.Ordinal))
+                .Concat(
+                [
+                    "--CommerceOrders:Catalog:Currency=USD",
+                    "--CommerceOrders:Catalog:Offers:0:OfferId=" + CommerceTestConfiguration.SharedOfferId,
+                    "--CommerceOrders:Catalog:Offers:0:ProductFamilyId=" + CommerceTestConfiguration.FixtureProductFamilyId,
+                    "--CommerceOrders:Catalog:Offers:0:Tier=shared",
+                    "--CommerceOrders:Catalog:Offers:0:DisplayName=Renamed shared PostgreSQL",
+                    "--CommerceOrders:Catalog:Offers:0:AmountMinor=1500",
+                    "--CommerceOrders:ProviderWork:ScanIntervalSeconds=1",
+                ])
+                .ToArray();
+            await harness.RestartOrdersAsync(retired, ct).ConfigureAwait(true);
+            harness.Orders.Application.Configuration["CommerceOrders:Stripe:PriceIds:" + CommerceTestConfiguration.DedicatedOfferId]
+                .ShouldNotBeNullOrWhiteSpace("provider price identity must remain available after retirement");
 
-        var catalog = await OrdersFlow.CatalogAsync(http, customer, ct).ConfigureAwait(true);
-        var available = catalog["offers"]!.AsArray().ShouldHaveSingleItem()!;
-        AssertOffer(available, CommerceTestConfiguration.SharedOfferId, "shared", 1_500L);
-        available["displayName"]!.GetValue<string>().ShouldBe("Renamed shared PostgreSQL");
+            var catalog = await OrdersFlow.CatalogAsync(http, customer, ct).ConfigureAwait(true);
+            var available = catalog["offers"]!.AsArray().ShouldHaveSingleItem()!;
+            AssertOffer(available, CommerceTestConfiguration.SharedOfferId, "shared", 1_500L);
+            available["displayName"]!.GetValue<string>().ShouldBe("Renamed shared PostgreSQL");
 
-        var replayAfterRetirement = await AssertAllIdentitySurfacesAsync(
-            harness,
-            http,
-            account,
-            customer,
-            admin,
-            orderId,
-            key,
-            basket.Revision,
-            CommerceTestConfiguration.DedicatedOfferId,
-            CommerceTestConfiguration.FixtureProductFamilyId,
-            ct).ConfigureAwait(true);
-        replayAfterRetirement.Status.ShouldBe(HttpStatusCode.Created, replayAfterRetirement.Body);
+            var replayAfterRetirement = await AssertAllIdentitySurfacesAsync(
+                harness,
+                http,
+                account,
+                customer,
+                admin,
+                orderId,
+                key,
+                basket.Revision,
+                CommerceTestConfiguration.DedicatedOfferId,
+                CommerceTestConfiguration.FixtureProductFamilyId,
+                ct).ConfigureAwait(true);
+            replayAfterRetirement.Status.ShouldBe(HttpStatusCode.Created, replayAfterRetirement.Body);
 
-        // Outstanding provider work still resolves the retained price mapping and binds the session.
-        await BoundedWait.UntilAsync(
-            _ => Task.FromResult(OrdersFlow.TryProviderState(harness, orderId) is not null),
-            TimeSpan.FromSeconds(30),
-            "Outstanding checkout work did not bind through the retained provider price mapping.",
-            ct).ConfigureAwait(true);
-        OrdersFlow.TryProviderState(harness, orderId)!.AmountMinor.ShouldBe(3_000L);
-        var replayAfterBinding = await http.PostAsync(
-            "/v1/commerce/orders",
-            customer,
-            new JsonObject { ["basketRevision"] = basket.Revision },
-            ct,
-            new Dictionary<string, string>(StringComparer.Ordinal) { ["Idempotency-Key"] = key }).ConfigureAwait(true);
-        replayAfterBinding.Status.ShouldBe(HttpStatusCode.Created, replayAfterBinding.Body);
-        AssertOrderIdentity(replayAfterBinding.Json()["order"]!.AsObject(), CommerceTestConfiguration.DedicatedOfferId, CommerceTestConfiguration.FixtureProductFamilyId);
-        _ = replayAfterBinding.Json()["checkoutUrl"].ShouldNotBeNull();
-        (await Db.TextAsync(harness.Postgres.Orders.ConnectionString, FactsSql, ct, orderId).ConfigureAwait(true)).ShouldBe(factsBefore);
+            // Outstanding provider work still resolves the retained price mapping and binds the session.
+            var boundSession = await OrdersFlow.AwaitBoundProviderSessionAsync(harness, orderId, ct).ConfigureAwait(true);
+            boundSession.ShouldNotBeNullOrWhiteSpace();
+            OrdersFlow.TryProviderState(harness, orderId)!.AmountMinor.ShouldBe(3_000L);
+            var replayAfterBinding = await http.PostAsync(
+                "/v1/commerce/orders",
+                customer,
+                new JsonObject { ["basketRevision"] = basket.Revision },
+                ct,
+                new Dictionary<string, string>(StringComparer.Ordinal) { ["Idempotency-Key"] = key }).ConfigureAwait(true);
+            replayAfterBinding.Status.ShouldBe(HttpStatusCode.Created, replayAfterBinding.Body);
+            AssertOrderIdentity(replayAfterBinding.Json()["order"]!.AsObject(), CommerceTestConfiguration.DedicatedOfferId, CommerceTestConfiguration.FixtureProductFamilyId);
+            _ = replayAfterBinding.Json()["checkoutUrl"].ShouldNotBeNull();
+            (await Db.TextAsync(harness.Postgres.Orders.ConnectionString, FactsSql, ct, orderId).ConfigureAwait(true)).ShouldBe(factsBefore);
 
-        // A fresh checkout of the saved retired selection is a transition rejection, not an unsupported input.
-        var freshCheckout = await http.PostAsync(
-            "/v1/commerce/orders",
-            otherCustomer,
-            new JsonObject { ["basketRevision"] = savedBasket.Revision },
-            ct,
-            new Dictionary<string, string>(StringComparer.Ordinal) { ["Idempotency-Key"] = Guid.NewGuid().ToString("D") }).ConfigureAwait(true);
-        freshCheckout.Status.ShouldBe(HttpStatusCode.Conflict, freshCheckout.Body);
-        freshCheckout.Code().ShouldBe(CommerceErrorCodes.InvalidTransition);
-        var otherBasket = await http.GetAsync("/v1/commerce/basket", otherCustomer, ct).ConfigureAwait(true);
-        otherBasket.Status.ShouldBe(HttpStatusCode.OK, otherBasket.Body);
-        var rejectedSelection = await http.PutAsync(
-            "/v1/commerce/basket",
-            otherCustomer,
-            new JsonObject
-            {
-                ["expectedRevision"] = otherBasket.Json()["revision"]!.GetValue<uint>(),
-                ["selection"] = new JsonObject
+            // A fresh checkout of the saved retired selection is a transition rejection, not an unsupported input.
+            var freshCheckout = await http.PostAsync(
+                "/v1/commerce/orders",
+                otherCustomer,
+                new JsonObject { ["basketRevision"] = savedBasket.Revision },
+                ct,
+                new Dictionary<string, string>(StringComparer.Ordinal) { ["Idempotency-Key"] = Guid.NewGuid().ToString("D") }).ConfigureAwait(true);
+            freshCheckout.Status.ShouldBe(HttpStatusCode.Conflict, freshCheckout.Body);
+            freshCheckout.Code().ShouldBe(CommerceErrorCodes.InvalidTransition);
+            var otherBasket = await http.GetAsync("/v1/commerce/basket", otherCustomer, ct).ConfigureAwait(true);
+            otherBasket.Status.ShouldBe(HttpStatusCode.OK, otherBasket.Body);
+            var rejectedSelection = await http.PutAsync(
+                "/v1/commerce/basket",
+                otherCustomer,
+                new JsonObject
                 {
-                    ["offerId"] = CommerceTestConfiguration.DedicatedOfferId,
-                    ["addOnCodes"] = new JsonArray(),
+                    ["expectedRevision"] = otherBasket.Json()["revision"]!.GetValue<uint>(),
+                    ["selection"] = new JsonObject
+                    {
+                        ["offerId"] = CommerceTestConfiguration.DedicatedOfferId,
+                        ["addOnCodes"] = new JsonArray(),
+                    },
                 },
-            },
-            ct).ConfigureAwait(true);
-        rejectedSelection.Status.ShouldBe(HttpStatusCode.UnprocessableEntity, rejectedSelection.Body);
-        rejectedSelection.Code().ShouldBe(CommerceErrorCodes.UnsupportedOption);
+                ct).ConfigureAwait(true);
+            rejectedSelection.Status.ShouldBe(HttpStatusCode.UnprocessableEntity, rejectedSelection.Body);
+            rejectedSelection.Code().ShouldBe(CommerceErrorCodes.UnsupportedOption);
+        }
+        finally
+        {
+            using var restore = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await harness.RestartOrdersAsync(harness.Arguments(), restore.Token).ConfigureAwait(true);
+        }
     }
 #pragma warning restore MA0051
 
@@ -269,220 +277,287 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
         var ct = TestContext.Current.CancellationToken;
         var harness = fixture.Harness;
         var standard = harness.Arguments();
-        await harness.RestartOrdersAsync([.. standard, "--CommerceOrders:ProviderWork:ScanIntervalSeconds=3600"], ct).ConfigureAwait(true);
-        using var http = harness.Http();
-        var account = harness.Keycloak.CustomerA;
-        var customer = await harness.CustomerTokenAsync(account, ct).ConfigureAwait(true);
-        var admin = await harness.AdminTokenAsync(harness.Keycloak.StaffFull, ct).ConfigureAwait(true);
-        var basket = await OrdersFlow.PutBasketAsync(http, customer, CommerceTestConfiguration.SharedOfferId, [], ct).ConfigureAwait(true);
-        var key = Guid.NewGuid().ToString("D");
-        var created = await http.PostAsync(
-            "/v1/commerce/orders",
-            customer,
-            new JsonObject { ["basketRevision"] = basket.Revision },
-            ct,
-            new Dictionary<string, string>(StringComparer.Ordinal) { ["Idempotency-Key"] = key }).ConfigureAwait(true);
-        created.Status.ShouldBe(HttpStatusCode.Created, created.Body);
-        var orderId = created.Json()["order"]!["orderId"]!.GetValue<Guid>();
+        try
+        {
+            await harness.RestartOrdersAsync([.. standard, "--CommerceOrders:ProviderWork:ScanIntervalSeconds=3600"], ct).ConfigureAwait(true);
+            using var http = harness.Http();
+            var account = harness.Keycloak.CustomerA;
+            var customer = await harness.CustomerTokenAsync(account, ct).ConfigureAwait(true);
+            var admin = await harness.AdminTokenAsync(harness.Keycloak.StaffFull, ct).ConfigureAwait(true);
+            var basket = await OrdersFlow.PutBasketAsync(http, customer, CommerceTestConfiguration.SharedOfferId, [], ct).ConfigureAwait(true);
+            var key = Guid.NewGuid().ToString("D");
+            var created = await http.PostAsync(
+                "/v1/commerce/orders",
+                customer,
+                new JsonObject { ["basketRevision"] = basket.Revision },
+                ct,
+                new Dictionary<string, string>(StringComparer.Ordinal) { ["Idempotency-Key"] = key }).ConfigureAwait(true);
+            created.Status.ShouldBe(HttpStatusCode.Created, created.Body);
+            var orderId = created.Json()["order"]!["orderId"]!.GetValue<Guid>();
 
-        // Same fixture offer id without a selected map proves no implicit production fallback.
-        _ = await SetLegacyOrderAsync(
-            harness,
-            orderId,
-            productFamilyId: null,
-            offerId: CommerceTestConfiguration.SharedOfferId,
-            tier: 1,
-            createdAt: "2026-01-15T12:00:00Z",
-            cancellationToken: ct).ConfigureAwait(true);
-        _ = await AssertAllIdentitySurfacesAsync(
-            harness,
-            http,
-            account,
-            customer,
-            admin,
-            orderId,
-            key,
-            basket.Revision,
-            CommerceTestConfiguration.SharedOfferId,
-            expectedFamily: null,
-            ct).ConfigureAwait(true);
+            // Same fixture offer id without a selected map proves no implicit production fallback.
+            _ = await SetLegacyOrderAsync(
+                harness,
+                orderId,
+                productFamilyId: null,
+                offerId: CommerceTestConfiguration.SharedOfferId,
+                tier: 1,
+                createdAt: "2026-01-15T12:00:00Z",
+                cancellationToken: ct).ConfigureAwait(true);
+            _ = await AssertAllIdentitySurfacesAsync(
+                harness,
+                http,
+                account,
+                customer,
+                admin,
+                orderId,
+                key,
+                basket.Revision,
+                CommerceTestConfiguration.SharedOfferId,
+                expectedFamily: null,
+                ct).ConfigureAwait(true);
 
-        await harness.RestartOrdersWithArgumentsAsync(CommerceTestConfiguration.ProductFamilyHistoryArguments(), ct).ConfigureAwait(true);
-        _ = await AssertAllIdentitySurfacesAsync(
-            harness,
-            http,
-            account,
-            customer,
-            admin,
-            orderId,
-            key,
-            basket.Revision,
-            CommerceTestConfiguration.SharedOfferId,
-            CommerceTestConfiguration.FixtureProductFamilyId,
-            ct).ConfigureAwait(true);
+            await harness.RestartOrdersWithArgumentsAsync(CommerceTestConfiguration.ProductFamilyHistoryArguments(), ct).ConfigureAwait(true);
+            _ = await AssertAllIdentitySurfacesAsync(
+                harness,
+                http,
+                account,
+                customer,
+                admin,
+                orderId,
+                key,
+                basket.Revision,
+                CommerceTestConfiguration.SharedOfferId,
+                CommerceTestConfiguration.FixtureProductFamilyId,
+                ct).ConfigureAwait(true);
 
-        // The effective interval is half-open [EffectiveFrom, EffectiveTo).
-        _ = await SetLegacyOrderAsync(
-            harness,
-            orderId,
-            productFamilyId: null,
-            offerId: CommerceTestConfiguration.SharedOfferId,
-            tier: 1,
-            createdAt: "2026-01-01T00:00:00Z",
-            cancellationToken: ct).ConfigureAwait(true);
-        _ = await AssertAllIdentitySurfacesAsync(
-            harness,
-            http,
-            account,
-            customer,
-            admin,
-            orderId,
-            key,
-            basket.Revision,
-            CommerceTestConfiguration.SharedOfferId,
-            CommerceTestConfiguration.FixtureProductFamilyId,
-            ct).ConfigureAwait(true);
-        _ = await SetLegacyOrderAsync(
-            harness,
-            orderId,
-            productFamilyId: null,
-            offerId: CommerceTestConfiguration.SharedOfferId,
-            tier: 1,
-            createdAt: "2026-02-01T00:00:00Z",
-            cancellationToken: ct).ConfigureAwait(true);
-        _ = await AssertAllIdentitySurfacesAsync(
-            harness,
-            http,
-            account,
-            customer,
-            admin,
-            orderId,
-            key,
-            basket.Revision,
-            CommerceTestConfiguration.SharedOfferId,
-            expectedFamily: null,
-            ct).ConfigureAwait(true);
+            // The effective interval is half-open [EffectiveFrom, EffectiveTo).
+            _ = await SetLegacyOrderAsync(
+                harness,
+                orderId,
+                productFamilyId: null,
+                offerId: CommerceTestConfiguration.SharedOfferId,
+                tier: 1,
+                createdAt: "2026-01-01T00:00:00Z",
+                cancellationToken: ct).ConfigureAwait(true);
+            _ = await AssertAllIdentitySurfacesAsync(
+                harness,
+                http,
+                account,
+                customer,
+                admin,
+                orderId,
+                key,
+                basket.Revision,
+                CommerceTestConfiguration.SharedOfferId,
+                CommerceTestConfiguration.FixtureProductFamilyId,
+                ct).ConfigureAwait(true);
+            _ = await SetLegacyOrderAsync(
+                harness,
+                orderId,
+                productFamilyId: null,
+                offerId: CommerceTestConfiguration.SharedOfferId,
+                tier: 1,
+                createdAt: "2026-02-01T00:00:00Z",
+                cancellationToken: ct).ConfigureAwait(true);
+            _ = await AssertAllIdentitySurfacesAsync(
+                harness,
+                http,
+                account,
+                customer,
+                admin,
+                orderId,
+                key,
+                basket.Revision,
+                CommerceTestConfiguration.SharedOfferId,
+                expectedFamily: null,
+                ct).ConfigureAwait(true);
 
-        // An unmatched offer/tier pair remains identifiable by its original offer id but has no family.
-        _ = await SetLegacyOrderAsync(
-            harness,
-            orderId,
-            productFamilyId: null,
-            offerId: "legacy-unknown-offer",
-            tier: 1,
-            createdAt: "2026-01-15T12:00:00Z",
-            cancellationToken: ct).ConfigureAwait(true);
-        _ = await AssertAllIdentitySurfacesAsync(
-            harness,
-            http,
-            account,
-            customer,
-            admin,
-            orderId,
-            key,
-            basket.Revision,
-            "legacy-unknown-offer",
-            expectedFamily: null,
-            ct).ConfigureAwait(true);
+            // An unmatched offer/tier pair remains identifiable by its original offer id but has no family.
+            _ = await SetLegacyOrderAsync(
+                harness,
+                orderId,
+                productFamilyId: null,
+                offerId: "legacy-unknown-offer",
+                tier: 1,
+                createdAt: "2026-01-15T12:00:00Z",
+                cancellationToken: ct).ConfigureAwait(true);
+            _ = await AssertAllIdentitySurfacesAsync(
+                harness,
+                http,
+                account,
+                customer,
+                admin,
+                orderId,
+                key,
+                basket.Revision,
+                "legacy-unknown-offer",
+                expectedFamily: null,
+                ct).ConfigureAwait(true);
 
-        // Both base fixture entries are exact matches, including the dedicated tier.
-        _ = await SetLegacyOrderAsync(
-            harness,
-            orderId,
-            productFamilyId: null,
-            offerId: CommerceTestConfiguration.DedicatedOfferId,
-            tier: 2,
-            createdAt: "2026-01-15T12:00:00Z",
-            cancellationToken: ct).ConfigureAwait(true);
-        _ = await AssertAllIdentitySurfacesAsync(
-            harness,
-            http,
-            account,
-            customer,
-            admin,
-            orderId,
-            key,
-            basket.Revision,
-            CommerceTestConfiguration.DedicatedOfferId,
-            CommerceTestConfiguration.FixtureProductFamilyId,
-            ct).ConfigureAwait(true);
+            // Both base fixture entries are exact matches, including the dedicated tier.
+            _ = await SetLegacyOrderAsync(
+                harness,
+                orderId,
+                productFamilyId: null,
+                offerId: CommerceTestConfiguration.DedicatedOfferId,
+                tier: 2,
+                createdAt: "2026-01-15T12:00:00Z",
+                cancellationToken: ct).ConfigureAwait(true);
+            _ = await AssertAllIdentitySurfacesAsync(
+                harness,
+                http,
+                account,
+                customer,
+                admin,
+                orderId,
+                key,
+                basket.Revision,
+                CommerceTestConfiguration.DedicatedOfferId,
+                CommerceTestConfiguration.FixtureProductFamilyId,
+                ct).ConfigureAwait(true);
 
-        // Overlapping contradictory evidence omits the family; an interval with one agreeing match resolves it.
-        var contradiction = CommerceTestConfiguration.ProductFamilyHistoryEntry(
-            index: 2,
-            CommerceTestConfiguration.SharedOfferId,
-            "shared",
-            "other-family",
-            DateTimeOffset.Parse("2026-01-10T00:00:00Z", CultureInfo.InvariantCulture),
-            DateTimeOffset.Parse("2026-01-20T00:00:00Z", CultureInfo.InvariantCulture),
-            CommerceTestConfiguration.FixtureFamilySource);
-        await harness.RestartOrdersWithArgumentsAsync(
-            [.. CommerceTestConfiguration.ProductFamilyHistoryArguments(), .. contradiction],
-            ct).ConfigureAwait(true);
-        _ = await SetLegacyOrderAsync(
-            harness,
-            orderId,
-            productFamilyId: null,
-            offerId: CommerceTestConfiguration.SharedOfferId,
-            tier: 1,
-            createdAt: "2026-01-15T12:00:00Z",
-            cancellationToken: ct).ConfigureAwait(true);
-        _ = await AssertAllIdentitySurfacesAsync(
-            harness,
-            http,
-            account,
-            customer,
-            admin,
-            orderId,
-            key,
-            basket.Revision,
-            CommerceTestConfiguration.SharedOfferId,
-            expectedFamily: null,
-            ct).ConfigureAwait(true);
-        _ = await SetLegacyOrderAsync(
-            harness,
-            orderId,
-            productFamilyId: null,
-            offerId: CommerceTestConfiguration.SharedOfferId,
-            tier: 1,
-            createdAt: "2026-01-05T12:00:00Z",
-            cancellationToken: ct).ConfigureAwait(true);
-        _ = await AssertAllIdentitySurfacesAsync(
-            harness,
-            http,
-            account,
-            customer,
-            admin,
-            orderId,
-            key,
-            basket.Revision,
-            CommerceTestConfiguration.SharedOfferId,
-            CommerceTestConfiguration.FixtureProductFamilyId,
-            ct).ConfigureAwait(true);
+            // Overlapping contradictory evidence omits the family; an interval with one agreeing match resolves it.
+            var contradiction = CommerceTestConfiguration.ProductFamilyHistoryEntry(
+                index: 2,
+                CommerceTestConfiguration.SharedOfferId,
+                "shared",
+                "other-family",
+                DateTimeOffset.Parse("2026-01-10T00:00:00Z", CultureInfo.InvariantCulture),
+                DateTimeOffset.Parse("2026-01-20T00:00:00Z", CultureInfo.InvariantCulture),
+                CommerceTestConfiguration.FixtureFamilySource);
+            await harness.RestartOrdersWithArgumentsAsync(
+                [.. CommerceTestConfiguration.ProductFamilyHistoryArguments(), .. contradiction],
+                ct).ConfigureAwait(true);
+            _ = await SetLegacyOrderAsync(
+                harness,
+                orderId,
+                productFamilyId: null,
+                offerId: CommerceTestConfiguration.SharedOfferId,
+                tier: 1,
+                createdAt: "2026-01-15T12:00:00Z",
+                cancellationToken: ct).ConfigureAwait(true);
+            _ = await AssertAllIdentitySurfacesAsync(
+                harness,
+                http,
+                account,
+                customer,
+                admin,
+                orderId,
+                key,
+                basket.Revision,
+                CommerceTestConfiguration.SharedOfferId,
+                expectedFamily: null,
+                ct).ConfigureAwait(true);
+            _ = await SetLegacyOrderAsync(
+                harness,
+                orderId,
+                productFamilyId: null,
+                offerId: CommerceTestConfiguration.SharedOfferId,
+                tier: 1,
+                createdAt: "2026-01-05T12:00:00Z",
+                cancellationToken: ct).ConfigureAwait(true);
+            _ = await AssertAllIdentitySurfacesAsync(
+                harness,
+                http,
+                account,
+                customer,
+                admin,
+                orderId,
+                key,
+                basket.Revision,
+                CommerceTestConfiguration.SharedOfferId,
+                CommerceTestConfiguration.FixtureProductFamilyId,
+                ct).ConfigureAwait(true);
 
-        // Saved values always win over historical evidence, even when the map conflicts.
-        _ = await SetLegacyOrderAsync(
-            harness,
-            orderId,
-            productFamilyId: "saved-family",
-            offerId: CommerceTestConfiguration.SharedOfferId,
-            tier: 1,
-            createdAt: "2026-01-15T12:00:00Z",
-            cancellationToken: ct).ConfigureAwait(true);
-        _ = await AssertAllIdentitySurfacesAsync(
-            harness,
-            http,
-            account,
-            customer,
-            admin,
-            orderId,
-            key,
-            basket.Revision,
-            CommerceTestConfiguration.SharedOfferId,
-            "saved-family",
-            ct).ConfigureAwait(true);
+            // Saved values always win over historical evidence, even when the map conflicts.
+            _ = await SetLegacyOrderAsync(
+                harness,
+                orderId,
+                productFamilyId: "saved-family",
+                offerId: CommerceTestConfiguration.SharedOfferId,
+                tier: 1,
+                createdAt: "2026-01-15T12:00:00Z",
+                cancellationToken: ct).ConfigureAwait(true);
+            _ = await AssertAllIdentitySurfacesAsync(
+                harness,
+                http,
+                account,
+                customer,
+                admin,
+                orderId,
+                key,
+                basket.Revision,
+                CommerceTestConfiguration.SharedOfferId,
+                "saved-family",
+                ct).ConfigureAwait(true);
+        }
+        finally
+        {
+            using var restore = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await harness.RestartOrdersAsync(harness.Arguments(), restore.Token).ConfigureAwait(true);
+        }
     }
 #pragma warning restore MA0051
+
+    /// <summary>Missing, equal or reversed provenance bounds are rejected rather than widened implicitly.</summary>
+    [Fact]
+    public void InvalidProvenanceBoundsAreRejected()
+    {
+        var from = DateTimeOffset.Parse(CommerceTestConfiguration.FixtureFamilyEffectiveFrom, CultureInfo.InvariantCulture);
+        var to = DateTimeOffset.Parse(CommerceTestConfiguration.FixtureFamilyEffectiveTo, CultureInfo.InvariantCulture);
+        var cases = new (string Label, DateTimeOffset? EffectiveFrom, DateTimeOffset? EffectiveTo)[]
+        {
+            ("missing start", null, to),
+            ("missing end", from, null),
+            ("equal bounds", from, from),
+            ("reversed bounds", to.AddDays(1), to),
+        };
+
+        foreach (var (label, effectiveFrom, effectiveTo) in cases)
+        {
+            var options = new OrderProductFamilyHistoryOptions
+            {
+                Version = CommerceTestConfiguration.FixtureFamilyMapVersion,
+            };
+            options.Entries.Add(new OrderProductFamilyHistoryEntryOptions
+            {
+                OfferId = CommerceTestConfiguration.SharedOfferId,
+                Tier = Teck.Cloud.Commerce.Orders.Domain.Common.Tier.Shared,
+                ProductFamilyId = CommerceTestConfiguration.FixtureProductFamilyId,
+                EffectiveFrom = effectiveFrom,
+                EffectiveTo = effectiveTo,
+                Source = CommerceTestConfiguration.FixtureFamilySource,
+            });
+            var result = new OrderProductFamilyHistoryOptionsValidation().Validate(name: null, options);
+            result.Failed.ShouldBeTrue(label);
+            var error = Should.Throw<InvalidOperationException>(() => new OrderProductFamilyHistory(Options.Create(options)));
+            error.Message.ShouldContain("explicit EffectiveFrom < EffectiveTo", Case.Sensitive);
+        }
+    }
+
+    /// <summary>An omitted provenance start fails host startup before any request is served.</summary>
+    /// <returns>The startup validation assertion task.</returns>
+    [Fact]
+    public async Task MissingProvenanceStartFailsHostStartupBeforeServing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = fixture.Harness;
+        var missingStart = CommerceTestConfiguration.ProductFamilyHistoryArguments()
+            .Where(static arg => !arg.StartsWith("--CommerceOrders:ProductFamilyHistory:Entries:0:EffectiveFrom=", StringComparison.Ordinal))
+            .ToArray();
+        try
+        {
+            var error = await Should.ThrowAsync<OptionsValidationException>(
+                () => harness.RestartOrdersWithArgumentsAsync(missingStart, ct)).ConfigureAwait(true);
+            error.Message.ShouldContain("explicit EffectiveFrom < EffectiveTo", Case.Sensitive);
+        }
+        finally
+        {
+            using var restore = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await harness.RestartOrdersAsync(harness.Arguments(), restore.Token).ConfigureAwait(true);
+        }
+    }
 
     private static void AssertOffer(JsonNode offer, string offerId, string tier, long amountMinor)
     {

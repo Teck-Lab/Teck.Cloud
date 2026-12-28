@@ -14,11 +14,11 @@ public sealed class OrderProductFamilyHistoryEntryOptions
     /// <summary>Gets or sets the historical product family.</summary>
     public string ProductFamilyId { get; set; } = string.Empty;
 
-    /// <summary>Gets or sets the inclusive start of the effective purchase-time interval.</summary>
-    public DateTimeOffset EffectiveFrom { get; set; }
+    /// <summary>Gets or sets the explicit inclusive start of the effective purchase-time interval.</summary>
+    public DateTimeOffset? EffectiveFrom { get; set; }
 
-    /// <summary>Gets or sets the exclusive end of the effective purchase-time interval.</summary>
-    public DateTimeOffset EffectiveTo { get; set; }
+    /// <summary>Gets or sets the explicit exclusive end of the effective purchase-time interval.</summary>
+    public DateTimeOffset? EffectiveTo { get; set; }
 
     /// <summary>Gets or sets the authoritative provenance source record.</summary>
     public string Source { get; set; } = string.Empty;

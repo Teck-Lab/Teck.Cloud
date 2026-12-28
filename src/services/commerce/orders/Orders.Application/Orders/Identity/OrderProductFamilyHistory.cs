@@ -66,6 +66,11 @@ public sealed class OrderProductFamilyHistory
         return resolved;
     }
 
+    /// <summary>Validates the bound historical map before the host serves requests.</summary>
+    /// <param name="value">The bound options.</param>
+    /// <exception cref="InvalidOperationException">The configured map is incomplete or ambiguous.</exception>
+    internal static void Validate(OrderProductFamilyHistoryOptions value) => _ = Parse(value);
+
     private static ProvenanceEntry[] Parse(OrderProductFamilyHistoryOptions value)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -89,19 +94,21 @@ public sealed class OrderProductFamilyHistory
                 || !entry.Tier.HasValue
                 || !Enum.IsDefined(entry.Tier.Value)
                 || !ProductFamilyIds.IsValid(entry.ProductFamilyId)
-                || entry.EffectiveFrom >= entry.EffectiveTo
+                || !entry.EffectiveFrom.HasValue
+                || !entry.EffectiveTo.HasValue
+                || entry.EffectiveFrom.Value >= entry.EffectiveTo.Value
                 || string.IsNullOrWhiteSpace(entry.Source))
             {
                 throw new InvalidOperationException(
-                    label + " requires OfferId, exact Tier, valid ProductFamilyId, EffectiveFrom < EffectiveTo and Source.");
+                    label + " requires OfferId, exact Tier, valid ProductFamilyId, explicit EffectiveFrom < EffectiveTo and Source.");
             }
 
             parsed[index] = new ProvenanceEntry(
                 entry.OfferId,
                 entry.Tier.Value,
                 entry.ProductFamilyId,
-                entry.EffectiveFrom,
-                entry.EffectiveTo);
+                entry.EffectiveFrom.Value,
+                entry.EffectiveTo.Value);
         }
 
         return parsed;

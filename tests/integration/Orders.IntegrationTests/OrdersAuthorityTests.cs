@@ -153,6 +153,31 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         staffMalformedCatalog.Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
     }
 
+    /// <summary>Routed v1 denials use Problem Details for accepted version casing while unknown paths stay ordinary 404s.</summary>
+    /// <returns>The routed Problem Details assertions.</returns>
+    [Fact]
+    public async Task RoutedV1DenialsUseProblemDetailsAcrossVersionCasing_Orders()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = shared.Harness;
+        using var http = harness.Http();
+        var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
+
+        var unauthenticated = await http.SendAsync(HttpMethod.Get, "/V1/commerce/catalog", token: null, body: null, ct).ConfigureAwait(true);
+        unauthenticated.Status.ShouldBe(HttpStatusCode.Unauthorized, unauthenticated.Body);
+        unauthenticated.MediaType.ShouldBe("application/problem+json");
+        unauthenticated.Code().ShouldBe(CommerceErrorCodes.Unauthenticated);
+
+        var malformed = await http.GetAsync("/V1/admin/commerce/tenants/not-a-uuid/catalog", staff, ct).ConfigureAwait(true);
+        malformed.Status.ShouldBe(HttpStatusCode.BadRequest, malformed.Body);
+        malformed.MediaType.ShouldBe("application/problem+json");
+        malformed.Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
+
+        var unknown = await http.SendAsync(HttpMethod.Get, "/v1/commerce/not-a-route", token: null, body: null, ct).ConfigureAwait(true);
+        unknown.Status.ShouldBe(HttpStatusCode.NotFound);
+        unknown.MediaType.ShouldNotBe("application/problem+json", StringComparer.Ordinal);
+    }
+
     /// <summary>A real, successfully exchanged roleless staff token is rejected before Orders business work.</summary>
     /// <returns>The same-realm role denial matrix.</returns>
     [Fact]

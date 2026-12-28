@@ -46,6 +46,7 @@
     "verify:wolverine-static": "node tools/verify-wolverine-static.mjs",
     "verify:dedicated-postgresql-contract": "node tools/verify-dedicated-postgresql-contract.mjs",
     "dev": "bun run nx run keycloak-theme:container:build && dotnet run --project src/aspire/Teck.Cloud.AppHost -- --Profile=commerce",
+    "dev:stripe": "bun run dev --Commerce:StripeSandbox=true",
     "dev:mfa": "bun run dev --Commerce:RequireMfa=true",
     "dev:infra": "dotnet run --project src/aspire/Teck.Cloud.AppHost -- --Profile=development",
     "dev:kind": "dotnet run --project src/aspire/Teck.Cloud.AppHost --launch-profile kind",
@@ -67,9 +68,10 @@
     "@nx/vite": "24.1.1",
     "@playwright/test": "1.66.1",
     "@types/node": "26.6.12",
+    "@typescript/native": "npm:typescript@7.1.2",
     "lefthook": "2.3.3",
     "nx": "24.1.1",
-    "typescript": "6.0.2",
+    "typescript": "npm:@typescript/typescript6@6.0.2",
     "yaml": "2.9.1"
   },
   "trustedDependencies": [

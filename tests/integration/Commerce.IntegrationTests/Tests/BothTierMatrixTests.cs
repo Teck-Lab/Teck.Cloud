@@ -117,10 +117,11 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         tenantTwoOffer["addOns"]!.AsArray().ShouldBeEmpty();
 
         var unknown = await admin.GetAsync(
-            "/v1/admin/commerce/tenants/" + Guid.NewGuid().ToString("D") + "/catalog",
+            "/v1/admin/commerce/tenants/" + keycloak.DisabledTenantId.ToString("D") + "/catalog",
             staffToken,
             ct).ConfigureAwait(true);
         unknown.Status.ShouldBe(HttpStatusCode.Forbidden, unknown.Body);
+        unknown.MediaType.ShouldBe("application/problem+json");
         unknown.IsProblem().ShouldBeTrue(unknown.Body);
         unknown.Code().ShouldBe(CommerceErrorCodes.Forbidden);
         unknown.Body.ShouldNotContain(CommerceTestConfiguration.SharedOfferId, Case.Insensitive);
@@ -140,6 +141,7 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
 
         const string catalogPath = "/v1/commerce/catalog";
         using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        using var admin = new CommerceHttp(stack.AdminGatewayAddress);
         var eligibleToken = (await keycloak.CustomerTokenAsync(keycloak.CustomerB, ct).ConfigureAwait(true)).AccessToken;
         var available = await customer.GetAsync(catalogPath, eligibleToken, ct).ConfigureAwait(true);
         available.Status.ShouldBe(HttpStatusCode.OK, available.Body);
@@ -152,11 +154,72 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         catalog.Status.ShouldBe(HttpStatusCode.ServiceUnavailable, catalog.Body);
         catalog.Json()["code"]!.GetValue<string>().ShouldBe("dependency_unavailable");
 
+        var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffReadOnly, ct).ConfigureAwait(true);
+        var staffCatalog = await admin.GetAsync(
+            "/v1/admin/commerce/tenants/" + keycloak.TenantTwoId.ToString("D") + "/catalog",
+            staffToken,
+            ct).ConfigureAwait(true);
+        staffCatalog.Status.ShouldBe(HttpStatusCode.ServiceUnavailable, staffCatalog.Body);
+        staffCatalog.MediaType.ShouldBe("application/problem+json");
+        staffCatalog.Code().ShouldBe(CommerceErrorCodes.DependencyUnavailable);
+        staffCatalog.Body.ShouldNotContain(CommerceTestConfiguration.DedicatedOfferId, Case.Insensitive);
+
         var delegated = await CommerceFlow.CustomerOrdersTokenAsync(keycloak, token, keycloak.TenantTwoAlias, ct).ConfigureAwait(true);
         using var orders = new CommerceHttp(stack.OrdersHttpAddress);
         var owningResponse = await orders.GetAsync(catalogPath, delegated, ct).ConfigureAwait(true);
         owningResponse.Status.ShouldBe(HttpStatusCode.ServiceUnavailable, owningResponse.Body);
         owningResponse.Json()["code"]!.GetValue<string>().ShouldBe("dependency_unavailable");
+    }
+
+#pragma warning disable MA0051 // The ordered envelope, customer selection and add-on checks read as one proof.
+    /// <summary>The staff catalog enforces the frozen 1-20 offer and 20-add-on envelope without truncating or changing customer selection.</summary>
+    /// <returns>The staff catalog bound assertions.</returns>
+    [Fact]
+    public async Task StaffCatalogEnforcesOffersAndAddOnEnvelopeWithoutChangingSelection()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var stack = await CommerceStack.StartAsync(keycloak, ct).ConfigureAwait(true);
+        await using var lifetime = stack.ConfigureAwait(true);
+        var baseArgs = StandardOrdersArguments(stack)
+            .Where(static arg => !arg.StartsWith("--CommerceOrders:Catalog:", StringComparison.Ordinal))
+            .ToArray();
+        var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffReadOnly, ct).ConfigureAwait(true);
+        var customerToken = (await keycloak.CustomerTokenAsync(keycloak.CustomerC, ct).ConfigureAwait(true)).AccessToken;
+        using var admin = new CommerceHttp(stack.AdminGatewayAddress);
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var staffPath = "/v1/admin/commerce/tenants/" + keycloak.TenantTwoId.ToString("D") + "/catalog";
+
+        await stack.Orders.RestartAsync([.. baseArgs, .. CatalogArguments(20)], ct).ConfigureAwait(true);
+        var full = await admin.GetAsync(staffPath, staffToken, ct).ConfigureAwait(true);
+        full.Status.ShouldBe(HttpStatusCode.OK, full.Body);
+        full.MediaType.ShouldBe("application/json");
+        var offers = full.Json()["offers"]!.AsArray();
+        offers.Count.ShouldBe(20);
+        offers.Select(offer => offer!["offerId"]!.GetValue<string>()).ShouldBe(Enumerable.Range(0, 20).Select(OfferId));
+        var customerCatalog = await customer.GetAsync("/v1/commerce/catalog", customerToken, ct).ConfigureAwait(true);
+        customerCatalog.Status.ShouldBe(HttpStatusCode.OK, customerCatalog.Body);
+        customerCatalog.Json()["offers"]!.AsArray().Count.ShouldBe(20);
+        var selected = await CommerceFlow.PutBasketAsync(customer, customerToken, OfferId(12), [], ct).ConfigureAwait(true);
+        selected.Selected.ShouldBeTrue();
+        selected.TotalMinor.ShouldBe(1_012L);
+
+        await stack.Orders.RestartAsync([.. baseArgs, .. CatalogArguments(21)], ct).ConfigureAwait(true);
+        var overflow = await admin.GetAsync(staffPath, staffToken, ct).ConfigureAwait(true);
+        AssertCatalogUnavailable(overflow);
+        overflow.Body.ShouldNotContain(OfferId(0), Case.Insensitive);
+        overflow.Body.ShouldNotContain(OfferId(20), Case.Insensitive);
+        var stillSelectable = await CommerceFlow.PutBasketAsync(customer, customerToken, OfferId(20), [], ct).ConfigureAwait(true);
+        stillSelectable.Selected.ShouldBeTrue();
+        stillSelectable.TotalMinor.ShouldBe(1_020L);
+
+        await stack.Orders.RestartAsync([.. baseArgs, .. DedicatedAddOnArguments(21)], ct).ConfigureAwait(true);
+        var addOnOverflow = await admin.GetAsync(
+            "/v1/admin/commerce/tenants/" + keycloak.TenantOneId.ToString("D") + "/catalog",
+            staffToken,
+            ct).ConfigureAwait(true);
+        AssertCatalogUnavailable(addOnOverflow);
+        addOnOverflow.Body.ShouldNotContain(CommerceTestConfiguration.DedicatedOfferId, Case.Insensitive);
+#pragma warning restore MA0051
     }
 
     /// <summary>A dedicated primary does not inherit replica access from another tenant.</summary>
@@ -410,6 +473,57 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         rejected.Status.ShouldBe(HttpStatusCode.Conflict, rejected.Body);
         rejected.Json()["code"]!.GetValue<string>().ShouldBe("invalid_transition");
         (await Db.ScalarAsync(connection, "SELECT count(*) FROM orders.\"Orders\"", cancellationToken).ConfigureAwait(true)).ShouldBe(0);
+    }
+
+    private static List<string> CatalogArguments(int offers)
+    {
+        var arguments = new List<string>
+        {
+            "--CommerceOrders:Catalog:Currency=USD",
+        };
+        for (var index = 0; index < offers; index++)
+        {
+            var prefix = "--CommerceOrders:Catalog:Offers:" + index.ToString(CultureInfo.InvariantCulture) + ":";
+            arguments.Add(prefix + "OfferId=" + OfferId(index));
+            arguments.Add(prefix + "ProductFamilyId=" + CommerceTestConfiguration.FixtureProductFamilyId);
+            arguments.Add(prefix + "Tier=shared");
+            arguments.Add(prefix + "DisplayName=Fixture shared " + index.ToString(CultureInfo.InvariantCulture));
+            arguments.Add(prefix + "AmountMinor=" + (1_000 + index).ToString(CultureInfo.InvariantCulture));
+        }
+
+        return arguments;
+    }
+
+    private static List<string> DedicatedAddOnArguments(int addOns)
+    {
+        var arguments = new List<string>
+        {
+            "--CommerceOrders:Catalog:Currency=USD",
+            "--CommerceOrders:Catalog:Offers:0:OfferId=" + CommerceTestConfiguration.DedicatedOfferId,
+            "--CommerceOrders:Catalog:Offers:0:ProductFamilyId=" + CommerceTestConfiguration.FixtureProductFamilyId,
+            "--CommerceOrders:Catalog:Offers:0:Tier=dedicated",
+            "--CommerceOrders:Catalog:Offers:0:DisplayName=Fixture dedicated overflow",
+            "--CommerceOrders:Catalog:Offers:0:AmountMinor=3000",
+        };
+        for (var index = 0; index < addOns; index++)
+        {
+            var prefix = "--CommerceOrders:Catalog:Offers:0:AddOns:" + index.ToString(CultureInfo.InvariantCulture) + ":";
+            arguments.Add(prefix + "Code=" + CommerceTestConfiguration.ReplicaAddOnCode);
+            arguments.Add(prefix + "DisplayName=Fixture replica " + index.ToString(CultureInfo.InvariantCulture));
+            arguments.Add(prefix + "AmountMinor=500");
+        }
+
+        return arguments;
+    }
+
+    private static string OfferId(int index) => "fixture-shared-" + index.ToString("D2", CultureInfo.InvariantCulture);
+
+    private static void AssertCatalogUnavailable(ApiResponse response)
+    {
+        response.Status.ShouldBe(HttpStatusCode.ServiceUnavailable, response.Body);
+        response.MediaType.ShouldBe("application/problem+json");
+        response.IsProblem().ShouldBeTrue();
+        response.Code().ShouldBe(CommerceErrorCodes.DependencyUnavailable);
     }
 
     private static void AssertUnsupportedOption(ApiResponse rejected)

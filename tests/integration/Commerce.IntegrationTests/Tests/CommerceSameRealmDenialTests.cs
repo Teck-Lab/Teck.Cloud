@@ -8,6 +8,7 @@ using Commerce.IntegrationTests.Infrastructure;
 using Grpc.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
+using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
@@ -269,15 +270,15 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             cancellationToken).ConfigureAwait(true);
         AssertMarkedCatalogDenied(umaDenied, umaMarker, "UMA denial");
 
-        // Tenant denial: the authenticated read role cannot establish an unknown well-formed tenant.
+        // Tenant denial: the authenticated read role cannot establish the fixture-owned disabled organization.
         var (tenantDenied, tenantMarker) = await stack.CatalogDispatch.SendMarkedAsync(
             orders,
             HttpMethod.Get,
-            TenantCatalogPath(Guid.NewGuid().ToString("D")),
+            TenantCatalogPath(keycloak.DisabledTenantId.ToString("D")),
             readOrders,
             body: null,
             cancellationToken).ConfigureAwait(true);
-        AssertMarkedCatalogDenied(tenantDenied, tenantMarker, "unknown tenant");
+        AssertMarkedCatalogDenied(tenantDenied, tenantMarker, "disabled tenant");
 
         // Authorized control: one real query dispatch per active tenant, with tenant-specific offers.
         var (tenantOneResponse, tenantOneMarker) = await stack.CatalogDispatch.SendMarkedAsync(
@@ -314,12 +315,49 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
     }
 #pragma warning restore MA0051
 
+#pragma warning disable MA0051 // The direct and proxied Problem assertions share one fixture-owned dependency failure.
+    /// <summary>A wrapped derived directory/cache failure returns a sanitized 503 Problem at Orders and through Admin.</summary>
+    /// <returns>The dependency-failure Problem assertions.</returns>
+    [Fact]
+    public async Task StaffCatalogDirectoryFailureReturnsSanitizedProblemAtOrdersAndAdmin()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var failingDirectory = new FailingTenantDirectory();
+        var stack = await CommerceStack.StartAsync(keycloak, cancellationToken, tenantDirectoryOverride: failingDirectory).ConfigureAwait(true);
+        await using var lifetime = stack.ConfigureAwait(true);
+        var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffFull, cancellationToken).ConfigureAwait(true);
+        var staffOrdersToken = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(true);
+        var path = TenantCatalogPath(keycloak.TenantOneId.ToString("D"));
+        using var orders = new CommerceHttp(stack.OrdersHttpAddress);
+        using var admin = new CommerceHttp(stack.AdminGatewayAddress);
+
+        var direct = await orders.GetAsync(path, staffOrdersToken, cancellationToken).ConfigureAwait(true);
+        AssertSanitizedUnavailable(direct, "direct Orders dependency failure");
+        var proxied = await admin.GetAsync(path, staffToken, cancellationToken).ConfigureAwait(true);
+        AssertSanitizedUnavailable(proxied, "Admin proxy dependency failure");
+        stack.TenantDirectoryOverride.ShouldBeSameAs(failingDirectory);
+    }
+#pragma warning restore MA0051
+
+    private static void AssertSanitizedUnavailable(ApiResponse response, string because)
+    {
+        response.Status.ShouldBe(HttpStatusCode.ServiceUnavailable, because + " " + response.Body);
+        response.MediaType.ShouldBe("application/problem+json", because);
+        response.IsProblem().ShouldBeTrue(because + " must return Problem Details");
+        response.Code().ShouldBe(CommerceErrorCodes.DependencyUnavailable, because);
+        response.Body.ShouldNotContain("fixture-directory-failure", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-cache-failure", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-redis-failure", Case.Insensitive);
+        response.Body.ShouldNotContain(CommerceTestConfiguration.SharedOfferId, Case.Insensitive);
+    }
+
     private static void AssertMarkedCatalogDenied(
         ApiResponse response,
         CommerceCatalogDispatchWitness.DispatchMarker marker,
         string because)
     {
         response.Status.ShouldBe(HttpStatusCode.Forbidden, because + " " + response.Body);
+        response.MediaType.ShouldBe("application/problem+json", because);
         response.IsProblem().ShouldBeTrue(because + " must return Problem Details");
         response.Code().ShouldBe(CommerceErrorCodes.Forbidden, because);
         response.Body.ShouldNotContain(CommerceTestConfiguration.SharedOfferId, Case.Insensitive);
@@ -1444,5 +1482,23 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             string? HttpPath,
             string? Url,
             DateTime StartedUtc);
+    }
+
+    private sealed class FailingTenantDirectory : ITenantDirectory
+    {
+        public Task<bool> IsActiveAsync(string tenantId, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new InvalidOperationException(
+                "fixture-directory-failure",
+                new ZiggyCreatures.Caching.Fusion.FusionCacheDistributedCacheException(
+                    "fixture-cache-failure",
+                    new StackExchange.Redis.RedisConnectionException(
+                        StackExchange.Redis.ConnectionFailureType.UnableToConnect,
+                        StackExchange.Redis.CommandFlags.None,
+                        "fixture-redis-failure",
+                        new InvalidOperationException("fixture-inner-failure"),
+                        default)));
+        }
     }
 }

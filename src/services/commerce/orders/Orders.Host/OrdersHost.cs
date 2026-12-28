@@ -3,6 +3,7 @@ using JasperFx;
 using JasperFx.CodeGeneration;
 using Keycloak.AuthServices.Sdk.Kiota;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.Options;
 using SharedKernel.Infrastructure.Auth;
 using SharedKernel.Infrastructure.Hosting;
 using SharedKernel.Infrastructure.MultiTenancy;
@@ -98,6 +99,8 @@ public static class OrdersHost
         _ = builder.Services.AddOrdersInfrastructure(configuration);
         _ = builder.Services.Configure<CatalogOptions>(section.GetSection("Catalog"));
         _ = builder.Services.Configure<OrderProductFamilyHistoryOptions>(section.GetSection("ProductFamilyHistory"));
+        _ = builder.Services.AddSingleton<IValidateOptions<OrderProductFamilyHistoryOptions>, OrderProductFamilyHistoryOptionsValidation>();
+        _ = builder.Services.AddOptions<OrderProductFamilyHistoryOptions>().ValidateOnStart();
         _ = builder.Services.Configure<PlacementProbeOptions>(section.GetSection("Probe"));
         _ = builder.Services.Configure<ProviderWorkOptions>(section.GetSection("ProviderWork"));
         _ = builder.Services.Configure<OrderCursorOptions>(section.GetSection("Cursor"));
