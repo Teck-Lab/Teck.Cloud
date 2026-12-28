@@ -5,7 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const contractRoot = path.join(repoRoot, "contracts/commerce");
 const customer = parse(
   fs.readFileSync(path.join(contractRoot, "http/v1/customer.openapi.yaml"), "utf8"),

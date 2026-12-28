@@ -1,0 +1,30 @@
+{
+  "name": "commerce-contracts-events",
+  "targets": {
+    "contract-lint": {
+      "inputs": [
+        "default",
+        "workspaceDependencies",
+        "{workspaceRoot}/contracts/commerce/examples/v1/example-license-desired.json",
+        "{workspaceRoot}/contracts/commerce/examples/v1/example-license-state-active.json",
+        "{workspaceRoot}/contracts/commerce/examples/v1/example-license-state-inactive.json"
+      ],
+      "options": {
+        "cwd": "contracts/commerce/events",
+        "command": "ajv validate --spec=draft2020 -c ajv-formats -s fixture.schema.json -r v1/license-desired.schema.json -r v1/license-state.schema.json -d ../examples/v1/example-license-desired.json -d ../examples/v1/example-license-state-active.json -d ../examples/v1/example-license-state-inactive.json"
+      },
+      "executor": "nx:run-commands"
+    },
+    "contract-test": {
+      "command": "node --test \"contracts/commerce/events/*.test.mjs\"",
+      "inputs": [
+        "default",
+        "workspaceDependencies",
+        "{workspaceRoot}/contracts/commerce/examples/v1/example-license-*.json",
+        "{workspaceRoot}/contracts/commerce/examples/v1/example-order-dedicated-active.json",
+        "{workspaceRoot}/contracts/commerce/examples/v1/example-order-shared-active.json",
+        "{workspaceRoot}/contracts/commerce/examples/v1/example-admin-order-shared-ready.json"
+      ]
+    }
+  }
+}

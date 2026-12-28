@@ -1,6 +1,6 @@
 # Dedicated PostgreSQL gateway contract v1
 
-The [OpenAPI document](http/v1/openapi.yaml) and [SignalR schemas](events/v1/) define the wire contracts for the customer gateway and the Admin orders surface. Run `bun run verify:dedicated-postgresql-contract` to check the [examples](examples/v1/). Keep persistence, host implementation, cluster operations, activation automation and deletion endpoints outside this contract.
+The [OpenAPI document](http/v1/openapi.yaml) and [SignalR schemas](events/v1/) define the wire contracts for the customer gateway and the Admin orders surface. Run `bun run verify:contracts:all` to check the [examples](examples/v1/). Keep persistence, host implementation, cluster operations, activation automation and deletion endpoints outside this contract.
 
 ## Offering catalog and capability claims
 

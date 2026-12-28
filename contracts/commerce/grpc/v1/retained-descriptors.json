@@ -1,0 +1,321 @@
+{
+  "orders": {
+    "messages": {
+      "CheckCurrentEntitlementRequest": [
+        {
+          "name": "tenant_id",
+          "number": 1,
+          "type": "String",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        },
+        {
+          "name": "order_id",
+          "number": 2,
+          "type": "String",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        },
+        {
+          "name": "subscription_id",
+          "number": 3,
+          "type": "String",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        },
+        {
+          "name": "desired_revision",
+          "number": 4,
+          "type": "UInt32",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        }
+      ],
+      "CheckCurrentEntitlementResponse": [
+        {
+          "name": "eligible",
+          "number": 1,
+          "type": "Bool",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        }
+      ]
+    },
+    "enums": {}
+  },
+  "licensing": {
+    "messages": {
+      "LicenseEnvelope": [
+        {
+          "name": "document",
+          "number": 1,
+          "type": "String",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        },
+        {
+          "name": "key_id",
+          "number": 2,
+          "type": "String",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        },
+        {
+          "name": "revision",
+          "number": 3,
+          "type": "UInt32",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        },
+        {
+          "name": "expires_at",
+          "number": 4,
+          "type": "Message",
+          "typeName": ".google.protobuf.Timestamp",
+          "repeated": false,
+          "optional": false,
+          "presence": true
+        }
+      ],
+      "GetCurrentLicenseRequest": [
+        {
+          "name": "tenant_id",
+          "number": 1,
+          "type": "String",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        },
+        {
+          "name": "order_id",
+          "number": 2,
+          "type": "String",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        },
+        {
+          "name": "subscription_id",
+          "number": 3,
+          "type": "String",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        },
+        {
+          "name": "desired_revision",
+          "number": 4,
+          "type": "UInt32",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        }
+      ],
+      "GetCurrentLicenseResponse": [
+        {
+          "name": "license",
+          "number": 1,
+          "type": "Message",
+          "typeName": "LicenseEnvelope",
+          "repeated": false,
+          "optional": false,
+          "presence": true
+        }
+      ],
+      "VerifyLicenseRequest": [
+        {
+          "name": "document",
+          "number": 1,
+          "type": "String",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        },
+        {
+          "name": "expected_tenant_id",
+          "number": 2,
+          "type": "String",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        },
+        {
+          "name": "expected_subscription_id",
+          "number": 3,
+          "type": "String",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        }
+      ],
+      "VerifyLicenseResponse": [
+        {
+          "name": "valid",
+          "number": 1,
+          "type": "Bool",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        },
+        {
+          "name": "claims",
+          "number": 2,
+          "type": "Message",
+          "typeName": "LicenseClaims",
+          "repeated": false,
+          "optional": false,
+          "presence": true
+        },
+        {
+          "name": "rejection",
+          "number": 3,
+          "type": "Enum",
+          "typeName": "RejectionCode",
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        }
+      ],
+      "LicenseClaims": [
+        {
+          "name": "tenant_id",
+          "number": 1,
+          "type": "String",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        },
+        {
+          "name": "order_id",
+          "number": 2,
+          "type": "String",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        },
+        {
+          "name": "subscription_id",
+          "number": 3,
+          "type": "String",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        },
+        {
+          "name": "tier",
+          "number": 4,
+          "type": "Enum",
+          "typeName": "Tier",
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        },
+        {
+          "name": "add_on_codes",
+          "number": 5,
+          "type": "String",
+          "typeName": null,
+          "repeated": true,
+          "optional": false,
+          "presence": false
+        },
+        {
+          "name": "revision",
+          "number": 6,
+          "type": "UInt32",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        },
+        {
+          "name": "key_id",
+          "number": 7,
+          "type": "String",
+          "typeName": null,
+          "repeated": false,
+          "optional": false,
+          "presence": false
+        },
+        {
+          "name": "expires_at",
+          "number": 8,
+          "type": "Message",
+          "typeName": ".google.protobuf.Timestamp",
+          "repeated": false,
+          "optional": false,
+          "presence": true
+        }
+      ]
+    },
+    "enums": {
+      "Tier": [
+        {
+          "name": "TIER_UNSPECIFIED",
+          "number": 0
+        },
+        {
+          "name": "TIER_SHARED",
+          "number": 1
+        },
+        {
+          "name": "TIER_DEDICATED",
+          "number": 2
+        }
+      ],
+      "RejectionCode": [
+        {
+          "name": "REJECTION_CODE_UNSPECIFIED",
+          "number": 0
+        },
+        {
+          "name": "REJECTION_CODE_INVALID_SIGNATURE",
+          "number": 1
+        },
+        {
+          "name": "REJECTION_CODE_EXPIRED",
+          "number": 2
+        },
+        {
+          "name": "REJECTION_CODE_REVOKED",
+          "number": 3
+        },
+        {
+          "name": "REJECTION_CODE_WRONG_BINDING",
+          "number": 4
+        },
+        {
+          "name": "REJECTION_CODE_UNKNOWN_KEY",
+          "number": 5
+        }
+      ]
+    }
+  }
+}

@@ -1496,12 +1496,14 @@ published.
 
 ## 12. Negative fixtures and verification
 
-`tools/verify-commerce-contract.mjs` loads `edge-topology.json`, both OpenAPI
-documents and both v2 protos, and fails with a named diagnostic. It is not
-sufficient for a mutation to fail indirectly in a later assertion; the
-diagnostic must name the broken invariant. `tools/commerce-contract.test.mjs`
-applies each mutation to a throwaway copy of the contract tree and asserts both
-the non-zero exit and the named diagnostic.
+Run `bun run verify:contracts:all` from the repository root.
+[Topology tests](../topology.test.mjs) bind each route to the published
+operations and check token, transport and catalogue policy. [Published v1
+tests](../published.test.mjs) pin each OpenAPI structure except for approved
+prose. Buf checks API compatibility. [Descriptor tests](../../grpc/descriptors.test.mjs)
+check the compiled v2 API against its published baseline.
+
+Use the following mutations when reviewing a change to these checks.
 
 | Rejecting mutation                                                                                           | Diagnostic must name                                           |
 | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
@@ -1518,7 +1520,7 @@ the non-zero exit and the named diagnostic.
 | Orders v2 changes `csharp_namespace` to `Teck.Cloud.Commerce.Orders.V1`                                      | `csharp_namespace` or `V2`                                     |
 | Licensing v2 removes `LicenseClaims.key_id = 7`                                                              | `LicenseClaims` or `key_id`                                    |
 
-The verifier also rejects unknown top-level topology keys, unknown route or
+These checks also reject unknown top-level topology keys, unknown route or
 document fields, duplicate `(method, path)` pairs, a non-uppercase method, a
 wildcard path, a missing `clusterId`/`documentPath`/`documentId`, a wrong
 `documentPath`, a duplicate document ID or path, a non-loopback Admin catalogue
@@ -1527,17 +1529,8 @@ missing v2 proto, an unparseable v2 proto, a v2 `proto2` syntax, a missing
 `GrpcServices="None"` harness entry, and a v1 package/namespace or message
 drift that the v2 files copy.
 
-The executable checks are:
-
-```bash
-node tools/verify-commerce-contract.mjs
-node --test tools/commerce-contract.test.mjs
-```
-
-A change is acceptable only when the unchanged contract passes and every
-listed mutation fails with its own diagnostic before any downstream assertion.
-The verification is contract-only; it does not prove runtime routing, Keycloak
-configuration, TLS deployment or the remedy for a live v1 consumer.
+The checks cover the contract. Runtime routing, Keycloak configuration, TLS
+deployment and the remedy for a live v1 consumer need separate evidence.
 
 ## 13. Non-goals
 

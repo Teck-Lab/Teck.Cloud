@@ -1,0 +1,21 @@
+{
+  "name": "dedicated-postgresql-contracts-http",
+  "targets": {
+    "contract-lint": {
+      "inputs": ["default", "workspaceDependencies", "{workspaceRoot}/redocly.yaml"],
+      "command": "redocly lint \"contracts/dedicated-postgresql/http/v1/*.yaml\""
+    },
+    "contract-breaking": {
+      "command": "bun run contracts:diff:http contracts/dedicated-postgresql/http/v1/openapi.yaml"
+    },
+    "contract-test": {
+      "command": "node --test \"contracts/dedicated-postgresql/http/*.test.mjs\"",
+      "inputs": [
+        "default",
+        "workspaceDependencies",
+        "{workspaceRoot}/contracts/dedicated-postgresql/examples/v1/*.json",
+        "!{workspaceRoot}/contracts/dedicated-postgresql/examples/v1/example-stale-overlapping-notifications.json"
+      ]
+    }
+  }
+}

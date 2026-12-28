@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["kind", "event"],
+      "properties": {
+        "kind": {
+          "const": "licenseDesiredEvent"
+        },
+        "event": {
+          "$ref": "https://api.teck.cloud/contracts/commerce/v1/license-desired-event.schema.json"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": ["kind", "event"],
+      "properties": {
+        "kind": {
+          "const": "licenseStateEvent"
+        },
+        "event": {
+          "$ref": "https://api.teck.cloud/contracts/commerce/v1/license-state-event.schema.json"
+        }
+      }
+    }
+  ]
+}

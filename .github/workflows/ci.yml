@@ -115,6 +115,8 @@ jobs:
         run: bun run verify:openspec
       - name: Materialize the first-run empty-tree baseline
         run: git hash-object -w -t tree --stdin < /dev/null
+      - name: Verify affected contracts
+        run: bun run verify:contracts
       - name: Verify tooling behavior
         run: bun run nx affected -t test:tooling --parallel=2
       - name: Restore .NET projects
