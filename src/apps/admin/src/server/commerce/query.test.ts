@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { TENANT_ID } from "./fixtures.testing";
-import { readOrdersQuery } from "./query";
+import { readOffersQuery, readOrdersQuery } from "./query";
 
 describe("admin orders URL query", () => {
   it("requires a tenant selection before any read", () => {
@@ -35,6 +35,26 @@ describe("admin orders URL query", () => {
       kind: "ok",
       tenantId: TENANT_ID,
       cursor: null,
+    });
+  });
+});
+
+describe("admin offers URL query", () => {
+  it("requires exactly one canonical lowercase tenant UUID", () => {
+    expect(readOffersQuery({})).toEqual({ kind: "noTenant" });
+    expect(readOffersQuery({ tenantId: "" })).toEqual({ kind: "noTenant" });
+    expect(readOffersQuery({ tenantId: TENANT_ID })).toEqual({
+      kind: "ok",
+      tenantId: TENANT_ID,
+    });
+    expect(readOffersQuery({ tenantId: TENANT_ID.toUpperCase() }).kind).toBe("invalidTenant");
+    expect(readOffersQuery({ tenantId: [TENANT_ID] }).kind).toBe("invalidTenant");
+  });
+
+  it("ignores unrelated cursor parameters on the offers page", () => {
+    expect(readOffersQuery({ tenantId: TENANT_ID, cursor: "stale-cursor" })).toEqual({
+      kind: "ok",
+      tenantId: TENANT_ID,
     });
   });
 });

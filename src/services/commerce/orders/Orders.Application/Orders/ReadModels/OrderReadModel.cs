@@ -18,6 +18,9 @@ public sealed class OrderReadModel : ReadModelBase<Guid>, ITenantScoped
     /// <summary>Gets or sets the catalog offer id.</summary>
     public string OfferId { get; set; } = string.Empty;
 
+    /// <summary>Gets or sets the captured product family id, absent on unresolved legacy rows.</summary>
+    public string? ProductFamilyId { get; set; }
+
     /// <summary>Gets or sets the tier.</summary>
     public Tier Tier { get; set; }
 
