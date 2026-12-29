@@ -7,25 +7,33 @@ import { useTranslations } from "next-intl";
 const routes = {
   dashboard: "/",
   orders: "/orders",
+  offers: "/offers",
 } as const;
+
+type RouteKey = keyof typeof routes;
+
+const icons: Record<RouteKey, "dashboard" | "orders" | "catalog"> = {
+  dashboard: "dashboard",
+  orders: "orders",
+  offers: "catalog",
+};
 
 export function Navigation() {
   const pathname = usePathname();
   const t = useTranslations();
-  function item(icon: keyof typeof routes) {
-    const href = routes[icon];
+  function item(key: RouteKey) {
     return {
-      icon,
-      label: t(icon),
-      link: <Link href={href} />,
-      active: pathname === href || pathname.startsWith(`${href}/`),
+      icon: icons[key],
+      label: t(key),
+      link: <Link href={routes[key]} />,
+      active: pathname === routes[key] || pathname.startsWith(`${routes[key]}/`),
     };
   }
   return (
     <ApplicationMenu
       label={t("admin")}
       section={t("ui.platform")}
-      items={[item("dashboard"), item("orders")]}
+      items={[item("dashboard"), item("orders"), item("offers")]}
     />
   );
 }
