@@ -164,24 +164,13 @@ uses a separate account.
 
 ## Remote Commerce preview in Multica
 
-Use the full Coolify worker and a trusted issue checkout. In the issue sidebar choose **Environments** and select one mode. Inside an agent run, check `multica env list` and reuse that checkout's instance. The launcher restores locked dependencies, builds the theme and runs Commerce. Leave the environment running during review.
+Use the full Coolify worker and the trusted issue checkout. Check `multica env list` and reuse that checkout's running instance. When a remote dashboard is needed, start **Aspire Dashboard** in the issue sidebar or use `multica env start aspire`. The launcher restores locked dependencies, builds the theme and starts Commerce.
 
-| Sidebar          | Agent command              | What opens                                         |
-| ---------------- | -------------------------- | -------------------------------------------------- |
-| Live Preview     | `multica env start steel`  | Storefront, Admin and Aspire in one Steel browser  |
-| Aspire Dashboard | `multica env start aspire` | Direct dashboard with links for your local browser |
+Open **Aspire Dashboard** through the sidebar and sign in to Cloudflare Access with a GitHub account in Teck-Lab. Dashboard links open Storefront, Admin, Keycloak and Scalar in your own browser. Detected `localhost` links point to the worker. Use the seeded development accounts above and **Enroll staff MFA** before the first staff sign-in. Use disposable data only. Both slots and their developer controls are available to authorized members.
 
-Sign in to Cloudflare Access with a GitHub account that belongs to Teck-Lab. Live Preview requires the Steel-enabled worker. Reviewers and the agent share the same remote tabs and input. Coordinate control before typing.
+For UI review, attach screenshots of the verified application states to the Multica issue as deliverables. Keep credentials, enrollment codes, dashboard tokens and generated configuration out of screenshots and comments.
 
-Live Preview starts on Storefront. Select **Admin** or **Aspire** in the remote tab bar. Select **Follow agent** to follow tab changes after the agent completes a browser command. Selecting a tab yourself stops following. This setting is local to your viewer. Opening the preview again starts on Storefront while the original tabs are still open.
-
-For browser automation use `node tools/steel-preview.mjs snapshot -i` and subsequent agent-browser commands from that checkout root. Use `node tools/steel-preview.mjs tab` to list tabs, `node tools/steel-preview.mjs tab admin` or `node tools/steel-preview.mjs tab aspire` to switch, and the listed Storefront tab ID to return. Other browser tools have independent sessions. The proxy uses the development token internally. Never paste the dashboard token or the generated private configuration in an issue.
-
-Multica also detects listeners and lists them as `localhost` links. Those ports belong to the remote worker. Use **Aspire Dashboard** to reach the protected web URLs from your own machine.
-
-From Aspire open Storefront, Admin, Keycloak or either gateway's Scalar link. For staff, use **Enroll staff MFA** first. Use the seeded development identities described above. Use only disposable data. All authorized organization members can access both slots and developer controls. Steel has a fresh profile per launch, but browsers, automation and other trusted tasks share the worker's network and can reach its loopback listeners.
-
-Two simultaneous checkouts get separate browser hosts. A third launch fails without taking over an occupied slot. Stop the selected environment in the sidebar before switching modes or checkouts, or after review. Closing a viewer tab leaves Steel running. Multica expires the environment after four hours. Close old tabs and reopen through the sidebar because future previews reuse hostnames and ports. The local `bun run dev` workflow needs no tunnel.
+Two checkouts can run at once. A third launch leaves both running environments alone. Stop your own environment after review or let it expire after four hours. Close stale tabs before reopening through the sidebar because later previews reuse hostnames and ports. Local `bun run dev` needs no tunnel.
 
 ## Infrastructure-only resource contract (`bun run dev:infra`)
 

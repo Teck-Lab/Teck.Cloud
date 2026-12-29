@@ -57,6 +57,8 @@ test("the public entry only redirects to its assigned dashboard and keeps the to
     config.split("\n").filter((line) => line.includes("fixture")),
     ["   rewrite /__preview/login /login?t=fixture"],
   );
+  assert.doesNotMatch(config, /reverse_proxy unix/);
+  assert.deepEqual(config.match(/^https:\/\/[^ ]+/gm), ["https://auth-2.tecklab.dk"]);
   assert.match(config, /bind 127\.0\.0\.3/);
   assert.match(config, /handle \/c\/pay\/\*/);
   assert.match(config, /@enrollment path \/enroll \/enrolled/);
@@ -72,13 +74,4 @@ test("rejects foreign, insecure or malformed upstream data", () => {
   ])
     assert.throws(() => render(options, { ...routes, ...change }, dashboard));
   assert.throws(() => render(options, routes, "https://localhost:17000/"));
-});
-
-test("Steel adds local TLS only for its Commerce hosts and preserves the dashboard-only option", () => {
-  const options = preview("41010", "tecklab.dk", 2);
-  const config = render(options, routes, dashboard, true);
-  assert.match(config, /https:\/\/store-2\.tecklab\.dk, https:\/\/admin-2\.tecklab\.dk/);
-  assert.match(config, /reverse_proxy unix\/\/run\/teck-preview\/slot-2\.sock/);
-  assert.doesNotMatch(config, /-1\.tecklab|tls_insecure_skip_verify/);
-  assert.doesNotMatch(render(options, routes, dashboard), /reverse_proxy unix/);
 });

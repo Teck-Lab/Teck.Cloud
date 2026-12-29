@@ -7,7 +7,6 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { clearSteel, launchSteel } from "./steel-preview.mjs";
 
 const exec = promisify(execFile);
 const shared = "/run/teck-preview";
@@ -57,7 +56,7 @@ function upstream(value, secure = true) {
 
 // The dashboard sees the token only on the private hop. Access authenticates
 // the reviewer before the connector can reach either Unix socket.
-export function render({ id, port, host, entry }, routes, dashboard, steel = false) {
+export function render({ id, port, host, entry }, routes, dashboard) {
   const url = new URL(dashboard);
   const dash = upstream(dashboard);
   const token = url.searchParams.get("t");
@@ -145,15 +144,6 @@ https://${host("auth")} {
  tls ${dir}/preview.crt ${dir}/preview.key
  ${auth}
 }
-${
-  steel
-    ? `${["store", "admin", "api", "admin-api", "aspire"].map((name) => `https://${host(name)}`).join(", ")} {
- bind 127.0.0.${id + 1}
- tls ${dir}/preview.crt ${dir}/preview.key
- reverse_proxy unix//run/teck-preview/slot-${id}.sock
-}`
-    : ""
-}
 `;
 }
 
@@ -178,10 +168,7 @@ export function previewCertDirs(home, existing) {
 // Keep children in Multica's foreground process group. Never pipe Aspire's
 // login URL, TLS paths, environment or generated Caddy configuration to issue logs.
 async function launch() {
-  const steel = process.argv.includes("--steel");
-  if (steel && !existsSync("/etc/teck/Dockerfile.steel"))
-    throw new Error("Deploy the Steel-enabled worker before selecting Live Preview.");
-  let browser;
+  if (process.argv.length > 2) throw new Error("Unexpected preview arguments.");
   const { MULTICA_PORT: port, TECK_PREVIEW_DOMAIN: domain } = process.env;
   if (process.platform !== "linux" || !existsSync(shared))
     throw new Error("Run this environment on the full remote worker.");
@@ -199,12 +186,12 @@ async function launch() {
   const stop = () => lifecycle.abort();
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
-  function start(command, args, stage, pipe = false) {
+  function start(command, args, stage) {
     signal.throwIfAborted();
     console.log(stage);
     const child = spawn(command, args, {
       env,
-      stdio: pipe ? ["pipe", "ignore", "ignore"] : "ignore",
+      stdio: "ignore",
     });
     children.add(child);
     const done = once(child, "exit")
@@ -266,7 +253,7 @@ async function launch() {
     timeout.unref();
     await waitFor("routes");
     const routes = JSON.parse(readFileSync(`${dir}/routes`, "utf8"));
-    const config = render(options, routes, await dashboard(), steel);
+    const config = render(options, routes, await dashboard());
     writeFileSync(`${dir}/Caddyfile`, config, { mode: 0o600, flag: "wx" });
     start(
       "caddy",
@@ -276,17 +263,9 @@ async function launch() {
     await waitFor("ready");
     await waitForRoute(options, signal);
     clearTimeout(timeout);
-    if (steel) {
-      browser = await launchSteel(options, routes.certificates, dir, start, fail, signal);
-      await waitForRoute(options, AbortSignal.any([signal, AbortSignal.timeout(15000)]), browser);
-    }
     ready.listen(Number(port), "127.0.0.1");
     await once(ready, "listening", { signal });
-    console.log(
-      steel
-        ? "Open Live Preview from Environments."
-        : "Commerce is ready. Open Aspire Dashboard from Environments.",
-    );
+    console.log("Commerce is ready. Open Aspire Dashboard from Environments.");
     signal.throwIfAborted();
     await once(signal, "abort");
     signal.throwIfAborted();
@@ -298,47 +277,30 @@ async function launch() {
     stop();
     const pending = [...children].map(async (child) => {
       const done = once(child, "exit").catch(() => {});
-      child.stdin?.end();
       child.kill("SIGTERM");
       const kill = setTimeout(() => child.kill("SIGKILL"), 8000);
       await done;
       clearTimeout(kill);
     });
     await Promise.all(pending);
-    if (browser) clearSteel(browser);
     rmSync(dir, { recursive: true, force: true });
     slot.close();
   }
 }
 
-async function waitForRoute({ entry, port, host }, signal, browser) {
+async function waitForRoute({ entry, port, host }, signal) {
   // A stale socket file is not proof that this launch owns a working route.
   while (true) {
     signal.throwIfAborted();
     const connected = await new Promise((done) => {
       const probe = request(
         {
-          socketPath: `${shared}/${browser ? "browser" : "entry"}-${port}.sock`,
+          socketPath: `${shared}/entry-${port}.sock`,
           headers: { Host: entry },
-          path: browser ? `/${port}/browser/${browser}` : `/${port}/`,
+          path: `/${port}/`,
           signal,
         },
         (response) => {
-          if (browser) {
-            let html = "";
-            response.setEncoding("utf8");
-            response.on("data", (chunk) => {
-              html += chunk;
-            });
-            response.on("end", () =>
-              done(
-                response.statusCode === 200 &&
-                  html.includes(`wss://${entry}/${port}/v1/sessions/cast/${browser}`),
-              ),
-            );
-            response.on("error", () => done(false));
-            return;
-          }
           response.resume();
           done(
             response.statusCode === 302 &&

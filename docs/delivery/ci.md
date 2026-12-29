@@ -109,7 +109,7 @@ all selected image builds. Static handler verification exercises generated paths
 | Documentation only                                    | Workspace, formatting, OpenSpec and layout checks | Same                                            |
 
 Use the target branch to select child behavior. The [tooling allowlist](../../tools/documentation-only.mjs)
-covers the Aspire and Steel preview scripts and top-level tooling tests, optionally
+covers the Aspire preview script and top-level tooling tests, optionally
 with documentation. The shortcut permits only the root and tooling suites.
 The fast job runs [affected contract checks](../../contracts/README.md#verify-from-the-repository-root)
 with `bun run verify:contracts` using the same baseline. Nx caches validation

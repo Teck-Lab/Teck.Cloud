@@ -11,7 +11,7 @@ namespace AppHost.UnitTests;
 /// <summary>Verifies shared identity inputs and generated development credentials without starting containers.</summary>
 public sealed class IdentityCompositionTests
 {
-    /// <summary>Steel trusts only the browser origins of its own slot.</summary>
+    /// <summary>Only the assigned identity host needs a loopback TLS certificate.</summary>
     [Fact]
     public void PreviewCertificateNames()
     {
@@ -23,11 +23,11 @@ public sealed class IdentityCompositionTests
             using var payment = RunCertificates.Create(directory.FullName, development, preview);
             using var certificate = System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPem(
                 File.ReadAllText(Path.Combine(directory.FullName, "preview.crt")));
-            foreach (var host in new[] { "auth", "store", "admin", "aspire", "api", "admin-api" })
-            {
-                certificate.MatchesHostname(host + "-2.tecklab.dk").ShouldBeTrue();
-                certificate.MatchesHostname(host + "-1.tecklab.dk").ShouldBeFalse();
-            }
+            certificate.MatchesHostname("auth-2.tecklab.dk").ShouldBeTrue();
+            certificate.MatchesHostname("auth-1.tecklab.dk").ShouldBeFalse();
+            certificate.MatchesHostname("store-2.tecklab.dk").ShouldBeFalse();
+            certificate.MatchesHostname("admin-2.tecklab.dk").ShouldBeFalse();
+            certificate.MatchesHostname("aspire-2.tecklab.dk").ShouldBeFalse();
         }
         finally
         {
