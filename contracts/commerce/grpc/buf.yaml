@@ -1,0 +1,14 @@
+version: v2
+lint:
+  use: [STANDARD]
+  # The published service names and versioned layout are part of existing clients and builds.
+  ignore_only:
+    DIRECTORY_SAME_PACKAGE:
+      &published [v1/licensing.proto, v1/orders.proto, v2/licensing.proto, v2/orders.proto]
+    PACKAGE_DIRECTORY_MATCH: *published
+    SERVICE_SUFFIX: *published
+    # Orders v1 returns the same Basket from two methods.
+    RPC_REQUEST_RESPONSE_UNIQUE: [v1/orders.proto]
+    RPC_RESPONSE_STANDARD_NAME: [v1/orders.proto]
+breaking:
+  use: [FILE]

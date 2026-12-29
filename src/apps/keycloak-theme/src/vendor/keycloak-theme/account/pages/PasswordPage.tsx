@@ -18,8 +18,7 @@ export default function PasswordPage({
 
     // Set document title
     useEffect(() => {
-        const titleText = typeof title === "string" ? title.replace(/<[^>]*>/g, "") : title;
-        document.title = titleText || "Password";
+        document.title = title.trim() || "Password";
     }, [title]);
 
     return (

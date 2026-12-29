@@ -1,3 +1,4 @@
+import { messageText } from "#message-text";
 import { type KcContext } from "../KcContext";
 import { useI18n } from "../i18n";
 import { KcForm, KcInput, KcButton, KcCard, KcAlert } from "../components";
@@ -19,8 +20,7 @@ export default function LoginUsernamePage({
 
     // Set document title
     useEffect(() => {
-        const titleText = typeof title === "string" ? title.replace(/<[^>]*>/g, "") : title;
-        document.title = titleText || "Sign In";
+        document.title = messageText(title) || "Sign In";
     }, [title]);
 
     return (
