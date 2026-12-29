@@ -1,4 +1,4 @@
-namespace Teck.Cloud.AppHost.Commerce;
+namespace Teck.Cloud.AppHost;
 
 /// <summary>Reconcile a single explicitly started UI and gateway until the AppHost stops.</summary>
 internal static class EdgeLifetime

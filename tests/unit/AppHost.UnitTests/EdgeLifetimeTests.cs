@@ -1,5 +1,5 @@
 using Shouldly;
-using Teck.Cloud.AppHost.Commerce;
+using Teck.Cloud.AppHost;
 using Xunit;
 
 namespace AppHost.UnitTests;
