@@ -3,6 +3,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using System;
 using System.Collections.Generic;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 
 namespace Internal.Generated.WolverineHandlers
@@ -14,13 +15,15 @@ namespace Internal.Generated.WolverineHandlers
         private readonly Microsoft.Extensions.DependencyInjection.IServiceScopeFactory _serviceScopeFactory;
         private readonly System.Collections.Generic.IEnumerable<Wolverine.EntityFrameworkCore.IDomainEventScraper> _domainEventScraperIEnumerable;
         private readonly System.TimeProvider _timeProvider;
+        private readonly Teck.Cloud.Commerce.Orders.Application.Orders.Identity.OrderProductFamilyHistory _orderProductFamilyHistory;
         private readonly Teck.Cloud.Commerce.Orders.Application.Orders.Ports.IPlacementProbe _placementProbe;
 
-        public RecordPlacementEvidenceCommandHandler2078189286(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory serviceScopeFactory, System.Collections.Generic.IEnumerable<Wolverine.EntityFrameworkCore.IDomainEventScraper> domainEventScraperIEnumerable, System.TimeProvider timeProvider, Teck.Cloud.Commerce.Orders.Application.Orders.Ports.IPlacementProbe placementProbe)
+        public RecordPlacementEvidenceCommandHandler2078189286(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory serviceScopeFactory, System.Collections.Generic.IEnumerable<Wolverine.EntityFrameworkCore.IDomainEventScraper> domainEventScraperIEnumerable, System.TimeProvider timeProvider, Teck.Cloud.Commerce.Orders.Application.Orders.Identity.OrderProductFamilyHistory orderProductFamilyHistory, Teck.Cloud.Commerce.Orders.Application.Orders.Ports.IPlacementProbe placementProbe)
         {
             _serviceScopeFactory = serviceScopeFactory;
             _domainEventScraperIEnumerable = domainEventScraperIEnumerable;
             _timeProvider = timeProvider;
+            _orderProductFamilyHistory = orderProductFamilyHistory;
             _placementProbe = placementProbe;
         }
 
@@ -58,7 +61,7 @@ namespace Internal.Generated.WolverineHandlers
                 Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)?.SetTag("handler.type", "Teck.Cloud.Commerce.Orders.Application.Orders.Features.RecordPlacementEvidence.V1.RecordPlacementEvidenceHandler");
                 
                 // The actual message execution
-                var outgoing1 = await Teck.Cloud.Commerce.Orders.Application.Orders.Features.RecordPlacementEvidence.V1.RecordPlacementEvidenceHandler.HandleAsync(recordPlacementEvidenceCommand, genericWriteRepositoryOfOrderAndGuidAndOrdersWriteDbContext, genericWriteRepositoryOfOrderAuditEntryAndGuidAndOrdersWriteDbContext, genericWriteRepositoryOfPlacementProbeWorkAndGuidAndOrdersWriteDbContext, _placementProbe, unitOfWork, context, _timeProvider, cancellation).ConfigureAwait(false);
+                var outgoing1 = await Teck.Cloud.Commerce.Orders.Application.Orders.Features.RecordPlacementEvidence.V1.RecordPlacementEvidenceHandler.HandleAsync(recordPlacementEvidenceCommand, genericWriteRepositoryOfOrderAndGuidAndOrdersWriteDbContext, genericWriteRepositoryOfOrderAuditEntryAndGuidAndOrdersWriteDbContext, genericWriteRepositoryOfPlacementProbeWorkAndGuidAndOrdersWriteDbContext, _placementProbe, unitOfWork, context, _orderProductFamilyHistory, _timeProvider, cancellation).ConfigureAwait(false);
 
                 
                 // Outgoing, cascaded message

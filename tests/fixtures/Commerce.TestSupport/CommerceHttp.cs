@@ -55,7 +55,7 @@ public sealed class CommerceHttp : IDisposable
 
         using var response = await Client.SendAsync(request, cancellationToken).ConfigureAwait(false);
         var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        return new ApiResponse(response.StatusCode, text);
+        return new ApiResponse(response.StatusCode, text, response.Content.Headers.ContentType?.MediaType);
     }
 
     internal Task<ApiResponse> GetAsync(string path, HttpBearer token, CancellationToken cancellationToken) =>
@@ -80,6 +80,6 @@ public sealed class CommerceHttp : IDisposable
 
         using var response = await Client.SendAsync(request, cancellationToken).ConfigureAwait(false);
         var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        return new ApiResponse(response.StatusCode, text);
+        return new ApiResponse(response.StatusCode, text, response.Content.Headers.ContentType?.MediaType);
     }
 }
