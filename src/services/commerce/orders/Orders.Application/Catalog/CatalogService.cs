@@ -42,6 +42,7 @@ public sealed class CatalogService(IOptions<CatalogOptions> options, IPlacementP
         foreach (var offer in options.Value.Offers)
         {
             if (!TryParseTier(offer.Tier, out var tier)
+                || !TryResolveFamily(offer.ProductFamilyId, out var family)
                 || string.IsNullOrWhiteSpace(offer.OfferId)
                 || string.IsNullOrWhiteSpace(offer.DisplayName)
                 || offer.AmountMinor <= 0)
@@ -66,10 +67,10 @@ public sealed class CatalogService(IOptions<CatalogOptions> options, IPlacementP
                     continue;
                 }
 
-                addOns.Add(new CatalogAddOn(addOn.Code, addOn.DisplayName, addOn.AmountMinor));
+                addOns.Add(new CatalogAddOn(addOn.Code, family, addOn.DisplayName, addOn.AmountMinor));
             }
 
-            advertised.Add(new CatalogOffer(offer.OfferId, tier, offer.DisplayName, offer.AmountMinor, options.Value.Currency, addOns));
+            advertised.Add(new CatalogOffer(offer.OfferId, family, tier, offer.DisplayName, offer.AmountMinor, options.Value.Currency, addOns));
         }
 
         return advertised;
@@ -108,7 +109,21 @@ public sealed class CatalogService(IOptions<CatalogOptions> options, IPlacementP
         var money = Money.Create(total, options.Value.Currency);
         return money.IsError
             ? money.FirstError
-            : new ResolvedSelection(offer.Tier, money.Value, new BillingPrice(offer.OfferId, TierName(offer.Tier), lines));
+            : new ResolvedSelection(offer.Tier, offer.ProductFamilyId, money.Value, new BillingPrice(offer.OfferId, TierName(offer.Tier), lines));
+    }
+
+    /// <summary>
+    /// Compatibility for the current PostgreSQL-only catalog source: only this
+    /// configured catalog treats an omitted family as postgresql. Future product
+    /// integrations must bind an explicit family instead of relying on this default.
+    /// </summary>
+    /// <param name="configured">The configured family, or null/empty for the legacy default.</param>
+    /// <param name="family">The resolved valid family.</param>
+    /// <returns>Whether the resulting family matches the opaque contract.</returns>
+    private static bool TryResolveFamily(string? configured, out string family)
+    {
+        family = string.IsNullOrEmpty(configured) ? "postgresql" : configured;
+        return ProductFamilyIds.IsValid(family);
     }
 
     private static bool TryParseTier(string? value, out Tier tier)

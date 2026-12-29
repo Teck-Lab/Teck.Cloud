@@ -52,7 +52,7 @@ const APPROVED_DESCRIPTION_POINTERS = new Map([
 ]);
 const CUSTOMER_STRUCTURE_SHA256 =
   "6310e71a8da99e961126402ae43f45f5b524b44e2ece137255b7ae17244b9395";
-const ADMIN_STRUCTURE_SHA256 = "79b424de8c7b29d50a5dda88f4430fd0e82b8db20e0fcb6c7669b10f48d94675";
+const ADMIN_STRUCTURE_SHA256 = "8b982375705305b8c7cb988d8ac25c6e728cd51930ab37efc8ebcf089298bb9e";
 const FROZEN_OPENAPI_STRUCTURE_DIGESTS = new Map([
   ["customer.openapi.yaml", CUSTOMER_STRUCTURE_SHA256],
   ["admin.openapi.yaml", ADMIN_STRUCTURE_SHA256],
@@ -60,10 +60,7 @@ const FROZEN_OPENAPI_STRUCTURE_DIGESTS = new Map([
 const SAFE_INTEGER = 9007199254740991;
 const FROZEN_PUBLIC_SERVERS = [{ url: "https://api.teck.cloud" }];
 const HTTP_METHODS = ["get", "put", "post", "delete", "patch", "head", "options", "trace"];
-const STAGED_ADMIN_CATALOG_FILE = "proposed-admin-catalog.openapi.yaml";
-const STAGED_ADMIN_CATALOG_PATH = "/v1/admin/commerce/tenants/{tenantId}/catalog";
-const STAGED_ADMIN_CATALOG_STRUCTURE_SHA256 =
-  "d54372ecbed43cb5d11aa80d6fd48c49787acdebea330cf7de00ce3338696cee";
+const ADMIN_CATALOG_PATH = "/v1/admin/commerce/tenants/{tenantId}/catalog";
 const PRODUCT_FAMILY_PATTERN = "^[a-z][a-z0-9-]{0,63}$";
 
 const ACTIVE_DOCUMENTS = new Map(
@@ -102,12 +99,6 @@ function structure(document, file) {
   const projected = canonicalStructure(document, remaining);
   assert.deepEqual([...remaining], [], "Missing editable descriptions");
   return createHash("sha256").update(JSON.stringify(projected)).digest("hex");
-}
-
-function stagedStructure(document) {
-  return createHash("sha256")
-    .update(JSON.stringify(canonicalStructure(document, new Set())))
-    .digest("hex");
 }
 
 function operationsOf(document, label = "OpenAPI") {
@@ -272,61 +263,19 @@ function assertExampleMatches(document, schema, value, label) {
   assert.ok(valid(value), `${label}: ${ajv.errorsText(valid.errors, { dataVar: "$" })}`);
 }
 
-function validateStagedAdminCatalog(stagedOpenApi, customer, admin) {
-  const label = "proposed admin catalog amendment";
-  assert.equal(stagedOpenApi.openapi, "3.1.0", `${label} must use OpenAPI 3.1.0`);
-  assert.equal(stagedOpenApi.info?.version, "1.0.0", `${label} must be versioned 1.0.0`);
-  assert.equal(
-    stagedOpenApi.info?.title,
-    "Proposed Commerce admin catalog amendment",
-    `${label} title`,
-  );
-  assertNoWebhooks(stagedOpenApi, label);
-  assertLocalReferenceBoundary(stagedOpenApi, label);
-  assertFrozenEdgeOrigin(stagedOpenApi, label);
-  assertBearerAuthScheme(stagedOpenApi, label);
-  assert.deepEqual(
-    stagedOpenApi.security,
-    [{ bearerAuth: [] }],
-    `${label} must require bearerAuth`,
-  );
-  const metadata = stagedOpenApi["x-commerce-amendment"];
-  assert.ok(
-    metadata && typeof metadata === "object" && !Array.isArray(metadata),
-    `${label} must declare x-commerce-amendment metadata`,
-  );
-  assert.deepEqual(
-    Object.keys(metadata).sort(),
-    ["activation", "documentationScope", "status", "targetDocument"],
-    `${label} x-commerce-amendment must declare exactly its four fields`,
-  );
-  assert.equal(metadata.status, "proposed", `${label} status must be proposed`);
-  assert.equal(metadata.activation, "PF-2", `${label} activation must be PF-2`);
-  assert.equal(
-    metadata.targetDocument,
-    "admin.openapi.yaml",
-    `${label} targetDocument must be admin.openapi.yaml`,
-  );
-  assert.equal(
-    metadata.documentationScope,
-    "loopback",
-    `${label} documentation scope must be loopback`,
-  );
-  assert.deepEqual(
-    Object.keys(stagedOpenApi.paths ?? {}),
-    [STAGED_ADMIN_CATALOG_PATH],
-    `${label} must declare exactly the tenant catalog path`,
-  );
-  const pathItem = stagedOpenApi.paths[STAGED_ADMIN_CATALOG_PATH];
+function validateAdminCatalog(document, customer) {
+  const label = "admin catalog";
+  assertNoWebhooks(document, label);
+  assertLocalReferenceBoundary(document, label);
+  assertFrozenEdgeOrigin(document, label);
+  assertBearerAuthScheme(document, label);
+  assert.deepEqual(document.security, [{ bearerAuth: [] }], `${label} must require bearerAuth`);
+  const pathItem = document.paths?.[ADMIN_CATALOG_PATH];
   assert.ok(
     pathItem && typeof pathItem === "object" && !Array.isArray(pathItem),
-    `${label} catalog path must be a path item object`,
+    `${label} must declare the tenant catalog path`,
   );
-  assert.deepEqual(
-    Object.keys(pathItem).sort(),
-    ["get"],
-    `${label} catalog path must expose only GET`,
-  );
+  assert.deepEqual(Object.keys(pathItem).sort(), ["get"], `${label} exposes only GET`);
   const operation = pathItem.get;
   assert.equal(
     operation.operationId,
@@ -337,6 +286,11 @@ function validateStagedAdminCatalog(stagedOpenApi, customer, admin) {
     operation["x-required-permission"],
     "CommerceOrdersRead",
     `${label} permission must be CommerceOrdersRead`,
+  );
+  assert.match(
+    operation.description ?? "",
+    /documentation is loopback-only and is never exposed on the customer/u,
+    `${label} documentation must remain loopback-only and staff-only`,
   );
   assert.deepEqual(operation.tags, ["Admin catalog"], `${label} tag must be Admin catalog`);
   assert.equal(Object.hasOwn(operation, "requestBody"), false, `${label} has no request body`);
@@ -351,7 +305,7 @@ function validateStagedAdminCatalog(stagedOpenApi, customer, admin) {
     [{ $ref: "#/components/parameters/TenantId" }],
     `${label} must require only the TenantId path parameter`,
   );
-  const tenantParameter = stagedOpenApi.components?.parameters?.TenantId;
+  const tenantParameter = document.components?.parameters?.TenantId;
   assert.equal(tenantParameter?.name, "tenantId", `${label} TenantId parameter name`);
   assert.equal(tenantParameter?.in, "path", `${label} TenantId parameter in path`);
   assert.equal(tenantParameter?.required, true, `${label} TenantId parameter must be required`);
@@ -360,7 +314,7 @@ function validateStagedAdminCatalog(stagedOpenApi, customer, admin) {
     "#/components/schemas/TenantId",
     `${label} TenantId parameter schema must reference TenantId`,
   );
-  const tenantSchema = stagedOpenApi.components?.schemas?.TenantId;
+  const tenantSchema = document.components?.schemas?.TenantId;
   assert.equal(tenantSchema?.type, "string", `${label} TenantId must be a string`);
   assert.equal(tenantSchema?.format, "uuid", `${label} TenantId must use uuid format`);
   assert.equal(
@@ -383,7 +337,7 @@ function validateStagedAdminCatalog(stagedOpenApi, customer, admin) {
     ["200", "400", "401", "403", "503"],
     `${label} must declare exactly 200, 400, 401, 403 and 503 responses`,
   );
-  const success = resolveResponseObject(stagedOpenApi, operation.responses["200"], `${label} 200`);
+  const success = resolveResponseObject(document, operation.responses["200"], `${label} 200`);
   assert.deepEqual(
     Object.keys(success.content ?? {}),
     ["application/json"],
@@ -400,13 +354,8 @@ function validateStagedAdminCatalog(stagedOpenApi, customer, admin) {
     "#/components/examples/AdminCatalog",
     `${label} 200 example must reference AdminCatalog`,
   );
-  const schemas = stagedOpenApi.components?.schemas;
+  const schemas = document.components?.schemas;
   assert.ok(schemas && typeof schemas === "object", `${label} must define components.schemas`);
-  assert.deepEqual(
-    schemas.Problem,
-    admin.components.schemas.Problem,
-    `${label} Problem schema must match the active Admin Problem schema`,
-  );
   const errorResponses = new Map([
     ["400", ["invalid_request", "ValidationProblem"]],
     ["401", ["unauthenticated", "Unauthenticated"]],
@@ -420,7 +369,7 @@ function validateStagedAdminCatalog(stagedOpenApi, customer, admin) {
       `#/components/responses/${responseName}`,
       `${label} ${status} response must reference ${responseName}`,
     );
-    const response = resolveResponseObject(stagedOpenApi, declared, `${label} ${status}`);
+    const response = resolveResponseObject(document, declared, `${label} ${status}`);
     assert.deepEqual(
       Object.keys(response.content ?? {}),
       ["application/problem+json"],
@@ -437,8 +386,8 @@ function validateStagedAdminCatalog(stagedOpenApi, customer, admin) {
     const codes = new Set();
     for (const [slot, example] of exampleSlots) {
       const exampleLabel = `${label} ${status} example ${slot}`;
-      const value = resolveExampleValue(stagedOpenApi, example, exampleLabel);
-      assertExampleMatches(stagedOpenApi, media?.schema, value, exampleLabel);
+      const value = resolveExampleValue(document, example, exampleLabel);
+      assertExampleMatches(document, media?.schema, value, exampleLabel);
       assert.equal(value.status, Number(status), `${exampleLabel} status must match ${status}`);
       assert.equal(value.code, code, `${exampleLabel} code must be ${code}`);
       codes.add(value.code);
@@ -446,7 +395,7 @@ function validateStagedAdminCatalog(stagedOpenApi, customer, admin) {
     assert.deepEqual([...codes], [code], `${label} ${status} response must advertise only ${code}`);
   }
   assert.ok(
-    Object.hasOwn(stagedOpenApi.components?.responses?.Unavailable?.headers ?? {}, "Retry-After"),
+    Object.hasOwn(document.components?.responses?.Unavailable?.headers ?? {}, "Retry-After"),
     `${label} 503 response must keep the Retry-After header`,
   );
   assert.equal(schemas.Money?.type, "object", `${label} Money schema`);
@@ -573,8 +522,8 @@ function validateStagedAdminCatalog(stagedOpenApi, customer, admin) {
   );
   assert.equal(schemas.AddOn?.additionalProperties, true, `${label} AddOn additionalProperties`);
   const adminCatalogExample = resolveExampleValue(
-    stagedOpenApi,
-    stagedOpenApi.components?.examples?.AdminCatalog,
+    document,
+    document.components?.examples?.AdminCatalog,
     `${label} AdminCatalog example`,
   );
   assert.ok(
@@ -599,7 +548,7 @@ function validateStagedAdminCatalog(stagedOpenApi, customer, admin) {
       );
   }
   assertExampleMatches(
-    stagedOpenApi,
+    document,
     successMedia?.schema,
     adminCatalogExample,
     `${label} AdminCatalog example`,
@@ -609,29 +558,17 @@ function validateStagedAdminCatalog(stagedOpenApi, customer, admin) {
     customer.components.examples.Catalog.value,
     `${label} AdminCatalog example must match the customer catalog example with families`,
   );
-  for (const [name, document] of [
-    ["customer", customer],
-    ["admin", admin],
-  ]) {
-    assert.equal(
-      Object.hasOwn(document.paths ?? {}, STAGED_ADMIN_CATALOG_PATH),
-      false,
-      `${label}: active ${name} OpenAPI must not mount the staged catalog path before PF-2`,
-    );
-    assert.equal(
-      operationsOf(document, name).some(
-        ({ operation: activeOperation }) =>
-          activeOperation.operationId === "getAdminCommerceCatalog",
-      ),
-      false,
-      `${label}: active ${name} OpenAPI must not expose getAdminCommerceCatalog before PF-2`,
-    );
-  }
-  const digest = stagedStructure(stagedOpenApi);
   assert.equal(
-    digest,
-    STAGED_ADMIN_CATALOG_STRUCTURE_SHA256,
-    `${label} structural digest ${digest} must equal the agreed staged OpenAPI structure ${STAGED_ADMIN_CATALOG_STRUCTURE_SHA256}; any unapproved change to the staged wire shape is structural drift`,
+    Object.hasOwn(customer.paths ?? {}, ADMIN_CATALOG_PATH),
+    false,
+    `${label} customer must not mount the staff catalog path`,
+  );
+  assert.equal(
+    operationsOf(customer, "customer").some(
+      ({ operation: activeOperation }) => activeOperation.operationId === "getAdminCommerceCatalog",
+    ),
+    false,
+    `${label} customer must not expose getAdminCommerceCatalog`,
   );
 }
 
@@ -670,10 +607,6 @@ function assertOptionalOrderIdentity(schema, label) {
   assert.equal(schema.required.includes("offerId"), false, `${label} offerId must stay optional`);
   assertInlineProductFamilyId(schema, label);
 }
-
-const stagedDocument = parse(
-  fs.readFileSync(new URL(`v1/${STAGED_ADMIN_CATALOG_FILE}`, import.meta.url), "utf8"),
-);
 
 for (const [file, expected] of FROZEN_OPENAPI_STRUCTURE_DIGESTS) {
   const document = ACTIVE_DOCUMENTS.get(file);
@@ -822,37 +755,35 @@ test("Commerce HTTP lint rejects external references before Redocly resolves the
   );
 });
 
-test("staged Admin catalog amendment stays non-live and structurally pinned", () => {
-  validateStagedAdminCatalog(
-    stagedDocument,
-    ACTIVE_DOCUMENTS.get("customer.openapi.yaml"),
+test("active Admin catalog operation is mounted as a bounded loopback-only contract", () => {
+  validateAdminCatalog(
     ACTIVE_DOCUMENTS.get("admin.openapi.yaml"),
+    ACTIVE_DOCUMENTS.get("customer.openapi.yaml"),
   );
 });
 
-test("staged Admin catalog amendment rejects drift and early activation", () => {
+test("active Admin catalog operation rejects drift and customer exposure", () => {
   const customer = ACTIVE_DOCUMENTS.get("customer.openapi.yaml");
   const admin = ACTIVE_DOCUMENTS.get("admin.openapi.yaml");
   const mutations = [
     [
       "documentation scope",
       (document) => {
-        document["x-commerce-amendment"].documentationScope = "gateway";
+        document.paths[ADMIN_CATALOG_PATH].get.description = "List one selected tenant's catalog.";
       },
-      /documentation scope must be loopback/u,
+      /admin catalog documentation must remain loopback-only and staff-only/u,
     ],
     [
       "changed permission",
       (document) => {
-        document.paths[STAGED_ADMIN_CATALOG_PATH].get["x-required-permission"] =
-          "CommerceOrdersDecide";
+        document.paths[ADMIN_CATALOG_PATH].get["x-required-permission"] = "CommerceOrdersDecide";
       },
       /permission must be CommerceOrdersRead/u,
     ],
     [
       "unapproved error status",
       (document) => {
-        document.paths[STAGED_ADMIN_CATALOG_PATH].get.responses["404"] = {
+        document.paths[ADMIN_CATALOG_PATH].get.responses["404"] = {
           $ref: "#/components/responses/Forbidden",
         };
       },
@@ -881,7 +812,7 @@ test("staged Admin catalog amendment rejects drift and early activation", () => 
     [
       "response schema sibling invalidates example",
       (document) => {
-        document.paths[STAGED_ADMIN_CATALOG_PATH].get.responses["200"].content[
+        document.paths[ADMIN_CATALOG_PATH].get.responses["200"].content[
           "application/json"
         ].schema.type = "array";
       },
@@ -901,49 +832,39 @@ test("staged Admin catalog amendment rejects drift and early activation", () => 
       },
       /TenantId must remain an unrestricted lowercase UUID, not an enum of particular UUIDs/u,
     ],
-    [
-      "staged wire structure drift",
-      (document) => {
-        document.components.schemas.Money.properties.amountMinor.multipleOf = 500;
-      },
-      /structural digest .* must equal the agreed staged OpenAPI structure/u,
-    ],
   ];
   for (const [label, mutate, expected] of mutations) {
-    const mutated = structuredClone(stagedDocument);
+    const mutated = structuredClone(admin);
     mutate(mutated);
-    assert.throws(() => validateStagedAdminCatalog(mutated, customer, admin), expected, label);
+    assert.throws(() => validateAdminCatalog(mutated, customer), expected, label);
   }
-  const activatedAdmin = structuredClone(admin);
-  activatedAdmin.paths[STAGED_ADMIN_CATALOG_PATH] = {
-    get: {
-      operationId: "getAdminCommerceCatalog",
-      tags: ["Admin catalog"],
-      "x-required-permission": "CommerceOrdersRead",
-      parameters: [{ $ref: "#/components/parameters/TenantId" }],
-      responses: {
-        200: {
-          description: "A bounded catalog",
-          content: {
-            "application/json": {
-              schema: { $ref: "#/components/schemas/AdminOrder" },
-            },
-          },
-        },
-        400: { $ref: "#/components/responses/ValidationProblem" },
-        401: { $ref: "#/components/responses/Unauthenticated" },
-        403: { $ref: "#/components/responses/Forbidden" },
-        503: { $ref: "#/components/responses/Unavailable" },
-      },
-    },
-  };
+  const drifted = structuredClone(admin);
+  drifted.components.schemas.Money.properties.amountMinor.multipleOf = 500;
+  assert.notEqual(
+    structure(drifted, "admin.openapi.yaml"),
+    ADMIN_STRUCTURE_SHA256,
+    "active Admin catalog wire structure drift must change the frozen document digest",
+  );
+  const exposed = structuredClone(customer);
+  exposed.paths[ADMIN_CATALOG_PATH] = structuredClone(admin.paths[ADMIN_CATALOG_PATH]);
   assert.throws(
-    () => validateStagedAdminCatalog(stagedDocument, customer, activatedAdmin),
-    /active admin OpenAPI must not mount the staged catalog path before PF-2|active admin OpenAPI must not expose getAdminCommerceCatalog before PF-2/u,
+    () => validateAdminCatalog(admin, exposed),
+    /admin catalog customer must not mount the staff catalog path/u,
+  );
+  const missing = structuredClone(admin);
+  delete missing.paths[ADMIN_CATALOG_PATH];
+  assert.throws(
+    () => validateAdminCatalog(missing, customer),
+    /admin catalog must declare the tenant catalog path/u,
+  );
+  assert.equal(
+    fs.existsSync(new URL("v1/proposed-admin-catalog.openapi.yaml", import.meta.url)),
+    false,
+    "the staged proposed-admin-catalog document must not remain after activation",
   );
 });
 
-test("generated commerce clients keep only optional public additions and omit the staged GET", () => {
+test("generated commerce clients expose the active staff catalog and keep order identity optional", () => {
   const adminClient = fs.readFileSync(
     new URL("../../../src/apps/admin/src/server/commerce/api.generated.ts", import.meta.url),
     "utf8",
@@ -952,10 +873,20 @@ test("generated commerce clients keep only optional public additions and omit th
     new URL("../../../src/apps/storefront/src/server/commerce/api.generated.ts", import.meta.url),
     "utf8",
   );
-  assert.doesNotMatch(
+  assert.match(
     adminClient,
+    /"\/v1\/admin\/commerce\/tenants\/\{tenantId\}\/catalog"/u,
+    "the generated Admin client exposes the active staff catalog path",
+  );
+  assert.match(
+    adminClient,
+    /getAdminCommerceCatalog/u,
+    "the generated Admin client exposes the active staff catalog operation",
+  );
+  assert.doesNotMatch(
+    storefrontClient,
     /getAdminCommerceCatalog|\/tenants\/\{tenantId\}\/catalog/u,
-    "the generated Admin client must not expose the staged staff catalog operation before PF-2",
+    "the generated Storefront client must not expose the staff catalog operation",
   );
   assert.match(
     adminClient,

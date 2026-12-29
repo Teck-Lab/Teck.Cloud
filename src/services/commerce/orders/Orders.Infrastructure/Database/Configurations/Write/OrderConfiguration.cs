@@ -16,7 +16,7 @@ public sealed class OrderConfiguration : IWriteModelConfiguration<Order>
         _ = builder.HasKey(order => order.Id);
         _ = builder.Property(order => order.TenantId).HasMaxLength(64).IsRequired();
         _ = builder.Property(order => order.SubjectId).HasMaxLength(128).IsRequired();
-        _ = builder.Property(order => order.OfferId).HasMaxLength(64).IsRequired();
+        ConfigureIdentity(builder);
         _ = builder.Property(order => order.AddOnCodesCsv).HasMaxLength(1024).IsRequired();
         _ = builder.Property(order => order.Currency).HasMaxLength(3).IsRequired();
         _ = builder.Property(order => order.Revision).IsConcurrencyToken();
@@ -55,6 +55,12 @@ public sealed class OrderConfiguration : IWriteModelConfiguration<Order>
         _ = builder.Property(order => order.LicenseKeyId).HasMaxLength(32);
         ConfigureIndexes(builder);
         _ = builder.Ignore(order => order.AddOnCodes);
+    }
+
+    private static void ConfigureIdentity(EntityTypeBuilder<Order> builder)
+    {
+        _ = builder.Property(order => order.OfferId).HasMaxLength(64).IsRequired();
+        _ = builder.Property(order => order.ProductFamilyId).HasMaxLength(64);
     }
 
     private static void ConfigureCheckoutTimestamps(EntityTypeBuilder<Order> builder)

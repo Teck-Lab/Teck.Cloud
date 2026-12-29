@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Teck.Cloud.Commerce.Orders.Application.Catalog;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
 
 namespace Teck.Cloud.Commerce.Orders.Application;
 
@@ -13,6 +14,7 @@ public static class DependencyInjection
     {
         ArgumentNullException.ThrowIfNull(services);
         _ = services.AddSingleton<CatalogService>();
+        _ = services.AddSingleton<OrderProductFamilyHistory>();
         return services;
     }
 }

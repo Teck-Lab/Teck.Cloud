@@ -39,6 +39,7 @@ security:
   - bearerAuth: []
 tags:
   - name: Admin orders
+  - name: Admin catalog
 paths:
   /v1/admin/commerce/tenants/{tenantId}/orders:
     get:
@@ -228,6 +229,45 @@ paths:
           $ref: "#/components/responses/Conflict"
         "503":
           $ref: "#/components/responses/Unavailable"
+  /v1/admin/commerce/tenants/{tenantId}/catalog:
+    get:
+      operationId: getAdminCommerceCatalog
+      tags: [Admin catalog]
+      summary: List one selected tenant's currently advertised offers and families
+      description: >-
+        Read-only, tenant-scoped catalog for an explicitly selected active tenant.
+        The response has the same bounded offer and add-on shape as the customer
+        catalog and requires `productFamilyId` on every advertised entry. Staff
+        access uses the existing `CommerceOrdersRead` admission and Orders tenant
+        read policy; no new grant or customer token is accepted. The operation
+        has no request body, write behavior or cross-tenant query. Its staff API
+        documentation is loopback-only and is never exposed on the customer or
+        public partner catalogue. There is no 404 for this route: a malformed
+        tenant is `400 invalid_request`; an unapproved, inactive or unknown
+        tenant or a caller lacking the role is `403 forbidden`; an unavailable
+        dependency or a catalog with no advertised offers is `503
+        dependency_unavailable`.
+      x-required-permission: CommerceOrdersRead
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+      responses:
+        "200":
+          description: A bounded catalog of the selected tenant's advertised offers
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogResponse"
+              examples:
+                catalog:
+                  $ref: "#/components/examples/AdminCatalog"
+        "400":
+          $ref: "#/components/responses/ValidationProblem"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
 components:
   securitySchemes:
     bearerAuth:
@@ -317,6 +357,61 @@ components:
     AddOnCode:
       type: string
       pattern: "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+    ProductFamilyId:
+      type: string
+      pattern: "^[a-z][a-z0-9-]{0,63}$"
+      description: Stable product family identifier; opaque and extensible, not an enumeration.
+    CatalogResponse:
+      type: object
+      required: [offers]
+      properties:
+        offers:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/Offer"
+      additionalProperties: true
+    Offer:
+      type: object
+      required: [offerId, productFamilyId, tier, displayName, basePrice, addOns]
+      properties:
+        offerId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Opaque server-issued offer identifier; clients must not parse it.
+        productFamilyId:
+          $ref: "#/components/schemas/ProductFamilyId"
+        tier:
+          $ref: "#/components/schemas/Tier"
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        basePrice:
+          $ref: "#/components/schemas/Money"
+        addOns:
+          type: array
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/AddOn"
+      additionalProperties: true
+    AddOn:
+      type: object
+      required: [code, productFamilyId, displayName, price]
+      properties:
+        code:
+          $ref: "#/components/schemas/AddOnCode"
+        productFamilyId:
+          $ref: "#/components/schemas/ProductFamilyId"
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        price:
+          $ref: "#/components/schemas/Money"
+      additionalProperties: true
     Payment:
       type: object
       required: [status, paidThrough]
@@ -627,6 +722,31 @@ components:
             unavailable:
               $ref: "#/components/examples/UnavailableProblem"
   examples:
+    AdminCatalog:
+      value:
+        offers:
+          - offerId: postgres-shared-monthly
+            productFamilyId: postgresql
+            tier: shared
+            displayName: Shared PostgreSQL
+            basePrice:
+              amountMinor: 1000
+              currency: USD
+            addOns: []
+          - offerId: postgres-dedicated-monthly
+            productFamilyId: postgresql
+            tier: dedicated
+            displayName: Dedicated PostgreSQL
+            basePrice:
+              amountMinor: 3000
+              currency: USD
+            addOns:
+              - code: replicaReadAccess
+                productFamilyId: postgresql
+                displayName: Read replica access
+                price:
+                  amountMinor: 500
+                  currency: USD
     AdminOrdersPage:
       value:
         items:

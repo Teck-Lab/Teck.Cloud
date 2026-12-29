@@ -1,6 +1,7 @@
 using ErrorOr;
 using SharedKernel.Core.Database;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Entitlements;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Mapping;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Teck.Cloud.Commerce.Orders.Domain.Aggregates.OrderAudit;
@@ -18,6 +19,7 @@ public static class DecideOrderHandler
     /// <param name="audit">The tracked audit repository.</param>
     /// <param name="unitOfWork">The save boundary.</param>
     /// <param name="bus">The message bus.</param>
+    /// <param name="familyHistory">The historical family resolver.</param>
     /// <param name="clock">The application clock.</param>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The updated admin projection, or a stable error.</returns>
@@ -27,11 +29,12 @@ public static class DecideOrderHandler
         IGenericWriteRepository<OrderAuditEntry, Guid> audit,
         IUnitOfWork unitOfWork,
         IMessageBus bus,
+        OrderProductFamilyHistory familyHistory,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
-        return HandleCoreAsync(command, orders, audit, unitOfWork, bus, clock, cancellationToken);
+        return HandleCoreAsync(command, orders, audit, unitOfWork, bus, familyHistory, clock, cancellationToken);
     }
 
     private static async Task<ErrorOr<AdminOrderDto>> HandleCoreAsync(
@@ -40,6 +43,7 @@ public static class DecideOrderHandler
         IGenericWriteRepository<OrderAuditEntry, Guid> audit,
         IUnitOfWork unitOfWork,
         IMessageBus bus,
+        OrderProductFamilyHistory familyHistory,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
@@ -71,7 +75,7 @@ public static class DecideOrderHandler
 
         var entries = await audit.FindAsync(candidate => candidate.OrderId == order.Id, cancellationToken).ConfigureAwait(false);
         return OrderProjection.Admin(
-            OrderProjection.From(order),
+            OrderProjection.From(order, familyHistory),
             [.. entries.OrderBy(static item => item.OccurredAt).Select(OrderProjection.Audit)],
             now);
     }

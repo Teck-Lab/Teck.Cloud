@@ -4,6 +4,7 @@ using Teck.Cloud.Commerce.Orders.Application.Baskets.Specifications;
 using Teck.Cloud.Commerce.Orders.Application.Catalog;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Billing;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Checkout;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Mapping;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
@@ -25,6 +26,7 @@ public static class CreateOrderHandler
     /// <param name="receipts">The tracked idempotency receipt repository.</param>
     /// <param name="jobs">The tracked reconciliation job repository.</param>
     /// <param name="catalog">The server catalog.</param>
+    /// <param name="familyHistory">The historical family resolver.</param>
     /// <param name="intentLock">The cross-process intent lock.</param>
     /// <param name="unitOfWork">The transaction save boundary.</param>
     /// <param name="clock">The application clock.</param>
@@ -37,13 +39,14 @@ public static class CreateOrderHandler
         IGenericWriteRepository<IdempotencyReceipt, Guid> receipts,
         IGenericWriteRepository<ReconciliationJob, Guid> jobs,
         CatalogService catalog,
+        OrderProductFamilyHistory familyHistory,
         ICheckoutIntentLock intentLock,
         IUnitOfWork unitOfWork,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
-        return HandleCoreAsync(command, orders, baskets, receipts, jobs, catalog, intentLock, unitOfWork, clock, cancellationToken);
+        return HandleCoreAsync(command, orders, baskets, receipts, jobs, catalog, familyHistory, intentLock, unitOfWork, clock, cancellationToken);
     }
 
     private static async Task<ErrorOr<CheckoutResultDto>> HandleCoreAsync(
@@ -53,6 +56,7 @@ public static class CreateOrderHandler
         IGenericWriteRepository<IdempotencyReceipt, Guid> receipts,
         IGenericWriteRepository<ReconciliationJob, Guid> jobs,
         CatalogService catalog,
+        OrderProductFamilyHistory familyHistory,
         ICheckoutIntentLock intentLock,
         IUnitOfWork unitOfWork,
         TimeProvider clock,
@@ -71,7 +75,7 @@ public static class CreateOrderHandler
             cancellationToken).ConfigureAwait(false);
         if (receipt is not null)
         {
-            return await ReplayAsync(command, orders, jobs, unitOfWork, receipt, now, cancellationToken).ConfigureAwait(false);
+            return await ReplayAsync(command, orders, jobs, familyHistory, unitOfWork, receipt, now, cancellationToken).ConfigureAwait(false);
         }
 
         var basket = await baskets.LoadForUpdateAsync(
@@ -79,13 +83,14 @@ public static class CreateOrderHandler
             cancellationToken).ConfigureAwait(false);
         return basket is null
             ? BasketErrors.Empty
-            : await CreateAsync(command, orders, receipts, jobs, catalog, basket, unitOfWork, canonicalKey, now, cancellationToken).ConfigureAwait(false);
+            : await CreateAsync(command, orders, receipts, jobs, catalog, familyHistory, basket, unitOfWork, canonicalKey, now, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<ErrorOr<CheckoutResultDto>> ReplayAsync(
         CreateOrderCommand command,
         IGenericWriteRepository<Order, Guid> orders,
         IGenericWriteRepository<ReconciliationJob, Guid> jobs,
+        OrderProductFamilyHistory familyHistory,
         IUnitOfWork unitOfWork,
         IdempotencyReceipt receipt,
         DateTimeOffset now,
@@ -105,7 +110,7 @@ public static class CreateOrderHandler
         await EnsureCheckoutWorkAsync(bound, jobs, now, cancellationToken).ConfigureAwait(false);
         _ = await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         return new CheckoutResultDto(
-            OrderProjection.Customer(OrderProjection.From(bound), now),
+            OrderProjection.Customer(OrderProjection.From(bound, familyHistory), now),
             bound.HasUsableCheckoutUrlAt(now) ? bound.CheckoutUrl : null);
     }
 
@@ -115,6 +120,7 @@ public static class CreateOrderHandler
         IGenericWriteRepository<IdempotencyReceipt, Guid> receipts,
         IGenericWriteRepository<ReconciliationJob, Guid> jobs,
         CatalogService catalog,
+        OrderProductFamilyHistory familyHistory,
         Basket basket,
         IUnitOfWork unitOfWork,
         string canonicalKey,
@@ -144,6 +150,7 @@ public static class CreateOrderHandler
             Guid.NewGuid(),
             selection.Value,
             resolved.Value.Tier,
+            resolved.Value.ProductFamilyId,
             resolved.Value.Total,
             PriceSnapshot.EncodeCatalog(resolved.Value.Price),
             now);
@@ -169,7 +176,7 @@ public static class CreateOrderHandler
         await receipts.AddAsync(createdReceipt, cancellationToken).ConfigureAwait(false);
         await jobs.AddAsync(job, cancellationToken).ConfigureAwait(false);
         _ = await unitOfWork.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        return new CheckoutResultDto(OrderProjection.Customer(OrderProjection.From(order), now), CheckoutUrl: null);
+        return new CheckoutResultDto(OrderProjection.Customer(OrderProjection.From(order, familyHistory), now), CheckoutUrl: null);
     }
 
     private static async Task EnsureCheckoutWorkAsync(

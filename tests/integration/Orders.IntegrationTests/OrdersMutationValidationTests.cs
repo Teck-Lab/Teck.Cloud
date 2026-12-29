@@ -41,10 +41,14 @@ public sealed class OrdersMutationValidationTests(OrdersHarnessFixture fixture) 
     [InlineData("basket", """{"expectedRevision":0,"expectedRevision":0,"selection":null}""")]
     [InlineData("basket", """{"expectedRevision":0,"selection":{"offerId":"offer","offerId":"offer","addOnCodes":[]}}""")]
     [InlineData("basket", """{"expectedRevision":0,"selection":{"offerId":"offer","addOnCodes":[],"price":1}}""")]
+    [InlineData("basket", """{"expectedRevision":0,"selection":{"offerId":"offer","productFamilyId":"postgresql","addOnCodes":[]}}""")]
     [InlineData("basket", """{"expectedRevision":0,"selection":null,"Selection":null}""")]
     [InlineData("checkout", """{"basketRevision":1,"currency":"USD"}""")]
+    [InlineData("checkout", """{"basketRevision":1,"productFamilyId":"postgresql"}""")]
     [InlineData("decision", """{"decision":"approve","reason":"review","expectedRevision":1,"actorId":"other"}""")]
+    [InlineData("decision", """{"decision":"approve","reason":"review","expectedRevision":1,"productFamilyId":"postgresql"}""")]
     [InlineData("placement-evidence", """{"placementId":"22222222-2222-4222-8222-222222222222","evidenceReference":"verified","expectedRevision":1,"extra":null}""")]
+    [InlineData("placement-evidence", """{"placementId":"22222222-2222-4222-8222-222222222222","evidenceReference":"verified","expectedRevision":1,"productFamilyId":"postgresql"}""")]
     public Task InvalidCommerceMutationBodiesAreRejectedBeforeDispatch(string endpoint, string body) =>
         AssertInvalidMutationAsync(
             string.Equals(endpoint, "checkout", StringComparison.Ordinal) ? fixture.Harness.Keycloak.CustomerB : fixture.Harness.Keycloak.CustomerA,

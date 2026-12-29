@@ -86,6 +86,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/commerce/tenants/{tenantId}/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List one selected tenant's currently advertised offers and families
+         * @description Read-only, tenant-scoped catalog for an explicitly selected active tenant. The response has the same bounded offer and add-on shape as the customer catalog and requires `productFamilyId` on every advertised entry. Staff access uses the existing `CommerceOrdersRead` admission and Orders tenant read policy; no new grant or customer token is accepted. The operation has no request body, write behavior or cross-tenant query. Its staff API documentation is loopback-only and is never exposed on the customer or public partner catalogue. There is no 404 for this route: a malformed tenant is `400 invalid_request`; an unapproved, inactive or unknown tenant or a caller lacking the role is `403 forbidden`; an unavailable dependency or a catalog with no advertised offers is `503 dependency_unavailable`.
+         */
+        get: operations["getAdminCommerceCatalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -111,6 +131,32 @@ export interface components {
          */
         OrderStatus: "pendingPayment" | "pendingApproval" | "pendingReadiness" | "active" | "rejected" | "failed";
         AddOnCode: string;
+        /** @description Stable product family identifier; opaque and extensible, not an enumeration. */
+        ProductFamilyId: string;
+        CatalogResponse: {
+            offers: components["schemas"]["Offer"][];
+        } & {
+            [key: string]: unknown;
+        };
+        Offer: {
+            /** @description Opaque server-issued offer identifier; clients must not parse it. */
+            offerId: string;
+            productFamilyId: components["schemas"]["ProductFamilyId"];
+            tier: components["schemas"]["Tier"];
+            displayName: string;
+            basePrice: components["schemas"]["Money"];
+            addOns: components["schemas"]["AddOn"][];
+        } & {
+            [key: string]: unknown;
+        };
+        AddOn: {
+            code: components["schemas"]["AddOnCode"];
+            productFamilyId: components["schemas"]["ProductFamilyId"];
+            displayName: string;
+            price: components["schemas"]["Money"];
+        } & {
+            [key: string]: unknown;
+        };
         Payment: {
             /** @enum {string} */
             status: "pending" | "paid";
@@ -392,6 +438,32 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getAdminCommerceCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenantId: components["parameters"]["TenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A bounded catalog of the selected tenant's advertised offers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogResponse"];
+                };
+            };
+            400: components["responses"]["ValidationProblem"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["Unavailable"];
         };
     };

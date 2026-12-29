@@ -2,6 +2,7 @@
 #pragma warning disable
 using Microsoft.Extensions.DependencyInjection;
 using System;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 
 namespace Internal.Generated.WolverineHandlers
@@ -12,12 +13,14 @@ namespace Internal.Generated.WolverineHandlers
     {
         private readonly Microsoft.Extensions.DependencyInjection.IServiceScopeFactory _serviceScopeFactory;
         private readonly System.TimeProvider _timeProvider;
+        private readonly Teck.Cloud.Commerce.Orders.Application.Orders.Identity.OrderProductFamilyHistory _orderProductFamilyHistory;
         private readonly Teck.Cloud.Commerce.Orders.Application.Orders.Ports.IOrderCursorCodec _orderCursorCodec;
 
-        public ListCustomerOrdersQueryHandler1882507821(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory serviceScopeFactory, System.TimeProvider timeProvider, Teck.Cloud.Commerce.Orders.Application.Orders.Ports.IOrderCursorCodec orderCursorCodec)
+        public ListCustomerOrdersQueryHandler1882507821(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory serviceScopeFactory, System.TimeProvider timeProvider, Teck.Cloud.Commerce.Orders.Application.Orders.Identity.OrderProductFamilyHistory orderProductFamilyHistory, Teck.Cloud.Commerce.Orders.Application.Orders.Ports.IOrderCursorCodec orderCursorCodec)
         {
             _serviceScopeFactory = serviceScopeFactory;
             _timeProvider = timeProvider;
+            _orderProductFamilyHistory = orderProductFamilyHistory;
             _orderCursorCodec = orderCursorCodec;
         }
 
@@ -40,7 +43,7 @@ namespace Internal.Generated.WolverineHandlers
             Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)?.SetTag("handler.type", "Teck.Cloud.Commerce.Orders.Application.Orders.Features.ListCustomerOrders.V1.ListCustomerOrdersHandler");
             
             // The actual message execution
-            var outgoing1 = await Teck.Cloud.Commerce.Orders.Application.Orders.Features.ListCustomerOrders.V1.ListCustomerOrdersHandler.HandleAsync(listCustomerOrdersQuery, genericReadRepositoryOfOrderReadModelAndGuidAndOrdersReadDbContext, _orderCursorCodec, _timeProvider, cancellation).ConfigureAwait(false);
+            var outgoing1 = await Teck.Cloud.Commerce.Orders.Application.Orders.Features.ListCustomerOrders.V1.ListCustomerOrdersHandler.HandleAsync(listCustomerOrdersQuery, genericReadRepositoryOfOrderReadModelAndGuidAndOrdersReadDbContext, _orderCursorCodec, _orderProductFamilyHistory, _timeProvider, cancellation).ConfigureAwait(false);
 
             
             // Outgoing, cascaded message
