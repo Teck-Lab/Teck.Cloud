@@ -207,6 +207,9 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     /// <summary>Gets tenant two's immutable organization identifier.</summary>
     public Guid TenantTwoId { get; private set; }
 
+    /// <summary>Gets a fixture-owned disabled organization identifier.</summary>
+    public Guid DisabledTenantId { get; private set; }
+
     /// <summary>Gets the tenant one organization alias used for direct-grant selection.</summary>
     public string TenantOneAlias { get; } = "commerce-tenant-one";
 
@@ -736,6 +739,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         var tenantTwo = await CreateOrganizationAsync(TenantTwoAlias, "Commerce tenant two", cancellationToken).ConfigureAwait(false);
         TenantOneId = tenantOne;
         TenantTwoId = tenantTwo;
+        DisabledTenantId = await CreateOrganizationAsync("commerce-tenant-disabled", "Commerce disabled tenant", cancellationToken, enabled: false).ConfigureAwait(false);
 
         var customerA = await CreateUserAsync("commerce-customer-a", ["commerce.customer"], cancellationToken).ConfigureAwait(false);
         var customerB = await CreateUserAsync("commerce-customer-b", ["commerce.customer"], cancellationToken).ConfigureAwait(false);
@@ -1039,9 +1043,9 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
             ?? throw new InvalidOperationException("The Keycloak client has no identifier.");
     }
 
-    private async Task<Guid> CreateOrganizationAsync(string alias, string name, CancellationToken cancellationToken)
+    private async Task<Guid> CreateOrganizationAsync(string alias, string name, CancellationToken cancellationToken, bool enabled = true)
     {
-        using var created = await PostAsync("organizations", new JsonObject { ["name"] = name, ["alias"] = alias, ["enabled"] = true }, cancellationToken).ConfigureAwait(false);
+        using var created = await PostAsync("organizations", new JsonObject { ["name"] = name, ["alias"] = alias, ["enabled"] = enabled }, cancellationToken).ConfigureAwait(false);
         _ = created;
         using var organizations = await GetAsync("organizations", cancellationToken).ConfigureAwait(false);
         var id = organizations.RootElement.EnumerateArray()
