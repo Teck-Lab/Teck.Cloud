@@ -97,33 +97,36 @@ These are the only public routes. Each row is a distinct YARP route whose
 `RouteId` equals the OpenAPI `operationId`. The route forwards the same verb,
 the exact path and the original query string to `orders-v1`.
 
-| Edge     | Method | Path                                                                        | Operation ID (`RouteId`)       | Cluster ID  |
-| -------- | ------ | --------------------------------------------------------------------------- | ------------------------------ | ----------- |
-| customer | `GET`  | `/v1/commerce/catalog`                                                      | `getCommerceCatalog`           | `orders-v1` |
-| customer | `GET`  | `/v1/commerce/basket`                                                       | `getCommerceBasket`            | `orders-v1` |
-| customer | `PUT`  | `/v1/commerce/basket`                                                       | `putCommerceBasket`            | `orders-v1` |
-| customer | `GET`  | `/v1/commerce/orders`                                                       | `listCommerceOrders`           | `orders-v1` |
-| customer | `POST` | `/v1/commerce/orders`                                                       | `createCommerceOrder`          | `orders-v1` |
-| customer | `GET`  | `/v1/commerce/orders/{orderId}`                                             | `getCommerceOrder`             | `orders-v1` |
-| admin    | `GET`  | `/v1/admin/commerce/tenants/{tenantId}/orders`                              | `listAdminCommerceOrders`      | `orders-v1` |
-| admin    | `GET`  | `/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}`                    | `getAdminCommerceOrder`        | `orders-v1` |
-| admin    | `POST` | `/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision`           | `decideAdminCommerceOrder`     | `orders-v1` |
-| admin    | `POST` | `/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence` | `recordAdminPlacementEvidence` | `orders-v1` |
-
-The Customer edge owns exactly the six customer rows. The Admin edge owns
-exactly the four admin rows. The union is the complete operation set of both
-OpenAPI documents; every operation is mapped exactly once, and no route exists
-outside this table.
+| Edge                                                                           | Method | Path                                                                        | Operation ID (`RouteId`)           | Cluster ID  |
+| ------------------------------------------------------------------------------ | ------ | --------------------------------------------------------------------------- | ---------------------------------- | ----------- |
+| customer                                                                       | `GET`  | `/v1/commerce/catalog`                                                      | `getCommerceCatalog`               | `orders-v1` |
+| customer                                                                       | `GET`  | `/v1/commerce/basket`                                                       | `getCommerceBasket`                | `orders-v1` |
+| customer                                                                       | `PUT`  | `/v1/commerce/basket`                                                       | `putCommerceBasket`                | `orders-v1` |
+| customer                                                                       | `GET`  | `/v1/commerce/orders`                                                       | `listCommerceOrders`               | `orders-v1` |
+| customer                                                                       | `POST` | `/v1/commerce/orders`                                                       | `createCommerceOrder`              | `orders-v1` |
+| customer                                                                       | `GET`  | `/v1/commerce/orders/{orderId}`                                             | `getCommerceOrder`                 | `orders-v1` |
+| admin                                                                          | `GET`  | `/v1/admin/commerce/tenants/{tenantId}/orders`                              | `listAdminCommerceOrders`          | `orders-v1` |
+| admin                                                                          | `GET`  | `/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}`                    | `getAdminCommerceOrder`            | `orders-v1` |
+| admin                                                                          | `POST` | `/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision`           | `decideAdminCommerceOrder`         | `orders-v1` |
+| admin                                                                          | `POST` | `/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence` | `recordAdminPlacementEvidence`     | `orders-v1` |
+| admin                                                                          | `GET`  | `/v1/admin/commerce/organizations`                                          | `searchAdminCommerceOrganizations` | `orders-v1` |
+| admin                                                                          | `GET`  | `/v1/admin/commerce/order-lookup/{orderId}`                                 | `resolveAdminCommerceOrder`        | `orders-v1` |
+| admin                                                                          | `GET`  | `/v1/admin/commerce/tenants/{tenantId}/workspace`                           | `getAdminCommerceWorkspace`        | `orders-v1` |
+| admin                                                                          | `GET`  | `/v1/admin/commerce/order-work-queue`                                       | `listAdminCommerceOrderWorkQueue`  | `orders-v1` |
+| The Customer edge owns exactly the six customer rows. The Admin edge owns      |
+| exactly the eight admin rows. The union is the complete operation set of both  |
+| OpenAPI documents; every operation is mapped exactly once, and no route exists |
+| outside this table.                                                            |
 
 The route's required permission or role is not encoded in the topology table; it
 is fixed by the OpenAPI `x-required-permission` extension:
 
-| Routes                         | Required authorization                                               |
-| ------------------------------ | -------------------------------------------------------------------- |
-| All customer routes            | `commerce.customer` permission on the customer-realm delegated token |
-| Admin list and detail routes   | `CommerceOrdersRead`                                                 |
-| Admin decision route           | `CommerceOrdersDecide`                                               |
-| Admin placement-evidence route | `CommercePlacementRecord`                                            |
+| Routes                                             | Required authorization                                               |
+| -------------------------------------------------- | -------------------------------------------------------------------- |
+| All customer routes                                | `commerce.customer` permission on the customer-realm delegated token |
+| Admin list, detail, workspace and discovery routes | `CommerceOrdersRead`                                                 |
+| Admin decision route                               | `CommerceOrdersDecide`                                               |
+| Admin placement-evidence route                     | `CommercePlacementRecord`                                            |
 
 ### 2.3 Route admission rules
 
@@ -150,7 +153,7 @@ is fixed by the OpenAPI `x-required-permission` extension:
   provisioning, deletion or readiness-override operation. Neither edge proxies a service's raw
   document, management surface, reflection or service-to-service endpoint.
   Section 9 describes the gateway's own route-filtered documentation.
-- These ten v1 routes each proxy a single Orders operation. Orders owns the
+- These fourteen v1 routes each proxy a single Orders operation. Orders owns the
   customer license lookup and confirmation in section 5.7. A new gateway
   operation that combines multiple services needs its own FastEndpoints route,
   authorization, response contract and tests outside this proxy table.
@@ -560,16 +563,27 @@ the edge preserved.
 
 For an admin route, Orders must:
 
-1. require the `CommerceAdminHttp` scheme and the route's named role;
-2. only after that role policy succeeds, resolve the URL `tenantId` through
+1. require the `CommerceAdminHttp` scheme and the route's named role and UMA
+   protected-resource admission;
+2. only after that role and UMA policy succeeds, enforce the Orders-owned
+   primary staff grant for the authenticated staff issuer, immutable subject,
+   permission and effective tenant scope before resolving or reading any tenant;
+   missing grants are `403 forbidden`, oversized grant sets fail closed and
+   unavailable grant authority is `503 dependency_unavailable`;
+3. for tenant-scoped routes, resolve the URL `tenantId` through
    `OperationScope.AdministrativeTenant("tenantId", policy)`, where the policy is
-   the same route role policy;
-3. require the route value to be a canonical UUID; a malformed value is
-   `400 invalid_request`;
-4. resolve the UUID through `ITenantDirectory` and reject an unknown, disabled
-   or inactive tenant with `403 forbidden`;
-5. establish the administrative tenant scope and perform only the bounded
+   the same route role policy, require the canonical UUID (`400
+   invalid_request` otherwise), resolve it through `ITenantDirectory` and reject
+   an unknown, disabled or inactive tenant with `403 forbidden`;
+4. establish the administrative tenant scope and perform only the bounded
    per-tenant operation in the OpenAPI contract.
+
+The three discovery routes (`/organizations`, `/order-lookup/{orderId}` and
+`/order-work-queue`) are the only documented exception to the one-tenant route
+shape. They accept no tenant hint, authorize and resolve only the active
+organizations explicitly granted to the staff principal, and never enumerate
+unbounded organizations or return partial data. Exact order lookup returns the
+same sanitized `404 not_found` response for unknown and out-of-scope orders.
 
 Staff need no organization membership in the target tenant. The staff realm
 never creates, aliases or translates a tenant: the URL UUID is the immutable
@@ -1010,7 +1024,7 @@ caller-supplied URL.
 Set `Commerce:ApiCatalog:Enabled=true` and configure the trust fingerprint
 to serve `/scalar/` and `/openapi/orders-v1.json` over gateway HTTPS.
 The feature defaults off. The Customer gateway exposes the six partner
-operations. The Admin gateway limits the four staff operations to loopback.
+operations. The Admin gateway limits the eight staff operations to loopback.
 Neither surface challenges readers for a password. The gateway selects
 operations by exact path, verb and ID, then includes only referenced schemas.
 It never serves an unfiltered document when projection fails.

@@ -16,7 +16,7 @@ namespace Orders.IntegrationTests;
 /// <param name="databases">Suite servers with private per-test databases, cache and queues.</param>
 public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, OrdersDatabaseFixture databases) : IClassFixture<OrdersDatabaseFixture>
 {
-    private const string StaffGrantsMigration = "20261228010000_AddStaffGrants";
+    private const string StaffGrantsMigration = "20261228183521_AddOrdersStaffTenantGrants";
 
     /// <summary>Grant and revoke procedures audit every call, enforce the 32-organization cap atomically and reject invalid input.</summary>
     /// <returns>The audit and cap assertion task.</returns>
@@ -115,7 +115,7 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
             }
         })).ConfigureAwait(true);
         outcomes.Count(static outcome => outcome).ShouldBe(1);
-        (await Db.ScalarAsync(connection, """SELECT count(DISTINCT "TenantId") FROM orders."StaffGrants" WHERE "Issuer" = $1 AND "Subject" = $2""", ct, issuer, capSubject).ConfigureAwait(true)).ShouldBe(32);
+        (await Db.ScalarAsync(connection, """SELECT count(DISTINCT "TenantId") FROM orders_authorization."StaffGrants" WHERE "Issuer" = $1 AND "Subject" = $2""", ct, issuer, capSubject).ConfigureAwait(true)).ShouldBe(32);
         (await CommerceStaffGrants.GrantAsync(connection, issuer, capSubject, tenants[0], CommerceAuth.OrdersDecidePermission, ct).ConfigureAwait(true)).ShouldBeTrue();
         var rejected = await Should.ThrowAsync<PostgresException>(() => CommerceStaffGrants.GrantAsync(connection, issuer, capSubject, Guid.NewGuid(), CommerceAuth.OrdersReadPermission, ct)).ConfigureAwait(true);
         rejected.SqlState.ShouldBe(PostgresErrorCodes.CheckViolation);
@@ -127,7 +127,7 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
         invalidReason.SqlState.ShouldBe("22023");
         var invalidTenant = await Should.ThrowAsync<PostgresException>(() => Db.ExecuteAsync(
             connection,
-            "SELECT orders.grant_staff_permission($1, $2, $3, $4, $5, $6)",
+            "SELECT orders_authorization.grant_staff_permission($1, $2, $3, $4, $5, $6)",
             ct,
             CommerceStaffGrants.FixtureActor,
             CommerceStaffGrants.FixtureReason,
@@ -380,24 +380,25 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
         var connection = harness.Postgres.Orders.ConnectionString;
         foreach (var sql in new[]
         {
-            "DROP FUNCTION IF EXISTS orders.revoke_staff_subject(text, text, text, text)",
-            "DROP FUNCTION IF EXISTS orders.revoke_staff_permission(text, text, text, text, text, text)",
-            "DROP FUNCTION IF EXISTS orders.grant_staff_permission(text, text, text, text, text, text)",
-            """DROP TABLE IF EXISTS orders."StaffGrantAudit" """,
-            """DROP TABLE IF EXISTS orders."StaffGrants" """,
+            "DROP FUNCTION IF EXISTS orders_authorization.revoke_staff_subject(text, text, text, text)",
+            "DROP FUNCTION IF EXISTS orders_authorization.revoke_staff_permission(text, text, text, text, text, text)",
+            "DROP FUNCTION IF EXISTS orders_authorization.grant_staff_permission(text, text, text, text, text, text)",
+            """DROP TABLE IF EXISTS orders_authorization."StaffGrantAudit" """,
+            """DROP TABLE IF EXISTS orders_authorization."StaffGrants" """,
+            "DROP SCHEMA IF EXISTS orders_authorization",
         })
         {
             _ = await Db.ExecuteAsync(connection, sql, ct).ConfigureAwait(true);
         }
 
         (await Db.ExecuteAsync(connection, """DELETE FROM "__EFMigrationsHistory" WHERE "MigrationId" = $1""", ct, StaffGrantsMigration).ConfigureAwait(true)).ShouldBe(1);
-        (await Db.ScalarAsync(connection, "SELECT (to_regclass('orders.\"StaffGrants\"') IS NULL)::int", ct).ConfigureAwait(true)).ShouldBe(1);
+        (await Db.ScalarAsync(connection, "SELECT (to_regclass('orders_authorization.\"StaffGrants\"') IS NULL)::int", ct).ConfigureAwait(true)).ShouldBe(1);
         await harness.MigrateOrdersAsync(ct).ConfigureAwait(true);
-        (await Db.ScalarAsync(connection, "SELECT (to_regclass('orders.\"StaffGrants\"') IS NOT NULL)::int", ct).ConfigureAwait(true)).ShouldBe(1);
-        (await Db.ScalarAsync(connection, "SELECT (to_regclass('orders.\"StaffGrantAudit\"') IS NOT NULL)::int", ct).ConfigureAwait(true)).ShouldBe(1);
-        (await Db.ScalarAsync(connection, "SELECT (to_regprocedure('orders.grant_staff_permission(text,text,text,text,text,text)') IS NOT NULL)::int", ct).ConfigureAwait(true)).ShouldBe(1);
-        (await Db.ScalarAsync(connection, """SELECT count(*) FROM orders."StaffGrants" """, ct).ConfigureAwait(true)).ShouldBe(0);
-        (await Db.ScalarAsync(connection, """SELECT count(*) FROM orders."StaffGrantAudit" """, ct).ConfigureAwait(true)).ShouldBe(0);
+        (await Db.ScalarAsync(connection, "SELECT (to_regclass('orders_authorization.\"StaffGrants\"') IS NOT NULL)::int", ct).ConfigureAwait(true)).ShouldBe(1);
+        (await Db.ScalarAsync(connection, "SELECT (to_regclass('orders_authorization.\"StaffGrantAudit\"') IS NOT NULL)::int", ct).ConfigureAwait(true)).ShouldBe(1);
+        (await Db.ScalarAsync(connection, "SELECT (to_regprocedure('orders_authorization.grant_staff_permission(text,text,text,text,text,text)') IS NOT NULL)::int", ct).ConfigureAwait(true)).ShouldBe(1);
+        (await Db.ScalarAsync(connection, """SELECT count(*) FROM orders_authorization."StaffGrants" """, ct).ConfigureAwait(true)).ShouldBe(0);
+        (await Db.ScalarAsync(connection, """SELECT count(*) FROM orders_authorization."StaffGrantAudit" """, ct).ConfigureAwait(true)).ShouldBe(0);
         (await Db.ScalarAsync(connection, """SELECT count(*) FROM "__EFMigrationsHistory" WHERE "MigrationId" = $1""", ct, StaffGrantsMigration).ConfigureAwait(true)).ShouldBe(1);
         (await SnapshotAsync(harness, checkout.OrderId, ct).ConfigureAwait(true)).ShouldBe(snapshot);
         await harness.StartOrdersAsync(ct).ConfigureAwait(true);
@@ -416,7 +417,7 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
     }
 
     private static Task<long> AuditCountAsync(OrdersHarness harness, CancellationToken ct) =>
-        Db.ScalarAsync(harness.Postgres.Orders.ConnectionString, """SELECT count(*) FROM orders."StaffGrantAudit" """, ct);
+        Db.ScalarAsync(harness.Postgres.Orders.ConnectionString, """SELECT count(*) FROM orders_authorization."StaffGrantAudit" """, ct);
 
     private static async Task AssertLatestAuditAsync(
         OrdersHarness harness,
@@ -432,7 +433,7 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
     {
         var json = await Db.TextAsync(
             harness.Postgres.Orders.ConnectionString,
-            """SELECT jsonb_build_object('actor',"Actor",'reason',"Reason",'action',"Action",'changed',"Changed",'issuer',"Issuer",'subject',"Subject",'tenant',"TenantId",'permission',"Permission")::text FROM orders."StaffGrantAudit" ORDER BY "Id" DESC LIMIT 1""",
+            """SELECT jsonb_build_object('actor',"Actor",'reason',"Reason",'action',"Action",'changed',"Changed",'issuer',"Issuer",'subject',"Subject",'tenant',"TenantId",'permission',"Permission")::text FROM orders_authorization."StaffGrantAudit" ORDER BY "Id" DESC LIMIT 1""",
             ct).ConfigureAwait(true);
         using var document = JsonDocument.Parse(json.ShouldNotBeNull());
         var root = document.RootElement;

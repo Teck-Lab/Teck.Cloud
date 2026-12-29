@@ -202,8 +202,15 @@ async function waitForStatus(page: Page, text: string) {
 }
 
 async function openStaffOrder(page: Page, tier: Tier, order: string) {
-  await page.getByLabel("Tenant UUID").fill(run.tenants[tier]);
-  await button(page, "Open tenant").click();
+  await page.getByLabel("Organization name").fill(tier);
+  await button(page, "Search organizations").click();
+  const result = page.getByRole("listitem").filter({ hasText: run.tenants[tier] });
+  await expect(result).toContainText(tier);
+  await result.getByRole("link", { name: "Open workspace" }).click();
+  await page.waitForURL(
+    (url) => url.origin === run.admin && url.pathname === `/orders/${run.tenants[tier]}`,
+  );
+  await expect(page.getByRole("heading", { name: tier, exact: true })).toBeVisible();
   await page.getByRole("link", { name: order, exact: true }).click();
   await expect(page.getByRole("heading", { name: order })).toBeVisible();
   await pending(page, "Approval pending");
@@ -351,6 +358,51 @@ for (const tier of ["shared", "dedicated"] as const) {
             await openStaffOrder(staffPage, tier, order);
           }),
         );
+      });
+      await test.step("work queue drilldown", async () => {
+        await admin.goto(`${run.admin}/orders/queue`);
+        await expect(
+          admin.getByRole("heading", { name: "Order work queue", exact: true }),
+        ).toBeVisible();
+        const row = admin.getByRole("row").filter({ hasText: order });
+        await expect(row).toContainText("Awaiting approval");
+        await row.getByRole("link", { name: order, exact: true }).click();
+        await expect(admin.getByRole("heading", { name: order })).toBeVisible();
+        await expect(admin.getByRole("link", { name: "Back to work queue" })).toBeVisible();
+        await pending(admin, "Approval pending");
+      });
+      await test.step("exact order lookup", async () => {
+        await admin.goto(`${run.admin}/orders`);
+        await admin.getByLabel("Exact order ID").fill(order);
+        await button(admin, "Find order organization").click();
+        await expect(
+          admin.getByRole("heading", { name: "Order organization", exact: true }),
+        ).toBeVisible();
+        await admin.getByRole("link", { name: "Open order detail" }).click();
+        await expect(admin.getByRole("heading", { name: order })).toBeVisible();
+        await pending(admin, "Approval pending");
+      });
+      await test.step("limited staff negative navigation", async () => {
+        const other = tier === "shared" ? "dedicated" : "shared";
+        await viewer.goto(`${run.admin}/orders/${run.tenants[other]}`);
+        await expect(
+          viewer.getByText("This tenant is not available to your staff account."),
+        ).toBeVisible();
+        await expect(viewer.getByText(order)).toHaveCount(0);
+        await viewer.goto(`${run.admin}/orders/${run.tenants[other]}/${order}`);
+        await expect(
+          viewer.getByText("This order is not available for the selected tenant."),
+        ).toBeVisible();
+        await expect(button(viewer, "Approve")).toHaveCount(0);
+        await viewer.goto(`${run.admin}/orders`);
+        await viewer.getByLabel("Organization name").fill(other);
+        await button(viewer, "Search organizations").click();
+        await expect(
+          viewer.getByText("No authorized organizations match this name."),
+        ).toBeVisible();
+        await viewer.goto(path);
+        await expect(viewer.getByRole("heading", { name: order })).toBeVisible();
+        await pending(viewer, "Approval pending");
       });
       const placement = run.placements[tier];
       await test.step("reader decision denied", () => readOnly(viewer, false, placement));

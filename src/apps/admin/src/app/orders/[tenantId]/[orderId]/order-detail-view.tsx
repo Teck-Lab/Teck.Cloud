@@ -18,6 +18,7 @@ export type DetailActions = {
 type OrderDetailViewProps = {
   result: OrderDetailResult;
   actions: DetailActions;
+  returnHref?: string | null;
 };
 
 const PAYMENT_LABELS: Record<string, string> = {
@@ -125,7 +126,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-export function OrderDetailView({ result, actions }: OrderDetailViewProps) {
+export function OrderDetailView({ result, actions, returnHref = null }: OrderDetailViewProps) {
   const locale = useLocale();
   const t = useTranslations();
 
@@ -181,12 +182,19 @@ export function OrderDetailView({ result, actions }: OrderDetailViewProps) {
           ? "pendingPayment"
           : null;
   const tenantHref = `/orders?tenantId=${encodeURIComponent(tenantId)}`;
+  const backHref = returnHref ?? tenantHref;
+  const workspacePattern = new RegExp(`^/orders/${tenantId}(?:\\?|$)`, "u");
+  const backLabel = returnHref?.startsWith("/orders/queue")
+    ? t("backToQueue")
+    : returnHref !== null && workspacePattern.test(returnHref)
+      ? t("backToWorkspace")
+      : t("tenantOrders");
 
   return (
     <section className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-10">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <a className="text-sm text-muted-foreground underline" href={tenantHref}>
-          {t("tenantOrders")}
+        <a className="text-sm text-muted-foreground underline" href={backHref}>
+          {backLabel}
         </a>
         <a className="text-sm text-muted-foreground underline" href="/orders">
           {t("changeTenant")}

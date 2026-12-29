@@ -15,7 +15,7 @@ namespace AdminGateway.IntegrationTests;
 #pragma warning disable MA0004, VSTHRD111 // xUnit test methods preserve the test context.
 #pragma warning disable CA1707 // Keep the requested AdminGateway migration-ledger test names.
 
-/// <summary>Exercises the four Admin operations with real Keycloak staff credentials and controlled Orders HTTP.</summary>
+/// <summary>Exercises the eight Admin operations with real Keycloak staff credentials and controlled Orders HTTP.</summary>
 /// <param name="keycloak">The shared disposable Keycloak realms.</param>
 public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak)
 {
@@ -79,8 +79,8 @@ public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak
             delegatedIds.Add(delegated.Id).ShouldBeTrue(route.Id + " reused an exchange token");
         }
 
-        edge.Requests.Count.ShouldBe(4);
-        edge.TokenExchanges.ShouldBe(4);
+        edge.Requests.Count.ShouldBe(8);
+        edge.TokenExchanges.ShouldBe(8);
     }
 
     /// <summary>Only the allowlisted data and telemetry headers, raw target and original body leave the edge.</summary>
@@ -123,7 +123,7 @@ public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak
             }
         }
 
-        edge.Requests.Count.ShouldBe(4);
+        edge.Requests.Count.ShouldBe(8);
     }
 
     /// <summary>Invalid correlation IDs are replaced with a valid ID before forwarding.</summary>
@@ -205,8 +205,8 @@ public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak
             ResourceRoles(delegated, CommerceAuth.OrdersHttpAudience).ShouldBeEmpty();
         }
 
-        edge.Requests.Count.ShouldBe(4);
-        edge.TokenExchanges.ShouldBe(4);
+        edge.Requests.Count.ShouldBe(8);
+        edge.TokenExchanges.ShouldBe(8);
     }
 
     /// <summary>A valid customer cannot call any admin operation; staff policy runs before tenant syntax validation.</summary>
@@ -221,9 +221,11 @@ public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak
         await using var edge = await AdminEdgeHarness.StartAsync(keycloak, ct);
         await AssertAllRoutesDeniedAsync(edge, customer, HttpStatusCode.Unauthorized, ct);
 
-        foreach (var route in AdminStaffRoutes.All)
+        foreach (var route in AdminStaffRoutes.All.Where(static route =>
+            route.Template.Contains("{tenantId}", StringComparison.Ordinal)
+            || route.Template.Contains("{orderId}", StringComparison.Ordinal)))
         {
-            var invalid = AdminStaffRoutes.Expand(route.Template, "not-a-uuid", Guid.NewGuid());
+            var invalid = route.InvalidSyntaxTarget();
             foreach (var (staff, mayCall) in new[] { (readOnly, route.Method == HttpMethod.Get), (full, true) })
             {
                 using var request = AdminEdgeHarness.Request(route.Method, invalid, staff, route.Body);
@@ -409,9 +411,9 @@ public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak
     {
         var proxy = edge.Services.GetRequiredService<IProxyConfigProvider>().GetConfig();
         var contract = documented.Where(static route => IsEdge(route, "admin")).ToArray();
-        contract.Length.ShouldBe(4);
-        permissions.Count.ShouldBe(4);
-        proxy.Routes.Count.ShouldBe(4);
+        contract.Length.ShouldBe(8);
+        permissions.Count.ShouldBe(8);
+        proxy.Routes.Count.ShouldBe(8);
         var cluster = proxy.Clusters.Single();
         cluster.ClusterId.ShouldBe("orders-v1");
         cluster.Destinations.ShouldNotBeNull().Values.Single().Address.ShouldBe(edge.OrdersAddress.AbsoluteUri);

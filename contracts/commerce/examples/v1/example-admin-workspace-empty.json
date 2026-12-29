@@ -1,8 +1,6 @@
 {
-  "kind": "candidateWorkspace",
-  "request": {
-    "tenantId": "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e"
-  },
+  "kind": "adminWorkspace",
+  "request": { "tenantId": "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e" },
   "response": {
     "organization": {
       "tenantId": "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e",

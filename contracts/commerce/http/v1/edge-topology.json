@@ -70,6 +70,34 @@
       "method": "POST",
       "path": "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence",
       "clusterId": "orders-v1"
+    },
+    {
+      "edge": "admin",
+      "operationId": "searchAdminCommerceOrganizations",
+      "method": "GET",
+      "path": "/v1/admin/commerce/organizations",
+      "clusterId": "orders-v1"
+    },
+    {
+      "edge": "admin",
+      "operationId": "resolveAdminCommerceOrder",
+      "method": "GET",
+      "path": "/v1/admin/commerce/order-lookup/{orderId}",
+      "clusterId": "orders-v1"
+    },
+    {
+      "edge": "admin",
+      "operationId": "getAdminCommerceWorkspace",
+      "method": "GET",
+      "path": "/v1/admin/commerce/tenants/{tenantId}/workspace",
+      "clusterId": "orders-v1"
+    },
+    {
+      "edge": "admin",
+      "operationId": "listAdminCommerceOrderWorkQueue",
+      "method": "GET",
+      "path": "/v1/admin/commerce/order-work-queue",
+      "clusterId": "orders-v1"
     }
   ],
   "documents": [

@@ -10,6 +10,13 @@ import type { AdminOrderView } from "./validate";
  */
 export type AdminOrder = components["schemas"]["AdminOrder"];
 export type AdminOrderPage = components["schemas"]["AdminOrderPage"];
+export type Organization = components["schemas"]["Organization"];
+export type OrganizationPage = components["schemas"]["OrganizationPage"];
+export type OrderSummary = components["schemas"]["OrderSummary"];
+export type QueueStatus = components["schemas"]["QueueStatus"];
+export type QueueRow = components["schemas"]["QueueRow"];
+export type QueuePage = components["schemas"]["QueuePage"];
+export type Workspace = components["schemas"]["Workspace"];
 
 export type OrderRow = {
   id: string;
@@ -27,9 +34,19 @@ export const ADMIN_ORDER_DECISION_PATH =
   "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision" satisfies keyof paths;
 export const ADMIN_PLACEMENT_EVIDENCE_PATH =
   "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence" satisfies keyof paths;
+export const ADMIN_ORGANIZATIONS_PATH = "/v1/admin/commerce/organizations" satisfies keyof paths;
+export const ADMIN_ORDER_LOOKUP_PATH =
+  "/v1/admin/commerce/order-lookup/{orderId}" satisfies keyof paths;
+export const ADMIN_WORKSPACE_PATH =
+  "/v1/admin/commerce/tenants/{tenantId}/workspace" satisfies keyof paths;
+export const ADMIN_WORK_QUEUE_PATH = "/v1/admin/commerce/order-work-queue" satisfies keyof paths;
 
 /** The list endpoint always reads one fixed page size. */
 export const ORDERS_PAGE_LIMIT = 25;
+export const DISCOVERY_PAGE_LIMIT = 25;
+export const MIN_AGE_HOURS = 0;
+export const MAX_AGE_HOURS = 8760;
+export const QUEUE_STATUSES = ["awaiting_approval", "paid_not_ready", "activation_failed"] as const;
 export const MAX_CURSOR_LENGTH = 512;
 export const MAX_REASON_LENGTH = 512;
 export const MAX_EVIDENCE_REFERENCE_LENGTH = 512;
@@ -49,6 +66,83 @@ export type CommerceDeps = {
   getAccessToken: (headers: Headers) => Promise<string | null>;
   getScope: (headers: Headers) => Promise<string | null>;
 };
+
+export type StaffQueueFilter = {
+  status: string | null;
+  minAgeHours: number | null;
+  maxAgeHours: number | null;
+};
+
+export type OrganizationSearchResult =
+  | {
+      kind: "ok";
+      items: { tenantId: string; displayName: string }[];
+      nextCursor: string | null;
+      scope: string;
+      query: string;
+      baseHref: string;
+    }
+  | { kind: "invalid"; message: string }
+  | { kind: "cursorRejected"; message: string; firstPageHref: string }
+  | { kind: "unauthorized" }
+  | { kind: "forbidden" }
+  | { kind: "unavailable" }
+  | { kind: "error"; message: string };
+
+export type OrderLookupResult =
+  | { kind: "ok"; organization: { tenantId: string; displayName: string } }
+  | { kind: "invalid"; message: string }
+  | { kind: "notFound" }
+  | { kind: "unauthorized" }
+  | { kind: "forbidden" }
+  | { kind: "unavailable" }
+  | { kind: "error"; message: string };
+
+export type WorkspaceResult =
+  | {
+      kind: "ok";
+      organization: { tenantId: string; displayName: string };
+      recentOrders: {
+        orderId: string;
+        subscriptionId: string | null;
+        status: string;
+        createdAt: string;
+        fulfillmentStatus: string | null;
+      }[];
+    }
+  | { kind: "invalid"; message: string }
+  | { kind: "unauthorized" }
+  | { kind: "forbidden" }
+  | { kind: "notFound" }
+  | { kind: "unavailable" }
+  | { kind: "error"; message: string };
+
+export type WorkQueueResult =
+  | {
+      kind: "ok";
+      items: {
+        organization: { tenantId: string; displayName: string };
+        order: {
+          orderId: string;
+          subscriptionId: string | null;
+          status: string;
+          createdAt: string;
+          fulfillmentStatus: string | null;
+        };
+        queueStatus: string;
+      }[];
+      nextCursor: string | null;
+      cursor: string | null;
+      scope: string;
+      baseHref: string;
+      filter: StaffQueueFilter;
+    }
+  | { kind: "invalid"; message: string }
+  | { kind: "cursorRejected"; message: string; firstPageHref: string }
+  | { kind: "unauthorized" }
+  | { kind: "forbidden" }
+  | { kind: "unavailable" }
+  | { kind: "error"; message: string };
 
 export type OrdersLoadResult =
   | {
@@ -113,6 +207,12 @@ export const MESSAGES = {
   notFound: "wrongOrganization",
   tenantNotFound: "tenantUnavailable",
   invalidOrder: "badOrderLink",
+  invalidOrganizationName: "invalidOrganizationName",
+  invalidOrderId: "invalidOrderId",
+  invalidQueueFilter: "invalidQueueFilter",
+  lookupNotFound: "lookupNotFound",
+  workspaceUnavailable: "tenantUnavailable",
+  queueEmpty: "workQueueEmpty",
 } as const;
 
 /**
@@ -169,4 +269,17 @@ export function toOrderRows(items: AdminOrderView[], tenantId: string, locale = 
     status: order.status,
     total: formatMoney(order.total, locale),
   }));
+}
+
+export function workQueueFilterParams(filter: StaffQueueFilter): URLSearchParams {
+  const search = new URLSearchParams();
+  if (filter.status !== null) search.set("status", filter.status);
+  if (filter.minAgeHours !== null) search.set("minAgeHours", String(filter.minAgeHours));
+  if (filter.maxAgeHours !== null) search.set("maxAgeHours", String(filter.maxAgeHours));
+  return search;
+}
+
+export function workQueueBaseHref(filter: StaffQueueFilter): string {
+  const search = workQueueFilterParams(filter).toString();
+  return search.length === 0 ? "/orders/queue" : `/orders/queue?${search}`;
 }

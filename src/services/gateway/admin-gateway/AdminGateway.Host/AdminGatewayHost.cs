@@ -37,7 +37,7 @@ public static class AdminGatewayHost
         _ = app.UseCommerceProblemStatusPages();
         _ = app.UseAuthentication();
         _ = app.UseAuthorization();
-        _ = app.Use(ValidateAdminTenantPathAsync);
+        _ = app.Use(ValidateAdminIdentifierPathsAsync);
         app.MapCommerceApiCatalogue();
         _ = app.UseCommerceEdgeProxy();
         _ = app.MapReverseProxy();
@@ -45,13 +45,19 @@ public static class AdminGatewayHost
         return app;
     }
 
-    private static async Task ValidateAdminTenantPathAsync(HttpContext context, RequestDelegate next)
+    private static async Task ValidateAdminIdentifierPathsAsync(HttpContext context, RequestDelegate next)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(next);
-        if (context.Request.Path.StartsWithSegments("/v1/admin/commerce/tenants", StringComparison.Ordinal)
-            && context.Request.RouteValues.TryGetValue("tenantId", out var value)
-            && !CommerceRequestValidation.TryUuid(value as string, out _))
+        var invalidTenant =
+            context.Request.Path.StartsWithSegments("/v1/admin/commerce/tenants", StringComparison.Ordinal)
+            && context.Request.RouteValues.TryGetValue("tenantId", out var tenantValue)
+            && !CommerceRequestValidation.TryUuid(tenantValue as string, out _);
+        var invalidOrder =
+            context.Request.Path.StartsWithSegments("/v1/admin/commerce/order-lookup", StringComparison.Ordinal)
+            && context.Request.RouteValues.TryGetValue("orderId", out var orderValue)
+            && !CommerceRequestValidation.TryUuid(orderValue as string, out _);
+        if (invalidTenant || invalidOrder)
         {
             await CommerceHttpResults.WriteProblemAsync(context, CommerceProblemFactory.FromCode(CommerceErrorCodes.InvalidRequest))
                 .ConfigureAwait(false);

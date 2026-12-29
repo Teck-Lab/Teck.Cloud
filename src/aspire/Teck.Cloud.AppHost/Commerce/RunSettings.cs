@@ -369,11 +369,6 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
                 continue;
             }
 
-            if (interactive && string.Equals(name, "admin", StringComparison.Ordinal))
-            {
-                app["COMMERCE_ADMIN_TENANTS"] = System.Text.Json.JsonSerializer.Serialize(Tenants);
-            }
-
             app["BETTER_AUTH_URL"] = BrowserOrigin(name);
             app["BETTER_AUTH_SECRET"] = Secret(auth + "-session");
             app["AUTH_DATABASE_URL"] = string.Create(CultureInfo.InvariantCulture, $"postgresql://{auth}:{Secret(auth)}@127.0.0.1:{_ports["database"]}/{auth}");

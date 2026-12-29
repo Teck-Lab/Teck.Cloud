@@ -50,7 +50,7 @@ public sealed class StaffGrantReader(NpgsqlDataSource dataSource) : IStaffGrantR
         try
         {
             var command = dataSource.CreateCommand(
-                """SELECT DISTINCT "TenantId" FROM orders."StaffGrants" WHERE "Issuer" = $1 AND "Subject" = $2 AND "Permission" = $3 ORDER BY 1""");
+                """SELECT DISTINCT "TenantId" FROM orders_authorization."StaffGrants" WHERE "Issuer" = $1 AND "Subject" = $2 AND "Permission" = $3 ORDER BY 1""");
             await using var commandLifetime = command.ConfigureAwait(false);
             command.CommandTimeout = QueryTimeoutSeconds;
             _ = command.Parameters.AddWithValue(issuer);

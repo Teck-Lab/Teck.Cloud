@@ -38,32 +38,34 @@ public sealed class CommerceRestrictedLoginTests(CommerceKeycloakFixture keycloa
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var stack = await CommerceStack.StartDependenciesAsync(keycloak, cancellationToken).ConfigureAwait(true);
         await stack.ProvisionStoresAsync(cancellationToken).ConfigureAwait(true);
-        var runtime = await CommerceRuntimeStore.CreateAsync(stack.Postgres.Orders, cancellationToken).ConfigureAwait(true);
+        var runtime = stack.Postgres.OrdersRuntimeConnection;
         var owner = stack.Postgres.Orders.ConnectionString;
-        var grants = await Db.ScalarAsync(runtime.Connection, "SELECT count(*) FROM orders.\"StaffGrants\"", cancellationToken).ConfigureAwait(true);
+        var grants = await Db.ScalarAsync(runtime, "SELECT count(*) FROM orders_authorization.\"StaffGrants\"", cancellationToken).ConfigureAwait(true);
         grants.ShouldBe(12);
-        var audit = await Db.ScalarAsync(owner, "SELECT count(*) FROM orders.\"StaffGrantAudit\"", cancellationToken).ConfigureAwait(true);
+        var audit = await Db.ScalarAsync(owner, "SELECT count(*) FROM orders_authorization.\"StaffGrantAudit\"", cancellationToken).ConfigureAwait(true);
         audit.ShouldBe(12);
-        var readAudit = await Should.ThrowAsync<PostgresException>(() => Db.ScalarAsync(runtime.Connection, "SELECT count(*) FROM orders.\"StaffGrantAudit\"", cancellationToken)).ConfigureAwait(true);
+        var readAudit = await Should.ThrowAsync<PostgresException>(() => Db.ScalarAsync(runtime, "SELECT count(*) FROM orders_authorization.\"StaffGrantAudit\"", cancellationToken)).ConfigureAwait(true);
         readAudit.SqlState.ShouldBe(PostgresErrorCodes.InsufficientPrivilege);
 
         string[] denied =
         [
-            """INSERT INTO orders."StaffGrants" ("Issuer","Subject","TenantId","Permission") VALUES ('issuer','subject','00000000-0000-4000-8000-000000000001','CommerceOrdersRead')""",
-            """UPDATE orders."StaffGrants" SET "Permission" = 'CommerceOrdersRead' WHERE false""",
-            """DELETE FROM orders."StaffGrants" WHERE false""",
-            """INSERT INTO orders."StaffGrantAudit" ("Actor","Reason","Action","Issuer","Subject","TenantId","Permission") VALUES ('actor','reason','grant','issuer','subject','00000000-0000-4000-8000-000000000001','CommerceOrdersRead')""",
-            "SELECT orders.grant_staff_permission('actor','reason','issuer','subject','00000000-0000-4000-8000-000000000001','CommerceOrdersRead')",
-            "SELECT orders.revoke_staff_permission('actor','reason','issuer','subject','00000000-0000-4000-8000-000000000001','CommerceOrdersRead')",
-            "SELECT orders.revoke_staff_subject('actor','reason','issuer','subject')",
+            """INSERT INTO orders_authorization."StaffGrants" ("Issuer","Subject","TenantId","Permission") VALUES ('issuer','subject','00000000-0000-4000-8000-000000000001','CommerceOrdersRead')""",
+            """UPDATE orders_authorization."StaffGrants" SET "Permission" = 'CommerceOrdersRead' WHERE false""",
+            """DELETE FROM orders_authorization."StaffGrants" WHERE false""",
+            """INSERT INTO orders_authorization."StaffGrantAudit" ("Actor","Reason","Action","Issuer","Subject","TenantId","Permission") VALUES ('actor','reason','grant','issuer','subject','00000000-0000-4000-8000-000000000001','CommerceOrdersRead')""",
+            "SELECT orders_authorization.grant_staff_permission('actor','reason','issuer','subject','00000000-0000-4000-8000-000000000001','CommerceOrdersRead')",
+            "SELECT orders_authorization.revoke_staff_permission('actor','reason','issuer','subject','00000000-0000-4000-8000-000000000001','CommerceOrdersRead')",
+            "SELECT orders_authorization.revoke_staff_subject('actor','reason','issuer','subject')",
+            """CREATE TABLE orders_authorization."Denied" ("Id" integer)""",
+            """DROP TABLE orders_authorization."StaffGrants" """,
         ];
         foreach (var sql in denied)
         {
-            var error = await Should.ThrowAsync<PostgresException>(() => Db.ExecuteAsync(runtime.Connection, sql, cancellationToken)).ConfigureAwait(true);
+            var error = await Should.ThrowAsync<PostgresException>(() => Db.ExecuteAsync(runtime, sql, cancellationToken)).ConfigureAwait(true);
             error.SqlState.ShouldBe(PostgresErrorCodes.InsufficientPrivilege, sql);
         }
 
-        (await Db.ScalarAsync(owner, "SELECT count(*) FROM orders.\"StaffGrants\"", cancellationToken).ConfigureAwait(true)).ShouldBe(grants);
-        (await Db.ScalarAsync(owner, "SELECT count(*) FROM orders.\"StaffGrantAudit\"", cancellationToken).ConfigureAwait(true)).ShouldBe(audit);
+        (await Db.ScalarAsync(owner, "SELECT count(*) FROM orders_authorization.\"StaffGrants\"", cancellationToken).ConfigureAwait(true)).ShouldBe(grants);
+        (await Db.ScalarAsync(owner, "SELECT count(*) FROM orders_authorization.\"StaffGrantAudit\"", cancellationToken).ConfigureAwait(true)).ShouldBe(audit);
     }
 }

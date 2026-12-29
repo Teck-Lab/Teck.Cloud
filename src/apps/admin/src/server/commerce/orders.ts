@@ -1,19 +1,34 @@
 import {
   ADMIN_ORDER_DECISION_PATH,
+  ADMIN_ORDER_LOOKUP_PATH,
   ADMIN_ORDER_PATH,
   ADMIN_ORDERS_PATH,
+  ADMIN_ORGANIZATIONS_PATH,
   ADMIN_PLACEMENT_EVIDENCE_PATH,
+  ADMIN_WORK_QUEUE_PATH,
+  ADMIN_WORKSPACE_PATH,
   type CommerceDeps,
   type DecisionInput,
+  DISCOVERY_PAGE_LIMIT,
+  MAX_AGE_HOURS,
   MAX_EVIDENCE_REFERENCE_LENGTH,
   MAX_REASON_LENGTH,
   MAX_REVISION,
   MESSAGES,
+  MIN_AGE_HOURS,
   type MutationResult,
   ORDERS_PAGE_LIMIT,
+  type OrderLookupResult,
   type OrdersLoadResult,
+  type OrganizationSearchResult,
   type PlacementEvidenceInput,
+  QUEUE_STATUSES,
+  type StaffQueueFilter,
   UUID_PATTERN,
+  type WorkQueueResult,
+  type WorkspaceResult,
+  workQueueBaseHref,
+  workQueueFilterParams,
 } from "./types";
 import {
   type AdminOrderView,
@@ -22,6 +37,10 @@ import {
   problemCode,
   readAdminOrderPageView,
   readAdminOrderView,
+  readOrganizationPageView,
+  readOrganizationView,
+  readQueuePageView,
+  readWorkspaceView,
 } from "./validate";
 
 type Identity =
@@ -62,6 +81,16 @@ export type AdminCommerce = {
     headers: Headers,
     input: { tenantId: string; orderId: string } & PlacementEvidenceInput,
   ): Promise<MutationResult>;
+  searchOrganizations(
+    headers: Headers,
+    input: { name: string; cursor: string | null },
+  ): Promise<OrganizationSearchResult>;
+  lookupOrder(headers: Headers, input: { orderId: string }): Promise<OrderLookupResult>;
+  getWorkspace(headers: Headers, input: { tenantId: string }): Promise<WorkspaceResult>;
+  listWorkQueue(
+    headers: Headers,
+    input: { filter: StaffQueueFilter; cursor: string | null },
+  ): Promise<WorkQueueResult>;
 };
 
 async function resolveIdentity(headers: Headers, deps: CommerceDeps): Promise<Identity> {
@@ -160,6 +189,58 @@ function evidencePath(tenantId: string, orderId: string): string {
   return ADMIN_PLACEMENT_EVIDENCE_PATH.replace("{tenantId}", encodeURIComponent(tenantId)).replace(
     "{orderId}",
     encodeURIComponent(orderId),
+  );
+}
+
+function organizationSearchPath(name: string, cursor: string | null): string {
+  const search = new URLSearchParams({ name, limit: String(DISCOVERY_PAGE_LIMIT) });
+  if (cursor !== null) search.set("cursor", cursor);
+  return `${ADMIN_ORGANIZATIONS_PATH}?${search.toString()}`;
+}
+
+function orderLookupPath(orderId: string): string {
+  return ADMIN_ORDER_LOOKUP_PATH.replace("{orderId}", encodeURIComponent(orderId));
+}
+
+function workspacePath(tenantId: string): string {
+  return ADMIN_WORKSPACE_PATH.replace("{tenantId}", encodeURIComponent(tenantId));
+}
+
+function workQueuePath(filter: StaffQueueFilter, cursor: string | null): string {
+  const search = workQueueFilterParams(filter);
+  search.set("limit", String(DISCOVERY_PAGE_LIMIT));
+  if (cursor !== null) search.set("cursor", cursor);
+  return `${ADMIN_WORK_QUEUE_PATH}?${search.toString()}`;
+}
+
+function validateSearchName(input: string): string | null {
+  const name = input.trim();
+  if (
+    input.length < 2 ||
+    input.length > 100 ||
+    name.length < 2 ||
+    name.length > 100 ||
+    !/^\S[\s\S]*\S$/u.test(name)
+  ) {
+    return null;
+  }
+  return name;
+}
+
+function validQueueFilter(filter: StaffQueueFilter): boolean {
+  return (
+    (filter.status === null || (QUEUE_STATUSES as readonly string[]).includes(filter.status)) &&
+    (filter.minAgeHours === null ||
+      (Number.isInteger(filter.minAgeHours) &&
+        filter.minAgeHours >= MIN_AGE_HOURS &&
+        filter.minAgeHours <= MAX_AGE_HOURS)) &&
+    (filter.maxAgeHours === null ||
+      (Number.isInteger(filter.maxAgeHours) &&
+        filter.maxAgeHours >= MIN_AGE_HOURS &&
+        filter.maxAgeHours <= MAX_AGE_HOURS)) &&
+    (filter.minAgeHours === null ||
+      filter.maxAgeHours === null ||
+      filter.minAgeHours <= filter.maxAgeHours)
   );
 }
 
@@ -422,6 +503,154 @@ export function createAdminCommerce(deps: CommerceDeps): AdminCommerce {
         },
         invalidMessage,
       });
+    },
+
+    async searchOrganizations(headers, input) {
+      const name = validateSearchName(input.name);
+      if (name === null) {
+        return { kind: "invalid", message: MESSAGES.invalidOrganizationName };
+      }
+      const firstPageHref = `/orders?name=${encodeURIComponent(name)}`;
+      if (input.cursor !== null && !isCursor(input.cursor)) {
+        return { kind: "cursorRejected", message: MESSAGES.rejectedCursor, firstPageHref };
+      }
+
+      const identity = await resolveIdentity(headers, deps);
+      if (identity.kind !== "ok") return mapAuthFailure(identity);
+
+      const response = await request(deps, {
+        bearer: identity.token,
+        method: "GET",
+        path: organizationSearchPath(name, input.cursor),
+      });
+      if (response.kind === "unavailable") return { kind: "unavailable" };
+      if (response.status === 200) {
+        const page = readOrganizationPageView(response.body);
+        if (page === null) return { kind: "error", message: MESSAGES.genericError };
+        return {
+          kind: "ok",
+          items: page.items,
+          nextCursor: page.nextCursor,
+          scope: identity.scope,
+          query: name,
+          baseHref: firstPageHref,
+        };
+      }
+      if (response.status === 400) {
+        return input.cursor === null
+          ? { kind: "invalid", message: MESSAGES.invalidOrganizationName }
+          : { kind: "cursorRejected", message: MESSAGES.rejectedCursor, firstPageHref };
+      }
+      if (response.status === 401) return { kind: "unauthorized" };
+      if (response.status === 403) return { kind: "forbidden" };
+      if (response.status === 503) return { kind: "unavailable" };
+      return { kind: "error", message: MESSAGES.genericError };
+    },
+
+    async lookupOrder(headers, input) {
+      if (!isUuid(input.orderId)) {
+        return { kind: "invalid", message: MESSAGES.invalidOrderId };
+      }
+
+      const identity = await resolveIdentity(headers, deps);
+      if (identity.kind !== "ok") return mapAuthFailure(identity);
+
+      const response = await request(deps, {
+        bearer: identity.token,
+        method: "GET",
+        path: orderLookupPath(input.orderId),
+      });
+      if (response.kind === "unavailable") return { kind: "unavailable" };
+      if (response.status === 200) {
+        const organization = readOrganizationView(response.body);
+        return organization === null
+          ? { kind: "error", message: MESSAGES.genericError }
+          : { kind: "ok", organization };
+      }
+      if (response.status === 400) return { kind: "invalid", message: MESSAGES.invalidOrderId };
+      if (response.status === 401) return { kind: "unauthorized" };
+      if (response.status === 403) return { kind: "forbidden" };
+      if (response.status === 404) return { kind: "notFound" };
+      if (response.status === 503) return { kind: "unavailable" };
+      return { kind: "error", message: MESSAGES.genericError };
+    },
+
+    async getWorkspace(headers, input) {
+      if (!isUuid(input.tenantId)) {
+        return { kind: "invalid", message: MESSAGES.invalidTenant };
+      }
+
+      const identity = await resolveIdentity(headers, deps);
+      if (identity.kind !== "ok") return mapAuthFailure(identity);
+
+      const response = await request(deps, {
+        bearer: identity.token,
+        method: "GET",
+        path: workspacePath(input.tenantId),
+      });
+      if (response.kind === "unavailable") return { kind: "unavailable" };
+      if (response.status === 200) {
+        const workspace = readWorkspaceView(response.body);
+        return workspace === null
+          ? { kind: "error", message: MESSAGES.genericError }
+          : {
+              kind: "ok",
+              organization: workspace.organization,
+              recentOrders: workspace.recentOrders,
+            };
+      }
+      if (response.status === 400) return { kind: "invalid", message: MESSAGES.invalidTenant };
+      if (response.status === 401) return { kind: "unauthorized" };
+      if (response.status === 403) return { kind: "forbidden" };
+      if (response.status === 404) return { kind: "notFound" };
+      if (response.status === 503) return { kind: "unavailable" };
+      return { kind: "error", message: MESSAGES.genericError };
+    },
+
+    async listWorkQueue(headers, input) {
+      if (!validQueueFilter(input.filter)) {
+        return { kind: "invalid", message: MESSAGES.invalidQueueFilter };
+      }
+      const baseHref = workQueueBaseHref(input.filter);
+      if (input.cursor !== null && !isCursor(input.cursor)) {
+        return {
+          kind: "cursorRejected",
+          message: MESSAGES.rejectedCursor,
+          firstPageHref: baseHref,
+        };
+      }
+
+      const identity = await resolveIdentity(headers, deps);
+      if (identity.kind !== "ok") return mapAuthFailure(identity);
+
+      const response = await request(deps, {
+        bearer: identity.token,
+        method: "GET",
+        path: workQueuePath(input.filter, input.cursor),
+      });
+      if (response.kind === "unavailable") return { kind: "unavailable" };
+      if (response.status === 200) {
+        const page = readQueuePageView(response.body);
+        if (page === null) return { kind: "error", message: MESSAGES.genericError };
+        return {
+          kind: "ok",
+          items: page.items,
+          nextCursor: page.nextCursor,
+          cursor: input.cursor,
+          scope: identity.scope,
+          baseHref,
+          filter: input.filter,
+        };
+      }
+      if (response.status === 400) {
+        return input.cursor === null
+          ? { kind: "invalid", message: MESSAGES.invalidQueueFilter }
+          : { kind: "cursorRejected", message: MESSAGES.rejectedCursor, firstPageHref: baseHref };
+      }
+      if (response.status === 401) return { kind: "unauthorized" };
+      if (response.status === 403) return { kind: "forbidden" };
+      if (response.status === 503) return { kind: "unavailable" };
+      return { kind: "error", message: MESSAGES.genericError };
     },
   };
 }

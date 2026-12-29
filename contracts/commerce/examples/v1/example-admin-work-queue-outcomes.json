@@ -1,9 +1,7 @@
 {
-  "kind": "candidateQueuePage",
+  "kind": "adminQueuePage",
   "pageClock": "2026-11-25T20:30:00Z",
-  "request": {
-    "limit": 10
-  },
+  "request": { "limit": 10 },
   "page": {
     "items": [
       {

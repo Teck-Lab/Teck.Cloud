@@ -1,5 +1,5 @@
 {
-  "kind": "candidateOrderLookupNoMatch",
+  "kind": "adminOrderLookupNoMatch",
   "cases": [
     {
       "condition": "unknown",
@@ -21,6 +21,6 @@
     "title": "Resource not available",
     "status": 404,
     "code": "not_found",
-    "detail": "The order does not exist or is not visible to this principal."
+    "detail": "The resource does not exist in the selected tenant."
   }
 }

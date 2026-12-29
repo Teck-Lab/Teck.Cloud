@@ -13,6 +13,8 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
     private const string Custom = "regional_orders";
     private const string Rejected = "messaging catalog";
     private const string OrdersBusinessMigration = "20261209030000_RestoreProvableNoDispatchCheckout";
+    private const string PreGrantOrdersMigration = "20261228141207_AlignOrdersWriteModel";
+    private const string StaffGrantMigration = "20261228183521_AddOrdersStaffTenantGrants";
 
     /// <summary>Old unrestricted values must never be silently truncated when applying write-model limits.</summary>
     /// <returns>The verification task.</returns>
@@ -38,6 +40,56 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         (await database.BusinessRowsAsync().ConfigureAwait(true)).ShouldNotBeNull().ShouldContain("corrected-customer");
         (await database.HistoryAsync().ConfigureAwait(true)).ShouldNotBeNull().ShouldContain("AlignOrdersWriteModel");
         await AssertNoOpAsync(database).ConfigureAwait(true);
+    }
+
+    /// <summary>A populated pre-grant Orders primary upgrades additively without history, data or message drift.</summary>
+    /// <returns>The populated upgrade assertion task.</returns>
+    [Fact]
+    public async Task PopulatedPreGrantOrdersUpgradesToStaffAuthorityWithoutHistoryOrMessageDrift()
+    {
+        using var deadline = Deadline();
+        var database = await CreateAsync(orders: true, schema: null, deadline.Token).ConfigureAwait(true);
+        await using var lifetime = database.ConfigureAwait(true);
+        await database.SeedLegacyOrdersAsync(PreGrantOrdersMigration).ConfigureAwait(true);
+        await database.SeedAsync(database.Schema).ConfigureAwait(true);
+        var business = await database.BusinessRowsAsync().ConfigureAwait(true);
+        _ = business.ShouldNotBeNull();
+        var beforeHistory = await database.HistoryAsync().ConfigureAwait(true);
+        _ = beforeHistory.ShouldNotBeNull();
+        beforeHistory.ShouldNotContain(StaffGrantMigration);
+        var messages = await database.RowsAsync(database.Schema).ConfigureAwait(true);
+        var beforeCatalog = await database.CatalogAsync(database.Schema).ConfigureAwait(true);
+        _ = beforeCatalog.ShouldNotBeNull();
+        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT (to_regclass('orders_authorization.\"StaffGrants\"') IS NULL)::text").ConfigureAwait(true)).ShouldBe("true");
+        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT (to_regprocedure('orders_authorization.grant_staff_permission(text,text,text,text,text,text)') IS NULL)::text").ConfigureAwait(true)).ShouldBe("true");
+
+        await database.MigrateAsync().ConfigureAwait(true);
+
+        var afterHistory = await database.HistoryAsync().ConfigureAwait(true);
+        _ = afterHistory.ShouldNotBeNull();
+        afterHistory.ShouldContain(StaffGrantMigration);
+        afterHistory.ShouldNotContain("MessagingCompatibility");
+        foreach (var prior in new[] { "20261127000000_InitialOrders", PreGrantOrdersMigration })
+        {
+            afterHistory.ShouldContain(prior);
+        }
+
+        (await database.BusinessRowsAsync().ConfigureAwait(true)).ShouldBe(business);
+        (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(messages);
+        (await database.CatalogAsync(database.Schema).ConfigureAwait(true)).ShouldNotBeNullOrEmpty();
+        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT count(*)::text FROM orders_authorization.\"StaffGrants\"").ConfigureAwait(true)).ShouldBe("0");
+        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT count(*)::text FROM orders_authorization.\"StaffGrantAudit\"").ConfigureAwait(true)).ShouldBe("0");
+        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT count(*)::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'orders_authorization' AND p.proname IN ('grant_staff_permission', 'revoke_staff_permission', 'revoke_staff_subject')").ConfigureAwait(true)).ShouldBe("3");
+        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT has_schema_privilege('orders_user', 'orders_authorization', 'USAGE')::text").ConfigureAwait(true)).ShouldBe("true");
+        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT has_table_privilege('orders_user', 'orders_authorization.\"StaffGrants\"', 'SELECT')::text").ConfigureAwait(true)).ShouldBe("true");
+        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT has_table_privilege('orders_user', 'orders_authorization.\"StaffGrants\"', 'INSERT,UPDATE,DELETE')::text").ConfigureAwait(true)).ShouldBe("false");
+        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT has_table_privilege('orders_user', 'orders_authorization.\"StaffGrantAudit\"', 'SELECT,INSERT,UPDATE,DELETE')::text").ConfigureAwait(true)).ShouldBe("false");
+
+        await AssertNoOpAsync(database).ConfigureAwait(true);
+        (await database.BusinessRowsAsync().ConfigureAwait(true)).ShouldBe(business);
+        (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(messages);
+        (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(afterHistory);
+        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT count(*)::text FROM orders_authorization.\"StaffGrants\"").ConfigureAwait(true)).ShouldBe("0");
     }
 
     /// <summary>Fresh stores use the configured schema and stay bound across reruns.</summary>
@@ -90,6 +142,8 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
 
         using var reserved = database.Start("migration-reserved", database.Owner);
         await reserved.ExpectExitAsync("business schema 'orders'", deadline.Token).ConfigureAwait(true);
+        using var authorizationReserved = database.Start("migration-authorization-reserved", "orders_authorization");
+        await authorizationReserved.ExpectExitAsync("reserved Orders authorization schema 'orders_authorization'", deadline.Token).ConfigureAwait(true);
         (await database.HistoryTableAsync().ConfigureAwait(true)).ShouldBeNull();
         (await database.BusinessSchemaAsync().ConfigureAwait(true)).ShouldBeNull();
         (await database.CatalogAsync(database.Schema).ConfigureAwait(true)).ShouldBeNull();

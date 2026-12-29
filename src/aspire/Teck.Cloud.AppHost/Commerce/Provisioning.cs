@@ -92,6 +92,55 @@ internal static class Provisioning
         await DeclareAsync(run, token).ConfigureAwait(false);
     }
 
+    internal static async Task<bool> TryBindAsync(RunSettings run, string tier, Payment payment, CancellationToken token)
+    {
+        const string approved = """SELECT "SubscriptionId" FROM orders."Orders" WHERE "Id" = $1 AND "TenantId" = $2 AND "PaymentStatus" = 2 AND "ApprovalStatus" = 2 AND "CheckoutProviderSessionId" = $3""";
+        var orders = new NpgsqlConnection(run.ServiceDatabase("orders"));
+        await using var lifetime = orders.ConfigureAwait(false);
+        await orders.OpenAsync(token).ConfigureAwait(false);
+        var query = new NpgsqlCommand(approved, orders);
+        await using var queryLifetime = query.ConfigureAwait(false);
+        _ = query.Parameters.AddWithValue(payment.OrderId);
+        _ = query.Parameters.AddWithValue(run.Tenants[tier].ToString("D"));
+        _ = query.Parameters.AddWithValue(payment.SessionId);
+        if (await query.ExecuteScalarAsync(token).ConfigureAwait(false) is not Guid subscription || subscription != payment.SubscriptionId)
+        {
+            return false;
+        }
+
+        await BindPlacementAsync(run, tier, payment.TenantId, payment.OrderId, subscription, token).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>Bind only sandbox orders that Orders has marked paid and approved for a seeded tenant.</summary>
+    /// <param name="run">The current Commerce stack.</param>
+    /// <param name="token">Dashboard command cancellation.</param>
+    internal static async Task<int> BindApprovedSandboxAsync(RunSettings run, CancellationToken token)
+    {
+        const string sql = """SELECT "Id", "SubscriptionId" FROM orders."Orders" WHERE "TenantId" = $1 AND "PaymentStatus" = 2 AND "ApprovalStatus" = 2 AND "CheckoutProviderSessionId" IS NOT NULL AND "SubscriptionId" IS NOT NULL""";
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(45));
+        var orders = new NpgsqlConnection(run.ServiceDatabase("orders"));
+        await using var lifetime = orders.ConfigureAwait(false);
+        await orders.OpenAsync(limit.Token).ConfigureAwait(false);
+        var count = 0;
+        foreach (var (tier, tenant) in run.Tenants)
+        {
+            var query = new NpgsqlCommand(sql, orders);
+            await using var queryLifetime = query.ConfigureAwait(false);
+            _ = query.Parameters.AddWithValue(tenant.ToString("D"));
+            var reader = await query.ExecuteReaderAsync(limit.Token).ConfigureAwait(false);
+            await using var readerLifetime = reader.ConfigureAwait(false);
+            while (await reader.ReadAsync(limit.Token).ConfigureAwait(false))
+            {
+                await BindPlacementAsync(run, tier, tenant, reader.GetGuid(0), reader.GetGuid(1), limit.Token).ConfigureAwait(false);
+                count++;
+            }
+        }
+
+        return count;
+    }
+
     private static async Task SeedStaffGrantsAsync(RunSettings run, CancellationToken token)
     {
         using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false };
@@ -110,7 +159,7 @@ internal static class Provisioning
             cancellationToken: token).ConfigureAwait(false);
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", payload.RootElement.GetProperty("access_token").GetString());
         var issuer = (run.Issuer + "/realms/" + RunSettings.AdminRealm).TrimEnd('/');
-        var orders = new NpgsqlConnection(run.Database("orders"));
+        var orders = new NpgsqlConnection(run.ServiceDatabase("orders", migrate: true));
         await using var lifetime = orders.ConfigureAwait(false);
         await orders.OpenAsync(token).ConfigureAwait(false);
         var expected = new HashSet<(string Issuer, string Subject, string TenantId, string Permission)>();
@@ -161,7 +210,7 @@ internal static class Provisioning
         string permission,
         CancellationToken token)
     {
-        const string sql = "SELECT orders.grant_staff_permission($1, $2, $3, $4, $5, $6)";
+        const string sql = "SELECT orders_authorization.grant_staff_permission($1, $2, $3, $4, $5, $6)";
         var command = new NpgsqlCommand(sql, connection);
         await using var lifetime = command.ConfigureAwait(false);
         _ = command.Parameters.AddWithValue(FixtureActor);
@@ -177,7 +226,7 @@ internal static class Provisioning
         NpgsqlConnection connection,
         CancellationToken token)
     {
-        const string sql = "SELECT \"Issuer\", \"Subject\", \"TenantId\", \"Permission\" FROM orders.\"StaffGrants\"";
+        const string sql = "SELECT \"Issuer\", \"Subject\", \"TenantId\", \"Permission\" FROM orders_authorization.\"StaffGrants\"";
         var command = new NpgsqlCommand(sql, connection);
         await using var lifetime = command.ConfigureAwait(false);
         var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
@@ -189,55 +238,6 @@ internal static class Provisioning
         }
 
         return grants;
-    }
-
-    internal static async Task<bool> TryBindAsync(RunSettings run, string tier, Payment payment, CancellationToken token)
-    {
-        const string approved = """SELECT "SubscriptionId" FROM orders."Orders" WHERE "Id" = $1 AND "TenantId" = $2 AND "PaymentStatus" = 2 AND "ApprovalStatus" = 2 AND "CheckoutProviderSessionId" = $3""";
-        var orders = new NpgsqlConnection(run.ServiceDatabase("orders"));
-        await using var lifetime = orders.ConfigureAwait(false);
-        await orders.OpenAsync(token).ConfigureAwait(false);
-        var query = new NpgsqlCommand(approved, orders);
-        await using var queryLifetime = query.ConfigureAwait(false);
-        _ = query.Parameters.AddWithValue(payment.OrderId);
-        _ = query.Parameters.AddWithValue(run.Tenants[tier].ToString("D"));
-        _ = query.Parameters.AddWithValue(payment.SessionId);
-        if (await query.ExecuteScalarAsync(token).ConfigureAwait(false) is not Guid subscription || subscription != payment.SubscriptionId)
-        {
-            return false;
-        }
-
-        await BindPlacementAsync(run, tier, payment.TenantId, payment.OrderId, subscription, token).ConfigureAwait(false);
-        return true;
-    }
-
-    /// <summary>Bind only sandbox orders that Orders has marked paid and approved for a seeded tenant.</summary>
-    /// <param name="run">The current Commerce stack.</param>
-    /// <param name="token">Dashboard command cancellation.</param>
-    internal static async Task<int> BindApprovedSandboxAsync(RunSettings run, CancellationToken token)
-    {
-        const string sql = """SELECT "Id", "SubscriptionId" FROM orders."Orders" WHERE "TenantId" = $1 AND "PaymentStatus" = 2 AND "ApprovalStatus" = 2 AND "CheckoutProviderSessionId" IS NOT NULL AND "SubscriptionId" IS NOT NULL""";
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
-        limit.CancelAfter(TimeSpan.FromSeconds(45));
-        var orders = new NpgsqlConnection(run.ServiceDatabase("orders"));
-        await using var lifetime = orders.ConfigureAwait(false);
-        await orders.OpenAsync(limit.Token).ConfigureAwait(false);
-        var count = 0;
-        foreach (var (tier, tenant) in run.Tenants)
-        {
-            var query = new NpgsqlCommand(sql, orders);
-            await using var queryLifetime = query.ConfigureAwait(false);
-            _ = query.Parameters.AddWithValue(tenant.ToString("D"));
-            var reader = await query.ExecuteReaderAsync(limit.Token).ConfigureAwait(false);
-            await using var readerLifetime = reader.ConfigureAwait(false);
-            while (await reader.ReadAsync(limit.Token).ConfigureAwait(false))
-            {
-                await BindPlacementAsync(run, tier, tenant, reader.GetGuid(0), reader.GetGuid(1), limit.Token).ConfigureAwait(false);
-                count++;
-            }
-        }
-
-        return count;
     }
 
     private static async Task BindPlacementAsync(RunSettings run, string tier, Guid tenantId, Guid orderId, Guid subscriptionId, CancellationToken token)

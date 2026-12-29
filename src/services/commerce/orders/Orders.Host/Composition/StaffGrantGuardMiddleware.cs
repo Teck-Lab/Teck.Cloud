@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using SharedKernel.Core.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Host.Http.Common;
@@ -13,17 +14,17 @@ public sealed partial class StaffGrantGuardMiddleware(RequestDelegate next, ILog
     /// <summary>Resolves the staff grant before OperationScopeMiddleware can consult the directory or dispatch work.</summary>
     /// <param name="context">The current HTTP request.</param>
     /// <param name="options">The trusted commerce identity boundaries.</param>
-    /// <param name="reader">The primary grant reader.</param>
+    /// <param name="scopes">The factory used for the isolated actor-bound grant query scope.</param>
     /// <returns>The pipeline task.</returns>
-    public Task InvokeAsync(HttpContext context, CommerceAuthOptions options, IStaffGrantReader reader)
+    public Task InvokeAsync(HttpContext context, CommerceAuthOptions options, IServiceScopeFactory scopes)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(reader);
+        ArgumentNullException.ThrowIfNull(scopes);
         var requirement = context.GetEndpoint()?.Metadata.GetMetadata<StaffGrantRequirement>();
         return requirement is null
             ? next(context)
-            : InvokeGuardedAsync(context, options, reader, requirement);
+            : InvokeGuardedAsync(context, options, scopes, requirement);
     }
 
     private static bool TryResolvePrincipal(ClaimsPrincipal principal, string expectedIssuer, out string subject)
@@ -75,7 +76,7 @@ public sealed partial class StaffGrantGuardMiddleware(RequestDelegate next, ILog
     }
 
     private static async Task<string[]?> ReadGrantsAsync(
-        IStaffGrantReader reader,
+        IServiceScopeFactory scopes,
         StaffGrantRequirement requirement,
         string issuer,
         string subject,
@@ -85,6 +86,10 @@ public sealed partial class StaffGrantGuardMiddleware(RequestDelegate next, ILog
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
         try
         {
+            using var scope = scopes.CreateScope();
+            var operation = scope.ServiceProvider.GetRequiredService<OperationContext>();
+            operation.Initialize(DataScope.Global, subject);
+            var reader = scope.ServiceProvider.GetRequiredService<IStaffGrantReader>();
             var grants = await reader.GetTenantIdsAsync(issuer, subject, requirement.Permission, deadline.Token).ConfigureAwait(false);
             return grants.IsError ? null : NormalizeAndSort(grants.Value);
         }
@@ -103,7 +108,7 @@ public sealed partial class StaffGrantGuardMiddleware(RequestDelegate next, ILog
     private async Task InvokeGuardedAsync(
         HttpContext context,
         CommerceAuthOptions options,
-        IStaffGrantReader reader,
+        IServiceScopeFactory scopes,
         StaffGrantRequirement requirement)
     {
         var cancellationToken = context.RequestAborted;
@@ -114,7 +119,7 @@ public sealed partial class StaffGrantGuardMiddleware(RequestDelegate next, ILog
             return;
         }
 
-        var grants = await ReadGrantsAsync(reader, requirement, issuer, subject, cancellationToken).ConfigureAwait(false);
+        var grants = await ReadGrantsAsync(scopes, requirement, issuer, subject, cancellationToken).ConfigureAwait(false);
         if (grants is null)
         {
             await UnavailableAsync(context, requirement, subject).ConfigureAwait(false);

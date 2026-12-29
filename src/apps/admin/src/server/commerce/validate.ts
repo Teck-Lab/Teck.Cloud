@@ -48,6 +48,40 @@ export type AdminOrderPageView = {
   nextCursor: string | null;
 };
 
+export type OrganizationView = {
+  tenantId: string;
+  displayName: string;
+};
+
+export type OrderSummaryView = {
+  orderId: string;
+  subscriptionId: string | null;
+  status: string;
+  createdAt: string;
+  fulfillmentStatus: string | null;
+};
+
+export type QueueRowView = {
+  organization: OrganizationView;
+  order: OrderSummaryView;
+  queueStatus: string;
+};
+
+export type OrganizationPageView = {
+  items: OrganizationView[];
+  nextCursor: string | null;
+};
+
+export type QueuePageView = {
+  items: QueueRowView[];
+  nextCursor: string | null;
+};
+
+export type WorkspaceView = {
+  organization: OrganizationView;
+  recentOrders: OrderSummaryView[];
+};
+
 const CURRENCY_PATTERN = /^[A-Z]{3}$/u;
 const STATUS_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
 const MAX_ADD_ON_CODE_LENGTH = 64;
@@ -247,6 +281,105 @@ export function readAdminOrderView(value: unknown): AdminOrderView | null {
     fulfillment,
     audit,
   };
+}
+
+function readOrganization(value: unknown): OrganizationView | null {
+  if (!isRecord(value)) return null;
+  if (!isUuid(value.tenantId) || !isNonEmptyString(value.displayName, 512)) return null;
+  return { tenantId: value.tenantId, displayName: value.displayName };
+}
+
+function readOrderSummary(value: unknown): OrderSummaryView | null {
+  if (!isRecord(value)) return null;
+  const subscriptionId =
+    value.subscriptionId === null
+      ? null
+      : isUuid(value.subscriptionId)
+        ? value.subscriptionId
+        : undefined;
+  const status = isStatusToken(value.status) ? value.status : null;
+  const createdAt = isTimestamp(value.createdAt) ? value.createdAt : null;
+  const fulfillmentStatus =
+    value.fulfillmentStatus === null
+      ? null
+      : isStatusToken(value.fulfillmentStatus)
+        ? value.fulfillmentStatus
+        : undefined;
+  if (
+    !isUuid(value.orderId) ||
+    subscriptionId === undefined ||
+    status === null ||
+    createdAt === null ||
+    fulfillmentStatus === undefined
+  ) {
+    return null;
+  }
+  return {
+    orderId: value.orderId,
+    subscriptionId,
+    status,
+    createdAt,
+    fulfillmentStatus,
+  };
+}
+
+function readNextCursor(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  return isCursor(value) ? value : undefined;
+}
+
+export function readOrganizationPageView(value: unknown): OrganizationPageView | null {
+  if (!isRecord(value) || !Array.isArray(value.items) || value.items.length > MAX_PAGE_ITEMS) {
+    return null;
+  }
+  const items: OrganizationView[] = [];
+  for (const item of value.items) {
+    const parsed = readOrganization(item);
+    if (parsed === null) return null;
+    items.push(parsed);
+  }
+  const nextCursor = readNextCursor(value.nextCursor);
+  return nextCursor === undefined ? null : { items, nextCursor };
+}
+
+export function readOrganizationView(value: unknown): OrganizationView | null {
+  return readOrganization(value);
+}
+
+export function readWorkspaceView(value: unknown): WorkspaceView | null {
+  if (!isRecord(value)) return null;
+  const organization = readOrganization(value.organization);
+  if (
+    organization === null ||
+    !Array.isArray(value.recentOrders) ||
+    value.recentOrders.length > 10
+  ) {
+    return null;
+  }
+  const recentOrders: OrderSummaryView[] = [];
+  for (const item of value.recentOrders) {
+    const parsed = readOrderSummary(item);
+    if (parsed === null) return null;
+    recentOrders.push(parsed);
+  }
+  return { organization, recentOrders };
+}
+
+export function readQueuePageView(value: unknown): QueuePageView | null {
+  if (!isRecord(value) || !Array.isArray(value.items) || value.items.length > MAX_PAGE_ITEMS) {
+    return null;
+  }
+  const items: QueueRowView[] = [];
+  for (const item of value.items) {
+    if (!isRecord(item)) return null;
+    const organization = readOrganization(item.organization);
+    const order = readOrderSummary(item.order);
+    const queueStatus = isStatusToken(item.queueStatus) ? item.queueStatus : null;
+    if (organization === null || order === null || queueStatus === null) return null;
+    items.push({ organization, order, queueStatus });
+  }
+  const nextCursor = readNextCursor(value.nextCursor);
+  return nextCursor === undefined ? null : { items, nextCursor };
 }
 
 export function readAdminOrderPageView(value: unknown): AdminOrderPageView | null {

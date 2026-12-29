@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using Npgsql;
 using Shouldly;
@@ -24,6 +25,10 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         await using var harness = await OrdersHarness.StartWithClockAsync(keycloak, clock, ct, databases).ConfigureAwait(true);
         using var http = harness.Http();
         var template = await CreateOrderAsync(harness, http, ct).ConfigureAwait(true);
+        var templateCreatedAt = DateTimeOffset.Parse(
+            template.Order["createdAt"]!.GetValue<string>(),
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
         var connection = harness.Postgres.Orders.ConnectionString;
         var issuer = CommerceStaffGrants.Issuer(keycloak);
         var tenantOne = keycloak.TenantOneId.ToString("D");
@@ -32,7 +37,7 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         var recentIds = new List<Guid>();
         for (var index = 1; index <= 11; index++)
         {
-            recentIds.Add(await CloneOrderAsync(harness, template.OrderId, keycloak.TenantOneId, id: null, now.AddMinutes(-index), ct).ConfigureAwait(true));
+            recentIds.Add(await CloneOrderAsync(harness, template.OrderId, keycloak.TenantOneId, id: null, templateCreatedAt.AddMinutes(-index), ct).ConfigureAwait(true));
         }
 
         var staff = await FixedBearerAsync(harness, keycloak.StaffFull, ct).ConfigureAwait(true);
@@ -110,7 +115,11 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         unknown.Status.ShouldBe(HttpStatusCode.NotFound, unknown.Body);
         outOfScope.Code().ShouldBe(CommerceErrorCodes.NotFound);
         unknown.Code().ShouldBe(CommerceErrorCodes.NotFound);
-        outOfScope.Body.ShouldBe(unknown.Body);
+        var outOfScopeBody = outOfScope.Json().AsObject();
+        var unknownBody = unknown.Json().AsObject();
+        _ = outOfScopeBody.Remove("traceId");
+        _ = unknownBody.Remove("traceId");
+        outOfScopeBody.ToJsonString().ShouldBe(unknownBody.ToJsonString());
         (await http.GetAsync("/v1/admin/commerce/tenants/" + tenantTwo + "/workspace", oneTenant, ct).ConfigureAwait(true)).Status.ShouldBe(HttpStatusCode.Forbidden);
 
         var disabledAlias = "disabled-" + Guid.NewGuid().ToString("N");
@@ -173,7 +182,7 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         _ = await TerminalFailureAsync(harness, terminal, now, sharedPlacement, ct).ConfigureAwait(true);
         _ = await RetryableFailureAsync(harness, retryable, now, sharedPlacement, ct).ConfigureAwait(true);
         _ = await SupersededFailureAsync(harness, superseded, now, sharedPlacement, ct).ConfigureAwait(true);
-        _ = await ActiveOrderAsync(harness, active, now, clock, sharedPlacement, ct).ConfigureAwait(true);
+        (await ActiveOrderAsync(harness, active, now, clock, sharedPlacement, ct).ConfigureAwait(true)).ShouldBe(1);
         _ = await ExpiredProofAsync(harness, expiredProof, now, clock, sharedPlacement, ct).ConfigureAwait(true);
         _ = await GrantPendingAsync(harness, grantPending, now, clock, sharedPlacement, ct).ConfigureAwait(true);
         _ = await Db.ExecuteAsync(connection, """UPDATE orders."Orders" SET "ApprovalStatus" = 3 WHERE "Id" = $1""", ct, rejected).ConfigureAwait(true);
@@ -181,6 +190,9 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         _ = await Db.ExecuteAsync(connection, """UPDATE orders."Orders" SET "ApprovalStatus" = 2 WHERE "Id" IN ($1, $2)""", ct, tieThree, tieFour).ConfigureAwait(true);
 
         var staff = await FixedBearerAsync(harness, keycloak.StaffFull, ct).ConfigureAwait(true);
+        var activeDetail = await http.GetAsync(OrdersFlow.AdminPath(keycloak.TenantOneId, active), staff, ct).ConfigureAwait(true);
+        activeDetail.Status.ShouldBe(HttpStatusCode.OK, activeDetail.Body);
+        activeDetail.Json()["status"]!.GetValue<string>().ShouldBe("active", activeDetail.Body);
         var (all, allWork) = await harness.Store.ObserveHttpAsync(http, staff, "/v1/admin/commerce/order-work-queue?limit=100", body: null, ct).ConfigureAwait(true);
         all.Status.ShouldBe(HttpStatusCode.OK, all.Body);
         var rows = all.Json()["items"]!.AsArray();
@@ -199,7 +211,7 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
             (expiredProof, "paid_not_ready", "pendingReadiness", "verifying"),
             (grantPending, "paid_not_ready", "pendingReadiness", "ready"),
         };
-        rows.Select(row => row!["order"]!["orderId"]!.GetValue<Guid>()).ShouldBe(expected.Select(item => item.Id));
+        rows.Select(row => row!["order"]!["orderId"]!.GetValue<Guid>()).ShouldBe(expected.Select(item => item.Id), all.Body);
         rows.Select(row => row!["queueStatus"]!.GetValue<string>()).ShouldBe(expected.Select(item => item.QueueStatus));
         rows.Select(row => row!["order"]!["status"]!.GetValue<string>()).ShouldBe(expected.Select(item => item.Status));
         rows.Select(row => row!["order"]!["fulfillmentStatus"]!.GetValue<string>()).ShouldBe(expected.Select(item => item.Fulfillment));
@@ -211,7 +223,8 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
             row["order"]!["createdAt"]!.GetValue<string>().ShouldEndWith("Z");
             row.ToJsonString().ShouldNotContain("audit", Case.Insensitive);
             row.ToJsonString().ShouldNotContain("license", Case.Insensitive);
-            row.ToJsonString().ShouldNotContain("evidence", Case.Insensitive);
+            row.ToJsonString().ShouldNotContain("evidenceReference", Case.Insensitive);
+            row.ToJsonString().ShouldNotContain("placementId", Case.Insensitive);
         }
 
         foreach (var (id, _, status, fulfillment) in expected)
@@ -281,7 +294,7 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         {
             ("/v1/admin/commerce/organizations?name=Commerce&limit=1&cursor=" + Uri.EscapeDataString(altered), "altered"),
             ("/v1/admin/commerce/order-work-queue?cursor=" + Uri.EscapeDataString(searchCursor), "cross-operation"),
-            ("/v1/admin/commerce/order-work-queue?status=paid_not_ready&minAgeHours=24&maxAgeHours=24&limit=1&cursor=" + Uri.EscapeDataString(queueCursor), "changed-filter"),
+            ("/v1/admin/commerce/order-work-queue?status=awaiting_approval&minAgeHours=24&maxAgeHours=24&limit=1&cursor=" + Uri.EscapeDataString(queueCursor), "changed-filter"),
         })
         {
             var badCursor = await http.GetAsync(path, staff, ct).ConfigureAwait(true);
@@ -503,7 +516,7 @@ SELECT * FROM jsonb_populate_record(NULL::orders."Orders", (SELECT value FROM so
     private static Task<int> ActiveOrderAsync(OrdersHarness harness, Guid orderId, DateTimeOffset now, MutableClock clock, string placementId, CancellationToken ct) =>
         Db.ExecuteAsync(
             harness.Postgres.Orders.ConnectionString,
-            """UPDATE orders."Orders" SET "ApprovalStatus" = 2, "ApprovalActorId" = 'seed', "ApprovalReason" = 'seed', "ApprovalOccurredAt" = $2, "EvidenceRevision" = 1, "EvidencePlacementId" = $3, "EvidenceReference" = 'seed', "EvidenceRecordedAt" = $2, "FulfillmentStatus" = 3, "ProofEvidenceRevision" = 1, "ProofPlacementId" = $3, "ProofObservedAt" = $2, "DesiredRevision" = 1, "DesiredEnabled" = true, "LicenseState" = 2, "LicenseExpiresAt" = $4, "AppliedDesiredRevision" = 1 WHERE "Id" = $1""",
+            """UPDATE orders."Orders" SET "ApprovalStatus" = 2, "ApprovalActorId" = 'seed', "ApprovalReason" = 'seed', "ApprovalOccurredAt" = $2, "EvidenceRevision" = 1, "EvidencePlacementId" = $3, "EvidenceReference" = 'seed', "EvidenceRecordedAt" = $2, "FulfillmentStatus" = 3, "ProofEvidenceRevision" = 1, "ProofPlacementId" = $3, "ProofObservedAt" = $2, "DesiredRevision" = 1, "DesiredEnabled" = true, "DesiredNotAfter" = $4, "LicenseState" = 2, "LicenseExpiresAt" = $4, "AppliedDesiredRevision" = 1 WHERE "Id" = $1""",
             ct,
             orderId,
             now.AddMinutes(-5),
@@ -513,7 +526,7 @@ SELECT * FROM jsonb_populate_record(NULL::orders."Orders", (SELECT value FROM so
     private static Task<int> ExpiredProofAsync(OrdersHarness harness, Guid orderId, DateTimeOffset now, MutableClock clock, string placementId, CancellationToken ct) =>
         Db.ExecuteAsync(
             harness.Postgres.Orders.ConnectionString,
-            """UPDATE orders."Orders" SET "ApprovalStatus" = 2, "ApprovalActorId" = 'seed', "ApprovalReason" = 'seed', "ApprovalOccurredAt" = $2, "EvidenceRevision" = 1, "EvidencePlacementId" = $3, "EvidenceReference" = 'seed', "EvidenceRecordedAt" = $2, "FulfillmentStatus" = 3, "ProofEvidenceRevision" = 1, "ProofPlacementId" = $3, "ProofObservedAt" = $4, "DesiredRevision" = 1, "DesiredEnabled" = true, "LicenseState" = 2, "LicenseExpiresAt" = $5, "AppliedDesiredRevision" = 1 WHERE "Id" = $1""",
+            """UPDATE orders."Orders" SET "ApprovalStatus" = 2, "ApprovalActorId" = 'seed', "ApprovalReason" = 'seed', "ApprovalOccurredAt" = $2, "EvidenceRevision" = 1, "EvidencePlacementId" = $3, "EvidenceReference" = 'seed', "EvidenceRecordedAt" = $2, "FulfillmentStatus" = 3, "ProofEvidenceRevision" = 1, "ProofPlacementId" = $3, "ProofObservedAt" = $4, "DesiredRevision" = 1, "DesiredEnabled" = true, "DesiredNotAfter" = $5, "LicenseState" = 2, "LicenseExpiresAt" = $5, "AppliedDesiredRevision" = 1 WHERE "Id" = $1""",
             ct,
             orderId,
             now.AddMinutes(-5),
@@ -524,7 +537,7 @@ SELECT * FROM jsonb_populate_record(NULL::orders."Orders", (SELECT value FROM so
     private static Task<int> GrantPendingAsync(OrdersHarness harness, Guid orderId, DateTimeOffset now, MutableClock clock, string placementId, CancellationToken ct) =>
         Db.ExecuteAsync(
             harness.Postgres.Orders.ConnectionString,
-            """UPDATE orders."Orders" SET "ApprovalStatus" = 2, "ApprovalActorId" = 'seed', "ApprovalReason" = 'seed', "ApprovalOccurredAt" = $2, "EvidenceRevision" = 1, "EvidencePlacementId" = $3, "EvidenceReference" = 'seed', "EvidenceRecordedAt" = $2, "FulfillmentStatus" = 3, "ProofEvidenceRevision" = 1, "ProofPlacementId" = $3, "ProofObservedAt" = $4, "DesiredRevision" = 1, "DesiredEnabled" = true, "LicenseState" = 1, "LicenseExpiresAt" = $5, "AppliedDesiredRevision" = 1 WHERE "Id" = $1""",
+            """UPDATE orders."Orders" SET "ApprovalStatus" = 2, "ApprovalActorId" = 'seed', "ApprovalReason" = 'seed', "ApprovalOccurredAt" = $2, "EvidenceRevision" = 1, "EvidencePlacementId" = $3, "EvidenceReference" = 'seed', "EvidenceRecordedAt" = $2, "FulfillmentStatus" = 3, "ProofEvidenceRevision" = 1, "ProofPlacementId" = $3, "ProofObservedAt" = $4, "DesiredRevision" = 1, "DesiredEnabled" = true, "DesiredNotAfter" = $5, "LicenseState" = 1, "LicenseExpiresAt" = $5, "AppliedDesiredRevision" = 1 WHERE "Id" = $1""",
             ct,
             orderId,
             now.AddMinutes(-5),

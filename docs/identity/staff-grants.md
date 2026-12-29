@@ -8,7 +8,7 @@ a Keycloak role or follows organization membership.
 
 ## Storage and procedure
 
-The additive `orders."StaffGrants"` relation is keyed by the exact trusted
+The additive `orders_authorization."StaffGrants"` relation is keyed by the exact trusted
 admin issuer, the immutable staff subject, the canonical customer organization
 UUID and one operation permission: `CommerceOrdersRead`,
 `CommerceOrdersDecide` or `CommercePlacementRecord`. Orders reads the current
@@ -17,19 +17,21 @@ token. Each actor is capped at 32 distinct organizations; the procedure
 serializes grants per actor and rejects a 33rd organization atomically, and a
 read of an oversized set fails closed with `503 dependency_unavailable`.
 
-The Orders DB owner connection applies changes through the versioned
-transactional procedures added by the `AddStaffGrants` migration. They record
-the actor, reason or approval reference, action and resulting grant change in
-`orders."StaffGrantAudit"` in the same transaction. Execute privileges are
-revoked from `PUBLIC`; the Orders runtime login receives only `SELECT` on
-`orders."StaffGrants"` and cannot insert, update, delete or run the procedures.
+The Orders DB operator owner connection applies changes through the versioned
+transactional procedures added by the `AddOrdersStaffTenantGrants` migration.
+They record the actor, reason or approval reference, action and resulting grant
+change in `orders_authorization."StaffGrantAudit"` in the same transaction.
+Execute privileges are revoked from `PUBLIC`; the Orders runtime login receives
+schema `USAGE` and only `SELECT` on `orders_authorization."StaffGrants"`. It
+cannot read the audit table, insert, update, delete, change schema, own objects,
+or run the provisioning procedures.
 
-- `orders.grant_staff_permission(actor, reason, issuer, subject, tenant_id, permission)`
+- `orders_authorization.grant_staff_permission(actor, reason, issuer, subject, tenant_id, permission)`
   returns whether a new grant was inserted. Repeating an existing grant records
   an unchanged audit row and does not consume capacity.
-- `orders.revoke_staff_permission(actor, reason, issuer, subject, tenant_id, permission)`
+- `orders_authorization.revoke_staff_permission(actor, reason, issuer, subject, tenant_id, permission)`
   returns whether a grant was removed.
-- `orders.revoke_staff_subject(actor, reason, issuer, subject)` removes every
+- `orders_authorization.revoke_staff_subject(actor, reason, issuer, subject)` removes every
   grant for an offboarded principal and returns the number removed.
 
 The exact issuer is the configured `Commerce:Identity:AdminIssuer` value
@@ -39,9 +41,9 @@ UUID. Example operator call (pass values as bind parameters, never string
 interpolation):
 
 ```sql
-SELECT orders.grant_staff_permission($1, $2, $3, $4, $5, $6);
+SELECT orders_authorization.grant_staff_permission($1, $2, $3, $4, $5, $6);
 SELECT "Issuer", "Subject", "TenantId", "Permission"
-FROM orders."StaffGrants"
+FROM orders_authorization."StaffGrants"
 WHERE "Issuer" = $3 AND "Subject" = $4
 ORDER BY "TenantId", "Permission";
 ```
@@ -67,11 +69,11 @@ privileged request-path write, public entitlement endpoint or sync service.
 1. **Hold staff ingress.** The Commerce release owner holds both legacy staff
    routes and the new discovery routes before deploying the release.
 2. **Apply the additive migration.** The Orders DB operator runs the Orders
-   migration (`AddStaffGrants`). Existing orders and audit rows are preserved;
-   the migration creates no grants.
+   Host `--migrate` migration (`AddOrdersStaffTenantGrants`). Existing orders
+   and audit rows are preserved; the migration creates no grants.
 3. **Provision and verify the approved roster.** The Orders DB operator
    provisions each approved grant with `grant_staff_permission` and the Orders
-   owner verifies the committed `orders."StaffGrants"` rows and audit entries
+   owner verifies the committed `orders_authorization."StaffGrants"` rows and audit entries
    against the approval.
 4. **Deploy enforcement.** Deploy Orders with the staff grant guard active and
    verify allowed and denied requests for both legacy and discovery routes

@@ -1,11 +1,7 @@
 {
-  "kind": "candidateQueuePage",
+  "kind": "adminQueuePage",
   "pageClock": "2026-11-25T20:30:00Z",
-  "request": {
-    "status": "paid_not_ready",
-    "minAgeHours": 24,
-    "limit": 1
-  },
+  "request": { "status": "paid_not_ready", "minAgeHours": 24, "limit": 1 },
   "page": {
     "items": [
       {

@@ -74,7 +74,7 @@ public static class CommerceStaffGrants
     {
         var result = await ExecuteScalarAsync(
             ordersConnection,
-            "SELECT orders.grant_staff_permission($1, $2, $3, $4, $5, $6)",
+            "SELECT orders_authorization.grant_staff_permission($1, $2, $3, $4, $5, $6)",
             cancellationToken,
             actor,
             reason,
@@ -107,7 +107,7 @@ public static class CommerceStaffGrants
     {
         var result = await ExecuteScalarAsync(
             ordersConnection,
-            "SELECT orders.revoke_staff_permission($1, $2, $3, $4, $5, $6)",
+            "SELECT orders_authorization.revoke_staff_permission($1, $2, $3, $4, $5, $6)",
             cancellationToken,
             actor,
             reason,
@@ -132,7 +132,7 @@ public static class CommerceStaffGrants
     {
         var result = await ExecuteScalarAsync(
             ordersConnection,
-            "SELECT orders.revoke_staff_subject($1, $2, $3, $4)",
+            "SELECT orders_authorization.revoke_staff_subject($1, $2, $3, $4)",
             cancellationToken,
             FixtureActor,
             FixtureReason,
@@ -158,7 +158,7 @@ public static class CommerceStaffGrants
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         var command = connection.CreateCommand();
         await using var commandLifetime = command.ConfigureAwait(false);
-        command.CommandText = """SELECT "TenantId", "Permission" FROM orders."StaffGrants" WHERE "Issuer" = $1 AND "Subject" = $2 ORDER BY "TenantId", "Permission" """;
+        command.CommandText = """SELECT "TenantId", "Permission" FROM orders_authorization."StaffGrants" WHERE "Issuer" = $1 AND "Subject" = $2 ORDER BY "TenantId", "Permission" """;
         _ = command.Parameters.AddWithValue(issuer);
         _ = command.Parameters.AddWithValue(subject);
         var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
