@@ -46,6 +46,7 @@ const fixtureExample = new Map([
   ["example-order-pending-approval.json", [customer, "PendingApprovalOrder"]],
   ["example-order-approval-only.json", [customer, "ApprovalOnlyOrder"]],
   ["example-order-rejected.json", [customer, "RejectedOrder"]],
+  ["example-order-legacy-unresolved.json", [customer, "LegacyUnresolvedOrder"]],
   ["example-admin-orders-page.json", [admin, "AdminOrdersPage"]],
   ["example-admin-order-approved.json", [admin, "AdminOrderApproved"]],
   ["example-admin-order-verifying.json", [admin, "AdminOrderVerifying"]],
@@ -56,6 +57,7 @@ const fixtureExample = new Map([
   ["example-admin-order-approval-pending.json", [admin, "AdminOrderApprovalPending"]],
   ["example-admin-order-failed.json", [admin, "AdminOrderFailed"]],
   ["example-admin-order-rejected.json", [admin, "AdminOrderRejected"]],
+  ["example-admin-order-legacy-unresolved.json", [admin, "AdminOrderLegacyUnresolved"]],
   ["example-admin-decision-approve.json", [admin, "ApproveDecision"]],
   ["example-admin-decision-reject.json", [admin, "RejectDecision"]],
   ["example-admin-placement-evidence.json", [admin, "RecordPlacementEvidence"]],
@@ -123,5 +125,110 @@ test("unmounted customer examples conform to CustomerOrder", () => {
     "ApprovalOnlyOrder",
   ]) {
     assert.ok(valid(customer.components.examples[name].value), ajv.errorsText(valid.errors));
+  }
+});
+test("product-family additions keep old payloads valid and reject bad values", () => {
+  const customerOrder = schema(customer, "CustomerOrder");
+  const createOrderResponse = schema(customer, "CreateOrderResponse");
+  const adminOrder = schema(admin, "AdminOrder");
+  const catalogResponse = schema(customer, "CatalogResponse");
+  const createOrderRequest = schema(customer, "CreateOrderRequest");
+  const oldCustomerOrder = structuredClone(customer.components.examples.SharedActiveOrder.value);
+  delete oldCustomerOrder.offerId;
+  delete oldCustomerOrder.productFamilyId;
+  assert.ok(
+    customerOrder(oldCustomerOrder),
+    "an old CustomerOrder payload without the optional fields still validates",
+  );
+  assert.ok(
+    createOrderResponse({ order: oldCustomerOrder, checkoutUrl: null }),
+    "an old checkout payload without the optional order fields still validates",
+  );
+  const oldAdminOrder = structuredClone(admin.components.examples.AdminOrderApproved.value);
+  delete oldAdminOrder.offerId;
+  delete oldAdminOrder.productFamilyId;
+  assert.ok(
+    adminOrder(oldAdminOrder),
+    "an old AdminOrder payload without the optional fields still validates",
+  );
+  const oldOffer = {
+    offerId: "postgres-shared-monthly",
+    tier: "shared",
+    displayName: "Shared PostgreSQL",
+    basePrice: { amountMinor: 1000, currency: "USD" },
+    addOns: [
+      {
+        code: "replicaReadAccess",
+        displayName: "Read replica access",
+        price: { amountMinor: 500, currency: "USD" },
+      },
+    ],
+  };
+  assert.ok(
+    catalogResponse({ offers: [oldOffer] }),
+    "an old catalog payload without productFamilyId still validates",
+  );
+  assert.ok(
+    adminOrder({
+      ...oldAdminOrder,
+      offerId: "postgres-shared-monthly",
+      productFamilyId: "postgresql",
+    }),
+    "a new AdminOrder payload with original offer and family validates",
+  );
+  for (const [label, value] of [
+    ["uppercase family", "PostgreSQL"],
+    ["underscore family", "postgres_ql"],
+    ["overlong family", `a${"b".repeat(64)}`],
+    ["null family", null],
+  ]) {
+    assert.equal(
+      customerOrder({ ...oldCustomerOrder, productFamilyId: value }),
+      false,
+      `${label} is rejected by the productFamilyId contract`,
+    );
+    assert.match(ajv.errorsText(customerOrder.errors), /productFamilyId/u);
+  }
+  for (const [label, value] of [
+    ["empty offerId", ""],
+    ["overlong offerId", "o".repeat(65)],
+  ]) {
+    assert.equal(
+      customerOrder({ ...oldCustomerOrder, offerId: value }),
+      false,
+      `${label} is rejected by the offerId contract`,
+    );
+    assert.match(ajv.errorsText(customerOrder.errors), /offerId/u);
+  }
+  assert.equal(
+    createOrderRequest({ basketRevision: 1, productFamilyId: "postgresql" }),
+    false,
+    "customer order requests cannot supply productFamilyId",
+  );
+});
+test("invalid product-family values and legacy unresolved fixtures are explicit", () => {
+  const offerSchema = schema(customer, "Offer");
+  const offer = structuredClone(readJson("example-catalog.json").response.offers[0]);
+  assert.ok(offerSchema(offer), ajv.errorsText(offerSchema.errors));
+  offer.productFamilyId = "PostgreSQL";
+  assert.equal(offerSchema(offer), false, "invalid catalog productFamilyId is rejected");
+  assert.match(ajv.errorsText(offerSchema.errors), /productFamilyId/u);
+
+  const orderSchema = schema(customer, "CustomerOrder");
+  const order = structuredClone(readJson("example-order-shared-active.json").order);
+  order.productFamilyId = null;
+  assert.equal(orderSchema(order), false, "null order productFamilyId is rejected");
+  assert.match(ajv.errorsText(orderSchema.errors), /productFamilyId/u);
+
+  const legacyCases = [
+    ["example-order-legacy-unresolved.json", customer, "CustomerOrder"],
+    ["example-admin-order-legacy-unresolved.json", admin, "AdminOrder"],
+  ];
+  for (const [file, document, schemaName] of legacyCases) {
+    const legacyOrder = readJson(file).order;
+    assert.equal(legacyOrder.offerId, "postgres-shared-annual");
+    assert.equal(Object.hasOwn(legacyOrder, "productFamilyId"), false);
+    const valid = schema(document, schemaName);
+    assert.ok(valid(legacyOrder), `${file}: ${ajv.errorsText(valid.errors)}`);
   }
 });

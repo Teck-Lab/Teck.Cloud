@@ -3,6 +3,8 @@
   "order": {
     "orderId": "4b5c6d7e-8fa0-4b3c-9d4e-5f60718293a4",
     "subscriptionId": "6c7d8e9f-a0b1-4c4d-8e5f-60718293a4b5",
+    "offerId": "postgres-dedicated-monthly",
+    "productFamilyId": "postgresql",
     "tier": "dedicated",
     "addOnCodes": [],
     "total": { "amountMinor": 3000, "currency": "USD" },
