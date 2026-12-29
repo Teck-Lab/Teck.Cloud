@@ -4,12 +4,14 @@ The Commerce AppHost binds temporary loopback endpoints. Multica expands only th
 
 ## Decisions
 
-Use one foreground environment, a private Caddy entry point and two independently reserved host groups. Each group is owned for the lifetime of the launch. Fixed first-level names avoid wildcard DNS, zone credentials in tasks and subpath rewrites. Route only the declared browser origins, with private backchannels for identity. Keep the existing commerce profile, validation and service graph. Development staff password-only mode remains loopback-only.
+Each foreground command holds a connection to a checkout-specific local supervisor. The last disconnect shuts down its isolated AppHost. Each UI has an independent start request and readiness marker. Aspire starts its gateway and migration, waits for gateway health and verifies the sign-in page. Reopening the UI reuses the migrated database. Ordinary Commerce runs still start everything.
+
+The Multica port identifies a temporary entry link. Its only response is a redirect to a fixed surface of a randomly named run. One private TLS listener routes validated hostnames to worker Unix sockets. Keycloak clients use the same issuer via worker DNS. Keep dashboard credentials on the internal hop. The browser uses the enrolled device's Gateway DNS override and private /32 route. No worker task receives DNS credentials.
 
 ## Risks and rollback
 
-Cloudflare must validate Access before forwarding. Treat preview operators as trusted developers because the dashboard contains sensitive controls. Scope to the remote worker. Stop environments and disable the connector before removing routes.
+The shared worker is a trusted development boundary. The dashboard contains sensitive controls. Stop the new environments and revert the sidebar declaration and launcher together if needed. Keep the existing protected connector for older branches during rollout.
 
 ## Verification plan
 
-Check both dashboard slots, their application links, staff MFA and independent cleanup. Verify signed-out visitors and nonmembers cannot reach any preview. Confirm the issue's Deliverables show the verified UI without secrets.
+On the proposed revision run the Node launcher tests, AppHost unit tests and strict OpenSpec validation. Check the companion OpenTofu mock plans and Compose configuration. Before rollout, verify an unknown hostname returns 404 over WARP, public DNS has no address and an unauthorized enrolled device is denied. On a disposable worker checkout test each UI alone and both together, check real sign-in, MFA, copy/paste and hot reload, then close one UI and finally the last environment. Verify another checkout stays available and stale run hosts fail. Keep screenshots free of secrets.

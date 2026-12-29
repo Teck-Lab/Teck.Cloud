@@ -11,6 +11,18 @@ namespace AppHost.UnitTests;
 /// <summary>Verifies shared identity inputs and generated development credentials without starting containers.</summary>
 public sealed class IdentityCompositionTests
 {
+    /// <summary>Private origins are single labels under the wildcard and cannot inject a hostname.</summary>
+    [Fact]
+    public void PrivateOrigins()
+    {
+        var preview = Preview.ForSlot("0123456789abcdef", Path.GetTempPath());
+        preview.Identity.ShouldBe("https://auth-0123456789abcdef.dev.tecklab.dk");
+        preview.Origin("admin-gateway").ShouldBe("https://admin-api-0123456789abcdef.dev.tecklab.dk");
+        preview.Origin("storefront").ShouldBe("https://store-0123456789abcdef.dev.tecklab.dk");
+        _ = Should.Throw<InvalidOperationException>(() => Preview.ForSlot("0123456789abc.de", Path.GetTempPath()));
+        _ = Should.Throw<InvalidOperationException>(() => Preview.ForSlot("3", Path.GetTempPath()));
+    }
+
     /// <summary>Only the assigned identity host needs a loopback TLS certificate.</summary>
     [Fact]
     public void PreviewCertificateNames()

@@ -75,3 +75,14 @@ test("rejects foreign, insecure or malformed upstream data", () => {
     assert.throws(() => render(options, { ...routes, ...change }, dashboard));
   assert.throws(() => render(options, routes, "https://localhost:17000/"));
 });
+
+test("WARP uses an isolated private socket without public or legacy listeners", () => {
+  const id = "0123456789abcdef";
+  const config = render(preview("41000", "dev.tecklab.dk", id), routes, dashboard);
+  assert.match(config, /bind unix\/\/run\/teck-preview\/warp-0123456789abcdef\.sock/);
+  assert.match(config, /admin-api-0123456789abcdef\.dev\.tecklab\.dk/);
+  assert.doesNotMatch(config, /slot-|entry-|bind 127|preview\.tecklab\.dk|tls_insecure/);
+  assert.throws(() => preview("41000", "tecklab.dk", id));
+  assert.throws(() => preview("41000", "dev.tecklab.dk", 1));
+  assert.throws(() => preview("41000", "dev.tecklab.dk", "../evil"));
+});

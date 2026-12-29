@@ -2,11 +2,11 @@
 
 ### Requirement: Review an isolated preview
 
-The system SHALL open a running checkout's Aspire dashboard through an authenticated Multica link without storing dashboard tokens in the issue.
+The system SHALL open a running checkout's Aspire dashboard through an authenticated private Multica link without storing dashboard tokens in the issue.
 
 #### Scenario: Authorized review
 
-- **WHEN** a reviewer opens the dashboard in their browser after Access authentication
+- **WHEN** a reviewer opens the dashboard in their browser on an authorized WARP device with both UIs active
 - **THEN** the dashboard links reach the checkout's storefront, admin, identity and API documentation using HTTPS, with staff assurance and tenant checks intact
 
 #### Scenario: Anonymous request
@@ -18,10 +18,20 @@ The system SHALL open a running checkout's Aspire dashboard through an authentic
 
 A preview SHALL release only its own routes and resources when stopped or expired.
 
-#### Scenario: Capacity exhausted
+#### Scenario: Start a UI independently
 
-- **WHEN** two slots are already occupied and another launch is requested
-- **THEN** the new launch fails without replacing either existing environment
+- **WHEN** a user starts Admin or Storefront alone
+- **THEN** the backend, selected gateway and UI start without starting the other gateway or UI
+
+#### Scenario: Share a checkout
+
+- **WHEN** the other UI or Backend is started in the same checkout
+- **THEN** the environments share one backend until the last environment stops
+
+#### Scenario: Run multiple checkouts
+
+- **WHEN** another checkout starts with worker capacity available
+- **THEN** it gets fresh private hostnames without a preallocated slot
 
 #### Scenario: Stop one preview
 

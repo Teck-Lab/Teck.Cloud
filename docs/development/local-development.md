@@ -162,15 +162,25 @@ If you stop after a successful test, cancel any recurring test subscriptions
 from the Stripe sandbox dashboard. The [manual CI smoke test](../delivery/ci.md#stripe-sandbox)
 uses a separate account.
 
+## Start only the Commerce applications you need
+
+Use the usual Commerce prerequisites, including the Aspire CLI, development certificate, dependencies and container runtime. Run each command in its own terminal from the checkout root.
+
+| Local command            | Multica environment | What starts                                                                      |
+| ------------------------ | ------------------- | -------------------------------------------------------------------------------- |
+| `bun run dev:backend`    | `backend`           | Infrastructure, identity, Orders, Licensing, migrations and the Aspire dashboard |
+| `bun run dev:admin`      | `admin`             | Shared backend, Admin auth migration, Admin Gateway and Admin                    |
+| `bun run dev:storefront` | `storefront`        | Shared backend, customer auth migration, Customer Gateway and Storefront         |
+
+The first command launches an isolated AppHost. Later commands in that checkout share the same data and credentials. Stop a command to release its application pair. The last command shuts the stack down. Keep Backend running to preserve the same session while switching UIs. Use `aspire ps` locally for the dashboard. The existing `bun run dev` still launches everything. Stop it before using the independent commands in the same checkout.
+
 ## Remote Commerce preview in Multica
 
-Use the full Coolify worker and the trusted issue checkout. Check `multica env list` and reuse that checkout's running instance. When a remote dashboard is needed, start **Aspire Dashboard** in the issue sidebar or use `multica env start aspire`. The launcher restores locked dependencies, builds the theme and starts Commerce.
+Use a trusted checkout on the full WARP-enabled worker. Check `multica env list` and reuse running environments. Start the desired UI from the sidebar or run `multica env start admin` or `multica env start storefront`. The worker restores locked dependencies and builds the theme. Start `backend` separately to open the dashboard for the same run. Dashboard links for stopped pairs need their environment started first.
 
-Open **Aspire Dashboard** through the sidebar and sign in to Cloudflare Access with a GitHub account in Teck-Lab. Dashboard links open Storefront, Admin, Keycloak and Scalar in your own browser. Detected `localhost` links point to the worker. Use the seeded development accounts above and **Enroll staff MFA** before the first staff sign-in. Use disposable data only. Both slots and their developer controls are available to authorized members.
+Enroll the reviewing device with GitHub in Cloudflare One Client and use Traffic and DNS mode. Open the private HTTPS sidebar link in a browser using the system resolver. Worker localhost links are internal. Use disposable data, the seeded accounts above and **Enroll staff MFA** before staff sign-in. Attach verified UI screenshots to Deliverables. Keep credentials, enrollment codes, dashboard tokens and generated configuration out of screenshots and comments.
 
-For UI review, attach screenshots of the verified application states to the Multica issue as deliverables. Keep credentials, enrollment codes, dashboard tokens and generated configuration out of screenshots and comments.
-
-Two checkouts can run at once. A third launch leaves both running environments alone. Stop your own environment after review or let it expire after four hours. Close stale tabs before reopening through the sidebar because later previews reuse hostnames and ports. Local `bun run dev` needs no tunnel.
+Each environment expires after four hours. Stop only your own environments. Capacity depends on worker resources. Each run has fresh hostnames and a shared issuer. Reopen from the sidebar after a restart. Never publish a public fallback when private DNS or Access fails.
 
 ## Infrastructure-only resource contract (`bun run dev:infra`)
 
