@@ -185,6 +185,7 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
             .ToArray();
         var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffReadOnly, ct).ConfigureAwait(true);
         var customerToken = (await keycloak.CustomerTokenAsync(keycloak.CustomerC, ct).ConfigureAwait(true)).AccessToken;
+        var dedicatedCustomerToken = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, ct).ConfigureAwait(true)).AccessToken;
         using var admin = new CommerceHttp(stack.AdminGatewayAddress);
         using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
         var staffPath = "/v1/admin/commerce/tenants/" + keycloak.TenantTwoId.ToString("D") + "/catalog";
@@ -219,6 +220,48 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
             ct).ConfigureAwait(true);
         AssertCatalogUnavailable(addOnOverflow);
         addOnOverflow.Body.ShouldNotContain(CommerceTestConfiguration.DedicatedOfferId, Case.Insensitive);
+
+        var overlongOfferId = new string('o', 65);
+        await stack.Orders.RestartAsync(
+            [
+                .. baseArgs,
+                .. SingleOfferArguments("fixture-overlong-valid", "Valid fixture offer"),
+                .. SingleOfferArguments(overlongOfferId, "Overlong fixture offer", index: 1),
+            ],
+            ct).ConfigureAwait(true);
+        var overlongIdCatalog = await admin.GetAsync(staffPath, staffToken, ct).ConfigureAwait(true);
+        AssertCatalogUnavailable(overlongIdCatalog);
+        overlongIdCatalog.Body.ShouldNotContain(overlongOfferId, Case.Insensitive);
+        overlongIdCatalog.Body.ShouldNotContain("fixture-overlong-valid", Case.Insensitive);
+        var validStillSelectable = await CommerceFlow.PutBasketAsync(customer, customerToken, "fixture-overlong-valid", [], ct).ConfigureAwait(true);
+        validStillSelectable.Selected.ShouldBeTrue();
+        validStillSelectable.TotalMinor.ShouldBe(1_000L);
+
+        var overlongOfferName = new string('n', 121);
+        await stack.Orders.RestartAsync([.. baseArgs, .. SingleOfferArguments("fixture-overlong-name", overlongOfferName)], ct).ConfigureAwait(true);
+        var overlongNameCatalog = await admin.GetAsync(staffPath, staffToken, ct).ConfigureAwait(true);
+        AssertCatalogUnavailable(overlongNameCatalog);
+        overlongNameCatalog.Body.ShouldNotContain(overlongOfferName, Case.Insensitive);
+        var overlongNameSelection = await CommerceFlow.PutBasketAsync(customer, customerToken, "fixture-overlong-name", [], ct).ConfigureAwait(true);
+        overlongNameSelection.Selected.ShouldBeTrue();
+        overlongNameSelection.TotalMinor.ShouldBe(1_000L);
+
+        var overlongAddOnName = new string('a', 121);
+        await stack.Orders.RestartAsync([.. baseArgs, .. DedicatedAddOnArguments(1, overlongAddOnName)], ct).ConfigureAwait(true);
+        var overlongAddOnCatalog = await admin.GetAsync(
+            "/v1/admin/commerce/tenants/" + keycloak.TenantOneId.ToString("D") + "/catalog",
+            staffToken,
+            ct).ConfigureAwait(true);
+        AssertCatalogUnavailable(overlongAddOnCatalog);
+        overlongAddOnCatalog.Body.ShouldNotContain(overlongAddOnName, Case.Insensitive);
+        var overlongAddOnSelection = await CommerceFlow.PutBasketAsync(
+            customer,
+            dedicatedCustomerToken,
+            CommerceTestConfiguration.DedicatedOfferId,
+            [CommerceTestConfiguration.ReplicaAddOnCode],
+            ct).ConfigureAwait(true);
+        overlongAddOnSelection.Selected.ShouldBeTrue();
+        overlongAddOnSelection.TotalMinor.ShouldBe(3_500L);
 #pragma warning restore MA0051
     }
 
@@ -494,7 +537,7 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         return arguments;
     }
 
-    private static List<string> DedicatedAddOnArguments(int addOns)
+    private static List<string> DedicatedAddOnArguments(int addOns, string? firstAddOnDisplayName = null)
     {
         var arguments = new List<string>
         {
@@ -509,11 +552,27 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         {
             var prefix = "--CommerceOrders:Catalog:Offers:0:AddOns:" + index.ToString(CultureInfo.InvariantCulture) + ":";
             arguments.Add(prefix + "Code=" + CommerceTestConfiguration.ReplicaAddOnCode);
-            arguments.Add(prefix + "DisplayName=Fixture replica " + index.ToString(CultureInfo.InvariantCulture));
+            arguments.Add(prefix + "DisplayName=" + (index == 0 && firstAddOnDisplayName is not null
+                ? firstAddOnDisplayName
+                : "Fixture replica " + index.ToString(CultureInfo.InvariantCulture)));
             arguments.Add(prefix + "AmountMinor=500");
         }
 
         return arguments;
+    }
+
+    private static List<string> SingleOfferArguments(string offerId, string displayName, int index = 0)
+    {
+        var prefix = "--CommerceOrders:Catalog:Offers:" + index.ToString(CultureInfo.InvariantCulture) + ":";
+        return
+        [
+            "--CommerceOrders:Catalog:Currency=USD",
+            prefix + "OfferId=" + offerId,
+            prefix + "ProductFamilyId=" + CommerceTestConfiguration.FixtureProductFamilyId,
+            prefix + "Tier=shared",
+            prefix + "DisplayName=" + displayName,
+            prefix + "AmountMinor=1000",
+        ];
     }
 
     private static string OfferId(int index) => "fixture-shared-" + index.ToString("D2", CultureInfo.InvariantCulture);

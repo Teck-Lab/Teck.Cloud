@@ -6,8 +6,8 @@ gRPC contracts, and the durable `commerce.license-desired.v1` and
 `commerce.license-state.v1` RabbitMQ events. [Customer](http/v1/customer.openapi.yaml) and
 [admin](http/v1/admin.openapi.yaml) use OpenAPI 3.1. The
 [event schemas](events/v1/) use JSON Schema draft 2020-12. [Fixtures](examples/v1/) are
-checked by `tools/commerce-contract.test.mjs`; the frozen error wire map and the
-paging reread example are checked by `tools/commerce-wire.test.mjs`.
+checked by [transport tests](../README.md#verify-from-the-repository-root).
+[Wire tests](http/wire.test.mjs) cover the frozen error map and paging reread.
 
 For the service implementation follow the [service layout](../../docs/architecture/service-structure.md#layout).
 Problem examples illustrate the shape. Match errors by HTTP status and stable
@@ -350,7 +350,7 @@ Each stable HTTP code is frozen to exactly one gRPC status/code pair:
 
 This table is the normative wire map; `customer.openapi.yaml` mirrors it as the
 document-level `x-commerce-error-wire` extension and
-`tools/commerce-wire.test.mjs` executes it. Orders owns the public HTTP
+[Wire tests](http/wire.test.mjs) execute it. Orders owns the public HTTP
 [operation contracts](http/v1/edge-and-service-http.md#62-layer-behavior). The gateway
 streams the service response, including Problem Details extensions, without
 interpreting the body. Public validation failures can include an `errors`
@@ -419,22 +419,17 @@ validate closed response schemas.
 
 ## Verification and fixtures
 
-`bun run test:tooling` runs `tools/commerce-contract.test.mjs`, which executes
-`tools/verify-commerce-contract.mjs` and rejects mutations of the checked-in
-contract. It validates both OpenAPI documents, every JSON example, the two event
-schemas, the protobuf structure and the license verification matrix, then compiles
-both protos:
+Run `bun run verify:contracts` for affected inputs or `bun run verify:contracts:all`
+for all domains. HTTP tests check the published v1 structure, examples, routes,
+order history and access boundaries. Event tests cover licensing scenarios.
+The gRPC tests build the locked schema harness and inspect the compiled descriptors.
 
-```bash
-dotnet build contracts/commerce/grpc/v1/Commerce.Contract.Protos.csproj -p:RestoreLockedMode=true
-```
-
-`bun run test:tooling` also runs `tools/commerce-wire.test.mjs`, which reads the
+[Wire tests](http/wire.test.mjs) read the
 `x-commerce-error-wire` and `x-commerce-paging-example` extensions from
-`customer.openapi.yaml`, compares the error map with this README's table,
-executes the phase-aware fail-closed resolver for every error class, including
+`customer.openapi.yaml`, compare the error map with this README's table,
+execute the phase-aware fail-closed resolver for every error class, including
 the pairs that share an HTTP status and the `initial`-versus-`confirmation`
-Licensing `NOT_FOUND` split, and replays the paging example to prove fixed
+Licensing `NOT_FOUND` split, and replay the paging example to prove fixed
 membership, the B-then-A reorder and the unchanged original cursor.
 
 `Commerce.Contract.Protos.csproj` references the central `Grpc.Tools` and

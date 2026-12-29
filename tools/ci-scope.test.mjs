@@ -276,7 +276,7 @@ test("preview scripts, tooling tests and prose do not start backend or identity 
   }
 });
 
-test("candidate contracts select the verifier without selecting backend consumers", () => {
+test("candidate contracts select their transport without selecting backend consumers", () => {
   const files = [
     "contracts/commerce/http/v1/admin-workspace.candidate.openapi.yaml",
     "contracts/commerce/examples/v1/candidate-admin-workspace-empty.json",
@@ -288,10 +288,9 @@ test("candidate contracts select the verifier without selecting backend consumer
       { encoding: "utf8" },
     ),
   );
-  assert.deepEqual(
-    projects.filter((name) => name !== "teck-cloud"),
-    ["check-commerce-contract"],
-  );
+  assert.deepEqual(projects.filter((name) => name !== "teck-cloud").sort(), [
+    "commerce-contracts-http",
+  ]);
 });
 
 const unit = "tests/unit/Core/Core.csproj";
@@ -309,7 +308,7 @@ test("Nx test targets select only affected owners, including custom project name
     affectedTests([orders, commerce], "test:integration", graph, new Set(names));
   assert.deepEqual(integration(["Host", "custom-commerce"]), [commerce]);
   assert.deepEqual(integration(["Orders"]), [orders]);
-  assert.deepEqual(integration(["teck-cloud", "check-commerce-contract"]), []);
+  assert.deepEqual(integration(["teck-cloud", "commerce-contracts-http"]), []);
   assert.deepEqual(integration([]), []);
   assert.deepEqual(affectedTests([unit], "test", nodes, new Set(["Core"])), [unit]);
   assert.throws(() => integration([], { ...nodes, duplicate: nodes.Core }), /Ambiguous/);

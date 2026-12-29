@@ -96,6 +96,8 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
         await ExecuteAsync(static sql => sql.CommandText = OrdersRow).ConfigureAwait(false);
     }
 
+    internal Task SeedLegacyMessagingAsync() => SeedAsync(Schema);
+
     internal async Task CreateAsync()
     {
         var connection = new NpgsqlConnection(endpoint.AdminConnectionString);

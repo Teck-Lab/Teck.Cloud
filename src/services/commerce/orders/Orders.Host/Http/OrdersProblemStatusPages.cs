@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Microsoft.Kiota.Abstractions;
+using SharedKernel.Infrastructure.MultiTenancy;
 using StackExchange.Redis;
 using ZiggyCreatures.Caching.Fusion;
 
@@ -75,6 +76,7 @@ public static class OrdersProblemStatusPages
                 or TimeoutException
                 or ApiException
                 or RedisException
+                or TenantDirectoryUnavailableException
                 or FusionCacheBackplaneException
                 or FusionCacheDistributedCacheException
                 or FusionCacheDistributedLockerException

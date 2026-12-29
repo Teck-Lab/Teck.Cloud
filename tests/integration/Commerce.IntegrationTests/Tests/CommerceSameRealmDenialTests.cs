@@ -271,6 +271,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         AssertMarkedCatalogDenied(umaDenied, umaMarker, "UMA denial");
 
         // Tenant denial: the authenticated read role cannot establish the fixture-owned disabled organization.
+        readOrders = await CommerceFlow.AdminOrdersTokenAsync(keycloak, readPrimary, cancellationToken).ConfigureAwait(true);
         var (tenantDenied, tenantMarker) = await stack.CatalogDispatch.SendMarkedAsync(
             orders,
             HttpMethod.Get,
@@ -281,6 +282,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         AssertMarkedCatalogDenied(tenantDenied, tenantMarker, "disabled tenant");
 
         // Authorized control: one real query dispatch per active tenant, with tenant-specific offers.
+        readOrders = await CommerceFlow.AdminOrdersTokenAsync(keycloak, readPrimary, cancellationToken).ConfigureAwait(true);
         var (tenantOneResponse, tenantOneMarker) = await stack.CatalogDispatch.SendMarkedAsync(
             orders,
             HttpMethod.Get,
@@ -300,6 +302,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             string.Equals((string?)offer!["offerId"], CommerceTestConfiguration.SharedOfferId, StringComparison.Ordinal)
             && string.Equals((string?)offer["productFamilyId"], CommerceTestConfiguration.FixtureProductFamilyId, StringComparison.Ordinal));
 
+        readOrders = await CommerceFlow.AdminOrdersTokenAsync(keycloak, readPrimary, cancellationToken).ConfigureAwait(true);
         var (tenantTwoResponse, tenantTwoMarker) = await stack.CatalogDispatch.SendMarkedAsync(
             orders,
             HttpMethod.Get,
@@ -335,6 +338,12 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         AssertSanitizedUnavailable(direct, "direct Orders dependency failure");
         var proxied = await admin.GetAsync(path, staffToken, cancellationToken).ConfigureAwait(true);
         AssertSanitizedUnavailable(proxied, "Admin proxy dependency failure");
+        failingDirectory.UseDirectoryUnavailable();
+        staffOrdersToken = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(true);
+        var directoryDirect = await orders.GetAsync(path, staffOrdersToken, cancellationToken).ConfigureAwait(true);
+        AssertSanitizedUnavailable(directoryDirect, "direct Orders directory failure");
+        var directoryProxied = await admin.GetAsync(path, staffToken, cancellationToken).ConfigureAwait(true);
+        AssertSanitizedUnavailable(directoryProxied, "Admin proxy directory failure");
         stack.TenantDirectoryOverride.ShouldBeSameAs(failingDirectory);
     }
 #pragma warning restore MA0051
@@ -346,8 +355,10 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         response.IsProblem().ShouldBeTrue(because + " must return Problem Details");
         response.Code().ShouldBe(CommerceErrorCodes.DependencyUnavailable, because);
         response.Body.ShouldNotContain("fixture-directory-failure", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-directory-unavailable", Case.Insensitive);
         response.Body.ShouldNotContain("fixture-cache-failure", Case.Insensitive);
         response.Body.ShouldNotContain("fixture-redis-failure", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-inner-failure", Case.Insensitive);
         response.Body.ShouldNotContain(CommerceTestConfiguration.SharedOfferId, Case.Insensitive);
     }
 
@@ -1486,9 +1497,20 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
 
     private sealed class FailingTenantDirectory : ITenantDirectory
     {
+        private volatile bool directoryUnavailable;
+
+        public void UseDirectoryUnavailable() => directoryUnavailable = true;
+
         public Task<bool> IsActiveAsync(string tenantId, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (directoryUnavailable)
+            {
+                throw new TenantDirectoryUnavailableException(
+                    "fixture-directory-unavailable",
+                    new InvalidOperationException("fixture-inner-failure"));
+            }
+
             throw new InvalidOperationException(
                 "fixture-directory-failure",
                 new ZiggyCreatures.Caching.Fusion.FusionCacheDistributedCacheException(

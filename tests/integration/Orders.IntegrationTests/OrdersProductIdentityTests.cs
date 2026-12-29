@@ -130,7 +130,8 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
         var standard = harness.Arguments();
         try
         {
-            await harness.RestartOrdersAsync([.. standard, "--CommerceOrders:ProviderWork:ScanIntervalSeconds=3600"], ct).ConfigureAwait(true);
+            harness.HoldProviderWork();
+            await harness.RestartOrdersAsync(standard, ct).ConfigureAwait(true);
             using var http = harness.Http();
             var account = harness.Keycloak.CustomerA;
             var otherAccount = harness.Keycloak.CustomerB;
@@ -170,7 +171,12 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
             // A saved basket selection can outlive the retired offer without rewriting its stored selection.
             var savedBasket = await OrdersFlow.PutBasketAsync(http, otherCustomer, CommerceTestConfiguration.DedicatedOfferId, [], ct).ConfigureAwait(true);
 
-            // The first replay happens before provider work can bind a session or resolve a current catalog price.
+            // The fixture fence holds provider work so the first replay observes the pre-provider state.
+            (await Db.ScalarAsync(
+                harness.Postgres.Orders.ConnectionString,
+                "SELECT count(*) FROM orders.\"ReconciliationJobs\" WHERE \"OrderId\" = $1 AND \"LeaseToken\" IS NOT NULL",
+                ct,
+                orderId).ConfigureAwait(true)).ShouldBe(0, "provider work must not claim the order before the pre-provider replay");
             OrdersFlow.TryProviderState(harness, orderId).ShouldBeNull();
             var replayBeforeProvider = await http.PostAsync(
                 "/v1/commerce/orders",
@@ -218,7 +224,8 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
                 ct).ConfigureAwait(true);
             replayAfterRetirement.Status.ShouldBe(HttpStatusCode.Created, replayAfterRetirement.Body);
 
-            // Outstanding provider work still resolves the retained price mapping and binds the session.
+            // Release provider work only after the pre-provider replays; the retired catalog keeps its price mapping.
+            harness.ReleaseProviderWork();
             var boundSession = await OrdersFlow.AwaitBoundProviderSessionAsync(harness, orderId, ct).ConfigureAwait(true);
             boundSession.ShouldNotBeNullOrWhiteSpace();
             OrdersFlow.TryProviderState(harness, orderId)!.AmountMinor.ShouldBe(3_000L);
@@ -262,6 +269,7 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
         }
         finally
         {
+            harness.ReleaseProviderWork();
             using var restore = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             await harness.RestartOrdersAsync(harness.Arguments(), restore.Token).ConfigureAwait(true);
         }

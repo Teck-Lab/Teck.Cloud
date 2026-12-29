@@ -1,3 +1,4 @@
+import { messageText } from "#message-text";
 import { type KcContext } from "../KcContext";
 import { useI18n } from "../i18n";
 import { KcCard, KcButton, KcAlert } from "../components";
@@ -15,8 +16,7 @@ export default function InfoPage({ kcContext }: { kcContext: Extract<KcContext, 
 
     // Set document title
     useEffect(() => {
-        const titleText = typeof title === "string" ? title.replace(/<[^>]*>/g, "") : title;
-        document.title = titleText || "Information";
+        document.title = messageText(title) || "Information";
     }, [title]);
 
     return (

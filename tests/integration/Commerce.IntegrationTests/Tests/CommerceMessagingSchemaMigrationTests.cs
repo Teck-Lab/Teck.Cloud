@@ -9,8 +9,10 @@ using Npgsql;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Persistence.Database;
 using Shouldly;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Billing;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetCustomerOrder.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Application.Orders.ReadModels;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Settings;
@@ -55,7 +57,7 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
 
     private const string OldOrderValues =
         "$1, '', 0, NULL, NULL, " +
-        "NULL, 0, '{}', 0, " +
+        "NULL, 0, $11, 0, " +
         "NULL, NULL, NULL, " +
         "NULL, NULL, NULL, NULL, " +
         "NULL, NULL, NULL, " +
@@ -71,7 +73,7 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         "NULL, $5, NULL, NULL, " +
         "NULL, NULL, 1, $6, $7, " +
         "$8, $9, $3, $10, NULL, NULL, " +
-        "NULL, NULL";
+        "NULL, $12";
 
     private const string OldOrderInsert = "INSERT INTO orders.\"Orders\" (" + OldOrderColumns + ") VALUES (" + OldOrderValues + ");";
 
@@ -494,7 +496,23 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
             createdAt: "2026-01-15T12:00:00Z",
             providerKey: "checkout-11111111",
             deadline.Token).ConfigureAwait(true)).ShouldBe(1);
+        await database.SeedLegacyMessagingAsync().ConfigureAwait(true);
+        var purchaseBefore = (await PurchaseFactsAsync(database, preUpgradeOrder, deadline.Token).ConfigureAwait(true)).ShouldNotBeNull();
+        var purchaseObject = JsonNode.Parse(purchaseBefore)!.AsObject();
+        purchaseObject["TenantId"]!.GetValue<string>().ShouldBe(MigrationTenant);
+        purchaseObject["SubjectId"]!.GetValue<string>().ShouldBe(MigrationSubject);
+        purchaseObject["OfferId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.SharedOfferId);
+        purchaseObject["Tier"]!.GetValue<int>().ShouldBe(1);
+        purchaseObject["TotalAmountMinor"]!.GetValue<long>().ShouldBe(1_000L);
+        purchaseObject["Currency"]!.GetValue<string>().ShouldBe("USD");
+        purchaseObject["ProviderIdempotencyKey"]!.GetValue<string>().ShouldBe("checkout-11111111");
+        var catalogSnapshot = purchaseObject["CatalogPriceSnapshot"]!.GetValue<string>();
+        catalogSnapshot.ShouldNotBe("{}", StringComparer.Ordinal);
+        PriceSnapshot.DecodeCatalog(catalogSnapshot).ShouldNotBeNull().CatalogKey.ShouldBe(CommerceTestConfiguration.SharedOfferId);
+        var verifiedSnapshot = purchaseObject["VerifiedPriceSnapshot"]!.GetValue<string>();
+        PriceSnapshot.Decode(verifiedSnapshot).ShouldHaveSingleItem().Code.ShouldBe(CommerceTestConfiguration.SharedOfferId);
 
+        var queuedBefore = (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldNotBeNull();
         await database.MigrateAsync(searchPath: "public,orders").ConfigureAwait(true);
         var expectedHistory = string.Join(
             ',',
@@ -515,6 +533,8 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         migrated[0]!["id"]!.GetValue<string>().ShouldBe(preUpgradeOrder.ToString("D"));
         migrated[0]!["offerId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.SharedOfferId);
         migrated[0]!["productFamilyId"].ShouldBeNull();
+        (await PurchaseFactsAsync(database, preUpgradeOrder, deadline.Token).ConfigureAwait(true)).ShouldBe(purchaseBefore);
+        (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(queuedBefore);
 
         // A rolling old writer still inserts after the additive migration; the real read model resolves it only with fixture provenance.
         (await InsertOldOrderAsync(
@@ -582,6 +602,8 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         (await database.CatalogAsync(database.Schema).ConfigureAwait(true)).ShouldBe(catalog);
         (await database.OrderRowsAsync().ConfigureAwait(true)).ShouldBe(orderRows);
         (await database.BusinessRowsAsync().ConfigureAwait(true)).ShouldBe(business);
+        (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(queuedBefore);
+        (await PurchaseFactsAsync(database, preUpgradeOrder, deadline.Token).ConfigureAwait(true)).ShouldBe(purchaseBefore);
         (await HistoryTableCountAsync(database, deadline.Token).ConfigureAwait(true)).ShouldBe("1");
     }
 #pragma warning restore CA2100, MA0051
@@ -710,8 +732,16 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         long totalAmountMinor,
         string createdAt,
         string providerKey,
-        CancellationToken cancellationToken) =>
-        Db.ExecuteAsync(
+        CancellationToken cancellationToken)
+    {
+        var tierName = tier == (int)Tier.Dedicated ? "dedicated" : "shared";
+        var catalogSnapshot = PriceSnapshot.EncodeCatalog(new BillingPrice(
+            offerId,
+            tierName,
+            [new BillingPriceLine(offerId, totalAmountMinor, "USD", "month", 1)]));
+        var verifiedSnapshot = PriceSnapshot.Encode(
+            [new BillingVerifiedPriceLine(offerId, providerKey, totalAmountMinor, "USD", "month", 1)]);
+        return Db.ExecuteAsync(
             database.ConnectionString,
             OldOrderInsert,
             cancellationToken,
@@ -724,7 +754,20 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
             MigrationSubject,
             Guid.NewGuid(),
             MigrationTenant,
-            totalAmountMinor);
+            totalAmountMinor,
+            catalogSnapshot,
+            verifiedSnapshot);
+    }
+
+    private static Task<string?> PurchaseFactsAsync(
+        CommerceMigrationDatabase database,
+        Guid orderId,
+        CancellationToken cancellationToken) =>
+        Db.TextAsync(
+            database.ConnectionString,
+            "SELECT (to_jsonb(o) - 'ProductFamilyId')::text FROM orders.\"Orders\" o WHERE o.\"Id\" = $1",
+            cancellationToken,
+            orderId);
 
     private static Task<string?> HistoryTableCountAsync(CommerceMigrationDatabase database, CancellationToken cancellationToken) =>
         Db.TextAsync(
