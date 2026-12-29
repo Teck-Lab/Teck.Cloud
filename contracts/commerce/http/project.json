@@ -2,8 +2,13 @@
   "name": "commerce-contracts-http",
   "targets": {
     "contract-lint": {
-      "inputs": ["default", "workspaceDependencies", "{workspaceRoot}/redocly.yaml"],
-      "command": "redocly lint \"contracts/commerce/http/v1/*.yaml\""
+      "inputs": [
+        "default",
+        "workspaceDependencies",
+        "{workspaceRoot}/contracts/commerce/http/local-references.mjs",
+        "{workspaceRoot}/redocly.yaml"
+      ],
+      "command": "node contracts/commerce/http/local-references.mjs \"contracts/commerce/http/v1/*.yaml\" && redocly lint \"contracts/commerce/http/v1/*.yaml\""
     },
     "contract-breaking": {
       "command": "bun run contracts:diff:http contracts/commerce/http/v1/customer.openapi.yaml contracts/commerce/http/v1/admin.openapi.yaml"
@@ -13,6 +18,7 @@
       "inputs": [
         "default",
         "workspaceDependencies",
+        "{workspaceRoot}/contracts/commerce/http/local-references.mjs",
         "{workspaceRoot}/contracts/commerce/examples/v1/*.json",
         "!{workspaceRoot}/contracts/commerce/examples/v1/example-license-*.json",
         "{workspaceRoot}/contracts/commerce/README.md",

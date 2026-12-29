@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { parse } from "yaml";
+import { assertLocalReferenceBoundary, pointerValue } from "./local-references.mjs";
 
 const escapeDescriptionPointerSegment = (segment) =>
   String(segment).replaceAll("~", "~0").replaceAll("/", "~1");
@@ -105,32 +110,6 @@ function stagedStructure(document) {
     .digest("hex");
 }
 
-function pointerValue(document, pointer) {
-  if (pointer === "#") return document;
-  let current = document;
-  for (const raw of pointer.slice(2).split("/")) {
-    const segment = raw.replaceAll("~1", "/").replaceAll("~0", "~");
-    if (!current || typeof current !== "object" || !Object.hasOwn(current, segment))
-      return undefined;
-    current = current[segment];
-  }
-  return current;
-}
-
-function collectDocumentAnchors(value, anchors = new Set()) {
-  if (Array.isArray(value)) {
-    for (const child of value) collectDocumentAnchors(child, anchors);
-    return anchors;
-  }
-  if (!value || typeof value !== "object") return anchors;
-  for (const [key, child] of Object.entries(value)) {
-    if ((key === "$anchor" || key === "$dynamicAnchor") && typeof child === "string")
-      anchors.add(child);
-    collectDocumentAnchors(child, anchors);
-  }
-  return anchors;
-}
-
 function operationsOf(document, label = "OpenAPI") {
   const operations = [];
   for (const [route, pathItem] of Object.entries(document.paths ?? {})) {
@@ -164,51 +143,6 @@ function assertNoWebhooks(document, label) {
     false,
     `${label} OpenAPI components must not declare callbacks`,
   );
-}
-
-function assertLocalReferenceBoundary(document, label) {
-  const anchors = collectDocumentAnchors(document);
-  const assertReference = (reference, pointer) => {
-    assert.equal(
-      typeof reference,
-      "string",
-      `${label} ${pointer} must be a string reference; found ${JSON.stringify(reference)}`,
-    );
-    assert.match(
-      reference,
-      /^#/u,
-      `${label} ${pointer} reference ${JSON.stringify(reference)} must resolve inside the validated document`,
-    );
-    if (reference === "#") return;
-    if (reference.startsWith("#/")) {
-      assert.notEqual(
-        pointerValue(document, reference),
-        undefined,
-        `${label} ${pointer} reference ${reference} does not resolve inside the validated document`,
-      );
-      return;
-    }
-    const anchor = reference.slice(1);
-    assert.ok(
-      anchors.has(anchor),
-      `${label} ${pointer} reference ${JSON.stringify(reference)} has no $anchor or $dynamicAnchor named ${anchor}`,
-    );
-  };
-  const visit = (node, pointer) => {
-    if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) {
-      for (const [index, child] of node.entries()) visit(child, `${pointer}/${index}`);
-      return;
-    }
-    for (const [key, value] of Object.entries(node)) {
-      const childPointer = `${pointer}/${key}`;
-      if (key === "$id")
-        assert.fail(`${label} ${childPointer} declares $id, which changes the base URI`);
-      if (key === "$ref" || key === "$dynamicRef") assertReference(value, childPointer);
-      visit(value, childPointer);
-    }
-  };
-  visit(document, "$");
 }
 
 function assertFrozenEdgeOrigin(document, label) {
@@ -827,6 +761,65 @@ test("product-family response additions stay optional, bounded and extensible", 
       assert.equal(schema.additionalProperties, false, `${name} rejects unknown properties`);
     }
   }
+});
+
+test("Commerce HTTP lint rejects external references before Redocly resolves them", {
+  skip: process.platform === "win32",
+}, (t) => {
+  const project = JSON.parse(fs.readFileSync(new URL("project.json", import.meta.url), "utf8"));
+  const command = project.targets["contract-lint"].command;
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "teck-commerce-local-refs-"));
+  t.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+  const repository = path.resolve(fileURLToPath(new URL("../../../", import.meta.url)));
+  fs.symlinkSync(
+    path.join(repository, "node_modules"),
+    path.join(temporary, "node_modules"),
+    "dir",
+  );
+  const contractDir = path.join(temporary, "contracts/commerce/http");
+  fs.mkdirSync(path.join(contractDir, "v1"), { recursive: true });
+  fs.copyFileSync(
+    new URL("local-references.mjs", import.meta.url),
+    path.join(contractDir, "local-references.mjs"),
+  );
+  const marker = path.join(temporary, "redocly-ran");
+  const bin = path.join(temporary, "bin");
+  fs.mkdirSync(bin);
+  const redocly = path.join(bin, "redocly");
+  fs.writeFileSync(redocly, `#!/bin/sh\ntouch ${JSON.stringify(marker)}\n`);
+  fs.chmodSync(redocly, 0o755);
+  fs.writeFileSync(
+    path.join(contractDir, "v1/customer.openapi.yaml"),
+    [
+      "openapi: 3.1.0",
+      "info:",
+      "  title: External reference fixture",
+      "  version: 1.0.0",
+      "paths: {}",
+      "components:",
+      "  schemas:",
+      "    External:",
+      '      $ref: "https://example.invalid/external.yaml"',
+      "",
+    ].join("\n"),
+  );
+  const run = spawnSync("sh", ["-c", command], {
+    cwd: temporary,
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+  });
+  assert.ifError(run.error);
+  assert.equal(run.signal, null);
+  assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
+  assert.match(
+    run.stderr,
+    /reference "https:\/\/example\.invalid\/external\.yaml" must resolve inside the validated document/u,
+  );
+  assert.equal(
+    fs.existsSync(marker),
+    false,
+    "Redocly must not run before the local reference gate",
+  );
 });
 
 test("staged Admin catalog amendment stays non-live and structurally pinned", () => {

@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { parse } from "yaml";
 
 const readJson = (file) =>
   JSON.parse(fs.readFileSync(new URL(`../examples/v1/${file}`, import.meta.url), "utf8"));
+const customerDocument = parse(
+  fs.readFileSync(new URL("v1/customer.openapi.yaml", import.meta.url), "utf8"),
+);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ORDER_STATUSES = [
   "pendingPayment",
@@ -168,6 +172,29 @@ function validateCustomerOrder(order, label) {
   } else assert.equal(order.license, null, `${label} nonactive license`);
 }
 
+const CHECKOUT_EXAMPLE_NAMES = [
+  "CreatedSharedCheckout",
+  "CreatedDedicatedCheckout",
+  "CreatedCheckoutPending",
+  "PaidCheckoutReplay",
+];
+const PAID_REPLAY_FIXTURE = "example-checkout-replay-paid.json";
+const PAID_REPLAY_INLINE_LABEL = "customer OpenAPI example PaidCheckoutReplay";
+
+function validateCheckoutResponse(payload, label, customerSnapshots, checkoutResponses) {
+  assertProjection(payload, CUSTOMER_FORBIDDEN, label);
+  validateCustomerOrder(payload.order, `${label}.order`);
+  customerSnapshots.push({ order: payload.order, label: `${label}.order` });
+  checkoutResponses.push({ response: payload, label });
+  assert.equal(
+    payload.checkoutUrl === null || /^https:\/\//u.test(payload.checkoutUrl),
+    true,
+    `${label} checkout URL is HTTPS or null`,
+  );
+  if (payload.order.status !== "pendingPayment")
+    assert.equal(payload.checkoutUrl, null, `${label} nonpayable checkout URL`);
+}
+
 function validateAdminOrder(order, label) {
   assertProjection(order, ADMIN_FORBIDDEN, label);
   assert.ok(
@@ -273,9 +300,22 @@ function validateAdminOrder(order, label) {
   }
 }
 
-function snapshots() {
+function assertPaidReplayCollected(collected, label) {
+  const response = collected.checkoutResponses.find((entry) => entry.label === label);
+  assert.ok(response, `${label} must enter checkout validation`);
+  assert.ok(
+    collected.customerSnapshots.some(
+      ({ label: snapshotLabel }) => snapshotLabel === `${label}.order`,
+    ),
+    `${label}.order must enter customer snapshots for Admin evidence validation`,
+  );
+  return response.response;
+}
+
+function snapshots({ readFixture = readJson, customerDocument: document = customerDocument } = {}) {
   const customerSnapshots = [],
-    adminSnapshots = [];
+    adminSnapshots = [],
+    checkoutResponses = [];
   for (const file of fs
     .readdirSync(new URL("../examples/v1/", import.meta.url))
     .filter(
@@ -284,7 +324,7 @@ function snapshots() {
         name.endsWith(".json") &&
         !name.startsWith("example-license-"),
     )) {
-    const fixture = readJson(file);
+    const fixture = readFixture(file);
     const label = file;
     const payload = fixture.page ?? fixture.request ?? fixture.response ?? fixture.order;
     switch (fixture.kind) {
@@ -356,17 +396,7 @@ function snapshots() {
 
         break;
       case "checkoutCreated":
-        assertProjection(payload, CUSTOMER_FORBIDDEN, label);
-        validateCustomerOrder(payload.order, `${label}.order`);
-        customerSnapshots.push({ order: payload.order, label: `${label}.order` });
-        assert.equal(
-          payload.checkoutUrl === null || /^https:\/\//u.test(payload.checkoutUrl),
-          true,
-          `${label} checkout URL is HTTPS or null`,
-        );
-        if (payload.order.status !== "pendingPayment")
-          assert.equal(payload.checkoutUrl, null, `${label} nonpayable checkout URL`);
-
+        validateCheckoutResponse(payload, label, customerSnapshots, checkoutResponses);
         break;
       case "orderPage":
       case "adminOrderPage": {
@@ -403,7 +433,29 @@ function snapshots() {
         assert.fail(`Unrecognized HTTP example ${file}`);
     }
   }
-  return { customerSnapshots, adminSnapshots };
+  for (const name of CHECKOUT_EXAMPLE_NAMES) {
+    const example = document.components?.examples?.[name];
+    assert.ok(
+      example && typeof example === "object" && Object.hasOwn(example, "value"),
+      `customer OpenAPI example ${name} must define an inline value`,
+    );
+    validateCheckoutResponse(
+      example.value,
+      `customer OpenAPI example ${name}`,
+      customerSnapshots,
+      checkoutResponses,
+    );
+  }
+  const paidReplayFixture = readFixture(PAID_REPLAY_FIXTURE);
+  assert.equal(
+    paidReplayFixture.kind,
+    "checkoutCreated",
+    `${PAID_REPLAY_FIXTURE} must remain classified as checkoutCreated`,
+  );
+  const collected = { customerSnapshots, adminSnapshots, checkoutResponses };
+  assertPaidReplayCollected(collected, PAID_REPLAY_FIXTURE);
+  assertPaidReplayCollected(collected, PAID_REPLAY_INLINE_LABEL);
+  return collected;
 }
 test("basket, checkout, order and Admin examples respect fulfillment gates", () => {
   snapshots();
@@ -429,27 +481,30 @@ test("basket, checkout, order and Admin examples respect fulfillment gates", () 
 });
 
 test("a paid replay keeps its original order, subscription and fresh Admin evidence", () => {
-  const { customerSnapshots, adminSnapshots } = snapshots();
-  const paidReplayFixture = readJson("example-checkout-replay-paid.json");
+  const collected = snapshots();
+  const { customerSnapshots, adminSnapshots } = collected;
+  const paidReplayFixture = readJson(PAID_REPLAY_FIXTURE);
   const firstCreatedOrder = readJson("example-checkout-created-shared.json").response.order;
-  const response = paidReplayFixture.response;
-  const label = "example-checkout-replay-paid.json";
-  assert.equal(
-    response.order.orderId,
-    firstCreatedOrder.orderId,
-    `${label} shared replay order binding`,
-  );
-  assert.equal(
-    response.order.subscriptionId,
-    firstCreatedOrder.subscriptionId,
-    `${label} shared replay subscription binding`,
-  );
-  assert.notEqual(
-    response.order.status,
-    "pendingPayment",
-    `${label} shared PaidCheckoutReplay must be paid, not pendingPayment`,
-  );
-  assert.equal(response.checkoutUrl, null, `${label} shared PaidCheckoutReplay is nonpayable`);
+  const paidReplayLabels = [PAID_REPLAY_FIXTURE, PAID_REPLAY_INLINE_LABEL];
+  for (const label of paidReplayLabels) {
+    const response = assertPaidReplayCollected(collected, label);
+    assert.equal(
+      response.order.orderId,
+      firstCreatedOrder.orderId,
+      `${label} shared replay order binding`,
+    );
+    assert.equal(
+      response.order.subscriptionId,
+      firstCreatedOrder.subscriptionId,
+      `${label} shared replay subscription binding`,
+    );
+    assert.notEqual(
+      response.order.status,
+      "pendingPayment",
+      `${label} shared PaidCheckoutReplay must be paid, not pendingPayment`,
+    );
+    assert.equal(response.checkoutUrl, null, `${label} shared PaidCheckoutReplay is nonpayable`);
+  }
   // Optional fixture-only expectation: pendingReadiness itself says nothing about proof readiness.
   const { expectReadyPlacement } = paidReplayFixture;
   if (expectReadyPlacement !== undefined)
@@ -459,7 +514,7 @@ test("a paid replay keeps its original order, subscription and fresh Admin evide
       "paid replay expectReadyPlacement must be true when set",
     );
 
-  const paidReplayOrderLabels = new Set([`${label}.order`]);
+  const paidReplayOrderLabels = new Set(paidReplayLabels.map((label) => `${label}.order`));
   for (const { order: customerOrder, label } of customerSnapshots) {
     const active = customerOrder.status === "active";
     const paidReplay = paidReplayOrderLabels.has(label);
@@ -522,6 +577,27 @@ test("a paid replay keeps its original order, subscription and fresh Admin evide
       `${label} license unexpired`,
     );
   }
+});
+
+test("a misclassified paid replay fixture cannot skip checkout and Admin evidence collection", () => {
+  const paidReplayFixture = readJson(PAID_REPLAY_FIXTURE);
+  const misclassified = { ...paidReplayFixture, kind: "problemCatalog" };
+  assert.throws(
+    () =>
+      snapshots({
+        readFixture: (file) => (file === PAID_REPLAY_FIXTURE ? misclassified : readJson(file)),
+      }),
+    /example-checkout-replay-paid\.json must remain classified as checkoutCreated/u,
+  );
+});
+
+test("inline CreatedDedicatedCheckout example keeps semantic checkout total checks", () => {
+  const mutated = structuredClone(customerDocument);
+  mutated.components.examples.CreatedDedicatedCheckout.value.order.total.amountMinor = 3501;
+  assert.throws(
+    () => snapshots({ customerDocument: mutated }),
+    /customer OpenAPI example CreatedDedicatedCheckout\.order order total/u,
+  );
 });
 
 const adminEvidenceFields = {
