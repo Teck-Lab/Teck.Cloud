@@ -74,8 +74,14 @@ Before designing tests, read the relevant tests guidance below.
   Use Multica managed Git only for an assigned child branch targeting the
   recorded integration branch when branch rules permit. Use GitHub App MCP for
   PRs, parent and standalone publication, and approved child squash merges at
-  the reviewed SHA. For Product delivery, let Multica complete the issue when
-  all linked PRs merge.
+  the reviewed SHA. For Product delivery in this repository, only assigned
+  Coordination may enqueue an accepted final or standalone PR to `main`
+  through GitHub App MCP. Require independent approval on the exact head,
+  passing required checks and no outstanding hold. Within approved scope
+  no additional human approval is needed. Let Multica complete the issue
+  when all linked PRs merge.
+  Use [Teck.Cloud Project #6](https://github.com/orgs/Teck-Lab/projects/6)
+  (`PVT_kwDODGBztc4Bvs2r`) for Product Area and Sprint assignments.
 - **Local assistants outside Multica** may sign commits with the developer's
   local Git identity and publish using Git and `gh` only when the developer
   explicitly authorizes publication for the task. An existing login alone
