@@ -239,7 +239,8 @@ async function openStaffOffers(page: Page, tier: Tier) {
     .locator("article")
     .filter({ has: page.getByRole("heading", { name: offerName, exact: true }) });
   await expect(card).toBeVisible();
-  await expect(card.getByText("PostgreSQL", { exact: true })).toBeVisible();
+  const offerFacts = card.locator("dl").first();
+  await expect(offerFacts.getByText("PostgreSQL", { exact: true })).toBeVisible();
   await expect(card.getByText(`postgres-${tier}-monthly`, { exact: true })).toBeVisible();
   await expect(
     card.getByText(tier === "dedicated" ? "Dedicated" : "Shared", { exact: true }),
