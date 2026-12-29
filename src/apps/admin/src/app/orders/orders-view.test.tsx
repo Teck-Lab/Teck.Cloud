@@ -146,17 +146,54 @@ describe("OrdersView", () => {
     expect(text).not.toContain("checkout");
     expect(text).not.toContain("fixture-token");
   });
+
+  it("shows each family in the list without exposing stored offer references", () => {
+    const items = [
+      makeAdminOrder(),
+      makeAdminOrder({
+        orderId: "9c0d1e2f-3a4b-4c5d-8e9f-001122334455",
+        productFamilyId: "future-db",
+        offerId: "opaque-offer-v2",
+      }),
+      makeAdminOrder({
+        orderId: "8b1c2d3e-4f5a-4b6c-9d7e-102132435465",
+        productFamilyId: undefined,
+        offerId: undefined,
+      }),
+    ];
+    render(<OrdersView result={okResult({ items })} />);
+
+    expect(screen.getByRole("columnheader", { name: "Product family" })).toBeDefined();
+    expect(screen.getByText("PostgreSQL")).toBeDefined();
+    expect(screen.getByText("future-db")).toBeDefined();
+    expect(screen.getByText("Family not recorded")).toBeDefined();
+    expect(screen.getAllByText("Dedicated")).toHaveLength(3);
+    expect(screen.queryByText("postgres-dedicated-monthly")).toBeNull();
+    expect(screen.queryByText("opaque-offer-v2")).toBeNull();
+  });
 });
 
 it("renders order navigation and status in Danish", () => {
   render(
     <OrdersView
-      result={okResult({ items: [makeAdminOrder({ status: "active" })], nextCursor: "next" })}
+      result={okResult({
+        items: [
+          makeAdminOrder({ status: "active" }),
+          makeAdminOrder({
+            orderId: "8b1c2d3e-4f5a-4b6c-9d7e-102132435465",
+            status: "active",
+            productFamilyId: undefined,
+          }),
+        ],
+        nextCursor: "next",
+      })}
     />,
     { locale: "da" },
   );
   expect(screen.getByRole("heading", { name: "Ordrer" })).toBeDefined();
   expect(screen.getByRole("button", { name: "Åbn organisation" })).toBeDefined();
-  expect(screen.getByText("Aktiv")).toBeDefined();
+  expect(screen.getAllByText("Aktiv").length).toBeGreaterThan(0);
+  expect(screen.getByText("PostgreSQL")).toBeDefined();
+  expect(screen.getByText("Familie ikke registreret")).toBeDefined();
   expect(screen.getByRole("link", { name: "Næste" })).toBeDefined();
 });

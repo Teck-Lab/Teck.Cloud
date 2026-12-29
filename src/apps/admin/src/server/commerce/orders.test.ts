@@ -5,12 +5,14 @@ import {
   EVIDENCE_REFERENCE,
   jsonResponse,
   makeAdminOrder,
+  makeCatalogOffer,
   makeDeps,
   makeGateway,
   makeOrderPage,
   ORDER_ID,
   OTHER_TENANT_ID,
   PLACEMENT_ID,
+  requestHeader,
   TENANT_ID,
 } from "./fixtures.testing";
 import { createAdminCommerce } from "./orders";
@@ -184,6 +186,8 @@ describe("admin order reads", () => {
     expect(result.kind).toBe("ok");
     if (result.kind !== "ok") throw new Error("expected detail");
     expect(result.order.orderId).toBe(ORDER_ID);
+    expect(result.order.offerId).toBe("postgres-dedicated-monthly");
+    expect(result.order.productFamilyId).toBe("postgresql");
     expect(result.order.audit).toHaveLength(1);
     expect(result.order.audit[0]?.action).toBe("approve");
 
@@ -232,6 +236,214 @@ describe("admin order reads", () => {
     if (page.kind !== "ok") throw new Error("expected page");
     expect(page.items).toHaveLength(1);
     expect(JSON.stringify(page)).toContain('"status":"pendingReview"');
+  });
+
+  it("keeps saved offer and family identity and omits unknown history", async () => {
+    const future = makeAdminOrder({
+      offerId: "opaque/offer-v2",
+      productFamilyId: "future-db",
+    });
+    const legacy = makeAdminOrder();
+    delete legacy.offerId;
+    delete legacy.productFamilyId;
+    const { fetch } = makeGateway([
+      jsonResponse(200, future),
+      jsonResponse(200, legacy),
+      jsonResponse(200, { items: [legacy], nextCursor: null }),
+    ]);
+    const commerce = createAdminCommerce(makeDeps(fetch));
+
+    const detail = await commerce.getOrder(headers, { tenantId: TENANT_ID, orderId: ORDER_ID });
+    expect(detail.kind).toBe("ok");
+    if (detail.kind !== "ok") throw new Error("expected detail");
+    expect(detail.order.offerId).toBe("opaque/offer-v2");
+    expect(detail.order.productFamilyId).toBe("future-db");
+
+    const legacyDetail = await commerce.getOrder(headers, {
+      tenantId: TENANT_ID,
+      orderId: ORDER_ID,
+    });
+    expect(legacyDetail.kind).toBe("ok");
+    if (legacyDetail.kind !== "ok") throw new Error("expected legacy detail");
+    expect("offerId" in legacyDetail.order).toBe(false);
+    expect("productFamilyId" in legacyDetail.order).toBe(false);
+
+    const page = await commerce.listOrders(headers, { tenantId: TENANT_ID, cursor: null });
+    expect(page.kind).toBe("ok");
+    if (page.kind !== "ok") throw new Error("expected page");
+    const row = page.items[0];
+    expect(row).toBeDefined();
+    expect("offerId" in (row ?? {})).toBe(false);
+    expect("productFamilyId" in (row ?? {})).toBe(false);
+  });
+
+  it("drops malformed optional identity fields without rejecting the order", async () => {
+    const malformed = makeAdminOrder({
+      offerId: "",
+      productFamilyId: "PostgreSQL",
+    });
+    const { fetch } = makeGateway([jsonResponse(200, malformed)]);
+    const commerce = createAdminCommerce(makeDeps(fetch));
+
+    const result = await commerce.getOrder(headers, { tenantId: TENANT_ID, orderId: ORDER_ID });
+
+    expect(result.kind).toBe("ok");
+    if (result.kind !== "ok") throw new Error("expected detail");
+    expect("offerId" in result.order).toBe(false);
+    expect("productFamilyId" in result.order).toBe(false);
+  });
+});
+
+describe("admin catalog reads", () => {
+  it("reads the selected tenant's read-only catalog without a body", async () => {
+    const offer = makeCatalogOffer({ addOns: [] });
+    const { calls, fetch } = makeGateway([jsonResponse(200, { offers: [offer] })]);
+    const commerce = createAdminCommerce(makeDeps(fetch));
+
+    const result = await commerce.getCatalog(headers, { tenantId: TENANT_ID });
+
+    expect(result).toEqual({
+      kind: "ok",
+      tenantId: TENANT_ID,
+      offers: [
+        {
+          offerId: "postgres-dedicated-monthly",
+          productFamilyId: "postgresql",
+          tier: "dedicated",
+          displayName: "PostgreSQL dedicated monthly",
+          basePrice: { amountMinor: 3000, currency: "USD" },
+          addOns: [],
+        },
+      ],
+    });
+    expect(calls).toHaveLength(1);
+    const call = callAt(calls, 0);
+    expect(call.url).toBe(`https://gateway.example/v1/admin/commerce/tenants/${TENANT_ID}/catalog`);
+    expect(call.init.method).toBe("GET");
+    expect(call.init.body).toBeUndefined();
+    expect(call.init.cache).toBe("no-store");
+    expect(call.init.redirect).toBe("error");
+    expect(call.init.credentials).toBe("omit");
+    expect(requestHeader(call, "authorization")).toBe("Bearer fixture-token");
+    expect(requestHeader(call, "cookie")).toBeNull();
+    expect(requestHeader(call, "content-type")).toBeNull();
+    expect(JSON.stringify(result)).not.toContain("fixture-token");
+  });
+
+  it("accepts the full 20-offer envelope in order", async () => {
+    const offers = Array.from({ length: 20 }, (_, index) =>
+      makeCatalogOffer({ offerId: `offer-${index}`, addOns: [] }),
+    );
+    const { fetch } = makeGateway([jsonResponse(200, { offers })]);
+    const commerce = createAdminCommerce(makeDeps(fetch));
+
+    const result = await commerce.getCatalog(headers, { tenantId: TENANT_ID });
+
+    expect(result.kind).toBe("ok");
+    if (result.kind !== "ok") throw new Error("expected catalog");
+    expect(result.offers.map((offer) => offer.offerId)).toEqual(
+      offers.map((offer) => offer.offerId),
+    );
+  });
+
+  it("does not fetch a catalog for an invalid tenant or without a session", async () => {
+    const { calls, fetch } = makeGateway([]);
+    const commerce = createAdminCommerce(makeDeps(fetch));
+
+    const badTenant = await commerce.getCatalog(headers, { tenantId: "not-a-uuid" });
+    const noToken = await createAdminCommerce(
+      makeDeps(fetch, { getAccessToken: async () => null }),
+    ).getCatalog(headers, { tenantId: TENANT_ID });
+
+    expect(badTenant.kind).toBe("invalidTenant");
+    expect(noToken.kind).toBe("unauthorized");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("maps catalog denials and unavailability without retrying", async () => {
+    const { calls, fetch } = makeGateway([
+      jsonResponse(401, { status: 401, code: "unauthenticated" }),
+      jsonResponse(403, { status: 403, code: "forbidden" }),
+      jsonResponse(503, { status: 503, code: "dependency_unavailable" }),
+      jsonResponse(400, { status: 400, code: "invalid_request" }),
+    ]);
+    const commerce = createAdminCommerce(makeDeps(fetch));
+
+    const unauthorized = await commerce.getCatalog(headers, { tenantId: TENANT_ID });
+    const forbidden = await commerce.getCatalog(headers, { tenantId: TENANT_ID });
+    const unavailable = await commerce.getCatalog(headers, { tenantId: TENANT_ID });
+    const invalid = await commerce.getCatalog(headers, { tenantId: TENANT_ID });
+
+    expect(unauthorized.kind).toBe("unauthorized");
+    expect(forbidden.kind).toBe("forbidden");
+    expect(unavailable.kind).toBe("unavailable");
+    expect(invalid.kind).toBe("error");
+    expect(calls.map((call) => call.init.method)).toEqual(["GET", "GET", "GET", "GET"]);
+  });
+
+  it("rejects an empty, oversized or malformed catalog response", async () => {
+    const missingFamily: Record<string, unknown> = { ...makeCatalogOffer() };
+    delete missingFamily.productFamilyId;
+    const { fetch } = makeGateway([
+      jsonResponse(200, { offers: [] }),
+      jsonResponse(200, {
+        offers: Array.from({ length: 21 }, (_, index) =>
+          makeCatalogOffer({ offerId: `offer-${index}` }),
+        ),
+      }),
+      jsonResponse(200, { offers: [missingFamily] }),
+      jsonResponse(200, { offers: [makeCatalogOffer({ productFamilyId: "PostgreSQL" })] }),
+    ]);
+    const commerce = createAdminCommerce(makeDeps(fetch));
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const result = await commerce.getCatalog(headers, { tenantId: TENANT_ID });
+      expect(result.kind).toBe("error");
+    }
+  });
+
+  it("projects only known catalog fields and keeps opaque future identifiers", async () => {
+    const base = makeCatalogOffer();
+    const addOn = base.addOns[0];
+    if (addOn === undefined) throw new Error("expected add-on fixture");
+    const offer = {
+      ...base,
+      offerId: "opaque/offer-v2",
+      productFamilyId: "future-db",
+      license: "foreign-license",
+      provider: "provider-reference",
+      internalTrace: "catalog-trace",
+      addOns: [
+        {
+          ...addOn,
+          productFamilyId: "future-db",
+          privateNote: "private-addon-note",
+        },
+      ],
+    };
+    const { fetch } = makeGateway([
+      jsonResponse(200, { offers: [offer], nextCursor: "page-secret" }),
+    ]);
+    const commerce = createAdminCommerce(makeDeps(fetch));
+
+    const result = await commerce.getCatalog(headers, { tenantId: TENANT_ID });
+
+    expect(result.kind).toBe("ok");
+    if (result.kind !== "ok") throw new Error("expected catalog");
+    expect(result.offers).toHaveLength(1);
+    expect(result.offers[0]?.offerId).toBe("opaque/offer-v2");
+    expect(result.offers[0]?.productFamilyId).toBe("future-db");
+    expect(result.offers[0]?.addOns[0]?.productFamilyId).toBe("future-db");
+    const serialized = JSON.stringify(result);
+    for (const secret of [
+      "foreign-license",
+      "provider-reference",
+      "catalog-trace",
+      "private-addon-note",
+      "page-secret",
+    ]) {
+      expect(serialized).not.toContain(secret);
+    }
   });
 });
 

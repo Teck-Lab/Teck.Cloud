@@ -13,6 +13,8 @@ import { type AdminOrder, MAX_CURSOR_LENGTH, UUID_PATTERN } from "./types";
 export type AdminOrderView = {
   orderId: string;
   subscriptionId: string;
+  offerId?: string;
+  productFamilyId?: string;
   tier: AdminOrder["tier"];
   addOnCodes: string[];
   total: { amountMinor: number; currency: string };
@@ -50,7 +52,13 @@ export type AdminOrderPageView = {
 
 const CURRENCY_PATTERN = /^[A-Z]{3}$/u;
 const STATUS_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
+const ADD_ON_CODE_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
+const PRODUCT_FAMILY_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
 const MAX_ADD_ON_CODE_LENGTH = 64;
+const MAX_OFFER_ID_LENGTH = 64;
+const MAX_DISPLAY_NAME_LENGTH = 120;
+const MAX_OFFERS = 20;
+const MAX_ADD_ONS_PER_OFFER = 20;
 const MAX_AUDIT_ENTRIES = 200;
 const MAX_PAGE_ITEMS = 100;
 
@@ -221,6 +229,11 @@ export function readAdminOrderView(value: unknown): AdminOrderView | null {
   const approval = readApproval(value.approval);
   const fulfillment = readFulfillment(value.fulfillment);
   const audit = readAudit(value.audit);
+  const offerId = isNonEmptyString(value.offerId, MAX_OFFER_ID_LENGTH) ? value.offerId : undefined;
+  const productFamilyId =
+    typeof value.productFamilyId === "string" && PRODUCT_FAMILY_PATTERN.test(value.productFamilyId)
+      ? value.productFamilyId
+      : undefined;
   if (
     addOnCodes === null ||
     total === null ||
@@ -235,6 +248,8 @@ export function readAdminOrderView(value: unknown): AdminOrderView | null {
   return {
     orderId,
     subscriptionId,
+    ...(offerId === undefined ? {} : { offerId }),
+    ...(productFamilyId === undefined ? {} : { productFamilyId }),
     tier,
     addOnCodes,
     total,
@@ -247,6 +262,94 @@ export function readAdminOrderView(value: unknown): AdminOrderView | null {
     fulfillment,
     audit,
   };
+}
+
+export type AdminAddOnView = {
+  code: string;
+  productFamilyId: string;
+  displayName: string;
+  price: AdminOrderView["total"];
+};
+
+export type AdminOfferView = {
+  offerId: string;
+  productFamilyId: string;
+  tier: AdminOrder["tier"];
+  displayName: string;
+  basePrice: AdminOrderView["total"];
+  addOns: AdminAddOnView[];
+};
+
+export type AdminCatalogView = {
+  offers: AdminOfferView[];
+};
+
+function readAdminAddOnView(value: unknown): AdminAddOnView | null {
+  if (!isRecord(value)) return null;
+  const { code, productFamilyId } = value;
+  const displayName = isNonEmptyString(value.displayName, MAX_DISPLAY_NAME_LENGTH)
+    ? value.displayName
+    : null;
+  const price = readMoney(value.price);
+  if (
+    typeof code !== "string" ||
+    !ADD_ON_CODE_PATTERN.test(code) ||
+    typeof productFamilyId !== "string" ||
+    !PRODUCT_FAMILY_PATTERN.test(productFamilyId) ||
+    displayName === null ||
+    price === null
+  ) {
+    return null;
+  }
+  return { code, productFamilyId, displayName, price };
+}
+
+function readAdminOfferView(value: unknown): AdminOfferView | null {
+  if (!isRecord(value)) return null;
+  const tier = value.tier;
+  if (tier !== "shared" && tier !== "dedicated") return null;
+  const { offerId, productFamilyId } = value;
+  const displayName = isNonEmptyString(value.displayName, MAX_DISPLAY_NAME_LENGTH)
+    ? value.displayName
+    : null;
+  const basePrice = readMoney(value.basePrice);
+  if (
+    !isNonEmptyString(offerId, MAX_OFFER_ID_LENGTH) ||
+    typeof productFamilyId !== "string" ||
+    !PRODUCT_FAMILY_PATTERN.test(productFamilyId) ||
+    displayName === null ||
+    basePrice === null ||
+    !Array.isArray(value.addOns) ||
+    value.addOns.length > MAX_ADD_ONS_PER_OFFER
+  ) {
+    return null;
+  }
+  const addOns: AdminAddOnView[] = [];
+  for (const addOn of value.addOns) {
+    const parsed = readAdminAddOnView(addOn);
+    if (parsed === null) return null;
+    addOns.push(parsed);
+  }
+  return { offerId, productFamilyId, tier, displayName, basePrice, addOns };
+}
+
+/** Validates and projects the staff catalog, or returns null for a foreign shape. */
+export function readAdminCatalogView(value: unknown): AdminCatalogView | null {
+  if (!isRecord(value)) return null;
+  if (
+    !Array.isArray(value.offers) ||
+    value.offers.length === 0 ||
+    value.offers.length > MAX_OFFERS
+  ) {
+    return null;
+  }
+  const offers: AdminOfferView[] = [];
+  for (const offer of value.offers) {
+    const parsed = readAdminOfferView(offer);
+    if (parsed === null) return null;
+    offers.push(parsed);
+  }
+  return { offers };
 }
 
 export function readAdminOrderPageView(value: unknown): AdminOrderPageView | null {
