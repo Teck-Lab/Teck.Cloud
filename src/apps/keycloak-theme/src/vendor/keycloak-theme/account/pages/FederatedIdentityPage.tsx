@@ -18,8 +18,7 @@ export default function FederatedIdentityPage({
 
     // Set document title
     useEffect(() => {
-        const titleText = typeof title === "string" ? title.replace(/<[^>]*>/g, "") : title;
-        document.title = titleText || "Connected Accounts";
+        document.title = title.trim() || "Connected Accounts";
     }, [title]);
 
     return (

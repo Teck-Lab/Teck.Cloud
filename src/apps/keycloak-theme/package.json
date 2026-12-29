@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "license": "MIT",
+  "imports": {
+    "#message-text": "./src/message-text.ts"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "node ../../packages/design-tokens/generate.mjs && vite build",
@@ -23,6 +26,7 @@
     "keycloakify": "11.16.7",
     "keycloak-js": "26.2.5",
     "lucide-react": "1.94.0",
+    "parse5": "8.1.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-hook-form": "7.93.0",

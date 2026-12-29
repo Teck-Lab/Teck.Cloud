@@ -19,8 +19,7 @@ export default function LogPage({
 
     // Set document title
     useEffect(() => {
-        const titleText = typeof title === "string" ? title.replace(/<[^>]*>/g, "") : title;
-        document.title = titleText || "Account Log";
+        document.title = title.trim() || "Account Log";
     }, [title]);
 
     const formatDate = (dateValue: string | number | Date) => {

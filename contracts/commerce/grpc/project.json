@@ -1,0 +1,23 @@
+{
+  "name": "commerce-contracts-grpc",
+  "targets": {
+    "contract-lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": ["buf lint contracts/commerce/grpc", "buf build contracts/commerce/grpc"]
+      }
+    },
+    "contract-breaking": {
+      "command": "bun run contracts:diff:grpc"
+    },
+    "contract-test": {
+      "command": "node --test \"contracts/commerce/grpc/*.test.mjs\"",
+      "inputs": [
+        "default",
+        "workspaceDependencies",
+        "{workspaceRoot}/src/services/commerce/orders/Orders.Host/Orders.Host.csproj",
+        "{workspaceRoot}/src/services/commerce/orders/Orders.Host/dotnet-tools.json"
+      ]
+    }
+  }
+}
