@@ -5,6 +5,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
+import { acquireWorkerTestSlot } from "./worker-test-slot.mjs";
 
 function capture(stream, project, failures, progress) {
   createInterface({ input: stream, crlfDelay: Infinity }).on("line", (raw) => {
@@ -179,11 +180,11 @@ export async function prepareCoverage(
   const phases = [["build", "Teck.Cloud.slnx", "-c", "Release", "--no-restore"]];
   if (!restored)
     phases.unshift(["restore", "Teck.Cloud.slnx", "--locked-mode", "-p:Configuration=Release"]);
-  let isolated = false;
+  let singleNode = false;
   try {
     for (const args of phases) {
       for (;;) {
-        const command = isolated ? [...args, "--disable-build-servers"] : args;
+        const command = singleNode ? [...args, "-m:1"] : args;
         record(`Starting dotnet ${command.join(" ")}`);
         try {
           await dotnet(command, signal, { record, inspectMs, idleMs, timeout });
@@ -191,9 +192,9 @@ export async function prepareCoverage(
           break;
         } catch (error) {
           record(`${args[0]} failed: ${error.code ?? error.message}`);
-          if (error.code !== "BUILD_STALLED" || isolated || signal.aborted) throw error;
-          isolated = true;
-          record("No progress. Retrying once without persistent build servers.");
+          if (error.code !== "BUILD_STALLED" || singleNode || signal.aborted) throw error;
+          singleNode = true;
+          record("No progress. Retrying once with a single MSBuild node.");
         }
       }
     }
@@ -202,13 +203,26 @@ export async function prepareCoverage(
   }
 }
 
-export async function dotnet(
+export async function dotnet(args, signal, options = {}) {
+  const release = options.project?.startsWith("tests/integration/")
+    ? await acquireWorkerTestSlot(signal)
+    : undefined;
+  try {
+    return await runDotnet(args, signal, options, release);
+  } finally {
+    release?.();
+  }
+}
+
+async function runDotnet(
   args,
   signal,
   { project, failures, timeout, graceMs = 5000, record, inspectMs, idleMs } = {},
+  ownsSlot,
 ) {
   signal.throwIfAborted();
   const child = spawn("dotnet", args, {
+    env: ownsSlot ? { ...process.env, TECK_HEAVY_TEST_HELD: "1" } : process.env,
     detached: process.platform !== "win32",
     stdio: project || record ? ["ignore", "pipe", "pipe"] : "inherit",
   });
