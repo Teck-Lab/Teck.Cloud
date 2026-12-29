@@ -1,3 +1,4 @@
+import { messageText } from "#message-text";
 import type { I18n } from "../i18n";
 import { isValidElement } from "react";
 
@@ -26,27 +27,14 @@ function extractTextFromReactElement(element: any): string {
         return element.map(extractTextFromReactElement).filter(Boolean).join("");
     }
     
-    // First check dangerouslySetInnerHTML (for HTML content)
-    if (element && typeof element === "object") {
-        if ("props" in element && element.props?.dangerouslySetInnerHTML) {
-            const html = element.props.dangerouslySetInnerHTML.__html || "";
-            // Extract text from HTML (using simple regex)
-            if (html) {
-                return html.replace(/<[^>]*>/g, "").trim();
-            }
-        }
+    const html = element.props?.dangerouslySetInnerHTML?.__html;
+    if (typeof html === "string" && html) {
+        return messageText(html);
     }
-    
+
     if (isValidElement<MessageProps>(element)) {
         const { props } = element;
         if (props) {
-            // Use dangerouslySetInnerHTML if it exists
-            if (props.dangerouslySetInnerHTML) {
-                const html = props.dangerouslySetInnerHTML.__html || "";
-                if (html) {
-                    return html.replace(/<[^>]*>/g, "").trim();
-                }
-            }
             // Extract children if they exist
             if ("children" in props && props.children !== undefined) {
                 const childrenText = extractTextFromReactElement(props.children);
@@ -112,11 +100,8 @@ export function i18nToString(
             if (result === String(key) || result.trim() === "") {
                 return "";
             }
-            // If result contains {0} placeholder and realm name is provided, replace it
-            if (realmName && result.includes("{0}")) {
-                return result.replace(/\{0\}/g, realmName);
-            }
-            return result;
+            const text = String(key).endsWith("TitleHtml") ? messageText(result) : result;
+            return realmName ? text.replaceAll("{0}", () => realmName) : text;
         }
         
         // If result is null or undefined, return empty string

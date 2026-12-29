@@ -19,8 +19,7 @@ export default function SessionsPage({
 
     // Set document title
     useEffect(() => {
-        const titleText = typeof title === "string" ? title.replace(/<[^>]*>/g, "") : title;
-        document.title = titleText || "Sessions";
+        document.title = title.trim() || "Sessions";
     }, [title]);
 
     const formatDate = (dateString: string) => {
