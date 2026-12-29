@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { yamlErrors } from "./check-yaml.mjs";
 import { pushBase } from "./pre-push.mjs";
@@ -21,6 +25,36 @@ test("pre-push uses Git's actual destination tip even for an explicit child refs
   assert.equal(pushBase(update(previous), head, "origin/main"), previous);
   assert.equal(pushBase(update(zero), head, "origin/main"), "origin/main");
   assert.equal(pushBase(update(zero), head, "origin/integration/demo"), "origin/integration/demo");
+});
+
+test("first child push selects only a unique integration ancestor outside main", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "push-base-"));
+  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("config", "user.name", "Fixture");
+  git("config", "user.email", "fixture@example.invalid");
+  const commit = (name) => {
+    git("commit", "--allow-empty", "--no-gpg-sign", "-qm", name);
+    return git("rev-parse", "HEAD");
+  };
+  const main = commit("main");
+  git("update-ref", "refs/remotes/origin/main", main);
+  git("update-ref", "refs/remotes/origin/integration/landed", main);
+  const base = commit("parent");
+  const child = commit("child");
+  const first = update(zero, child);
+  const resolve = (line = first, override) => pushBase(line, child, override, cwd);
+  assert.equal(resolve(), "origin/main");
+  git("update-ref", "refs/remotes/origin/integration/admin", base);
+  assert.equal(resolve(), base);
+  assert.equal(resolve(first, "explicit"), "explicit");
+  assert.equal(resolve(first.replace("agent/", "feature/")), "origin/main");
+  assert.equal(resolve(update(previous, child)), previous);
+  git("update-ref", "refs/remotes/origin/integration/unrelated", commit("other"));
+  assert.equal(resolve(), base);
+  git("update-ref", "refs/remotes/origin/integration/ambiguous", child);
+  assert.equal(resolve(), "origin/main");
 });
 
 test("pre-push ignores tags and deletions and never tests the wrong checkout", () => {

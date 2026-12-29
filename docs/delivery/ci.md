@@ -383,9 +383,11 @@ dependency changes, run `dotnet restore Teck.Cloud.slnx --locked-mode`.
   and unit tests with up to two
   concurrent tasks. It skips architecture, integration, E2E and Kubernetes
   test projects. Push the checked-out HEAD. Git supplies the destination tip
-  for existing branches. A new branch compares against `origin/main` by default.
-  For a new child branch, set `NX_BASE` to the fetched integration ref for
-  that push. Tags and deletions skip these checks.
+  for existing branches. On the first push of an `agent/*` branch, the hook
+  uses the unique fetched `origin/integration/*` tip reachable from HEAD
+  but outside `origin/main`. With zero or multiple matches, or for other new
+  branches, it uses `origin/main`. An explicit `NX_BASE` takes precedence on
+  the first push. Tags and deletions skip these checks.
 
 Run `bun run lefthook run pre-commit` to repeat the staged checks. Run applicable
 tests before publication. Coverage measurements are optional. GitHub API file
