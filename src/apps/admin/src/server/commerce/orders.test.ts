@@ -21,6 +21,10 @@ import type { AdminOrderView } from "./validate";
 const headers = new Headers({ cookie: "teck-admin.session=secret" });
 const FOREIGN_ORDER_ID = "9d8c7b6a-5f4e-4d3c-8b2a-190807060504";
 
+function supplementaryText(codePoints: number): string {
+  return `${"a".repeat(codePoints - 1)}\u{1f600}`;
+}
+
 describe("admin order reads", () => {
   it("reads fixed-size pages, passes the opaque cursor through encoding, then exhausts", async () => {
     const first = makeOrderPage([makeAdminOrder()], "opaque+/=cursor");
@@ -277,6 +281,26 @@ describe("admin order reads", () => {
     expect("productFamilyId" in (row ?? {})).toBe(false);
   });
 
+  it("counts code points for the saved original offer ID at and over the limit", async () => {
+    const atLimit = supplementaryText(64);
+    const overLimit = supplementaryText(65);
+    const { fetch } = makeGateway([
+      jsonResponse(200, makeAdminOrder({ offerId: atLimit })),
+      jsonResponse(200, makeAdminOrder({ offerId: overLimit })),
+    ]);
+    const commerce = createAdminCommerce(makeDeps(fetch));
+
+    const accepted = await commerce.getOrder(headers, { tenantId: TENANT_ID, orderId: ORDER_ID });
+    expect(accepted.kind).toBe("ok");
+    if (accepted.kind !== "ok") throw new Error("expected detail");
+    expect(accepted.order.offerId).toBe(atLimit);
+
+    const rejected = await commerce.getOrder(headers, { tenantId: TENANT_ID, orderId: ORDER_ID });
+    expect(rejected.kind).toBe("ok");
+    if (rejected.kind !== "ok") throw new Error("expected detail");
+    expect("offerId" in rejected.order).toBe(false);
+  });
+
   it("drops malformed optional identity fields without rejecting the order", async () => {
     const malformed = makeAdminOrder({
       offerId: "",
@@ -344,6 +368,53 @@ describe("admin catalog reads", () => {
     expect(result.offers.map((offer) => offer.offerId)).toEqual(
       offers.map((offer) => offer.offerId),
     );
+  });
+
+  it("accepts offer and add-on data at the code-point limits with supplementary characters", async () => {
+    const base = makeCatalogOffer();
+    const addOn = base.addOns[0];
+    if (addOn === undefined) throw new Error("expected add-on fixture");
+    const offerId = supplementaryText(64);
+    const offerName = supplementaryText(120);
+    const addOnName = supplementaryText(120);
+    const offer = makeCatalogOffer({
+      offerId,
+      displayName: offerName,
+      addOns: [{ ...addOn, displayName: addOnName }],
+    });
+    const { fetch } = makeGateway([jsonResponse(200, { offers: [offer] })]);
+    const commerce = createAdminCommerce(makeDeps(fetch));
+
+    const result = await commerce.getCatalog(headers, { tenantId: TENANT_ID });
+
+    expect(result.kind).toBe("ok");
+    if (result.kind !== "ok") throw new Error("expected catalog");
+    expect(result.offers[0]?.offerId).toBe(offerId);
+    expect(result.offers[0]?.displayName).toBe(offerName);
+    expect(result.offers[0]?.addOns[0]?.displayName).toBe(addOnName);
+  });
+
+  it("rejects catalog identifiers and names beyond the code-point limits", async () => {
+    const base = makeCatalogOffer();
+    const addOn = base.addOns[0];
+    if (addOn === undefined) throw new Error("expected add-on fixture");
+    const { fetch } = makeGateway([
+      jsonResponse(200, {
+        offers: [makeCatalogOffer({ offerId: supplementaryText(65) })],
+      }),
+      jsonResponse(200, {
+        offers: [makeCatalogOffer({ displayName: supplementaryText(121) })],
+      }),
+      jsonResponse(200, {
+        offers: [makeCatalogOffer({ addOns: [{ ...addOn, displayName: supplementaryText(121) }] })],
+      }),
+    ]);
+    const commerce = createAdminCommerce(makeDeps(fetch));
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const result = await commerce.getCatalog(headers, { tenantId: TENANT_ID });
+      expect(result.kind).toBe("error");
+    }
   });
 
   it("does not fetch a catalog for an invalid tenant or without a session", async () => {

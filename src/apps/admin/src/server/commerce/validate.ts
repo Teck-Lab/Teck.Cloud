@@ -70,6 +70,23 @@ function isNonEmptyString(value: unknown, maxLength: number): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= maxLength;
 }
 
+/**
+ * Matches the Orders API's code-point limits for offer identifiers and display
+ * names. Supplementary characters count once, unlike JavaScript's UTF-16 length.
+ */
+function isNonEmptyCodePointString(value: unknown, maxCodePoints: number): value is string {
+  if (typeof value !== "string" || value.length === 0) return false;
+  let count = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const codePoint = value.codePointAt(index);
+    if (codePoint === undefined) return false;
+    count += 1;
+    if (count > maxCodePoints) return false;
+    if (codePoint > 0xffff) index += 1;
+  }
+  return true;
+}
+
 function isTimestamp(value: unknown): value is string {
   return isNonEmptyString(value, 512);
 }
@@ -229,7 +246,9 @@ export function readAdminOrderView(value: unknown): AdminOrderView | null {
   const approval = readApproval(value.approval);
   const fulfillment = readFulfillment(value.fulfillment);
   const audit = readAudit(value.audit);
-  const offerId = isNonEmptyString(value.offerId, MAX_OFFER_ID_LENGTH) ? value.offerId : undefined;
+  const offerId = isNonEmptyCodePointString(value.offerId, MAX_OFFER_ID_LENGTH)
+    ? value.offerId
+    : undefined;
   const productFamilyId =
     typeof value.productFamilyId === "string" && PRODUCT_FAMILY_PATTERN.test(value.productFamilyId)
       ? value.productFamilyId
@@ -287,7 +306,7 @@ export type AdminCatalogView = {
 function readAdminAddOnView(value: unknown): AdminAddOnView | null {
   if (!isRecord(value)) return null;
   const { code, productFamilyId } = value;
-  const displayName = isNonEmptyString(value.displayName, MAX_DISPLAY_NAME_LENGTH)
+  const displayName = isNonEmptyCodePointString(value.displayName, MAX_DISPLAY_NAME_LENGTH)
     ? value.displayName
     : null;
   const price = readMoney(value.price);
@@ -309,12 +328,12 @@ function readAdminOfferView(value: unknown): AdminOfferView | null {
   const tier = value.tier;
   if (tier !== "shared" && tier !== "dedicated") return null;
   const { offerId, productFamilyId } = value;
-  const displayName = isNonEmptyString(value.displayName, MAX_DISPLAY_NAME_LENGTH)
+  const displayName = isNonEmptyCodePointString(value.displayName, MAX_DISPLAY_NAME_LENGTH)
     ? value.displayName
     : null;
   const basePrice = readMoney(value.basePrice);
   if (
-    !isNonEmptyString(offerId, MAX_OFFER_ID_LENGTH) ||
+    !isNonEmptyCodePointString(offerId, MAX_OFFER_ID_LENGTH) ||
     typeof productFamilyId !== "string" ||
     !PRODUCT_FAMILY_PATTERN.test(productFamilyId) ||
     displayName === null ||
