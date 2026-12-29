@@ -75,6 +75,43 @@ group SHA alone does not change the reviewed PR head. Nx compares `base_sha` to
 `head_sha` for the whole group using the lanes for a PR into `main`. Queued runs
 cannot publish releases. Investigate missing checks on the group SHA itself.
 
+### Final PR recovery
+
+Keep the reviewed child squash flow. The normal Product final PR goes from
+`integration/*` to `main`. Bring over a missing prerequisite through a reviewed
+child only when needed. A squash copies content without recording the other
+branch as a parent. Repeating it cannot advance the merge base.
+
+1. **Classify the conflict.** Check the live target, head and common ancestor.
+   Keep ordinary repairs on the existing PR. If a trial merge still conflicts
+   because earlier squashes already brought the relevant changes into integration,
+   use the exception below. A newer base, a pending check or a failed build alone
+   never triggers replacement. Confirm the old PR is unqueued with auto-merge off.
+2. **Reconcile once.** Keep the same issue, publisher and checkout. Preserve
+   unpublished work. Identify the accepted feature changes against the last
+   verified main inputs actually incorporated. Reconcile those changes onto
+   current `main`, keeping intervening fixes. Inspect overlapping edits, removals,
+   renames and modes. Never copy the entire old tree over a newer base. Recheck
+   affected tests and acceptance, including any changed evidence inputs. Record
+   the base, accepted source and tested Git tree. Preserve explicit holds and
+   pins. Reopen only a material change to the approved scope or constraints.
+3. **Publish the tested result.** For Multica, the assigned publisher uses
+   GitHub App MCP to create a dedicated `delivery/<issue>-<slug>` branch from
+   the verified main commit. Respect live rules. Reuse an existing branch only
+   after confirming ownership and progress. Publish ordinary file changes in
+   one or more commits, including deletions and old rename paths. Verify the
+   new tip descends from the base and its tree matches the tested tree. No
+   single-commit or identical local SHA requirement applies. Reconcile uncertain
+   writes before retrying. Never emulate a merge commit with file writes,
+   force-push, or write directly to integration or main.
+4. **Replace the final PR.** Keep the original open until the replacement
+   targets `main` with the verified head, intended diff and correct closing
+   references. Link the replacement to the same parent before unlinking the
+   obsolete PR. Verify the completing association, then close the superseded
+   PR without merging it. Preserve all unrelated links and holds. Require
+   fresh independent review on the replacement PR and full head, required CI,
+   acceptance and the normal merge queue. No previous verdict transfers.
+
 ## CI scope
 
 **Build and fast checks** runs `bun run verify:openspec` on every PR, including

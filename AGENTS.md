@@ -84,6 +84,9 @@ Before designing tests, read the relevant tests guidance below.
 
 Within approved scope, routine corrections and target sync do not require
 another plan approval. A newer `main` alone does not invalidate review.
+For a confirmed Product ancestry conflict, follow
+[final PR recovery](docs/delivery/ci.md#final-pr-recovery) on the same issue.
+An equivalent replacement PR needs fresh review and CI, no new plan or sign-off.
 Independent reviewers with an assigned GitHub review identity submit their
 [PR verdict](docs/delivery/ci.md#independent-pr-reviews) on the reviewed commit.
 Never use the publisher's identity to approve its own work.
