@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
 using Shouldly;
@@ -13,6 +14,7 @@ public sealed class OrdersServiceReplicaTests(CommerceKeycloakFixture keycloak, 
 {
     private const string HistorySql = """SELECT jsonb_agg(h ORDER BY h."MigrationId")::text FROM public."__EFMigrationsHistory" h""";
 
+#pragma warning disable MA0051 // The replica lag proof keeps its physical, basket, and projected-order evidence together.
     /// <summary>Pausing the service standby keeps tenant-scoped GETs stale until replay resumes.</summary>
     /// <returns>The physical streaming replica proof.</returns>
     [Fact]
@@ -62,7 +64,46 @@ public sealed class OrdersServiceReplicaTests(CommerceKeycloakFixture keycloak, 
         (await second.ReadAsync(ct).ConfigureAwait(true)).ShouldBe(other);
         (await Db.TextAsync(primary.AdminConnectionString, HistorySql, ct).ConfigureAwait(true)).ShouldBe(history);
         (await Db.TextAsync(standby.AdminConnectionString, HistorySql, ct).ConfigureAwait(true)).ShouldBe(history);
+
+        // The independent read model projects captured order identity from the same standby.
+        var order = await OrdersFlow.CreatePayableOrderAsync(
+            harness,
+            http,
+            a,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            ct).ConfigureAwait(true);
+        var readSequence = harness.Store.Sequence;
+        JsonObject? detail = null;
+        await BoundedWait.UntilAsync(
+            async token =>
+            {
+                var response = await http.GetAsync("/v1/commerce/orders/" + order.OrderId.ToString("D"), a, token).ConfigureAwait(false);
+                if (response.Status != HttpStatusCode.OK)
+                {
+                    return false;
+                }
+
+                var json = response.Json().AsObject();
+                if (!string.Equals((string?)json["productFamilyId"], CommerceTestConfiguration.FixtureProductFamilyId, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                detail = json;
+                return true;
+            },
+            TimeSpan.FromSeconds(30),
+            "The order projection did not catch up through the replica.",
+            ct).ConfigureAwait(true);
+        var resolvedDetail = detail.ShouldNotBeNull();
+        resolvedDetail["offerId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.SharedOfferId);
+        var readerUser = new NpgsqlConnectionStringBuilder(standby.ConnectionString).Username;
+        var reads = harness.Store.CorrelatedReads(readSequence, order.OrderId, OrdersStoreObserver.OrdersTable);
+        reads.ShouldNotBeEmpty();
+        reads.ShouldAllBe(command => command.IsRead && command.ReadContext && command.Port == standby.Port && command.User == readerUser);
     }
+#pragma warning restore MA0051
 
     /// <summary>With no independent connection configured, the read context sees a primary write immediately.</summary>
     /// <returns>The unconfigured fallback proof.</returns>
