@@ -21,7 +21,7 @@ public sealed class OrderOutcomeIdempotencyTests
             Guid.NewGuid(),
             new BasketSelection("shared", []),
             Tier.Shared,
-            "postgresql",
+            ProductFamilyId.Create("postgresql").Value,
             Money.Create(1_000, "USD").Value,
             "{}",
             now);
@@ -64,7 +64,7 @@ public sealed class OrderOutcomeIdempotencyTests
             Guid.NewGuid(),
             new BasketSelection("shared", []),
             Tier.Shared,
-            "postgresql",
+            ProductFamilyId.Create("postgresql").Value,
             Money.Create(1_000, "USD").Value,
             "{}",
             now);
@@ -115,7 +115,7 @@ public sealed class OrderOutcomeIdempotencyTests
             Guid.NewGuid(),
             new BasketSelection("shared", []),
             Tier.Shared,
-            "postgresql",
+            ProductFamilyId.Create("postgresql").Value,
             Money.Create(1_000, "USD").Value,
             "{}",
             now);
@@ -144,7 +144,7 @@ public sealed class OrderOutcomeIdempotencyTests
             Guid.NewGuid(),
             new BasketSelection("shared", []),
             Tier.Shared,
-            "postgresql",
+            ProductFamilyId.Create("postgresql").Value,
             Money.Create(1_000, "USD").Value,
             "{}",
             now);

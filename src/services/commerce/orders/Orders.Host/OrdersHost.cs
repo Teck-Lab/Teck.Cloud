@@ -117,6 +117,8 @@ public static class OrdersHost
         _ = builder.Services.AddOrdersApplication();
         _ = builder.Services.AddOrdersInfrastructure(configuration);
         _ = builder.Services.Configure<CatalogOptions>(section.GetSection("Catalog"));
+        _ = builder.Services.AddSingleton<IValidateOptions<CatalogOptions>, CatalogOptionsValidation>();
+        _ = builder.Services.AddOptions<CatalogOptions>().ValidateOnStart();
         _ = builder.Services.Configure<OrderProductFamilyHistoryOptions>(section.GetSection("ProductFamilyHistory"));
         _ = builder.Services.AddSingleton<IValidateOptions<OrderProductFamilyHistoryOptions>, OrderProductFamilyHistoryOptionsValidation>();
         _ = builder.Services.AddOptions<OrderProductFamilyHistoryOptions>().ValidateOnStart();

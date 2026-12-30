@@ -70,3 +70,27 @@ Rollback gates:
 - If migration fails, roll forward and repeat the writer-drain gate on redeploy.
   Old-writer orders made before activation or during rollback remain legacy null
   rows and follow the same provenance rule.
+
+### Catalog configuration readiness
+
+Prepare configuration before deploying Orders with strict catalog validation.
+Every `CommerceOrders:Catalog:Offers:<index>` entry must configure an explicit,
+valid `ProductFamilyId` and a valid base `AmountMinor`, as must each configured
+add-on's `AmountMinor`. Prices are positive minor-unit integers no greater than
+`9007199254740991`. `CommerceOrders:Catalog:Currency` must contain three
+uppercase ASCII letters when supplied; omission retains the `USD` default. A
+missing or malformed family fails startup instead of defaulting to `postgresql`.
+
+The local AppHost and Commerce fixtures already configure `postgresql`. Before
+strict rollout, the Orders and deployment configuration owners must supply a
+redacted inventory of each deployed catalog source and its offers and validity,
+or confirm that no Orders instances are deployed. Prepare every owning source
+with its authoritative family and verify unchanged offer IDs, amounts, currency
+and tenant eligibility on the current compatible Orders binary. Do not enable
+strict startup on a deployment whose configuration remains unknown or
+unprepared.
+
+For rollback, revert the strict Orders binary and retain the explicit catalog
+configuration; the compatible binary accepts prepared explicit families. This
+change requires no schema migration, backfill or inference of historical
+product families.

@@ -2,10 +2,15 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
+using Teck.Cloud.Commerce.Orders.Application.Catalog;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Settings;
+using Teck.Cloud.Commerce.Orders.Domain.Aggregates.Baskets;
+using Teck.Cloud.Commerce.Orders.Domain.Common;
 using Xunit;
 
 namespace Orders.IntegrationTests;
@@ -531,7 +536,7 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
             options.Entries.Add(new OrderProductFamilyHistoryEntryOptions
             {
                 OfferId = CommerceTestConfiguration.SharedOfferId,
-                Tier = Teck.Cloud.Commerce.Orders.Domain.Common.Tier.Shared,
+                Tier = Tier.Shared,
                 ProductFamilyId = CommerceTestConfiguration.FixtureProductFamilyId,
                 EffectiveFrom = effectiveFrom,
                 EffectiveTo = effectiveTo,
@@ -566,6 +571,277 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
             await harness.RestartOrdersAsync(harness.Arguments(), restore.Token).ConfigureAwait(true);
         }
     }
+
+    /// <summary>The product-family value matches the frozen opaque ASCII grammar and length boundary.</summary>
+    [Fact]
+    public void ProductFamilyIdFollowsFrozenGrammarBounds()
+    {
+        string[] valid =
+        [
+            "a",
+            "postgresql",
+            "postgresql-16",
+            "future-family-001",
+            new string('a', ProductFamilyId.MaxLength),
+        ];
+        foreach (var candidate in valid)
+        {
+            var family = ProductFamilyId.Create(candidate);
+            family.IsError.ShouldBeFalse();
+            family.Value.Value.ShouldBe(candidate);
+            var duplicate = ProductFamilyId.Create(candidate);
+            duplicate.IsError.ShouldBeFalse();
+            duplicate.Value.ShouldBe(family.Value);
+            duplicate.Value.GetHashCode().ShouldBe(family.Value.GetHashCode());
+        }
+
+        string?[] invalid =
+        [
+            null,
+            string.Empty,
+            "1postgresql",
+            "-postgresql",
+            "PostgreSQL",
+            "postgres_ql",
+            "postgresql ",
+            "postgresql\n",
+            new string('a', ProductFamilyId.MaxLength + 1),
+        ];
+        foreach (var candidate in invalid)
+        {
+            ProductFamilyId.Create(candidate).IsError.ShouldBeTrue();
+        }
+    }
+
+    /// <summary>Money accepts the documented minor-unit and currency bounds and rejects everything else.</summary>
+    [Fact]
+    public void MoneyEnforcesMinorUnitAndCurrencyBounds()
+    {
+        foreach (var currency in new[] { "USD", "EUR", "DKK" })
+        {
+            var minimum = Money.Create(1, currency);
+            minimum.IsError.ShouldBeFalse();
+            minimum.Value.AmountMinor.ShouldBe(1);
+            minimum.Value.Currency.ShouldBe(currency);
+        }
+
+        var maximum = Money.Create(9_007_199_254_740_991L, "USD");
+        maximum.IsError.ShouldBeFalse();
+        maximum.Value.AmountMinor.ShouldBe(9_007_199_254_740_991L);
+
+        (long Amount, string Currency)[] invalid =
+        [
+            (0, "USD"),
+            (-1, "USD"),
+            (9_007_199_254_740_992L, "USD"),
+            (1_000, "usd"),
+            (1_000, "US"),
+            (1_000, "USDT"),
+            (1_000, string.Empty),
+        ];
+        foreach (var (amount, currency) in invalid)
+        {
+            Money.Create(amount, currency).IsError.ShouldBeTrue();
+        }
+    }
+
+    /// <summary>Catalog options validation rejects missing or malformed typed values without echoing configured values.</summary>
+    [Fact]
+    public void CatalogOptionsValidationRejectsMissingOrInvalidConfiguration()
+    {
+        new CatalogOptions().Currency.ShouldBe("USD");
+        var validation = new CatalogOptionsValidation();
+        validation.Validate(name: null, ValidCatalogOptions()).Succeeded.ShouldBeTrue();
+
+        void AssertRejected(string expectedReason, Action<CatalogOptions> mutate, string? forbidden = null)
+        {
+            var options = ValidCatalogOptions();
+            mutate(options);
+            var result = validation.Validate(name: null, options);
+            result.Failed.ShouldBeTrue();
+            result.FailureMessage.ShouldContain(expectedReason, Case.Sensitive);
+            if (forbidden is not null)
+            {
+                result.FailureMessage.ShouldNotContain(forbidden, Case.Sensitive);
+            }
+        }
+
+        var overlong = new string('a', ProductFamilyId.MaxLength + 1);
+        AssertRejected("Offers:0: ProductFamilyId is missing or invalid", options => options.Offers[0].ProductFamilyId = null);
+        AssertRejected("Offers:0: ProductFamilyId is missing or invalid", options => options.Offers[0].ProductFamilyId = "PostgreSQL", "PostgreSQL");
+        AssertRejected("Offers:0: ProductFamilyId is missing or invalid", options => options.Offers[0].ProductFamilyId = overlong, overlong);
+        AssertRejected("Offers:0: base price is invalid", options => options.Offers[0].AmountMinor = 0);
+        AssertRejected("Offers:0: base price is invalid", options => options.Offers[0].AmountMinor = 9_007_199_254_740_992L);
+        AssertRejected("Offers:0.AddOns:0: price is invalid", options => options.Offers[0].AddOns.Add(new CatalogAddOnOptions { Code = "replicaReadAccess", DisplayName = "Replica", AmountMinor = 0 }));
+        AssertRejected("Currency must be", options => options.Currency = "usd", "usd");
+        AssertRejected("Tier must be", options => options.Offers[0].Tier = "cluster");
+    }
+
+    /// <summary>A resolved total beyond the money boundary is rejected instead of overflowing the snapshot.</summary>
+    [Fact]
+    public void CatalogResolutionRejectsTotalsBeyondMoneyBounds()
+    {
+        var tenantId = Guid.NewGuid();
+        var placement = Substitute.For<IPlacementProbe>();
+        _ = placement.Registrations.Returns(
+        [
+            new PlacementRegistration("dedicated-placement", "dedicated", ReplicaConfigured: true, tenantId),
+        ]);
+        var options = new CatalogOptions { Currency = "USD" };
+        var offer = new CatalogOfferOptions
+        {
+            OfferId = "max-safe-offer",
+            ProductFamilyId = CommerceTestConfiguration.FixtureProductFamilyId,
+            Tier = "dedicated",
+            DisplayName = "Maximum safe offer",
+            AmountMinor = 9_007_199_254_740_991L,
+        };
+        offer.AddOns.Add(new CatalogAddOnOptions
+        {
+            Code = CommerceTestConfiguration.ReplicaAddOnCode,
+            DisplayName = "Read replica access",
+            AmountMinor = 1,
+        });
+        options.Offers.Add(offer);
+        var service = new CatalogService(Options.Create(options), placement);
+        var tenant = tenantId.ToString("D");
+        var advertised = service.GetOffers(tenant).ShouldHaveSingleItem();
+        advertised.ProductFamilyId.Value.ShouldBe(CommerceTestConfiguration.FixtureProductFamilyId);
+        advertised.AddOns.ShouldHaveSingleItem().Price.AmountMinor.ShouldBe(1);
+
+        var selection = BasketSelection.Create("max-safe-offer", [CommerceTestConfiguration.ReplicaAddOnCode]);
+        selection.IsError.ShouldBeFalse();
+        var resolved = service.Resolve(selection.Value, tenant);
+        resolved.IsError.ShouldBeTrue();
+        resolved.FirstError.Code.ShouldBe(CommerceErrorCodes.InvalidRequest);
+    }
+
+    /// <summary>Invalid catalog configuration fails host startup before serving; prepared configuration still starts and preserves offers.</summary>
+    /// <returns>The startup validation assertion task.</returns>
+    [Fact]
+    public async Task InvalidCatalogConfigurationFailsHostStartupBeforeServing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = fixture.Harness;
+        try
+        {
+            foreach (var (arguments, expectedReason, forbidden) in InvalidCatalogStartupCases(harness.Arguments()))
+            {
+                var error = await Should.ThrowAsync<OptionsValidationException>(
+                    () => harness.RestartOrdersAsync(arguments, ct)).ConfigureAwait(true);
+                error.Message.ShouldContain(expectedReason, Case.Sensitive);
+                if (forbidden is not null)
+                {
+                    error.Message.ShouldNotContain(forbidden, Case.Sensitive);
+                }
+            }
+
+            await AssertPreparedCatalogOffersAsync(harness, ct).ConfigureAwait(true);
+        }
+        finally
+        {
+            using var restore = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await harness.RestartOrdersAsync(harness.Arguments(), restore.Token).ConfigureAwait(true);
+        }
+    }
+
+    private static (string[] Arguments, string ExpectedReason, string? Forbidden)[] InvalidCatalogStartupCases(string[] standard)
+    {
+        var overlong = new string('a', ProductFamilyId.MaxLength + 1);
+        return
+        [
+            (
+                WithoutCatalogArgument("--CommerceOrders:Catalog:Offers:0:ProductFamilyId=postgresql", standard),
+                "Offers:0: ProductFamilyId is missing or invalid",
+                null),
+            (
+                ReplaceCatalogArgument(
+                    "--CommerceOrders:Catalog:Offers:0:ProductFamilyId=postgresql",
+                    "--CommerceOrders:Catalog:Offers:0:ProductFamilyId=PostgreSQL",
+                    standard),
+                "Offers:0: ProductFamilyId is missing or invalid",
+                "PostgreSQL"),
+            (
+                ReplaceCatalogArgument(
+                    "--CommerceOrders:Catalog:Offers:0:ProductFamilyId=postgresql",
+                    "--CommerceOrders:Catalog:Offers:0:ProductFamilyId=" + overlong,
+                    standard),
+                "Offers:0: ProductFamilyId is missing or invalid",
+                overlong),
+            (
+                ReplaceCatalogArgument(
+                    "--CommerceOrders:Catalog:Offers:0:AmountMinor=1000",
+                    "--CommerceOrders:Catalog:Offers:0:AmountMinor=0",
+                    standard),
+                "Offers:0: base price is invalid",
+                null),
+            (
+                ReplaceCatalogArgument(
+                    "--CommerceOrders:Catalog:Offers:1:AddOns:0:AmountMinor=500",
+                    "--CommerceOrders:Catalog:Offers:1:AddOns:0:AmountMinor=9007199254740992",
+                    standard),
+                "Offers:1.AddOns:0: price is invalid",
+                "9007199254740992"),
+            (
+                ReplaceCatalogArgument(
+                    "--CommerceOrders:Catalog:Currency=USD",
+                    "--CommerceOrders:Catalog:Currency=usd",
+                    standard),
+                "CommerceOrders:Catalog:Currency must be",
+                "usd"),
+        ];
+    }
+
+    private static async Task AssertPreparedCatalogOffersAsync(OrdersHarness harness, CancellationToken ct)
+    {
+        await harness.RestartOrdersAsync(harness.Arguments(), ct).ConfigureAwait(true);
+        using var http = harness.Http();
+        var customer = await harness.CustomerTokenAsync(harness.Keycloak.CustomerA, ct).ConfigureAwait(true);
+        var catalog = await OrdersFlow.CatalogAsync(http, customer, ct).ConfigureAwait(true);
+        var offers = catalog["offers"]!.AsArray();
+        offers.Count.ShouldBe(2);
+        var shared = offers.Single(offer =>
+            string.Equals((string?)offer!["offerId"], CommerceTestConfiguration.SharedOfferId, StringComparison.Ordinal))!;
+        AssertOffer(shared, CommerceTestConfiguration.SharedOfferId, "shared", 1_000L);
+        var dedicated = offers.Single(offer =>
+            string.Equals((string?)offer!["offerId"], CommerceTestConfiguration.DedicatedOfferId, StringComparison.Ordinal))!;
+        AssertOffer(dedicated, CommerceTestConfiguration.DedicatedOfferId, "dedicated", 3_000L);
+    }
+
+    private static CatalogOptions ValidCatalogOptions()
+    {
+        var options = new CatalogOptions { Currency = "USD" };
+        options.Offers.Add(new CatalogOfferOptions
+        {
+            OfferId = CommerceTestConfiguration.SharedOfferId,
+            ProductFamilyId = CommerceTestConfiguration.FixtureProductFamilyId,
+            Tier = "shared",
+            DisplayName = "PostgreSQL shared monthly",
+            AmountMinor = 1_000,
+        });
+        var dedicated = new CatalogOfferOptions
+        {
+            OfferId = CommerceTestConfiguration.DedicatedOfferId,
+            ProductFamilyId = CommerceTestConfiguration.FixtureProductFamilyId,
+            Tier = "dedicated",
+            DisplayName = "PostgreSQL dedicated monthly",
+            AmountMinor = 3_000,
+        };
+        dedicated.AddOns.Add(new CatalogAddOnOptions
+        {
+            Code = CommerceTestConfiguration.ReplicaAddOnCode,
+            DisplayName = "Read replica access",
+            AmountMinor = 500,
+        });
+        options.Offers.Add(dedicated);
+        return options;
+    }
+
+    private static string[] WithoutCatalogArgument(string argument, string[] arguments) =>
+        [.. arguments.Where(candidate => !string.Equals(candidate, argument, StringComparison.Ordinal))];
+
+    private static string[] ReplaceCatalogArgument(string from, string to, string[] arguments) =>
+        [.. arguments.Select(candidate => string.Equals(candidate, from, StringComparison.Ordinal) ? to : candidate)];
 
     private static void AssertOffer(JsonNode offer, string offerId, string tier, long amountMinor)
     {
