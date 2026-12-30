@@ -572,10 +572,12 @@ test loads its Domain, Application, Infrastructure and Host assemblies with Arch
 then calls SharedArchitectureRules.AssertAll(architecture, domainAssembly,
 applicationAssembly, infrastructureAssembly, hostAssembly, domainNamespace,
 applicationNamespace) and ServiceLayerRules.EndpointsShouldNotDependOnRepositories
-for the Host assembly. A service with external-event validators passes its
-consuming capability's EventHandlers/IntegrationEvents namespace as the optional
-external consumer area. No service-specific rule runs until that service and
-its test suite exist; runtime behavior still requires integration evidence.
+for the Host assembly. A service with external-event validators sets the
+generated ServiceArchitectureTests ExternalEventConsumerNamespace constant to
+its consuming capability's EventHandlers/IntegrationEvents namespace and passes
+it as the optional external consumer area. No service-specific rule runs until
+that service and its test suite exist; runtime behavior still requires
+integration evidence.
 
 The only service layout exception is a service-root service-layout.json whose full
 contents are exactly {"kind":"stateless-worker"}. It requires Application,

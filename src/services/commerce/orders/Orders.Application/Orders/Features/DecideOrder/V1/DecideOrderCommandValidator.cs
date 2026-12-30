@@ -9,7 +9,9 @@ public sealed class DecideOrderCommandValidator : AbstractValidator<DecideOrderC
     public DecideOrderCommandValidator()
     {
         _ = RuleFor(command => command.Decision).IsInEnum();
-        _ = RuleFor(command => command.Reason).NotEmpty().MaximumLength(512);
+        _ = RuleFor(command => command.Reason)
+            .NotEmpty()
+            .Must(reason => reason is null || reason.Trim().Length <= 512);
         _ = RuleFor(command => command.ExpectedRevision).GreaterThan(0U);
     }
 }

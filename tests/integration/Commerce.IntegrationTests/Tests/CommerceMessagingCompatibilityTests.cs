@@ -170,6 +170,7 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
                 cancellationToken).ConfigureAwait(true);
             var template = ParsePayload(state.Broker);
             await WaitOrdersOutboxEmptyAsync(stack, cancellationToken).ConfigureAwait(true);
+            var baselineOutboxCount = await capture.CountOutboxAsync(orders: true, cancellationToken).ConfigureAwait(true);
             var baselineSnapshot = await OrderSnapshotAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
             var baselineDirectoryCalls = directory.Calls(tenantId);
             var tenantTwoCalls = directory.Calls(keycloak.TenantTwoId);
@@ -186,7 +187,7 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
             directory.Calls(tenantId).ShouldBe(baselineDirectoryCalls + 1);
             stack.OrdersStoreReads.CorrelatedReads(readsBeforeMalformed, checkout.OrderId, CommerceStoreReadObserver.OrdersTable).ShouldBeEmpty();
             (await OrderSnapshotAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(baselineSnapshot);
-            await AssertOrdersOutboxEmptyAsync(stack, cancellationToken).ConfigureAwait(true);
+            await AssertNoNewOrdersOutboxAsync(stack, capture, baselineOutboxCount, "malformed license-state delivery", cancellationToken).ConfigureAwait(true);
             var tenantOneCallsAfterMalformed = directory.Calls(tenantId);
 
             // 2. Inactive tenant is permanent: one attempt, no loop, no handler read or write.
@@ -234,7 +235,7 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
             await PublishStateAsync(stack, replayId, tenantId, replayPayload, cancellationToken).ConfigureAwait(true);
             await WaitInboxHandledAsync(stack, OrdersMessagingSchema, replayId, cancellationToken).ConfigureAwait(true);
             (await OrderSnapshotAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(baselineSnapshot);
-            await AssertOrdersOutboxEmptyAsync(stack, cancellationToken).ConfigureAwait(true);
+            await AssertNoNewOrdersOutboxAsync(stack, capture, baselineOutboxCount, "replayed license-state delivery", cancellationToken).ConfigureAwait(true);
             (await DeadLetterJsonAsync(stack, replayId, cancellationToken).ConfigureAwait(true)).ShouldBeNull();
 
             // 5. Recognized transient failure recovers after two attempts, with one handler read and no failed-attempt write.
@@ -263,7 +264,7 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
             (await DeadLetterJsonAsync(stack, successId, cancellationToken).ConfigureAwait(true)).ShouldBeNull();
             var snapshotAfterSuccess = await OrderSnapshotAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
             string.Equals(snapshotAfterSuccess, baselineSnapshot, StringComparison.Ordinal).ShouldBeFalse();
-            await AssertOrdersOutboxEmptyAsync(stack, cancellationToken).ConfigureAwait(true);
+            await AssertNoNewOrdersOutboxAsync(stack, capture, baselineOutboxCount, "transient-recovered license-state delivery", cancellationToken).ConfigureAwait(true);
 
             // 6. Exhausting the bounded transient policy dead-letters after exactly three attempts, with no handler work.
             var exhaustionPayload = ActivePayloadWithLicenseRevision(template, checkout.OrderId, currentLicenseRevision + 100u);
@@ -284,7 +285,7 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
             directory.Calls(tenantId).ShouldBe(exhaustionCallsBefore + 3);
             stack.OrdersStoreReads.CorrelatedReads(readsBeforeExhaustion, checkout.OrderId, CommerceStoreReadObserver.OrdersTable).ShouldBeEmpty();
             (await OrderSnapshotAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(snapshotBeforeExhaustion);
-            await AssertOrdersOutboxEmptyAsync(stack, cancellationToken).ConfigureAwait(true);
+            await AssertNoNewOrdersOutboxAsync(stack, capture, baselineOutboxCount, "exhausted transient license-state delivery", cancellationToken).ConfigureAwait(true);
 
             // The dead letter does not loop when the listener later processes a normal message.
             var sentinelPayload = template.DeepClone().AsObject();
@@ -297,6 +298,26 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
             directory.Calls(tenantId).ShouldBe(sentinelCallsBefore + 1);
             _ = (await DeadLetterJsonAsync(stack, exhaustionId, cancellationToken).ConfigureAwait(true)).ShouldNotBeNull();
             (await OrderSnapshotAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(snapshotBeforeExhaustion);
+            await AssertNoNewOrdersOutboxAsync(stack, capture, baselineOutboxCount, "post-dead-letter sentinel license-state delivery", cancellationToken).ConfigureAwait(true);
+
+            // 7. Advance the current generation in durable state; a valid lower-generation fact is accepted and ignored.
+            var advancedRevision = checked((uint)await Db.ScalarAsync(
+                stack.Postgres.Orders.ConnectionString,
+                "UPDATE orders.\"Orders\" SET \"DesiredRevision\" = \"DesiredRevision\" + 1 WHERE \"Id\" = $1 RETURNING \"DesiredRevision\"",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true));
+            advancedRevision.ShouldBe(desiredRevision + 1u);
+            var snapshotBeforeLower = await OrderSnapshotAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+            var lowerPayload = template.DeepClone().AsObject();
+            lowerPayload["messageId"] = Guid.NewGuid().ToString("D");
+            PayloadUInt(lowerPayload, "revision").ShouldBe(desiredRevision);
+            PayloadUInt(lowerPayload, "desiredRevision").ShouldBe(desiredRevision);
+            var lowerId = PayloadGuid(lowerPayload, "messageId");
+            await PublishStateAsync(stack, lowerId, tenantId, lowerPayload, cancellationToken).ConfigureAwait(true);
+            await WaitInboxHandledAsync(stack, OrdersMessagingSchema, lowerId, cancellationToken).ConfigureAwait(true);
+            (await OrderSnapshotAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(snapshotBeforeLower);
+            await AssertNoNewOrdersOutboxAsync(stack, capture, baselineOutboxCount, "lower-generation license-state delivery", cancellationToken).ConfigureAwait(true);
+            (await DeadLetterJsonAsync(stack, lowerId, cancellationToken).ConfigureAwait(true)).ShouldBeNull();
         }
         finally
         {
@@ -353,13 +374,20 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
             "The Orders outbox did not drain before the broker scenario.",
             cancellationToken);
 
-    private static async Task AssertOrdersOutboxEmptyAsync(CommerceStack stack, CancellationToken cancellationToken)
+    private static async Task AssertNoNewOrdersOutboxAsync(
+        CommerceStack stack,
+        CommerceMessageCapture capture,
+        long expectedCapturedOutboxCount,
+        string because,
+        CancellationToken cancellationToken)
     {
-        var count = await Db.ScalarAsync(
+        var liveCount = await Db.ScalarAsync(
             stack.Postgres.Orders.ConnectionString,
             "SELECT count(*) FROM orders_messaging.wolverine_outgoing_envelopes",
             cancellationToken).ConfigureAwait(false);
-        count.ShouldBe(0, "A rejected, failed or replay license-state delivery must not emit an outbox event.");
+        liveCount.ShouldBe(0, because + " must not leave a pending outbox event.");
+        var capturedCount = await capture.CountOutboxAsync(orders: true, cancellationToken).ConfigureAwait(false);
+        capturedCount.ShouldBe(expectedCapturedOutboxCount, because + " must not emit a committed outbox event, even after the live outbox drains.");
     }
 
     private static Task<string?> OrderSnapshotAsync(CommerceStack stack, Guid orderId, CancellationToken cancellationToken) => Db.TextAsync(
@@ -849,10 +877,21 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
         Guid envelopeId,
         CancellationToken cancellationToken) =>
         BoundedWait.UntilAsync(
-            async probe => await InboxCountAsync(stack, schema, envelopeId, probe).ConfigureAwait(false) == 1,
+            async probe => await InboxHandledCountAsync(stack, schema, envelopeId, probe).ConfigureAwait(false) == 1,
             TimeSpan.FromSeconds(60),
-            $"The candidate did not handle the original envelope {envelopeId}.",
+            $"The candidate did not record terminal Handled status for the original envelope {envelopeId}.",
             cancellationToken);
+
+    private static Task<long> InboxHandledCountAsync(
+        CommerceStack stack,
+        string schema,
+        Guid envelopeId,
+        CancellationToken cancellationToken) =>
+        Db.ScalarAsync(
+            string.Equals(schema, OrdersMessagingSchema, StringComparison.Ordinal) ? stack.Postgres.Orders.ConnectionString : stack.Postgres.Licensing.ConnectionString,
+            $"SELECT count(*) FROM {schema}.wolverine_incoming_envelopes WHERE id = $1 AND status = 'Handled'",
+            cancellationToken,
+            envelopeId);
 
     private static async Task AssertDesiredReplayAsync(
         CommerceStack stack,

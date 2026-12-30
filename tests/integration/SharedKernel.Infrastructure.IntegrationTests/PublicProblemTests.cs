@@ -58,13 +58,7 @@ public sealed class PublicProblemTests
             traceId = observedTraceId;
         }
 
-        var matching = capture.Messages.Where(message =>
-            string.Equals(message.Category, "SharedKernel.Infrastructure.Http.PublicProblemExceptionHandler", StringComparison.Ordinal)).ToArray();
-        matching.Length.ShouldBe(1);
-        matching[0].Message.ShouldContain(traceId, Case.Sensitive);
-        matching[0].Message.ShouldNotContain("fixture-unexpected-private-marker", Case.Sensitive);
-        matching[0].Message.ShouldNotContain("private-request-secret", Case.Sensitive);
-        matching[0].Message.ShouldNotContain("private-query-secret", Case.Sensitive);
+        AssertUnexpectedDiagnostic(capture, traceId);
 
         var tooLarge = await client.GetAsync(new Uri("/public-problem-probe?mode=payload-too-large", UriKind.Relative), ct).ConfigureAwait(true);
         tooLarge.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
@@ -82,12 +76,21 @@ public sealed class PublicProblemTests
         await using var factory = original.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             services.AddSingleton<ILoggerFactory>(_ => LoggerFactory.Create(logging => logging.AddProvider(capture)))));
         using var client = factory.CreateClient();
+        var state = factory.Services.GetRequiredService<PublicProblemProbeState>();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromMilliseconds(150));
-        _ = await Should.ThrowAsync<OperationCanceledException>(() =>
-            client.GetAsync(new Uri("/public-problem-probe?mode=cancel", UriKind.Relative), timeout.Token)).ConfigureAwait(true);
-        capture.Messages.Where(message =>
-            string.Equals(message.Category, "SharedKernel.Infrastructure.Http.PublicProblemExceptionHandler", StringComparison.Ordinal)).ShouldBeEmpty();
+        var request = client.GetAsync(new Uri("/public-problem-probe?mode=cancel", UriKind.Relative), timeout.Token);
+#pragma warning disable VSTHRD003 // Test-owned probe signals are awaited under bounded deadlines.
+        await state.Entered.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(true);
+#pragma warning restore VSTHRD003
+        await timeout.CancelAsync().ConfigureAwait(true);
+#pragma warning disable VSTHRD003 // Test-owned request task is awaited after the probe entered and cancellation was requested.
+        _ = await Should.ThrowAsync<OperationCanceledException>(() => request).ConfigureAwait(true);
+#pragma warning restore VSTHRD003
+#pragma warning disable VSTHRD003 // Test-owned probe signals are awaited under bounded deadlines.
+        await state.Completed.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(true);
+#pragma warning restore VSTHRD003
+        capture.Entries.Where(entry =>
+            string.Equals(entry.Category, "SharedKernel.Infrastructure.Http.PublicProblemExceptionHandler", StringComparison.Ordinal)).ShouldBeEmpty();
     }
 
     /// <summary>Only matched, metadata-selected operations receive empty auth bodies or mapped failures.</summary>
@@ -130,11 +133,28 @@ public sealed class PublicProblemTests
         (await missing.Content.ReadAsStringAsync(ct).ConfigureAwait(true)).ShouldBeEmpty();
     }
 
+    private static void AssertUnexpectedDiagnostic(CaptureLoggerProvider capture, string traceId)
+    {
+        var diagnostic = capture.Entries
+            .Where(entry => string.Equals(entry.Category, "SharedKernel.Infrastructure.Http.PublicProblemExceptionHandler", StringComparison.Ordinal))
+            .ShouldHaveSingleItem();
+        diagnostic.Level.ShouldBe(LogLevel.Error);
+        diagnostic.EventId.Name.ShouldBe("UnhandledPublicOperationException");
+        diagnostic.Exception.ShouldBeNull();
+        diagnostic.State.ShouldNotContainKey("Exception");
+        diagnostic.State["TraceId"].ShouldBe(traceId);
+        diagnostic.State.Keys.ShouldBe(["TraceId", "{OriginalFormat}"], ignoreOrder: true);
+        diagnostic.Message.ShouldContain(traceId, Case.Sensitive);
+        diagnostic.Message.ShouldNotContain("fixture-unexpected-private-marker", Case.Sensitive);
+        diagnostic.Message.ShouldNotContain("private-request-secret", Case.Sensitive);
+        diagnostic.Message.ShouldNotContain("private-query-secret", Case.Sensitive);
+    }
+
     private sealed class CaptureLoggerProvider : ILoggerProvider
     {
         private readonly ConcurrentQueue<LogEntry> _entries = new();
 
-        internal IReadOnlyList<(string Category, string Message)> Messages => [.. _entries.Select(entry => (entry.Category, entry.Message))];
+        internal IReadOnlyList<LogEntry> Entries => [.. _entries];
 
         public ILogger CreateLogger(string categoryName) => new CaptureLogger(this, categoryName);
 
@@ -157,10 +177,25 @@ public sealed class PublicProblemTests
                 Func<TState, Exception?, string> formatter)
             {
                 ArgumentNullException.ThrowIfNull(formatter);
-                owner._entries.Enqueue(new LogEntry(category, formatter(state, exception)));
+                var fields = new Dictionary<string, object?>(StringComparer.Ordinal);
+                if (state is IEnumerable<KeyValuePair<string, object?>> pairs)
+                {
+                    foreach (var pair in pairs)
+                    {
+                        fields[pair.Key] = pair.Value;
+                    }
+                }
+
+                owner._entries.Enqueue(new LogEntry(category, logLevel, eventId, exception, fields, formatter(state, exception)));
             }
         }
 
-        private sealed record LogEntry(string Category, string Message);
+        internal sealed record LogEntry(
+            string Category,
+            LogLevel Level,
+            EventId EventId,
+            Exception? Exception,
+            IReadOnlyDictionary<string, object?> State,
+            string Message);
     }
 }

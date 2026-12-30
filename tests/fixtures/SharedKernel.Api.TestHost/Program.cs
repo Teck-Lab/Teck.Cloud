@@ -14,6 +14,7 @@ public static class Program
         var builder = WebApplication.CreateBuilder(args);
         builder.AddFoundationHost();
         _ = builder.Services.AddAuthorization();
+        _ = builder.Services.AddSingleton<PublicProblemProbeState>();
         _ = builder.Services.AddPublicProblemContract<PublicProblemTestContract>();
         _ = builder.Services.AddFoundationApi(DiscoveredTypes.All);
         var app = builder.Build();

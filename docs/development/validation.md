@@ -60,7 +60,12 @@ nested paths such as `selection.offerId` and `selection.addOnCodes`. Keep public
 field alias maps at that adapter, not in Application validators.
 
 The endpoint keeps its own success response and generated
-[OpenAPI contract](../architecture/service-structure.md#api-documentation). The
+[OpenAPI contract](../architecture/service-structure.md#api-documentation).
+Eligible endpoints carry `PublicOperationMetadata.Instance`; the generated
+endpoint template includes that metadata, and its host opts in with a generated
+`SampleServicePublicProblemContract` that maps Application validation failures
+through `ValidationProblems`. Extend that contract for service-specific empty
+auth responses or dependency failures when those codes are introduced. The
 service owns domain status and code decisions, such as Orders mapping an
 unsupported selection to `422 unsupported_option`. The
 [v1 gateway contract](../../contracts/commerce/http/v1/edge-and-service-http.md)
@@ -201,9 +206,13 @@ bounded retries, dead-letter storage and a later valid sentinel.
   complete public error lists survive gateways, and broker failures preserve
   committed facts. Do not add tests for wiring or duplicate source-text checks.
 - The generated endpoint, command and query templates place rules in
-  Application and omit a mandatory Host validator. `bun run verify:templates`
-  generates GET, POST, PUT, PATCH and DELETE shapes, builds them, checks their
-  static handlers and validators and runs the generated test suites.
+  Application and omit a mandatory Host validator. Generated hosts opt into the
+  shared public problem pipeline, endpoints carry the public-operation metadata,
+  and the generated `ServiceArchitectureTests` exposes the optional
+  `ExternalEventConsumerNamespace` declaration. `bun run verify:templates`
+  generates GET, POST, PUT, PATCH and DELETE shapes, builds them, exercises
+  invalid and valid generated static dispatch and the five verb mappings, and
+  runs the generated test suites.
 
 See [Agent instructions](agent-instructions.md), [service templates](service-templates.md)
 and [messaging](../architecture/messaging.md) for the surrounding ownership and

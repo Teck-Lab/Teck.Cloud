@@ -5,7 +5,8 @@ using SharedKernel.Infrastructure.MultiTenancy;
 namespace SharedKernel.Api.TestHost;
 
 /// <summary>Exercises the opt-in shared public problem pipeline on a real endpoint.</summary>
-public sealed class PublicProblemProbeEndpoint : EndpointWithoutRequest
+/// <param name="state">The probe synchronization state supplied by the fixture host.</param>
+public sealed class PublicProblemProbeEndpoint(PublicProblemProbeState state) : EndpointWithoutRequest
 {
     /// <inheritdoc/>
     public override void Configure()
@@ -31,7 +32,16 @@ public sealed class PublicProblemProbeEndpoint : EndpointWithoutRequest
             case "malformed":
                 throw new BadHttpRequestException("fixture-malformed-private-marker", StatusCodes.Status400BadRequest);
             case "cancel":
-                await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+                state.RecordEntered();
+                try
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    state.RecordCompleted();
+                }
+
                 return;
             case "auth-401-empty":
                 HttpContext.Response.Headers.WWWAuthenticate = "Bearer";

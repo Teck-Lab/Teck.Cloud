@@ -1,3 +1,5 @@
+using System.Net;
+using Microsoft.Kiota.Abstractions;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.MultiTenancy;
 using StackExchange.Redis;
@@ -26,34 +28,29 @@ internal sealed class OrdersTenantDirectory(ITenantDirectory inner) : ITenantDir
         }
     }
 
-    private static bool IsDirectoryFailure(Exception exception) =>
-        exception is TenantDirectoryUnavailableException
-            or IOException
-            or FusionCacheBackplaneException
-            or FusionCacheDistributedCacheException
-            or FusionCacheDistributedLockerException
-            or FusionCacheSerializationException
-            or RedisException
-        || ContainsKnownCacheFailure(exception);
-
-    private static bool ContainsKnownCacheFailure(Exception exception)
+    private static bool IsDirectoryFailure(Exception exception)
     {
-        var inner = exception.InnerException;
-        while (inner is not null)
+        for (var current = exception; current is not null; current = current.InnerException)
         {
-            if (inner is TenantDirectoryUnavailableException
+            if (current is TenantDirectoryUnavailableException
+                or IOException
+                or HttpRequestException
+                or TimeoutException
+                or OperationCanceledException
                 or FusionCacheBackplaneException
                 or FusionCacheDistributedCacheException
                 or FusionCacheDistributedLockerException
                 or FusionCacheSerializationException
-                or RedisException)
+                or RedisException
+                || (current is ApiException api && IsUpstreamUnavailable(api)))
             {
                 return true;
             }
-
-            inner = inner.InnerException;
         }
 
         return false;
     }
+
+    private static bool IsUpstreamUnavailable(ApiException exception) =>
+        exception.ResponseStatusCode is (>= 500 and <= 599) or (int)HttpStatusCode.RequestTimeout;
 }

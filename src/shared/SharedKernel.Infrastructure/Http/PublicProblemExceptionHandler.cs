@@ -49,7 +49,7 @@ internal sealed class PublicProblemExceptionHandler(
         }
 
         var traceId = Activity.Current?.Id ?? httpContext.TraceIdentifier;
-        LogUnhandled(logger, traceId, exception);
+        LogUnhandled(logger, traceId, null);
         var unexpected = TypedResults.Problem(statusCode: StatusCodes.Status500InternalServerError);
         unexpected.ProblemDetails.Extensions["traceId"] = traceId;
         await unexpected.ExecuteAsync(httpContext).ConfigureAwait(false);

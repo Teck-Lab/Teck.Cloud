@@ -153,8 +153,8 @@ public static class ApplicationSliceRules
         string applicationNamespace,
         string? externalEventConsumerNamespace) =>
         string.Equals(request.Assembly.FullName, validator.Assembly.FullName, StringComparison.Ordinal)
-            ? IsFeatureNamespace(validator.Namespace!, applicationNamespace)
-                || (externalEventConsumerNamespace is not null && IsInNamespace(validator.Namespace, externalEventConsumerNamespace))
+            ? string.Equals(request.Namespace, validator.Namespace, StringComparison.Ordinal)
+                && IsFeatureNamespace(validator.Namespace!, applicationNamespace)
             : externalEventConsumerNamespace is not null
                 && IsInNamespace(validator.Namespace, externalEventConsumerNamespace);
 

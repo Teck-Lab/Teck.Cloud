@@ -89,9 +89,14 @@ bun run generate:query --name FindProduct --service Inventory --capability Produ
 - Generated endpoints keep transport binding and verbs but do not generate a
   mandatory Host validator. Deterministic input rules live in the generated
   Application validator beside the command or query; add a Host validator only
-  for a transport shape that binding cannot express. Follow
-  [validation boundaries](validation.md) and wire the public Problem contract
-  only when the service opts into shared failure translation.
+  for a transport shape that binding cannot express. Generated endpoints carry
+  `PublicOperationMetadata.Instance`, and generated hosts opt into the shared
+  public problem pipeline with `SampleServicePublicProblemContract` so
+  Application validation failures return `400 invalid_request`. Extend that
+  contract when adding service-specific error codes. Generated
+  `ServiceArchitectureTests` declares `ExternalEventConsumerNamespace` for
+  services that consume shared external events. Follow
+  [validation boundaries](validation.md).
 - Generated handlers deliberately return `Error.Failure` until implemented.
   Check actor ownership and use the validated tenant. Replace any
   `replace-resource` and `replace-scope` placeholders and provision matching
@@ -142,8 +147,10 @@ distinct from the CLI's `create` subcommand.
 
 Run `bun run verify:templates`. The smoke test creates a temporary service,
 builds it before adding HTTP, generates GET, POST, PUT, PATCH and DELETE endpoint
-shapes plus standalone handlers, checks the layout, Application validators,
-absence of mandatory Host validators and the static Wolverine registry, restores
-in locked mode, builds Release and runs all three test suites. The persistence
-test verifies connection selection without opening a database. Live SQL, messaging
+shapes plus standalone handlers, checks the layout, Application validators and
+absence of mandatory Host validators, restores in locked mode, builds Release
+and runs all three test suites. The generated integration test exercises
+invalid and valid static dispatch and all five verb mappings through the real
+host composition; it needs no live database or broker. The persistence test
+verifies connection selection without opening a database. Live SQL, messaging
 and authorization require [service integration tests](../testing/strategy.md).

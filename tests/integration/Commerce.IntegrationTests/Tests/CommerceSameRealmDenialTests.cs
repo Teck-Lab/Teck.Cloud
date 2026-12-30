@@ -8,6 +8,8 @@ using Commerce.IntegrationTests.Infrastructure;
 using Grpc.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.Kiota.Abstractions;
+using Npgsql;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Shouldly;
@@ -319,7 +321,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
 #pragma warning restore MA0051
 
 #pragma warning disable MA0051 // The direct and proxied Problem assertions share one fixture-owned dependency failure.
-    /// <summary>A wrapped directory/cache failure and a dependency I/O failure return sanitized 503 Problems at Orders and through Admin.</summary>
+    /// <summary>Wrapped cache, typed directory, I/O, Keycloak and wrapped database failures return matching sanitized 503 Problems at Orders and Admin.</summary>
     /// <returns>The dependency-failure Problem assertions.</returns>
     [Fact]
     public async Task StaffCatalogDirectoryFailureReturnsSanitizedProblemAtOrdersAndAdmin()
@@ -329,27 +331,51 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         var stack = await CommerceStack.StartAsync(keycloak, cancellationToken, tenantDirectoryOverride: failingDirectory).ConfigureAwait(true);
         await using var lifetime = stack.ConfigureAwait(true);
         var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffFull, cancellationToken).ConfigureAwait(true);
-        var staffOrdersToken = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(true);
         var path = TenantCatalogPath(keycloak.TenantOneId.ToString("D"));
         using var orders = new CommerceHttp(stack.OrdersHttpAddress);
         using var admin = new CommerceHttp(stack.AdminGatewayAddress);
 
-        var direct = await orders.GetAsync(path, staffOrdersToken, cancellationToken).ConfigureAwait(true);
-        AssertSanitizedUnavailable(direct, "direct Orders dependency failure");
-        var proxied = await admin.GetAsync(path, staffToken, cancellationToken).ConfigureAwait(true);
-        AssertSanitizedUnavailable(proxied, "Admin proxy dependency failure");
-        failingDirectory.UseDirectoryUnavailable();
-        staffOrdersToken = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(true);
-        var directoryDirect = await orders.GetAsync(path, staffOrdersToken, cancellationToken).ConfigureAwait(true);
-        AssertSanitizedUnavailable(directoryDirect, "direct Orders directory failure");
-        var directoryProxied = await admin.GetAsync(path, staffToken, cancellationToken).ConfigureAwait(true);
-        AssertSanitizedUnavailable(directoryProxied, "Admin proxy directory failure");
-        failingDirectory.UseIoFailure();
-        staffOrdersToken = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(true);
-        var ioDirect = await orders.GetAsync(path, staffOrdersToken, cancellationToken).ConfigureAwait(true);
-        AssertSanitizedUnavailable(ioDirect, "direct Orders I/O dependency failure");
-        var ioProxied = await admin.GetAsync(path, staffToken, cancellationToken).ConfigureAwait(true);
-        AssertSanitizedUnavailable(ioProxied, "Admin proxy I/O dependency failure");
+        foreach (var (label, configure, marker) in new (string Label, Action Configure, string Marker)[]
+        {
+            ("wrapped cache", failingDirectory.UseWrappedCache, "fixture-cache-failure"),
+            ("typed directory", failingDirectory.UseDirectoryUnavailable, "fixture-directory-unavailable"),
+            ("plain I/O", failingDirectory.UseIoFailure, "fixture-io-failure"),
+            ("wrapped I/O", failingDirectory.UseWrappedIoFailure, "fixture-wrapped-io-failure"),
+            ("Keycloak connection", failingDirectory.UseConnectionFailure, "fixture-keycloak-connection"),
+            ("Keycloak client timeout", failingDirectory.UseClientTimeout, "fixture-keycloak-timeout"),
+            ("Keycloak upstream unavailable", failingDirectory.UseUpstreamUnavailable, "fixture-keycloak-upstream"),
+            ("wrapped database", failingDirectory.UseWrappedDatabaseFailure, "fixture-wrapped-db-failure"),
+        })
+        {
+            configure();
+            var staffOrdersToken = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(true);
+            var direct = await orders.GetAsync(path, staffOrdersToken, cancellationToken).ConfigureAwait(true);
+            AssertSanitizedUnavailable(direct, "direct Orders " + label, marker);
+            var proxied = await admin.GetAsync(path, staffToken, cancellationToken).ConfigureAwait(true);
+            AssertSanitizedUnavailable(proxied, "Admin proxy " + label, marker);
+            AssertSameProblem(direct, proxied, label);
+        }
+
+        // Caller cancellation is preserved, and an authoritative inactive directory remains false rather than unavailable.
+        failingDirectory.UseCancellation();
+        await using (var scope = stack.Orders.Application.Services.CreateAsyncScope())
+        {
+            var directory = scope.ServiceProvider.GetRequiredService<ITenantDirectory>();
+            using var canceled = new CancellationTokenSource();
+            await canceled.CancelAsync().ConfigureAwait(true);
+            var cancellation = await Should.ThrowAsync<OperationCanceledException>(
+                () => directory.IsActiveAsync(keycloak.TenantOneId.ToString("D"), canceled.Token)).ConfigureAwait(true);
+            cancellation.ShouldNotBeOfType<TenantDirectoryUnavailableException>();
+            failingDirectory.UseInactive();
+            (await directory.IsActiveAsync(keycloak.TenantOneId.ToString("D"), cancellationToken).ConfigureAwait(true)).ShouldBeFalse();
+        }
+
+        // A non-outage provider authorization failure is not broadened into a dependency 503.
+        failingDirectory.UseUnauthorized();
+        var staffOrdersTokenAfter = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(true);
+        var unauthorized = await orders.GetAsync(path, staffOrdersTokenAfter, cancellationToken).ConfigureAwait(true);
+        unauthorized.Status.ShouldBe(HttpStatusCode.InternalServerError, unauthorized.Body);
+        unauthorized.Body.ShouldNotContain("fixture-keycloak-unauthorized", Case.Insensitive);
         stack.TenantDirectoryOverride.ShouldBeSameAs(failingDirectory);
     }
 #pragma warning restore MA0051
@@ -380,7 +406,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         health.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
-    private static void AssertSanitizedUnavailable(ApiResponse response, string because)
+    private static void AssertSanitizedUnavailable(ApiResponse response, string because, string fixtureMarker)
     {
         response.Status.ShouldBe(HttpStatusCode.ServiceUnavailable, because + " " + response.Body);
         response.MediaType.ShouldBe("application/problem+json", because);
@@ -390,13 +416,38 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         problem.RootElement.GetProperty("status").GetInt32().ShouldBe(503, because);
         problem.RootElement.GetProperty("type").GetString().ShouldNotBeNullOrWhiteSpace(because);
         problem.RootElement.GetProperty("title").GetString().ShouldNotBeNullOrWhiteSpace(because);
+        response.Body.ShouldNotContain(fixtureMarker, Case.Insensitive);
         response.Body.ShouldNotContain("fixture-directory-failure", Case.Insensitive);
         response.Body.ShouldNotContain("fixture-directory-unavailable", Case.Insensitive);
         response.Body.ShouldNotContain("fixture-cache-failure", Case.Insensitive);
         response.Body.ShouldNotContain("fixture-redis-failure", Case.Insensitive);
         response.Body.ShouldNotContain("fixture-io-failure", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-wrapped-io-failure", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-wrapped-db-failure", Case.Insensitive);
         response.Body.ShouldNotContain("fixture-inner-failure", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-keycloak-connection", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-keycloak-timeout", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-keycloak-upstream", Case.Insensitive);
         response.Body.ShouldNotContain(CommerceTestConfiguration.SharedOfferId, Case.Insensitive);
+    }
+
+    private static void AssertSameProblem(ApiResponse direct, ApiResponse proxied, string because)
+    {
+        var directProblem = JsonNode.Parse(direct.Body).ShouldNotBeNull().AsObject();
+        var proxiedProblem = JsonNode.Parse(proxied.Body).ShouldNotBeNull().AsObject();
+        var directTraceId = directProblem["traceId"]?.GetValue<string>();
+        var proxiedTraceId = proxiedProblem["traceId"]?.GetValue<string>();
+        if (directTraceId is not null || proxiedTraceId is not null)
+        {
+            directTraceId.ShouldNotBeNullOrWhiteSpace(because + " direct trace id");
+            proxiedTraceId.ShouldNotBeNullOrWhiteSpace(because + " proxied trace id");
+            string.Equals(directTraceId, proxiedTraceId, StringComparison.Ordinal).ShouldBeFalse(because + " responses must retain independent trace ids");
+            _ = directProblem.Remove("traceId");
+            _ = proxiedProblem.Remove("traceId");
+        }
+
+        JsonNode.DeepEquals(directProblem, proxiedProblem).ShouldBeTrue(
+            because + " direct and proxied public problem fields must match: direct=" + direct.Body + " proxied=" + proxied.Body);
     }
 
     private static void AssertMarkedCatalogDenied(
@@ -1541,37 +1592,79 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             WrappedCache = 0,
             DirectoryUnavailable = 1,
             Io = 2,
+            WrappedIo = 3,
+            Connection = 4,
+            ClientTimeout = 5,
+            UpstreamUnavailable = 6,
+            WrappedDatabase = 7,
+            Cancellation = 8,
+            Inactive = 9,
+            Unauthorized = 10,
         }
+
+        public void UseWrappedCache() => mode = FailureMode.WrappedCache;
 
         public void UseDirectoryUnavailable() => mode = FailureMode.DirectoryUnavailable;
 
         public void UseIoFailure() => mode = FailureMode.Io;
 
+        public void UseWrappedIoFailure() => mode = FailureMode.WrappedIo;
+
+        public void UseConnectionFailure() => mode = FailureMode.Connection;
+
+        public void UseClientTimeout() => mode = FailureMode.ClientTimeout;
+
+        public void UseUpstreamUnavailable() => mode = FailureMode.UpstreamUnavailable;
+
+        public void UseWrappedDatabaseFailure() => mode = FailureMode.WrappedDatabase;
+
+        public void UseCancellation() => mode = FailureMode.Cancellation;
+
+        public void UseInactive() => mode = FailureMode.Inactive;
+
+        public void UseUnauthorized() => mode = FailureMode.Unauthorized;
+
         public Task<bool> IsActiveAsync(string tenantId, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (mode == FailureMode.DirectoryUnavailable)
+            return mode switch
             {
-                throw new TenantDirectoryUnavailableException(
+                FailureMode.DirectoryUnavailable => throw new TenantDirectoryUnavailableException(
                     "fixture-directory-unavailable",
-                    new InvalidOperationException("fixture-inner-failure"));
-            }
-
-            if (mode == FailureMode.Io)
-            {
-                throw new IOException("fixture-io-failure");
-            }
-
-            throw new InvalidOperationException(
-                "fixture-directory-failure",
-                new ZiggyCreatures.Caching.Fusion.FusionCacheDistributedCacheException(
-                    "fixture-cache-failure",
-                    new StackExchange.Redis.RedisConnectionException(
-                        StackExchange.Redis.ConnectionFailureType.UnableToConnect,
-                        StackExchange.Redis.CommandFlags.None,
-                        "fixture-redis-failure",
-                        new InvalidOperationException("fixture-inner-failure"),
-                        default)));
+                    new InvalidOperationException("fixture-inner-failure")),
+                FailureMode.Io => throw new IOException("fixture-io-failure"),
+                FailureMode.WrappedIo => throw new InvalidOperationException(
+                    "fixture-directory-failure",
+                    new IOException("fixture-wrapped-io-failure")),
+                FailureMode.Connection => throw new HttpRequestException("fixture-keycloak-connection"),
+                FailureMode.ClientTimeout => throw new TaskCanceledException(
+                    "fixture-keycloak-timeout",
+                    new TimeoutException("fixture-inner-failure")),
+                FailureMode.UpstreamUnavailable => throw new ApiException("fixture-keycloak-upstream")
+                {
+                    ResponseStatusCode = (int)HttpStatusCode.ServiceUnavailable,
+                },
+                FailureMode.WrappedDatabase => throw new InvalidOperationException(
+                    "fixture-directory-failure",
+                    new NpgsqlException("fixture-wrapped-db-failure")),
+                FailureMode.Cancellation => Task.FromCanceled<bool>(cancellationToken),
+                FailureMode.Inactive => Task.FromResult(false),
+                FailureMode.Unauthorized => throw new ApiException("fixture-keycloak-unauthorized")
+                {
+                    ResponseStatusCode = (int)HttpStatusCode.Unauthorized,
+                },
+                FailureMode.WrappedCache => throw new InvalidOperationException(
+                    "fixture-directory-failure",
+                    new ZiggyCreatures.Caching.Fusion.FusionCacheDistributedCacheException(
+                        "fixture-cache-failure",
+                        new StackExchange.Redis.RedisConnectionException(
+                            StackExchange.Redis.ConnectionFailureType.UnableToConnect,
+                            StackExchange.Redis.CommandFlags.None,
+                            "fixture-redis-failure",
+                            new InvalidOperationException("fixture-inner-failure"),
+                            default))),
+                _ => throw new InvalidOperationException("Unsupported fixture directory mode."),
+            };
         }
     }
 }

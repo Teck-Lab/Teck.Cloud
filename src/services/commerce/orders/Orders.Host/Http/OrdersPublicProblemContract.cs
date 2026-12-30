@@ -86,6 +86,7 @@ internal sealed class OrdersPublicProblemContract : IPublicProblemContract
         while (inner is not null)
         {
             if (inner is TenantDirectoryUnavailableException
+                or DbException
                 or RedisException
                 or FusionCacheBackplaneException
                 or FusionCacheDistributedCacheException

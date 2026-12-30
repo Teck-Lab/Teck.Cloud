@@ -18,5 +18,8 @@ public sealed class PutCommerceBasketValidator : Validator<PutCommerceBasketRequ
             _ = RuleFor(req => req.Selection!.AddOnCodes).NotNull();
             _ = RuleForEach(req => req.Selection!.AddOnCodes).NotNull();
         });
+        _ = When(
+            req => req.ExpectedRevision is null && req.Selection?.OfferId is not null,
+            () => _ = RuleFor(req => req.Selection!.OfferId).NotEmpty());
     }
 }

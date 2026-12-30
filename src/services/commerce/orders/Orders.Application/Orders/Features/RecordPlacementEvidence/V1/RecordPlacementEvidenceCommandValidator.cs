@@ -9,7 +9,9 @@ public sealed class RecordPlacementEvidenceCommandValidator : AbstractValidator<
     public RecordPlacementEvidenceCommandValidator()
     {
         _ = RuleFor(command => command.PlacementId).Must(value => Guid.TryParse(value, out _));
-        _ = RuleFor(command => command.EvidenceReference).NotEmpty().MaximumLength(512);
+        _ = RuleFor(command => command.EvidenceReference)
+            .NotEmpty()
+            .Must(reference => reference is null || reference.Trim().Length <= 512);
         _ = RuleFor(command => command.ExpectedRevision).GreaterThan(0U);
     }
 }

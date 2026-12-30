@@ -142,13 +142,6 @@ try {
       },
     },
   );
-  const registry = read("Internal/Generated/WolverineHandlers/GeneratedHandlerRegistry.cs");
-  const handlerDirectory = path.join(root, host, "Internal/Generated/WolverineHandlers");
-  const generatedHandlers = fs
-    .readdirSync(handlerDirectory)
-    .filter((file) => file.endsWith(".cs"))
-    .map((file) => fs.readFileSync(path.join(handlerDirectory, file), "utf8"))
-    .join("\n");
   for (const [feature, type] of [
     ["CreateProduct", "Command"],
     ["GetProduct", "Query"],
@@ -159,8 +152,6 @@ try {
     ["FindProduct", "Query"],
   ]) {
     const messageType = `${feature}${type}`;
-    assert.ok(registry.includes(`${messageType}Handler`), messageType);
-    assert.ok(generatedHandlers.includes(`_validatorOf${messageType}`), messageType);
     const applicationValidator = path.join(
       root,
       "src/services/warehouse/inventory/Inventory.Application/Products/Features",
@@ -172,6 +163,12 @@ try {
     const hostValidator = path.join(root, host, "Http", feature, "Validator.cs");
     assert.ok(!fs.existsSync(hostValidator), messageType);
   }
+  const integrationSuite = suites.find((suite) => suite.endsWith(".IntegrationTests"));
+  assert.ok(integrationSuite, "Expected a generated IntegrationTests suite.");
+  fs.writeFileSync(
+    path.join(root, integrationSuite, "GeneratedStaticDispatchTests.cs"),
+    generatedStaticDispatchTestSource().replaceAll("{{serviceDir}}", "inventory"),
+  );
   dotnet("restore", "Teck.Cloud.slnx", "--locked-mode");
   dotnet("build", "Teck.Cloud.slnx", "--no-restore", "-c", "Release");
   for (const project of projects)
@@ -188,4 +185,202 @@ try {
     );
 } finally {
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+}
+
+function generatedStaticDispatchTestSource() {
+  return `using System.Net;
+using System.Text.Json;
+using ErrorOr;
+using FluentValidation;
+using JasperFx;
+using JasperFx.CodeGeneration;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using SharedKernel.Core.MultiTenancy;
+using SharedKernel.Infrastructure.Hosting;
+using SharedKernel.Infrastructure.Http;
+using SharedKernel.Infrastructure.Messaging;
+using Shouldly;
+using Teck.Cloud.Warehouse.Inventory.Application.Items.ReadModels;
+using Teck.Cloud.Warehouse.Inventory.Application.Products.Features.FindProduct.V1;
+using Teck.Cloud.Warehouse.Inventory.Host;
+using Teck.Cloud.Warehouse.Inventory.Host.Composition;
+using Teck.Cloud.Warehouse.Inventory.Infrastructure.Database;
+using Wolverine;
+using Xunit;
+
+namespace Inventory.IntegrationTests;
+
+/// <summary>Exercises the generated static handler and endpoint path rather than generated field names.</summary>
+public sealed class GeneratedStaticDispatchTests
+{
+    /// <summary>Generated endpoints expose all five verbs and translate invalid validation while admitting a valid static query.</summary>
+    /// <returns>The generated endpoint assertion task.</returns>
+    [Fact]
+    public async Task GeneratedEndpointsMapFiveVerbsAndDispatchInvalidAndValidStaticMessages()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        GeneratedHandlerRegistry.Require(typeof(InventoryHost).Assembly, "Generated template registry invalid:");
+        var builder = WebApplication.CreateBuilder();
+        _ = builder.WebHost.UseUrls("http://127.0.0.1:0");
+        ConfigureServices(builder.Services);
+        _ = builder.UseWolverine(ConfigureWolverineOptions);
+        _ = builder.Services.AddPublicProblemContract<InventoryPublicProblemContract>();
+        builder.Services.AddServiceApi("inventory", "Inventory API", [ServiceApi.V1], global::Inventory.Host.DiscoveredTypes.All);
+        await using var app = builder.Build();
+        _ = app.UseRouting();
+        _ = app.Use((context, next) =>
+        {
+            context.RequestServices.GetRequiredService<OperationContext>().Initialize(DataScope.ForTenant("tenant-a"));
+            return next(context);
+        });
+        _ = app.UsePublicOperationStatusPages();
+        _ = app.UsePublicOperationExceptionHandling();
+        app.UseServiceApi();
+        await app.StartAsync(ct).ConfigureAwait(true);
+        try
+        {
+            AssertGeneratedVerbMappings(app);
+            var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+            using var client = new HttpClient { BaseAddress = new Uri(address, UriKind.Absolute) };
+            var invalid = await client.GetAsync("/v1/{{serviceDir}}/getproduct/" + Guid.Empty.ToString("D"), ct).ConfigureAwait(true);
+            var invalidBody = await invalid.Content.ReadAsStringAsync(ct).ConfigureAwait(true);
+            invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest, invalidBody);
+            using (var problem = JsonDocument.Parse(invalidBody))
+            {
+                problem.RootElement.GetProperty("code").GetString().ShouldBe("invalid_request");
+                problem.RootElement.GetProperty("errors")[0].GetProperty("name").GetString().ShouldBe("id");
+            }
+
+            var valid = await client.GetAsync("/v1/{{serviceDir}}/getproduct/" + Guid.NewGuid().ToString("D"), ct).ConfigureAwait(true);
+            var validBody = await valid.Content.ReadAsStringAsync(ct).ConfigureAwait(true);
+            valid.StatusCode.ShouldBe(HttpStatusCode.InternalServerError, validBody);
+            validBody.ShouldNotContain("invalid_request", Case.Sensitive);
+        }
+        finally
+        {
+            await app.StopAsync(ct).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>A generated static query rejects invalid input before dispatch and reaches the handler for a valid value.</summary>
+    /// <returns>The generated static-bus assertion task.</returns>
+    [Fact]
+    public async Task GeneratedStaticBusRejectsInvalidAndAdmitsValidQueries()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        GeneratedHandlerRegistry.Require(typeof(InventoryHost).Assembly, "Generated template registry invalid:");
+        var builder = global::Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
+        ConfigureServices(builder.Services);
+        _ = builder.UseWolverine(ConfigureWolverineOptions);
+        using var host = builder.Build();
+        await host.StartAsync(ct).ConfigureAwait(true);
+        try
+        {
+            var bus = host.MessageBus();
+            const string tenant = "tenant-a";
+            var failure = await Should.ThrowAsync<ValidationException>(() => bus.InvokeForTenantAsync<ErrorOr<Guid>>(
+                tenant,
+                new FindProductQuery(tenant, Guid.Empty),
+                ct)).ConfigureAwait(true);
+            failure.Errors.ShouldContain(error => string.Equals(error.PropertyName, "Id", StringComparison.OrdinalIgnoreCase));
+
+            var valid = await bus.InvokeForTenantAsync<ErrorOr<Guid>>(tenant, new FindProductQuery(tenant, Guid.NewGuid()), ct).ConfigureAwait(true);
+            valid.IsError.ShouldBeTrue();
+            valid.FirstError.Code.ShouldBe("FindProduct.Unimplemented");
+        }
+        finally
+        {
+            await host.StopAsync(ct).ConfigureAwait(true);
+        }
+    }
+
+    private static void AssertGeneratedVerbMappings(IEndpointRouteBuilder app)
+    {
+        var routes = app.DataSources
+            .SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Select(endpoint => (
+                Methods: endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? [],
+                Pattern: endpoint.RoutePattern.RawText ?? string.Empty))
+            .ToArray();
+        foreach (var (method, segment) in new[]
+        {
+            ("POST", "createproduct"),
+            ("GET", "getproduct"),
+            ("PUT", "replaceproduct"),
+            ("PATCH", "patchproduct"),
+            ("DELETE", "deleteproduct"),
+        })
+        {
+            routes.ShouldContain(
+                route => route.Methods.Contains(method, StringComparer.Ordinal)
+                    && route.Pattern.Contains("/{{serviceDir}}/" + segment, StringComparison.Ordinal),
+                method + " mapping for " + segment + " must exist");
+        }
+    }
+
+    private static void ConfigureServices(IServiceCollection services)
+    {
+        _ = services.AddRouting();
+        _ = services.AddProblemDetails();
+        _ = services.AddAuthorization();
+        _ = services.AddSingleton<IAuthorizationPolicyProvider, AllowAllPolicyProvider>();
+        _ = services.AddScoped<OperationContext>();
+        _ = services.AddScoped<ITenantDirectory, ActiveTenantDirectory>();
+        _ = services.AddDbContext<InventoryReadDbContext>(options => options.UseNpgsql("Host=127.0.0.1;Port=1;Database=unused"));
+    }
+
+    private static void ConfigureWolverineOptions(WolverineOptions options)
+    {
+        options.ApplicationAssembly = typeof(InventoryHost).Assembly;
+        options.ServiceName = "Inventory.TemplateTest";
+        options.AutoBuildMessageStorageOnStartup = AutoCreate.None;
+        _ = options.Discovery.IncludeAssembly(typeof(InventoryItemReadModel).Assembly);
+        _ = options.UseFoundationValidation();
+        options.Policies.AddMiddleware(typeof(TenantMessageMiddleware), chain => typeof(ITenantMessage).IsAssignableFrom(chain.MessageType));
+        options.CodeGeneration.TypeLoadMode = TypeLoadMode.Static;
+        options.CodeGeneration.SourceCodeWritingEnabled = false;
+        _ = options.Services.Configure<JasperFxOptions>(settings =>
+        {
+            ConfigureProfile(settings.Development);
+            ConfigureProfile(settings.Production);
+        });
+    }
+
+    private static void ConfigureProfile(Profile profile)
+    {
+        profile.GeneratedCodeMode = TypeLoadMode.Static;
+        profile.SourceCodeWritingEnabled = false;
+        profile.AssertAllPreGeneratedTypesExist = true;
+    }
+
+    private sealed class ActiveTenantDirectory : ITenantDirectory
+    {
+        public Task<bool> IsActiveAsync(string tenantId, CancellationToken cancellationToken) => Task.FromResult(true);
+    }
+
+    private sealed class AllowAllPolicyProvider : IAuthorizationPolicyProvider
+    {
+        private static readonly AuthorizationPolicy AllowAllPolicy =
+            new AuthorizationPolicyBuilder().RequireAssertion(_ => true).Build();
+
+        public Task<AuthorizationPolicy> GetDefaultPolicyAsync() => Task.FromResult(AllowAllPolicy);
+
+        public Task<AuthorizationPolicy?> GetFallbackPolicyAsync() => Task.FromResult<AuthorizationPolicy?>(null);
+
+        public Task<AuthorizationPolicy?> GetPolicyAsync(string policyName)
+        {
+            _ = policyName;
+            return Task.FromResult<AuthorizationPolicy?>(AllowAllPolicy);
+        }
+    }
+}
+`;
 }

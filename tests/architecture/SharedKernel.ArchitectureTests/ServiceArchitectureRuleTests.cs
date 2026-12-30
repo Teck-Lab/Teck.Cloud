@@ -125,6 +125,18 @@ public sealed class ServiceArchitectureRuleTests
         Assert.Contains("ExternalEventValidator", failure.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>A same-assembly non-command validator outside its request's slice is rejected.</summary>
+    [Fact]
+    public void SameAssemblyNonCommandValidatorOutsideRequestSliceIsRejected()
+    {
+        var invalidApplication = typeof(ArchitectureRuleFixtures.Invalid.Application.Sales.Features.OtherOrder.V1.SameAssemblyRequestValidator).Assembly;
+        var failure = Assert.ThrowsAny<Exception>(() => ApplicationSliceRules.TypesShouldFollowVerticalSlices(
+            invalidApplication,
+            "ArchitectureRuleFixtures.Invalid.Application"));
+
+        Assert.Contains("SameAssemblyRequestValidator", failure.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>Authored types outside a capability feature namespace fail the slice convention.</summary>
     [Fact]
     public void QueryOutsideVersionedFeatureSliceIsRejected()

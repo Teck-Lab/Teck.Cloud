@@ -192,9 +192,14 @@ public sealed class CommercePrivateRpcDenialTests(CommerceKeycloakFixture keyclo
             error.StatusCode.ShouldBe(StatusCode.InvalidArgument);
             CommerceRpc.ErrorCode(error).ShouldBe(CommerceErrorCodes.InvalidRequest);
             error.Status.Detail.ShouldBeEmpty();
-            var errorTrailers = error.Trailers.Where(trailer =>
-                string.Equals(trailer.Key, CommerceRpc.ErrorTrailer, StringComparison.Ordinal)).ToArray();
-            errorTrailers.ShouldHaveSingleItem().Value.ShouldBe(CommerceErrorCodes.InvalidRequest);
+            var applicationTrailers = error.Trailers
+                .Where(trailer => !trailer.Key.StartsWith("grpc-", StringComparison.Ordinal)
+                    && !string.Equals(trailer.Key, "date", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(trailer.Key, "server", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            var trailer = applicationTrailers.ShouldHaveSingleItem();
+            trailer.Key.ShouldBe(CommerceRpc.ErrorTrailer);
+            trailer.Value.ShouldBe(CommerceErrorCodes.InvalidRequest);
             var counts = await measurement.WaitAsync(cancellationToken).ConfigureAwait(true);
             counts.Ingress.ShouldBe(1);
             counts.Completion.ShouldBe(1);

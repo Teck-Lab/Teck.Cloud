@@ -3,6 +3,7 @@ using JasperFx;
 using JasperFx.CodeGeneration;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.Hosting;
+using SharedKernel.Infrastructure.Http;
 using SharedKernel.Infrastructure.Messaging;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.SampleDomain.SampleService.Application.Items.ReadModels;
@@ -30,6 +31,7 @@ public static class SampleServiceHost
             ?? throw new InvalidOperationException("ConnectionStrings:rabbitmq is required.");
         builder.Services.AddSampleServicePersistence(write, config.GetConnectionString("SampleServiceRead"));
         builder.Services.AddSampleServiceIdentity(config);
+        _ = builder.Services.AddPublicProblemContract<SampleServicePublicProblemContract>();
 #if SERVICE_HTTP
         builder.Services.AddServiceApi("serviceSlug", "SampleService API", [ServiceApi.V1], global::SampleService.Host.DiscoveredTypes.All);
 #else
@@ -61,6 +63,8 @@ public static class SampleServiceHost
 
         var app = builder.Build();
         _ = app.UseRouting();
+        _ = app.UsePublicOperationStatusPages();
+        _ = app.UsePublicOperationExceptionHandling();
         _ = app.UseAuthentication();
         _ = app.UseAuthorization();
         _ = app.UseMiddleware<OperationScopeMiddleware>();
