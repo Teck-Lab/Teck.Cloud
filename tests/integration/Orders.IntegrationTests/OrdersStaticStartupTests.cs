@@ -82,6 +82,36 @@ public sealed class OrdersStaticStartupTests(CommerceKeycloakFixture keycloak)
         valid.Status.ShouldBe(HttpStatusCode.NotFound, valid.Body);
         valid.Code().ShouldBe(CommerceErrorCodes.NotFound);
         harness.Store.CorrelatedReads(beforeValid, missingOrder).ShouldNotBeEmpty();
+
+        await AssertStaticStaffCatalogAsync(harness, http, tenant, cancellationToken).ConfigureAwait(true);
+    }
+
+    private static async Task AssertStaticStaffCatalogAsync(
+        OrdersHarness harness,
+        CommerceHttp http,
+        Guid tenant,
+        CancellationToken cancellationToken)
+    {
+        var staff = await harness.AdminTokenAsync(harness.Keycloak.StaffReadOnly, cancellationToken).ConfigureAwait(true);
+        var response = await http.GetAsync(
+            "/v1/admin/commerce/tenants/" + tenant.ToString("D") + "/catalog",
+            staff,
+            cancellationToken).ConfigureAwait(true);
+        response.Status.ShouldBe(HttpStatusCode.OK, response.Body);
+        response.MediaType.ShouldBe("application/json");
+        var offers = response.Json()["offers"]!.AsArray();
+        offers.Count.ShouldBe(2);
+        var shared = offers[0]!;
+        shared["offerId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.SharedOfferId);
+        shared["productFamilyId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.FixtureProductFamilyId);
+        shared["tier"]!.GetValue<string>().ShouldBe("shared");
+        shared["basePrice"]!["amountMinor"]!.GetValue<long>().ShouldBe(1_000L);
+        var dedicated = offers[1]!;
+        dedicated["offerId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.DedicatedOfferId);
+        dedicated["productFamilyId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.FixtureProductFamilyId);
+        dedicated["tier"]!.GetValue<string>().ShouldBe("dedicated");
+        dedicated["basePrice"]!["amountMinor"]!.GetValue<long>().ShouldBe(3_000L);
+        dedicated["addOns"]!.AsArray().ShouldBeEmpty();
     }
 
     private static async Task AssertAbsentAsync(OrdersHarness harness, Guid order, Guid subscription, CancellationToken cancellationToken)

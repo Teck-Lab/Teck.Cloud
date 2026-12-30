@@ -6,8 +6,10 @@ using SharedKernel.Infrastructure.Hosting;
 using SharedKernel.Infrastructure.Http;
 using SharedKernel.Infrastructure.Messaging;
 using SharedKernel.Infrastructure.MultiTenancy;
+using Teck.Cloud.SampleDomain.SampleService.Application;
 using Teck.Cloud.SampleDomain.SampleService.Application.Items.ReadModels;
 using Teck.Cloud.SampleDomain.SampleService.Host.Composition;
+using Teck.Cloud.SampleDomain.SampleService.Infrastructure;
 using Teck.Cloud.SampleDomain.SampleService.Infrastructure.Database;
 using Wolverine;
 
@@ -48,7 +50,8 @@ public static class SampleServiceHost
             ?? throw new InvalidOperationException("ConnectionStrings:SampleServiceWrite is required.");
         var rabbit = config.GetConnectionString("rabbitmq")
             ?? throw new InvalidOperationException("ConnectionStrings:rabbitmq is required.");
-        builder.Services.AddSampleServicePersistence(write, config.GetConnectionString("SampleServiceRead"));
+        _ = builder.Services.AddSampleServiceApplication();
+        _ = builder.Services.AddSampleServiceInfrastructure(write, config.GetConnectionString("SampleServiceRead"));
         builder.Services.AddSampleServiceIdentity(config);
         _ = builder.Services.AddPublicProblemContract<SampleServicePublicProblemContract>();
 #if SERVICE_HTTP

@@ -1,6 +1,12 @@
 # Orders Infrastructure
 
-Follow the [service layout](../../../../../docs/architecture/service-structure.md#layout).
+Follow the [service layout](../../../../../docs/architecture/service-structure.md#layout)
+and the generated registration rules in
+[service structure](../../../../../docs/architecture/service-structure.md#registration-and-source-generation).
+`AddOrdersInfrastructure` invokes generated registrations for conventional ports
+and stores; keep connection-specific write/read contexts, the Npgsql data source,
+repositories with an explicitly chosen context (including primary entitlement
+reads), configured factories and hosted/provider wiring manual for a stated reason.
 Implement dependency calls in `Clients/Licensing/`, `Clients/Placement/` and
 `Clients/Stripe/`. Keep generated RPC types out of Application. Maintain
 `Database/Configurations/Read/` and `Write/` separately. Only OrdersWriteDbContext

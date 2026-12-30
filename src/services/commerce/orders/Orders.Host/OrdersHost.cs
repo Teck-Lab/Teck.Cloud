@@ -13,7 +13,7 @@ using SharedKernel.Persistence.Database;
 using Teck_Cloud_Commerce_Orders_Host;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Entitlements;
+using Teck.Cloud.Commerce.Orders.Application.Catalog;
 using Teck.Cloud.Commerce.Orders.Application.Orders.EventHandlers.IntegrationEvents;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Settings;
@@ -73,6 +73,10 @@ public static class OrdersHost
         configureServices?.Invoke(builder.Services);
         OrdersTenantDirectoryRegistration.AddOrdersTenantDirectory(builder.Services);
         var app = builder.Build();
+#if !COMMERCE_WOLVERINE_CODEGEN
+        // Eagerly construct the one immutable catalog snapshot before ordinary host readiness.
+        _ = app.Services.GetRequiredService<CatalogSnapshot>();
+#endif
         ConfigurePipeline(app, listeners.Http, listeners.Grpc);
         return app;
     }
@@ -114,9 +118,12 @@ public static class OrdersHost
 
     private static void AddOrdersServices(WebApplicationBuilder builder, IConfiguration configuration, IConfigurationSection section)
     {
+        var catalog = section.GetSection("Catalog");
+        ValidateCatalogConfigurationShape(catalog);
         _ = builder.Services.AddOrdersApplication();
         _ = builder.Services.AddOrdersInfrastructure(configuration);
-        _ = builder.Services.Configure<CatalogOptions>(section.GetSection("Catalog"));
+        _ = builder.Services.Configure<CatalogOptions>(catalog);
+        _ = builder.Services.AddSingleton<CatalogSnapshot>(CreateCatalogSnapshot);
         _ = builder.Services.Configure<OrderProductFamilyHistoryOptions>(section.GetSection("ProductFamilyHistory"));
         _ = builder.Services.AddSingleton<IValidateOptions<OrderProductFamilyHistoryOptions>, OrderProductFamilyHistoryOptionsValidation>();
         _ = builder.Services.AddOptions<OrderProductFamilyHistoryOptions>().ValidateOnStart();
@@ -143,6 +150,62 @@ public static class OrdersHost
         _ = builder.Services.AddGrpc();
 
         builder.Services.AddServiceApi("orders", "Commerce Orders API", [ServiceApi.V1], global::Orders.Host.DiscoveredTypes.All);
+    }
+
+    private static CatalogSnapshot CreateCatalogSnapshot(IServiceProvider services)
+    {
+        var options = services.GetRequiredService<IOptions<CatalogOptions>>().Value;
+        var result = CatalogSnapshot.Create(options);
+        return result.IsError
+            ? throw new InvalidOperationException(string.Join(' ', result.Errors.Select(static error => error.Description).ToArray()))
+            : result.Value;
+    }
+
+    private static void ValidateCatalogConfigurationShape(IConfigurationSection catalog)
+    {
+        var errors = new List<string>();
+        if (catalog.Value is not null)
+        {
+            errors.Add(catalog.Path + " must be an object, not a scalar value.");
+        }
+        else
+        {
+            var offers = catalog.GetSection("Offers");
+
+            // JSON configuration represents an empty array as an empty-string value at the collection key.
+            if (offers.Value is { Length: > 0 })
+            {
+                errors.Add(offers.Path + " must be a collection of objects, not a scalar value.");
+            }
+            else
+            {
+                foreach (var offer in offers.GetChildren())
+                {
+                    if (offer.Value is not null)
+                    {
+                        errors.Add(offer.Path + " must be an object, not a scalar value.");
+                        continue;
+                    }
+
+                    var addOns = offer.GetSection("AddOns");
+                    if (addOns.Value is { Length: > 0 })
+                    {
+                        errors.Add(addOns.Path + " must be a collection of objects, not a scalar value.");
+                        continue;
+                    }
+
+                    foreach (var addOn in addOns.GetChildren().Where(static addOn => addOn.Value is not null))
+                    {
+                        errors.Add(addOn.Path + " must be an object, not a scalar value.");
+                    }
+                }
+            }
+        }
+
+        if (errors.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(' ', errors));
+        }
     }
 
     private static void AddIdentityServices(
@@ -199,7 +262,6 @@ public static class OrdersHost
             .ConfigureChannel(channel => channel.MaxReceiveMessageSize = LicensingMaxReceiveBytes)
             .AddCommerceOperationCredentials(CommerceAuth.LicensingGrpcAudience, licensing.Transport);
         _ = builder.Services.AddScoped<ILicensingClient, LicensingClient>();
-        _ = builder.Services.AddScoped<CommerceLicenseResolver>();
     }
 
     private static void AddMessaging(

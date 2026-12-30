@@ -12,11 +12,22 @@ After existing Orders catalog configurations have been prepared, Orders SHALL re
 - **WHEN** Orders starts with the prepared configuration
 - **THEN** the existing shared and dedicated purchases, eligible replica, stored purchase facts and replay responses remain unchanged.
 
-#### Scenario: Missing family or invalid money reaches startup
+#### Scenario: A malformed entry cannot be silently dropped
 
-- **WHEN** an active catalog has an omitted or malformed family or an invalid configured minor-unit amount or currency
-- **THEN** Orders fails startup with a safe configuration diagnostic and does not start serving an invalid catalog
-- **AND** an order whose historical family is unproven remains unknown when read under valid configuration.
+- **WHEN** startup configuration contains a malformed offer or add-on alongside valid choices, including blank required identifiers or display names, missing or malformed family, or invalid, nonnumeric or overflowing money
+- **THEN** Orders fails startup with a safe key and reason, without echoing the configured value or serving a partial catalog.
+
+#### Scenario: A well-formed offer has an unrecognized tier
+
+- **WHEN** an otherwise well-formed offer names an unrecognized tier alongside eligible known-tier offers
+- **THEN** Orders still starts and serves the eligible known-tier offers without advertising the unsupported entry
+- **AND** a fresh selection of the skipped offer still receives the existing unsupported-option response, while existing order reads and same-key replay are unchanged.
+
+#### Scenario: A ready host serves catalog reads and selection
+
+- **WHEN** Orders starts with prepared configuration and handles catalog reads or purchase selection for eligible tenants
+- **THEN** those operations use the same validated catalog snapshot built at startup and evaluate current tenant eligibility without reparsing configuration
+- **AND** unproven historical family stays unknown and saved purchase facts remain unchanged.
 
 #### Scenario: Eligible offers exceed the Admin response limits
 

@@ -209,10 +209,12 @@ using Microsoft.Extensions.Options;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.Messaging;
 using Shouldly;
+using Teck.Cloud.Warehouse.Inventory.Application.Items;
 using Teck.Cloud.Warehouse.Inventory.Application.Items.ReadModels;
 using Teck.Cloud.Warehouse.Inventory.Application.Products.Features.FindProduct.V1;
 using Teck.Cloud.Warehouse.Inventory.Host;
 using Teck.Cloud.Warehouse.Inventory.Infrastructure.Database;
+using Teck.Cloud.Warehouse.Inventory.Infrastructure.Items;
 using Wolverine;
 using Xunit;
 
@@ -251,6 +253,16 @@ public sealed class GeneratedStaticDispatchTests
         try
         {
             AssertGeneratedVerbMappings(app);
+            var policy = app.Services.GetRequiredService<InventoryItemPolicy>();
+            app.Services.GetRequiredService<InventoryItemPolicy>().ShouldBeSameAs(policy);
+            await using (var scopeOne = app.Services.CreateAsyncScope())
+            await using (var scopeTwo = app.Services.CreateAsyncScope())
+            {
+                var storeOne = scopeOne.ServiceProvider.GetRequiredService<InventoryItemStore>();
+                storeOne.ShouldBeSameAs(scopeOne.ServiceProvider.GetRequiredService<InventoryItemStore>());
+                storeOne.ShouldNotBeSameAs(scopeTwo.ServiceProvider.GetRequiredService<InventoryItemStore>());
+            }
+
             var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
             using var client = new HttpClient { BaseAddress = new Uri(address, UriKind.Absolute) };
             var invalid = await client.GetAsync("/v1/{{serviceDir}}/getproduct/" + Guid.Empty.ToString("D"), ct).ConfigureAwait(true);

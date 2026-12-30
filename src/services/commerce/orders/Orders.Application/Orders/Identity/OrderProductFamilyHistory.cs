@@ -44,7 +44,7 @@ public sealed class OrderProductFamilyHistory
             return null;
         }
 
-        string? resolved = null;
+        ProductFamilyId? resolved = null;
         foreach (var entry in entries)
         {
             if (entry.Tier != tier
@@ -55,7 +55,7 @@ public sealed class OrderProductFamilyHistory
                 continue;
             }
 
-            if (resolved is not null && !string.Equals(resolved, entry.ProductFamilyId, StringComparison.Ordinal))
+            if (resolved?.Equals(entry.ProductFamilyId) is false)
             {
                 return null;
             }
@@ -63,7 +63,7 @@ public sealed class OrderProductFamilyHistory
             resolved = entry.ProductFamilyId;
         }
 
-        return resolved;
+        return resolved?.Value;
     }
 
     /// <summary>Validates the bound historical map before the host serves requests.</summary>
@@ -89,11 +89,12 @@ public sealed class OrderProductFamilyHistory
         {
             var label = "ProductFamilyHistory entry " + index.ToString(CultureInfo.InvariantCulture);
             var entry = value.Entries[index] ?? throw new InvalidOperationException(label + " is null.");
+            var family = ProductFamilyId.Create(entry.ProductFamilyId);
             if (string.IsNullOrWhiteSpace(entry.OfferId)
                 || entry.OfferId.Length > 64
                 || !entry.Tier.HasValue
                 || !Enum.IsDefined(entry.Tier.Value)
-                || !ProductFamilyIds.IsValid(entry.ProductFamilyId)
+                || family.IsError
                 || !entry.EffectiveFrom.HasValue
                 || !entry.EffectiveTo.HasValue
                 || entry.EffectiveFrom.Value >= entry.EffectiveTo.Value
@@ -106,7 +107,7 @@ public sealed class OrderProductFamilyHistory
             parsed[index] = new ProvenanceEntry(
                 entry.OfferId,
                 entry.Tier.Value,
-                entry.ProductFamilyId,
+                family.Value,
                 entry.EffectiveFrom.Value,
                 entry.EffectiveTo.Value);
         }
@@ -117,7 +118,7 @@ public sealed class OrderProductFamilyHistory
     private sealed record ProvenanceEntry(
         string OfferId,
         Tier Tier,
-        string ProductFamilyId,
+        ProductFamilyId ProductFamilyId,
         DateTimeOffset EffectiveFrom,
         DateTimeOffset EffectiveTo);
 }

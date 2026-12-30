@@ -77,7 +77,19 @@ public static class ApplicationSliceRules
         .Where(type => !type.IsNested
             && !string.Equals(type.Name, "<Module>", StringComparison.Ordinal)
             && !type.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false)
-            && !IsVerifiedJasperFxGeneratedType(type, assembly));
+            && !IsVerifiedJasperFxGeneratedType(type, assembly)
+            && !IsServiceScanGeneratedType(type));
+
+    /// <summary>Recognizes the internal attribute definitions emitted by the pinned ServiceScan analyzer.</summary>
+    /// <param name="type">The candidate generated type.</param>
+    /// <returns>Whether the type is one of the analyzer-provided registration attribute definitions.</returns>
+    private static bool IsServiceScanGeneratedType(Type type) =>
+        type is { IsClass: true, IsNotPublic: true }
+        && typeof(Attribute).IsAssignableFrom(type)
+        && (string.Equals(type.FullName, "Microsoft.CodeAnalysis.EmbeddedAttribute", StringComparison.Ordinal)
+            || (string.Equals(type.Namespace, "ServiceScan.SourceGenerator", StringComparison.Ordinal)
+                && (string.Equals(type.Name, "GenerateServiceRegistrationsAttribute", StringComparison.Ordinal)
+                    || string.Equals(type.Name, "ScanForTypesAttribute", StringComparison.Ordinal))));
 
     /// <summary>Recognizes the source-generated JasperFx event model manifest and its AOT roots type.</summary>
     /// <param name="type">The candidate generated type.</param>

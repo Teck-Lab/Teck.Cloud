@@ -264,9 +264,20 @@ For generated DI registration, use ServiceScan.SourceGenerator with explicit
 assembly/type filters and lifetimes. Use its supported
 GenerateServiceRegistrations and ScanForTypes APIs; the legacy [ServiceScan]
 examples are not the supported pattern. Central version declarations alone do not
-install or activate the generator. Verify generated registrations and scoped
-context/unit-of-work ownership in the consuming service. Keep FastEndpoints and
-Wolverine validator discovery with their [respective pipelines](../development/validation.md).
+install or activate the generator: the emitting project needs its own
+PackageReference. Orders is the pilot and the service template mirrors it:
+`OrdersHost.AddOrdersServices` calls `AddOrdersApplication` and
+`AddOrdersInfrastructure`, which invoke generated registrations for conventional
+application helpers and infrastructure stores. Keep configured options and the
+validated catalog snapshot, connection-specific contexts and data source,
+explicitly routed repositories, configured factories, decorators and
+hosted/provider wiring manual where they need composition knowledge. Preserve
+one registration per contract and lifetime; do not register an interface and
+concrete implementation separately when two instances would result. Verify
+generated registrations and scoped context/unit-of-work ownership through the
+consuming host with real scopes. Keep FastEndpoints and Wolverine validator and
+handler discovery with their [respective pipelines](../development/validation.md);
+ServiceScan must not register endpoints, validators or handlers.
 
 For FastEndpoints HTTP services, enable `GenerateSerializerContexts` in the Host
 project. Follow [Orders.Host](../../src/services/commerce/orders/Orders.Host/Orders.Host.csproj).
