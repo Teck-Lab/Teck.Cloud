@@ -329,8 +329,11 @@ Gitleaks checks `base..head` for every PR and `before..after` for pushes to
 `main`, including commits that later removed a secret. Creating `main` scans its
 reachable history. Missing revisions fail the scan.
 
-For intermediate PRs, `tools/security-scope.mjs` checks the merge parents against
-the event, compares each changed lockfile to the target revision and checks newly
+For PRs, `tools/security-scope.mjs` verifies GitHub's test merge SHA and the PR
+head. The merge's first parent must equal or descend from the event base.
+This lets GitHub refresh the test merge when the target advances without
+requiring a branch update. Changed paths, affected images and intermediate PR
+lockfile comparisons use that first parent. The delta audit checks newly
 resolved direct and transitive versions against GitHub's advisory database.
 Inherited NuGet vulnerability warnings remain visible during builds. A missing
 comparison base, a failed lookup or a new advisory at any severity fails the gate.

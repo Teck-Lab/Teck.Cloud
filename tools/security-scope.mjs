@@ -200,6 +200,22 @@ function images(full, base) {
   return imageMatrix(JSON.parse(execFileSync("bun", args, { encoding: "utf8" })), full);
 }
 
+function pullRequestBase(base, head) {
+  assert(sha.test(base) && sha.test(head), "Missing PR revisions");
+  const [merge, parent, source, ...extra] = git("rev-list", "--parents", "-1", "HEAD")
+    .trim()
+    .split(" ");
+  assert.equal(merge, process.env.GITHUB_SHA, "Unexpected checkout merge");
+  assert(source && !extra.length, "Expected a two-parent PR merge");
+  assert.equal(source, head, "Unexpected checkout head");
+  // GitHub can refresh the test merge while an edited PR still reports an older base.
+  // Only accept forward movement and compare with the actual target parent.
+  if (parent !== base) {
+    assert.equal(git("merge-base", base, parent).trim(), base, "Unexpected checkout base");
+  }
+  return parent;
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const {
     GITHUB_EVENT_NAME: event,
@@ -216,15 +232,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         assert(sha.test(base) && sha.test(head), "Missing merge group revisions");
         assert.equal(git("rev-parse", "HEAD").trim(), head, "Unexpected merge group head");
       }
-      if (pr) {
-        assert(sha.test(base) && sha.test(head), "Missing PR revisions");
-        assert.equal(git("rev-parse", "HEAD^1").trim(), base, "Unexpected checkout base");
-        assert.equal(git("rev-parse", "HEAD^2").trim(), head, "Unexpected checkout head");
-      }
+      const comparison = pr ? pullRequestBase(base, head) : base;
       const result = scope(
-        { event, target, base, head },
-        pr || queued ? files("diff", "--name-only", "--no-renames", "-z", base, "HEAD") : [],
+        { event, target, base: comparison, head },
+        pr || queued ? files("diff", "--name-only", "--no-renames", "-z", comparison, "HEAD") : [],
       );
+      if (pr || queued) appendFileSync(output, `base=${comparison}\n`);
       for (const [key, value] of Object.entries(result))
         appendFileSync(output, `${key}=${value}\n`);
       console.log(result);
