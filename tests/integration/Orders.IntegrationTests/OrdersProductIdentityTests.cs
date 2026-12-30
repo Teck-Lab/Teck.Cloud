@@ -916,6 +916,7 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
         .. InvalidCatalogFieldCases(standard),
         .. InvalidCatalogAmountCases(standard),
         .. MixedMalformedStartupCases(standard),
+        .. RawMalformedCatalogShapeCases(standard),
     ];
 
     private static (string[] Arguments, string ExpectedReason, string? Forbidden)[] InvalidCatalogFamilyAndCurrencyCases(string[] standard)
@@ -1044,6 +1045,26 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
         "--CommerceOrders:Catalog:Offers:2:Tier=experimental",
         "--CommerceOrders:Catalog:Offers:2:DisplayName=Experimental tier offer",
         "--CommerceOrders:Catalog:Offers:2:AmountMinor=2500",
+    ];
+
+    private static (string[] Arguments, string ExpectedReason, string? Forbidden)[] RawMalformedCatalogShapeCases(string[] standard) =>
+    [
+        (
+            [.. standard, "--CommerceOrders:Catalog:Offers:2=scalar-offer-raw-value-must-not-leak"],
+            "CommerceOrders:Catalog:Offers:2 must be an object, not a scalar value.",
+            "scalar-offer-raw-value-must-not-leak"),
+        (
+            [.. standard, "--CommerceOrders:Catalog:Offers:1:AddOns:2=scalar-addon-raw-value-must-not-leak"],
+            "CommerceOrders:Catalog:Offers:1:AddOns:2 must be an object, not a scalar value.",
+            "scalar-addon-raw-value-must-not-leak"),
+        (
+            [.. standard, "--CommerceOrders:Catalog:Offers:0:AddOns=scalar-addons-section-raw-value-must-not-leak"],
+            "CommerceOrders:Catalog:Offers:0:AddOns must be a collection of objects, not a scalar value.",
+            "scalar-addons-section-raw-value-must-not-leak"),
+        (
+            [.. standard, "--CommerceOrders:Catalog:Offers=scalar-offers-section-raw-value-must-not-leak"],
+            "CommerceOrders:Catalog:Offers must be a collection of objects, not a scalar value.",
+            "scalar-offers-section-raw-value-must-not-leak"),
     ];
 
     private static (string[] Arguments, string ExpectedReason, string? Forbidden)[] MixedMalformedStartupCases(string[] standard) =>

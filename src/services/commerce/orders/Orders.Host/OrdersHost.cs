@@ -118,9 +118,11 @@ public static class OrdersHost
 
     private static void AddOrdersServices(WebApplicationBuilder builder, IConfiguration configuration, IConfigurationSection section)
     {
+        var catalog = section.GetSection("Catalog");
+        ValidateCatalogConfigurationShape(catalog);
         _ = builder.Services.AddOrdersApplication();
         _ = builder.Services.AddOrdersInfrastructure(configuration);
-        _ = builder.Services.Configure<CatalogOptions>(section.GetSection("Catalog"));
+        _ = builder.Services.Configure<CatalogOptions>(catalog);
         _ = builder.Services.AddSingleton<CatalogSnapshot>(CreateCatalogSnapshot);
         _ = builder.Services.Configure<OrderProductFamilyHistoryOptions>(section.GetSection("ProductFamilyHistory"));
         _ = builder.Services.AddSingleton<IValidateOptions<OrderProductFamilyHistoryOptions>, OrderProductFamilyHistoryOptionsValidation>();
@@ -157,6 +159,51 @@ public static class OrdersHost
         return result.IsError
             ? throw new InvalidOperationException(string.Join(' ', result.Errors.Select(static error => error.Description).ToArray()))
             : result.Value;
+    }
+
+    private static void ValidateCatalogConfigurationShape(IConfigurationSection catalog)
+    {
+        var errors = new List<string>();
+        if (catalog.Value is not null)
+        {
+            errors.Add(catalog.Path + " must be an object, not a scalar value.");
+        }
+        else
+        {
+            var offers = catalog.GetSection("Offers");
+            if (offers.Value is not null)
+            {
+                errors.Add(offers.Path + " must be a collection of objects, not a scalar value.");
+            }
+            else
+            {
+                foreach (var offer in offers.GetChildren())
+                {
+                    if (offer.Value is not null)
+                    {
+                        errors.Add(offer.Path + " must be an object, not a scalar value.");
+                        continue;
+                    }
+
+                    var addOns = offer.GetSection("AddOns");
+                    if (addOns.Value is not null)
+                    {
+                        errors.Add(addOns.Path + " must be a collection of objects, not a scalar value.");
+                        continue;
+                    }
+
+                    foreach (var addOn in addOns.GetChildren().Where(static addOn => addOn.Value is not null))
+                    {
+                        errors.Add(addOn.Path + " must be an object, not a scalar value.");
+                    }
+                }
+            }
+        }
+
+        if (errors.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(' ', errors));
+        }
     }
 
     private static void AddIdentityServices(
