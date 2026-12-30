@@ -329,8 +329,11 @@ Gitleaks checks `base..head` for every PR and `before..after` for pushes to
 `main`, including commits that later removed a secret. Creating `main` scans its
 reachable history. Missing revisions fail the scan.
 
-For intermediate PRs, `tools/security-scope.mjs` checks the merge parents against
-the event, compares each changed lockfile to the target revision and checks newly
+For PRs, `tools/security-scope.mjs` verifies GitHub's test merge SHA and the PR
+head. The merge's first parent must equal or descend from the event base.
+This lets GitHub refresh the test merge when the target advances without
+requiring a branch update. Changed paths, affected images and intermediate PR
+lockfile comparisons use that first parent. The delta audit checks newly
 resolved direct and transitive versions against GitHub's advisory database.
 Inherited NuGet vulnerability warnings remain visible during builds. A missing
 comparison base, a failed lookup or a new advisory at any severity fails the gate.
@@ -420,9 +423,13 @@ dependency changes, run `dotnet restore Teck.Cloud.slnx --locked-mode`.
   and unit tests with up to two
   concurrent tasks. It skips architecture, integration, E2E and Kubernetes
   test projects. Push the checked-out HEAD. Git supplies the destination tip
-  for existing branches. A new branch compares against `origin/main` by default.
-  For a new child branch, set `NX_BASE` to the fetched integration ref for
-  that push. Tags and deletions skip these checks.
+  for existing branches. On the first push of an `agent/*` branch, the hook
+  looks for a single fetched `origin/integration/*` tip reachable from HEAD.
+  When `origin/main` is available, the hook excludes tips already merged into
+  it and falls back to it if there is no unique match. Without `origin/main`,
+  a unique match still works. Otherwise, fetch `origin/main` or set `NX_BASE`.
+  Other new branches default to `origin/main`. An explicit `NX_BASE` takes
+  precedence on the first push. Tags and deletions skip these checks.
 
 Run `bun run lefthook run pre-commit` to repeat the staged checks. Run applicable
 tests before publication. Coverage measurements are optional. GitHub API file
