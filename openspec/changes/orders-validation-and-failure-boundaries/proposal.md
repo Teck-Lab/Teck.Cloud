@@ -8,7 +8,8 @@ Orders now preserves the purchased product family in v1. The next step is to mak
 
 - Use Wolverine FluentValidation for deterministic input rules wherever an Orders command, query or broker consumer is dispatched. Preserve authorization before tenant data access, state-dependent decisions and database constraints. Keep binding and response mapping in FastEndpoints and gRPC adapters.
 - Standardize failure translation in SharedKernel Infrastructure and adopt it in Orders. Keep service-owned public errors, broker retry/dead-letter behavior and diagnostic boundaries explicit.
-- Validate Orders catalog configuration on startup after preparing existing configurations; model product family and price as validated values. Preserve v1 payloads, persisted purchase facts, legacy provenance and checkout behavior.
+- Build one validated Orders catalog at startup after configuration preparation. Keep product family and price as validated values and evaluate staff representation in Application without changing purchase eligibility, v1 payloads, persisted facts, legacy provenance or replay.
+- Adopt generated DI registrations for suitable services in the production Orders host and its service template, preserving lifetimes, scoped tenant/context ownership and explicit special registrations.
 - Update the existing architecture rules, templates and guidance. Use structural tests only where supported, runtime tests for pipeline behavior and independent review for semantic boundaries. No new enforcement tool or repository-wide migration.
 
 ## Capabilities
