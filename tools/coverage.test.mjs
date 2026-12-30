@@ -45,7 +45,9 @@ function fixture(t) {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, content);
   };
-  for (const file of fs.globSync("coverage*.mjs", { cwd: import.meta.dirname })) {
+  for (const file of fs.globSync(["coverage*.mjs", "worker-test-slot.mjs"], {
+    cwd: import.meta.dirname,
+  })) {
     if (!file.endsWith(".test.mjs"))
       put(`tools/${file}`, fs.readFileSync(path.join(import.meta.dirname, file)));
   }
@@ -214,7 +216,7 @@ test("a hard timeout stays terminal while a quiet process drains", {
   assert.doesNotMatch(result.stdout + result.stderr, /BUILD_STALLED|Retrying once/);
 });
 
-test("a silent preparation retries once in isolation and keeps private evidence", {
+test("a silent preparation retries once with one node and keeps server reuse and private evidence", {
   skip: process.platform === "win32",
 }, (t) => {
   const { root, calls, result } = silentPreparation(t, "exec sleep 30", {
@@ -224,7 +226,7 @@ test("a silent preparation retries once in isolation and keeps private evidence"
   assert.match(result.stderr, /BUILD_STALLED/);
   assert.equal(calls.length, 2);
   assert.match(calls[0], /^restore .*--locked-mode/);
-  assert.equal(calls[1], `${calls[0]} --disable-build-servers`);
+  assert.equal(calls[1], `${calls[0]} -m:1`);
   const dir = path.join(root, ".artifacts/build-diagnostics");
   const log = path.join(dir, fs.readdirSync(dir)[0]);
   const evidence = fs.readFileSync(log, "utf8");
