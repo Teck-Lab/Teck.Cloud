@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { parse } from "yaml";
 
 const readJson = (file) =>
   JSON.parse(fs.readFileSync(new URL(`../examples/v1/${file}`, import.meta.url), "utf8"));
+const customerDocument = parse(
+  fs.readFileSync(new URL("v1/customer.openapi.yaml", import.meta.url), "utf8"),
+);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ORDER_STATUSES = [
   "pendingPayment",
@@ -15,6 +19,12 @@ const ORDER_STATUSES = [
 ];
 const SAFE_INTEGER = 9007199254740991;
 const MAX_UINT32 = 4294967295;
+const PRODUCT_FAMILY_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
+const FIXTURE_OFFER_BY_TIER = new Map([
+  ["shared", "postgres-shared-monthly"],
+  ["dedicated", "postgres-dedicated-monthly"],
+]);
+const FIXTURE_KNOWN_OFFER_IDS = new Set(FIXTURE_OFFER_BY_TIER.values());
 const CUSTOMER_FORBIDDEN = new Set([
   "tenantId",
   "actorId",
@@ -60,6 +70,59 @@ function assertProjection(value, forbidden, label) {
     assertProjection(child, forbidden, `${label}.${key}`);
   }
 }
+function isUnresolvedLegacyLabel(label) {
+  return (
+    label === "example-order-legacy-unresolved.json" ||
+    label === "example-admin-order-legacy-unresolved.json" ||
+    label.startsWith("example-order-legacy-unresolved.json.") ||
+    label.startsWith("example-admin-order-legacy-unresolved.json.")
+  );
+}
+function assertOrderIdentity(order, label) {
+  if (isUnresolvedLegacyLabel(label)) {
+    assert.ok(
+      typeof order.offerId === "string" && order.offerId.length > 0 && order.offerId.length <= 64,
+      `${label} unresolved legacy order must keep its original offerId`,
+    );
+    assert.equal(
+      FIXTURE_KNOWN_OFFER_IDS.has(order.offerId),
+      false,
+      `${label} unresolved legacy offerId must not be a fixture-classified offer`,
+    );
+    assert.equal(
+      Object.hasOwn(order, "productFamilyId"),
+      false,
+      `${label} unresolved legacy order must omit productFamilyId instead of guessing or returning null`,
+    );
+    return;
+  }
+  assert.equal(
+    order.offerId,
+    FIXTURE_OFFER_BY_TIER.get(order.tier),
+    `${label} order offerId must preserve the fixture offer for its tier`,
+  );
+  assert.equal(
+    order.productFamilyId,
+    "postgresql",
+    `${label} order productFamilyId must be postgresql`,
+  );
+}
+function assertCatalogFamily(offers, label) {
+  for (const offer of offers) {
+    assert.match(
+      offer.productFamilyId,
+      PRODUCT_FAMILY_PATTERN,
+      `${label}.${offer.tier} productFamilyId`,
+    );
+    assert.equal(offer.productFamilyId, "postgresql", `${label}.${offer.tier} product family`);
+    for (const addOn of offer.addOns)
+      assert.equal(
+        addOn.productFamilyId,
+        offer.productFamilyId,
+        `${label}.${offer.tier} add-on ${addOn.code} inherits its offer family`,
+      );
+  }
+}
 const catalogFixture = readJson("example-catalog.json");
 assert.equal(catalogFixture.kind, "catalog");
 const offers = catalogFixture.response.offers;
@@ -99,6 +162,7 @@ function validateCustomerOrder(order, label) {
     ORDER_STATUSES.includes(order.status),
     `${label} status must be one of ${ORDER_STATUSES.join(", ")}`,
   );
+  assertOrderIdentity(order, label);
   assert.deepEqual(order.total, priceFor(order.tier, order.addOnCodes), `${label} order total`);
   if (order.status === "active") {
     assert.notEqual(order.license, null, `${label} active license`);
@@ -108,12 +172,36 @@ function validateCustomerOrder(order, label) {
   } else assert.equal(order.license, null, `${label} nonactive license`);
 }
 
+const CHECKOUT_EXAMPLE_NAMES = [
+  "CreatedSharedCheckout",
+  "CreatedDedicatedCheckout",
+  "CreatedCheckoutPending",
+  "PaidCheckoutReplay",
+];
+const PAID_REPLAY_FIXTURE = "example-checkout-replay-paid.json";
+const PAID_REPLAY_INLINE_LABEL = "customer OpenAPI example PaidCheckoutReplay";
+
+function validateCheckoutResponse(payload, label, customerSnapshots, checkoutResponses) {
+  assertProjection(payload, CUSTOMER_FORBIDDEN, label);
+  validateCustomerOrder(payload.order, `${label}.order`);
+  customerSnapshots.push({ order: payload.order, label: `${label}.order` });
+  checkoutResponses.push({ response: payload, label });
+  assert.equal(
+    payload.checkoutUrl === null || /^https:\/\//u.test(payload.checkoutUrl),
+    true,
+    `${label} checkout URL is HTTPS or null`,
+  );
+  if (payload.order.status !== "pendingPayment")
+    assert.equal(payload.checkoutUrl, null, `${label} nonpayable checkout URL`);
+}
+
 function validateAdminOrder(order, label) {
   assertProjection(order, ADMIN_FORBIDDEN, label);
   assert.ok(
     ORDER_STATUSES.includes(order.status),
     `${label} status must be one of ${ORDER_STATUSES.join(", ")}`,
   );
+  assertOrderIdentity(order, label);
   assert.deepEqual(order.total, priceFor(order.tier, order.addOnCodes), `${label} order total`);
   const updatedAt = Date.parse(order.updatedAt);
   assert.ok(Number.isFinite(updatedAt), `${label} updatedAt is valid`);
@@ -212,9 +300,22 @@ function validateAdminOrder(order, label) {
   }
 }
 
-function snapshots() {
+function assertPaidReplayCollected(collected, label) {
+  const response = collected.checkoutResponses.find((entry) => entry.label === label);
+  assert.ok(response, `${label} must enter checkout validation`);
+  assert.ok(
+    collected.customerSnapshots.some(
+      ({ label: snapshotLabel }) => snapshotLabel === `${label}.order`,
+    ),
+    `${label}.order must enter customer snapshots for Admin evidence validation`,
+  );
+  return response.response;
+}
+
+function snapshots({ readFixture = readJson, customerDocument: document = customerDocument } = {}) {
   const customerSnapshots = [],
-    adminSnapshots = [];
+    adminSnapshots = [],
+    checkoutResponses = [];
   for (const file of fs
     .readdirSync(new URL("../examples/v1/", import.meta.url))
     .filter(
@@ -223,11 +324,12 @@ function snapshots() {
         name.endsWith(".json") &&
         !name.startsWith("example-license-"),
     )) {
-    const fixture = readJson(file);
+    const fixture = readFixture(file);
     const label = file;
     const payload = fixture.page ?? fixture.request ?? fixture.response ?? fixture.order;
     switch (fixture.kind) {
       case "catalog":
+        assertCatalogFamily(fixture.response.offers, file);
         for (const offer of fixture.response.offers) {
           assert.ok(offer.basePrice.amountMinor > 0, `${file}.${offer.tier} base price`);
           assert.ok(
@@ -294,17 +396,7 @@ function snapshots() {
 
         break;
       case "checkoutCreated":
-        assertProjection(payload, CUSTOMER_FORBIDDEN, label);
-        validateCustomerOrder(payload.order, `${label}.order`);
-        customerSnapshots.push({ order: payload.order, label: `${label}.order` });
-        assert.equal(
-          payload.checkoutUrl === null || /^https:\/\//u.test(payload.checkoutUrl),
-          true,
-          `${label} checkout URL is HTTPS or null`,
-        );
-        if (payload.order.status !== "pendingPayment")
-          assert.equal(payload.checkoutUrl, null, `${label} nonpayable checkout URL`);
-
+        validateCheckoutResponse(payload, label, customerSnapshots, checkoutResponses);
         break;
       case "orderPage":
       case "adminOrderPage": {
@@ -341,7 +433,29 @@ function snapshots() {
         assert.fail(`Unrecognized HTTP example ${file}`);
     }
   }
-  return { customerSnapshots, adminSnapshots };
+  for (const name of CHECKOUT_EXAMPLE_NAMES) {
+    const example = document.components?.examples?.[name];
+    assert.ok(
+      example && typeof example === "object" && Object.hasOwn(example, "value"),
+      `customer OpenAPI example ${name} must define an inline value`,
+    );
+    validateCheckoutResponse(
+      example.value,
+      `customer OpenAPI example ${name}`,
+      customerSnapshots,
+      checkoutResponses,
+    );
+  }
+  const paidReplayFixture = readFixture(PAID_REPLAY_FIXTURE);
+  assert.equal(
+    paidReplayFixture.kind,
+    "checkoutCreated",
+    `${PAID_REPLAY_FIXTURE} must remain classified as checkoutCreated`,
+  );
+  const collected = { customerSnapshots, adminSnapshots, checkoutResponses };
+  assertPaidReplayCollected(collected, PAID_REPLAY_FIXTURE);
+  assertPaidReplayCollected(collected, PAID_REPLAY_INLINE_LABEL);
+  return collected;
 }
 test("basket, checkout, order and Admin examples respect fulfillment gates", () => {
   snapshots();
@@ -367,27 +481,30 @@ test("basket, checkout, order and Admin examples respect fulfillment gates", () 
 });
 
 test("a paid replay keeps its original order, subscription and fresh Admin evidence", () => {
-  const { customerSnapshots, adminSnapshots } = snapshots();
-  const paidReplayFixture = readJson("example-checkout-replay-paid.json");
+  const collected = snapshots();
+  const { customerSnapshots, adminSnapshots } = collected;
+  const paidReplayFixture = readJson(PAID_REPLAY_FIXTURE);
   const firstCreatedOrder = readJson("example-checkout-created-shared.json").response.order;
-  const response = paidReplayFixture.response;
-  const label = "example-checkout-replay-paid.json";
-  assert.equal(
-    response.order.orderId,
-    firstCreatedOrder.orderId,
-    `${label} shared replay order binding`,
-  );
-  assert.equal(
-    response.order.subscriptionId,
-    firstCreatedOrder.subscriptionId,
-    `${label} shared replay subscription binding`,
-  );
-  assert.notEqual(
-    response.order.status,
-    "pendingPayment",
-    `${label} shared PaidCheckoutReplay must be paid, not pendingPayment`,
-  );
-  assert.equal(response.checkoutUrl, null, `${label} shared PaidCheckoutReplay is nonpayable`);
+  const paidReplayLabels = [PAID_REPLAY_FIXTURE, PAID_REPLAY_INLINE_LABEL];
+  for (const label of paidReplayLabels) {
+    const response = assertPaidReplayCollected(collected, label);
+    assert.equal(
+      response.order.orderId,
+      firstCreatedOrder.orderId,
+      `${label} shared replay order binding`,
+    );
+    assert.equal(
+      response.order.subscriptionId,
+      firstCreatedOrder.subscriptionId,
+      `${label} shared replay subscription binding`,
+    );
+    assert.notEqual(
+      response.order.status,
+      "pendingPayment",
+      `${label} shared PaidCheckoutReplay must be paid, not pendingPayment`,
+    );
+    assert.equal(response.checkoutUrl, null, `${label} shared PaidCheckoutReplay is nonpayable`);
+  }
   // Optional fixture-only expectation: pendingReadiness itself says nothing about proof readiness.
   const { expectReadyPlacement } = paidReplayFixture;
   if (expectReadyPlacement !== undefined)
@@ -397,7 +514,7 @@ test("a paid replay keeps its original order, subscription and fresh Admin evide
       "paid replay expectReadyPlacement must be true when set",
     );
 
-  const paidReplayOrderLabels = new Set([`${label}.order`]);
+  const paidReplayOrderLabels = new Set(paidReplayLabels.map((label) => `${label}.order`));
   for (const { order: customerOrder, label } of customerSnapshots) {
     const active = customerOrder.status === "active";
     const paidReplay = paidReplayOrderLabels.has(label);
@@ -462,6 +579,27 @@ test("a paid replay keeps its original order, subscription and fresh Admin evide
   }
 });
 
+test("a misclassified paid replay fixture cannot skip checkout and Admin evidence collection", () => {
+  const paidReplayFixture = readJson(PAID_REPLAY_FIXTURE);
+  const misclassified = { ...paidReplayFixture, kind: "problemCatalog" };
+  assert.throws(
+    () =>
+      snapshots({
+        readFixture: (file) => (file === PAID_REPLAY_FIXTURE ? misclassified : readJson(file)),
+      }),
+    /example-checkout-replay-paid\.json must remain classified as checkoutCreated/u,
+  );
+});
+
+test("inline CreatedDedicatedCheckout example keeps semantic checkout total checks", () => {
+  const mutated = structuredClone(customerDocument);
+  mutated.components.examples.CreatedDedicatedCheckout.value.order.total.amountMinor = 3501;
+  assert.throws(
+    () => snapshots({ customerDocument: mutated }),
+    /customer OpenAPI example CreatedDedicatedCheckout\.order order total/u,
+  );
+});
+
 const adminEvidenceFields = {
   payment: ["status", "paidThrough"],
   approval: ["status", "actorId", "reason", "occurredAt"],
@@ -503,7 +641,15 @@ test("history preserves order facts, same-instant projections and increasing rev
     const immutableReference = history[0]?.customer[0]?.order ?? history[0]?.admin[0]?.order;
     assert.ok(immutableReference, `${orderId} has a historical snapshot`);
     for (const { order, label } of [...customerHistory, ...adminHistory])
-      for (const field of ["subscriptionId", "tier", "addOnCodes", "total", "createdAt"])
+      for (const field of [
+        "subscriptionId",
+        "offerId",
+        "productFamilyId",
+        "tier",
+        "addOnCodes",
+        "total",
+        "createdAt",
+      ])
         assert.deepEqual(
           order[field],
           immutableReference[field],
@@ -521,6 +667,8 @@ test("history preserves order facts, same-instant projections and increasing rev
         for (const field of [
           "orderId",
           "subscriptionId",
+          "offerId",
+          "productFamilyId",
           "tier",
           "addOnCodes",
           "total",
@@ -553,6 +701,8 @@ test("history preserves order facts, same-instant projections and increasing rev
           for (const field of [
             "orderId",
             "subscriptionId",
+            "offerId",
+            "productFamilyId",
             "tier",
             "total",
             "createdAt",
@@ -627,4 +777,35 @@ test("customer examples cannot expose staff fields or omit an active license", (
       assert.AssertionError,
     );
   }
+});
+
+test("product-family catalog and legacy order invariants reject guessed identity", () => {
+  const mismatchedCatalog = structuredClone(offers);
+  mismatchedCatalog[1].addOns[0].productFamilyId = "other-family";
+  assert.throws(
+    () => assertCatalogFamily(mismatchedCatalog, "mutated catalog"),
+    /dedicated add-on replicaReadAccess inherits its offer family/u,
+  );
+  const invalidCatalog = structuredClone(offers);
+  invalidCatalog[0].productFamilyId = "PostgreSQL";
+  assert.throws(() => assertCatalogFamily(invalidCatalog, "mutated catalog"), /productFamilyId/u);
+
+  const legacyCustomer = readJson("example-order-legacy-unresolved.json").order;
+  assert.throws(
+    () =>
+      validateCustomerOrder(
+        { ...legacyCustomer, productFamilyId: "postgresql" },
+        "example-order-legacy-unresolved.json",
+      ),
+    /unresolved legacy order must omit productFamilyId/u,
+  );
+  const legacyAdmin = readJson("example-admin-order-legacy-unresolved.json").order;
+  assert.throws(
+    () =>
+      validateAdminOrder(
+        { ...legacyAdmin, productFamilyId: null },
+        "example-admin-order-legacy-unresolved.json",
+      ),
+    /unresolved legacy order must omit productFamilyId/u,
+  );
 });

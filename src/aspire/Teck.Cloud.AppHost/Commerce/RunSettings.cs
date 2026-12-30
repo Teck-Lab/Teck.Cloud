@@ -289,6 +289,7 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
             var placement = "CommerceOrders__Placements__" + index + "__";
             var id = "postgres-" + tier + "-monthly";
             env[offer + "OfferId"] = id;
+            env[offer + "ProductFamilyId"] = "postgresql";
             env[offer + "Tier"] = tier;
             env[offer + "DisplayName"] = "PostgreSQL " + tier + " monthly";
             env[offer + "AmountMinor"] = string.Equals(tier, "shared", StringComparison.Ordinal) ? "1000" : "3000";

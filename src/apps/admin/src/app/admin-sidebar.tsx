@@ -58,6 +58,7 @@ export function AdminSidebar({ name, email }: { name?: string; email?: string })
       createSearch([
         { title: t("dashboard"), description: t("administration"), href: "/" },
         { title: t("orders"), description: t("reviewOrders"), href: "/orders" },
+        { title: t("offers"), description: t("reviewOffers"), href: "/offers" },
         { title: "Nordlys Studio", description: t("sampleTenant"), badge: t("demo") },
         { title: "Emil Jensen", description: t("sampleCustomer"), badge: t("demo") },
         { title: t("sampleOrder"), description: "Nordlys Studio · PostgreSQL", badge: t("demo") },

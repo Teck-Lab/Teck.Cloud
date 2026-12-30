@@ -6,6 +6,9 @@ public sealed class CatalogOfferOptions
     /// <summary>Gets or sets the opaque offer id.</summary>
     public string OfferId { get; set; } = string.Empty;
 
+    /// <summary>Gets or sets the explicit product family classification.</summary>
+    public string? ProductFamilyId { get; set; }
+
     /// <summary>Gets or sets the offering tier name.</summary>
     public string Tier { get; set; } = string.Empty;
 

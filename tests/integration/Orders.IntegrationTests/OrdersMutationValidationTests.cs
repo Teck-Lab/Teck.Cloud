@@ -41,15 +41,40 @@ public sealed class OrdersMutationValidationTests(OrdersHarnessFixture fixture) 
     [InlineData("basket", """{"expectedRevision":0,"expectedRevision":0,"selection":null}""")]
     [InlineData("basket", """{"expectedRevision":0,"selection":{"offerId":"offer","offerId":"offer","addOnCodes":[]}}""")]
     [InlineData("basket", """{"expectedRevision":0,"selection":{"offerId":"offer","addOnCodes":[],"price":1}}""")]
+    [InlineData("basket", """{"expectedRevision":0,"selection":{"offerId":"offer","productFamilyId":"postgresql","addOnCodes":[]}}""")]
     [InlineData("basket", """{"expectedRevision":0,"selection":null,"Selection":null}""")]
     [InlineData("checkout", """{"basketRevision":1,"currency":"USD"}""")]
+    [InlineData("checkout", """{"basketRevision":1,"productFamilyId":"postgresql"}""")]
     [InlineData("decision", """{"decision":"approve","reason":"review","expectedRevision":1,"actorId":"other"}""")]
+    [InlineData("decision", """{"decision":"approve","reason":"review","expectedRevision":1,"productFamilyId":"postgresql"}""")]
     [InlineData("placement-evidence", """{"placementId":"22222222-2222-4222-8222-222222222222","evidenceReference":"verified","expectedRevision":1,"extra":null}""")]
+    [InlineData("placement-evidence", """{"placementId":"22222222-2222-4222-8222-222222222222","evidenceReference":"verified","expectedRevision":1,"productFamilyId":"postgresql"}""")]
     public Task InvalidCommerceMutationBodiesAreRejectedBeforeDispatch(string endpoint, string body) =>
         AssertInvalidMutationAsync(
             string.Equals(endpoint, "checkout", StringComparison.Ordinal) ? fixture.Harness.Keycloak.CustomerB : fixture.Harness.Keycloak.CustomerA,
             endpoint,
             body);
+
+    /// <summary>Kestrel's request-body limit stays a client error instead of becoming a dependency 503.</summary>
+    /// <returns>The transport status assertion task.</returns>
+    [Fact]
+    public async Task OversizedCheckoutBodyPreservesPayloadTooLargeStatus()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = fixture.Harness;
+        using var http = harness.Http();
+        var token = await harness.CustomerTokenAsync(harness.Keycloak.CustomerA, ct).ConfigureAwait(true);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/commerce/orders")
+        {
+            Content = new StringContent(new string(' ', 2048) + """{"basketRevision":0}""", Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Add(OrdersStoreObserver.RequestBodyLimitHeader, "1024");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await token.IssueAsync(ct).ConfigureAwait(true));
+        using var response = await http.Client.SendAsync(request, ct).ConfigureAwait(true);
+        var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(true);
+        response.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge, body);
+        body.ShouldNotContain(CommerceErrorCodes.DependencyUnavailable, Case.Insensitive);
+    }
 
     /// <summary>Missing limits default normally. Explicit invalid values must not silently become 25.</summary>
     /// <param name="admin">Whether to use the staff route.</param>

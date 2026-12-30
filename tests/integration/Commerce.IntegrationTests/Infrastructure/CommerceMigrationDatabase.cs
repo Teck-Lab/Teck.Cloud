@@ -58,7 +58,7 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
     private const string NoBackfill = "SELECT (NOT EXISTS (SELECT FROM wolverine_incoming_envelopes WHERE group_id IS NOT NULL) " +
         "AND NOT EXISTS (SELECT FROM wolverine_dead_letters WHERE saga_id IS NOT NULL OR tag IS NOT NULL))::text";
 
-    private readonly string _connection = new NpgsqlConnectionStringBuilder(endpoint.AdminConnectionString)
+    internal string ConnectionString { get; } = new NpgsqlConnectionStringBuilder(endpoint.AdminConnectionString)
     {
         Database = configuredSchema is null ? "migration_primary" : "migration_custom",
         Pooling = false,
@@ -91,10 +91,12 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
     {
         var context = new OrdersWriteDbContextFactory().CreateDbContext([]);
         await using var lifetime = context.ConfigureAwait(false);
-        context.Database.SetConnectionString(_connection);
+        context.Database.SetConnectionString(ConnectionString);
         await context.Database.MigrateAsync(migration, token).ConfigureAwait(false);
         await ExecuteAsync(static sql => sql.CommandText = OrdersRow).ConfigureAwait(false);
     }
+
+    internal Task SeedLegacyMessagingAsync() => SeedAsync(Schema);
 
     internal async Task CreateAsync()
     {
@@ -120,14 +122,14 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
         string? searchPath = null,
         Action<ProcessStartInfo>? configure = null) =>
         new(
-            searchPath is null ? _connection : new NpgsqlConnectionStringBuilder(_connection) { SearchPath = searchPath }.ConnectionString,
+            searchPath is null ? ConnectionString : new NpgsqlConnectionStringBuilder(ConnectionString) { SearchPath = searchPath }.ConnectionString,
             readConnection ?? endpoint.ConnectionString,
             orders,
             schema,
             name,
             configure);
 
-    internal CommerceMigrationProcess StartSibling() => new(_connection, endpoint.ConnectionString, !orders, schema: null, "migration-sibling", configure: null);
+    internal CommerceMigrationProcess StartSibling() => new(ConnectionString, endpoint.ConnectionString, !orders, schema: null, "migration-sibling", configure: null);
 
     internal async Task MigrateAsync(string? rejection = null, string? searchPath = null)
     {
@@ -137,7 +139,7 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
 
     internal Task MigrateInProcessAsync(string application, CancellationToken cancellationToken)
     {
-        var connection = new NpgsqlConnectionStringBuilder(_connection) { ApplicationName = application }.ConnectionString;
+        var connection = new NpgsqlConnectionStringBuilder(ConnectionString) { ApplicationName = application }.ConnectionString;
         return orders
             ? OrdersHost.MigrateAsync(["--migrate", "--ConnectionStrings:orders=" + connection, "--CommerceOrders:MessagingSchema=" + Schema], cancellationToken)
             : LicensingHost.MigrateAsync(["--migrate", "--ConnectionStrings:LicensingWrite=" + connection], cancellationToken);
@@ -177,7 +179,7 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
 
     internal async Task<NpgsqlConnection> OpenAsync(string? schema = null)
     {
-        var connection = new NpgsqlConnection(_connection);
+        var connection = new NpgsqlConnection(ConnectionString);
         await connection.OpenAsync(token).ConfigureAwait(false);
         var command = connection.CreateCommand();
         await using var lifetime = command.ConfigureAwait(false);
@@ -270,6 +272,15 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
         ? ReadAsync(static sql => sql.CommandText = "SELECT jsonb_agg(jsonb_build_array(b.xmin, to_jsonb(b)))::text FROM orders.\"Baskets\" b WHERE b.\"TenantId\"='history-witness'")
         : ReadAsync(static sql => sql.CommandText = "SELECT jsonb_agg(jsonb_build_array(g.xmin, to_jsonb(g)))::text FROM licensing.license_generations g WHERE g.tenant_id='history-witness'");
 
+    internal Task<string?> OrderRowsAsync() => orders
+        ? ReadAsync(static sql => sql.CommandText = "SELECT jsonb_agg(jsonb_build_object(" +
+            "'id', o.\"Id\", 'offerId', o.\"OfferId\", 'tier', o.\"Tier\", 'productFamilyId', o.\"ProductFamilyId\", " +
+            "'revision', o.\"Revision\", 'approvalStatus', o.\"ApprovalStatus\", 'approvalActorId', o.\"ApprovalActorId\", " +
+            "'approvalReason', o.\"ApprovalReason\", 'subscriptionId', o.\"SubscriptionId\", 'subjectId', o.\"SubjectId\", " +
+            "'createdAt', o.\"CreatedAt\", 'totalAmountMinor', o.\"TotalAmountMinor\", 'currency', o.\"Currency\", " +
+            "'providerIdempotencyKey', o.\"ProviderIdempotencyKey\") ORDER BY o.\"Id\")::text FROM orders.\"Orders\" o")
+        : throw new NotSupportedException("Order rows are owned by the Orders migration database.");
+
     internal Task<string?> SnapshotAsync() => ReadAsync(static sql => sql.CommandText = CommerceMessagingStoreSql.CatalogSnapshot);
 
     internal Task<string?> HistoryTableAsync(string historySchema = "public") =>
@@ -296,6 +307,11 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
         var history = await HistoryAsync(historySchema).ConfigureAwait(false);
         _ = history.ShouldNotBeNull();
         history.ShouldContain(orders ? "20261127000000_InitialOrders" : "20261127120000_InitialLicensing");
+        if (orders)
+        {
+            history.ShouldContain("20261228181345_AddOrderProductFamily");
+        }
+
         history.ShouldNotContain("MessagingCompatibility");
     }
 

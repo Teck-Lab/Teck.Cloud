@@ -3,6 +3,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using System;
 using System.Collections.Generic;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
 
 namespace Internal.Generated.WolverineHandlers
 {
@@ -13,12 +14,14 @@ namespace Internal.Generated.WolverineHandlers
         private readonly Microsoft.Extensions.DependencyInjection.IServiceScopeFactory _serviceScopeFactory;
         private readonly System.Collections.Generic.IEnumerable<Wolverine.EntityFrameworkCore.IDomainEventScraper> _domainEventScraperIEnumerable;
         private readonly System.TimeProvider _timeProvider;
+        private readonly Teck.Cloud.Commerce.Orders.Application.Orders.Identity.OrderProductFamilyHistory _orderProductFamilyHistory;
 
-        public DecideOrderCommandHandler952696972(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory serviceScopeFactory, System.Collections.Generic.IEnumerable<Wolverine.EntityFrameworkCore.IDomainEventScraper> domainEventScraperIEnumerable, System.TimeProvider timeProvider)
+        public DecideOrderCommandHandler952696972(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory serviceScopeFactory, System.Collections.Generic.IEnumerable<Wolverine.EntityFrameworkCore.IDomainEventScraper> domainEventScraperIEnumerable, System.TimeProvider timeProvider, Teck.Cloud.Commerce.Orders.Application.Orders.Identity.OrderProductFamilyHistory orderProductFamilyHistory)
         {
             _serviceScopeFactory = serviceScopeFactory;
             _domainEventScraperIEnumerable = domainEventScraperIEnumerable;
             _timeProvider = timeProvider;
+            _orderProductFamilyHistory = orderProductFamilyHistory;
         }
 
         public override async System.Threading.Tasks.Task HandleAsync(Wolverine.Runtime.MessageContext context, System.Threading.CancellationToken cancellation)
@@ -54,7 +57,7 @@ namespace Internal.Generated.WolverineHandlers
                 Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)?.SetTag("handler.type", "Teck.Cloud.Commerce.Orders.Application.Orders.Features.DecideOrder.V1.DecideOrderHandler");
                 
                 // The actual message execution
-                var outgoing1 = await Teck.Cloud.Commerce.Orders.Application.Orders.Features.DecideOrder.V1.DecideOrderHandler.HandleAsync(decideOrderCommand, genericWriteRepositoryOfOrderAndGuidAndOrdersWriteDbContext, genericWriteRepositoryOfOrderAuditEntryAndGuidAndOrdersWriteDbContext, unitOfWork, context, _timeProvider, cancellation).ConfigureAwait(false);
+                var outgoing1 = await Teck.Cloud.Commerce.Orders.Application.Orders.Features.DecideOrder.V1.DecideOrderHandler.HandleAsync(decideOrderCommand, genericWriteRepositoryOfOrderAndGuidAndOrdersWriteDbContext, genericWriteRepositoryOfOrderAuditEntryAndGuidAndOrdersWriteDbContext, unitOfWork, context, _orderProductFamilyHistory, _timeProvider, cancellation).ConfigureAwait(false);
 
                 
                 // Outgoing, cascaded message

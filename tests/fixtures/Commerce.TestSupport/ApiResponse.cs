@@ -6,7 +6,8 @@ namespace Commerce.TestSupport;
 /// <summary>One HTTP response with its raw body for contract assertions.</summary>
 /// <param name="Status">The status code.</param>
 /// <param name="Body">The response body.</param>
-internal sealed record ApiResponse(HttpStatusCode Status, string Body)
+/// <param name="MediaType">The response media type, when present.</param>
+internal sealed record ApiResponse(HttpStatusCode Status, string Body, string? MediaType = null)
 {
     internal JsonNode Json() => JsonNode.Parse(Body) ?? throw new InvalidOperationException("The response has no JSON body.");
 

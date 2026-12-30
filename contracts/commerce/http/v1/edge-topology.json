@@ -70,6 +70,13 @@
       "method": "POST",
       "path": "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence",
       "clusterId": "orders-v1"
+    },
+    {
+      "edge": "admin",
+      "operationId": "getAdminCommerceCatalog",
+      "method": "GET",
+      "path": "/v1/admin/commerce/tenants/{tenantId}/catalog",
+      "clusterId": "orders-v1"
     }
   ],
   "documents": [

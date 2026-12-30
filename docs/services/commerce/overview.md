@@ -21,3 +21,52 @@ connect the two services. The gateways expose HTTP operations only.
 For service-level tests, exercise the service directly. Use the
 [assembled test lane](../../testing/strategy.md) for a journey that crosses the
 web app, gateway and services.
+
+## Orders product-family capture
+
+The authoritative purchase identity is the Orders write database table
+`orders."Orders"` (`ProductFamilyId`, nullable `character varying(64)`, no DB
+default), projected through its read replica. New checkout writes capture the
+family resolved by the catalog in the same order transaction. Historical reads
+use the saved value first and never call the current catalog.
+
+Legacy rows with a null family are unresolved unless a versioned
+`CommerceOrders:ProductFamilyHistory` map selected at Orders composition proves
+an exact `(OfferId, Tier)` match whose effective interval contains the persisted
+`CreatedAt` (half-open `[EffectiveFrom, EffectiveTo)`) and whose matching entries
+all agree on one family; each entry requires a nonblank source record. The
+production map is **disabled by
+default** because no authoritative production provenance record is currently
+available for pre-capture orders; those rows keep their original offer facts and
+omit `productFamilyId` until an owner-approved map is supplied. Fixtures may
+inject a map only into their own disposable store (establishing the fixture's
+`postgres-shared-monthly` / `shared` and `postgres-dedicated-monthly` /
+`dedicated` evidence); it is never inferred from tier, offer-id shape, price,
+currency, display name, current catalog or Stripe.
+
+Rollout gates:
+
+1. Run the ordinary Orders migrator on the owning primary. The additive nullable
+   column has no default and keeps prior writers compatible during the expand
+   window.
+2. Let the independent Orders read replica replay the schema before serving the
+   new read-model projection.
+3. Applying the column is not the start of guaranteed capture. Before declaring
+   capture active, remove all old checkout writer instances from write routing,
+   drain their in-flight checkout transactions, and verify that no old writer can
+   still commit. New writers capture family even during overlap; any order
+   committed by an old writer remains a legacy null row governed by provenance.
+4. Coordinate Orders, both gateways, Storefront and Admin so the new response
+   fields and staff catalog route are consumed only after the owning service is
+   ready.
+
+Rollback gates:
+
+- Revert UI and edge exposure first, then mark capture inactive before
+  re-admitting an old checkout writer.
+- Retain the additive column, saved families and the current compatible migrator.
+  Do not run an old migrator against expanded history (the messaging migration
+  rejects unknown migration IDs), roll back live DDL, or rewrite transactions.
+- If migration fails, roll forward and repeat the writer-drain gate on redeploy.
+  Old-writer orders made before activation or during rollback remain legacy null
+  rows and follow the same provenance rule.

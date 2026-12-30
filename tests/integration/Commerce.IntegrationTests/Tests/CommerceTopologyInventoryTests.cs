@@ -32,6 +32,7 @@ public sealed class CommerceTopologyInventoryTests
         ["getAdminCommerceOrder"] = CommerceAuth.OrdersReadPolicy,
         ["decideAdminCommerceOrder"] = CommerceAuth.OrdersDecidePolicy,
         ["recordAdminPlacementEvidence"] = CommerceAuth.PlacementRecordPolicy,
+        ["getAdminCommerceCatalog"] = CommerceAuth.OrdersReadPolicy,
     };
 
     /// <summary>Each edge exposes exactly its documented routes with the exact id, verb, path, cluster and policy.</summary>
@@ -53,8 +54,8 @@ public sealed class CommerceTopologyInventoryTests
             var adminRoutes = Routes(admin);
 
             customerRoutes.Length.ShouldBe(6, "the customer edge owns exactly the six customer operations");
-            adminRoutes.Length.ShouldBe(4, "the admin edge owns exactly the four admin operations");
-            (customerRoutes.Length + adminRoutes.Length).ShouldBe(10);
+            adminRoutes.Length.ShouldBe(5, "the admin edge owns exactly the five admin operations");
+            (customerRoutes.Length + adminRoutes.Length).ShouldBe(11);
 
             AssertEdge(customerRoutes, topology, policies, "customer", customer, customerHttp);
             AssertEdge(adminRoutes, topology, policies, "admin", admin, adminHttp);
@@ -107,10 +108,10 @@ public sealed class CommerceTopologyInventoryTests
     private static void AssertTopologyConsistency(IReadOnlyList<TopologyRoute> topology, Dictionary<string, string> policies)
     {
         string[] allowedMethods = ["GET", "PUT", "POST", "DELETE", "PATCH"];
-        topology.Count.ShouldBe(10);
-        topology.Select(route => route.RouteId).Distinct(StringComparer.Ordinal).Count().ShouldBe(10);
+        topology.Count.ShouldBe(11);
+        topology.Select(route => route.RouteId).Distinct(StringComparer.Ordinal).Count().ShouldBe(11);
         topology.Count(route => string.Equals(route.Edge, "customer", StringComparison.Ordinal)).ShouldBe(6);
-        topology.Count(route => string.Equals(route.Edge, "admin", StringComparison.Ordinal)).ShouldBe(4);
+        topology.Count(route => string.Equals(route.Edge, "admin", StringComparison.Ordinal)).ShouldBe(5);
         foreach (var route in topology)
         {
             allowedMethods.Contains(route.Method, StringComparer.Ordinal).ShouldBeTrue();
@@ -122,7 +123,7 @@ public sealed class CommerceTopologyInventoryTests
         }
 
         topology.Select(route => route.RouteId).Order(StringComparer.Ordinal).ShouldBe(policies.Keys.Order(StringComparer.Ordinal));
-        ExpectedPolicies.Count.ShouldBe(10);
+        ExpectedPolicies.Count.ShouldBe(11);
         ExpectedPolicies.Keys.Order(StringComparer.Ordinal).ShouldBe(policies.Keys.Order(StringComparer.Ordinal));
     }
 

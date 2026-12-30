@@ -54,6 +54,8 @@ internal sealed class CommerceStack : IAsyncDisposable
 
     internal CommerceStoreReadObserver OrdersStoreReads { get; } = new();
 
+    internal CommerceCatalogDispatchWitness CatalogDispatch { get; } = new();
+
     internal CommerceStoreReadObserver LicensingStoreReads { get; } = new();
 
     internal HostLogCapture OrdersLogs { get; } = new();
@@ -361,6 +363,7 @@ internal sealed class CommerceStack : IAsyncDisposable
             OwnedLoopbackListener.Attach(services, grpc, http);
             AttachLogCapture(services, OrdersLogs);
             CommerceStoreReadObserver.AttachOrders(services, OrdersStoreReads);
+            CatalogDispatch.Attach(services);
             if (DataAccessWitness is not null)
             {
                 PrivateRpcDataAccessWitness.Attach(services, DataAccessWitness);

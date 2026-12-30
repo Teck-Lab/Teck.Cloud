@@ -306,12 +306,79 @@ test("advisory lookup rejects findings, malformed reports and unavailable feeds"
     assert.equal(url.searchParams.get("affects"), items.join(","));
     return Response.json([]);
   });
+  await checkAdvisories("npm", items, async () =>
+    Response.json([{ ghsa_id: "GHSA-withdrawn", withdrawn_at: "2026-10-22T19:21:04Z" }]),
+  );
+  await assert.rejects(
+    checkAdvisories("npm", items, async () =>
+      Response.json([
+        { ghsa_id: "GHSA-withdrawn", withdrawn_at: "2026-10-22T19:21:04Z" },
+        { ghsa_id: "GHSA-active", withdrawn_at: null },
+      ]),
+    ),
+    /GHSA-active/,
+  );
   for (const response of [
     Response.json([{ ghsa_id: "GHSA-test" }]),
     Response.json({}),
     new Response("", { status: 403 }),
   ]) {
     await assert.rejects(checkAdvisories("npm", items, async () => response));
+  }
+});
+
+test("advisory lookup follows same-origin pagination and fails closed", async () => {
+  const items = ["@org/a@1.2.3"];
+  const withdrawn = { ghsa_id: "GHSA-withdrawn", withdrawn_at: "2026-10-22T19:21:04Z" };
+  const next = "https://api.github.com/advisories?after=page-2";
+  const firstPage = () =>
+    Response.json([withdrawn], { headers: { link: `<${next}>; rel="next"` } });
+
+  await assert.rejects(
+    checkAdvisories("npm", items, async (url) => {
+      if (url.href === next) {
+        return Response.json([{ ghsa_id: "GHSA-active-page-two", withdrawn_at: null }]);
+      }
+      assert.equal(url.searchParams.get("affects"), items.join(","));
+      return firstPage();
+    }),
+    /GHSA-active-page-two/,
+  );
+
+  await assert.rejects(
+    checkAdvisories("npm", items, async (url) => {
+      if (url.href === next) return new Response("", { status: 503 });
+      assert.equal(url.searchParams.get("affects"), items.join(","));
+      return firstPage();
+    }),
+    /GitHub advisory lookup failed: 503/,
+  );
+
+  let pages = 0;
+  await checkAdvisories("npm", items, async (url) => {
+    pages += 1;
+    if (url.href === next) return Response.json([withdrawn]);
+    assert.equal(url.searchParams.get("affects"), items.join(","));
+    return firstPage();
+  });
+  assert.equal(pages, 2);
+
+  for (const continuation of [
+    "https://evil.example/advisories?after=page-2",
+    "http://api.github.com/advisories?after=page-2",
+  ]) {
+    const seen = [];
+    await assert.rejects(
+      checkAdvisories("npm", items, async (url) => {
+        seen.push(url.origin);
+        if (seen.length > 1) return Response.json([]);
+        return Response.json([withdrawn], {
+          headers: { link: `<${continuation}>; rel="next"` },
+        });
+      }),
+      /GitHub advisory pagination must remain on https:\/\/api\.github\.com/,
+    );
+    assert.deepEqual(seen, ["https://api.github.com"]);
   }
 });
 
