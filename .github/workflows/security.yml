@@ -27,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
+      base: ${{ steps.plan.outputs.base }}
       full: ${{ steps.plan.outputs.full }}
       image_matrix: ${{ steps.selection.outputs.matrix }}
       config: ${{ steps.plan.outputs.config }}
@@ -60,7 +61,7 @@ jobs:
           NX_DAEMON: "false"
           FULL_SCAN: ${{ steps.plan.outputs.full == 'true' && steps.plan.outputs.affectedImages != 'true' }}
           DOCS_ONLY: ${{ steps.plan.outputs.docsOnly }}
-          BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ steps.plan.outputs.base }}
         run: |
           if [[ "$DOCS_ONLY" == true ]]; then
             matrix='[]'
@@ -120,7 +121,7 @@ jobs:
       - name: Audit new resolutions or the full dependency graph
         env:
           FULL_SCAN: ${{ needs.scope.outputs.full }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ needs.scope.outputs.base }}
           GH_TOKEN: ${{ needs.scope.outputs.full == 'false' && github.token || '' }}
         run: |
           case "$FULL_SCAN" in
