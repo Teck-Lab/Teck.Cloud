@@ -3,8 +3,13 @@
 Read [testing](../docs/testing/strategy.md) and [test tooling](../docs/testing/tooling.md) when
 adding/changing a suite. Follow the child AGENTS.md for the lane being edited.
 
-- Unit and architecture: test. Integration: test:integration. Application E2E:
-  test:e2e. Deployed Kubernetes: test:kubernetes. Use repository Nx/Bun commands.
+- Follow [agent verification](../AGENTS.md#agent-verification). Use
+  `bun run nx run <project>:test` for affected unit and frontend projects and
+  `bun run nx run <project>:test:integration` for service integration.
+  Architecture projects also expose `test`, so avoid unfiltered test commands.
+- CI runs selected `test:e2e` and `test:kubernetes` targets. The
+  [Stripe sandbox workflow](../.github/workflows/stripe-sandbox.yml) requires
+  manual dispatch on `main`. Do not assume a green PR exercised it.
 - Work RED/GREEN at the smallest real boundary that exposes the defect. Never
   boot Aspire in the service-integration lane. Use Aspire for assembled
   application E2E and for the Aspire/KIND disposable cluster in Kubernetes E2E;

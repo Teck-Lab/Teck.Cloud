@@ -50,10 +50,7 @@ internal static class RunCertificates
         names.AddDnsName("localhost");
         if (preview is not null)
         {
-            foreach (var resource in new[] { "auth", "storefront", "admin", "aspire", "customer-gateway", "admin-gateway" })
-            {
-                names.AddDnsName(new Uri(preview.Origin(resource)).Host);
-            }
+            names.AddDnsName(new Uri(preview.Identity).Host);
         }
 
         names.AddDnsName("dedicated");

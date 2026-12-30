@@ -46,17 +46,11 @@ Before designing tests, read the relevant tests guidance below.
   and tests. For C# or build-policy changes, read [quality](docs/development/dotnet-quality.md);
   do not weaken analyzers or remove generated compilation inputs. Run
   bun run verify:dotnet-policy after changing packages, analyzers or C# policy.
-- Start RED/GREEN with the smallest useful test at the
-  [smallest real boundary](docs/testing/strategy.md). Verify assembled behavior where a
-  narrower test cannot prove it. [Coverage](docs/testing/coverage.md) is optional.
-  Run applicable tests and never skip assertions to conceal a regression.
 - Tenant-owned work requires validated scope; no default-tenant or global fallback.
   Never commit credentials, expose secrets in telemetry, or bypass ownership/auth.
 - Before asserting existing behavior, trace inherited contracts, callers,
   registrations and tests. Use [the verification gate](docs/development/agent-instructions.md#verify-a-contract-before-claiming-it-works)
   for foundation changes.
-- Run checks appropriate to the changed paths; report what actually passed and
-  what remains unverified. Empty target sets and documentation are not evidence.
 - For substantive behavior changes, use the [OpenSpec project guidance](openspec/config.yaml)
   to plan contracts and feasible verification before implementation. Confirm a
   proposed CI or runtime check can access its target artifact; CI-built images
@@ -66,6 +60,23 @@ Before designing tests, read the relevant tests guidance below.
   for task tracking, verification and archiving.
 - Runtime agent roles and orchestration skills belong in the host/plugin.
   Maintain these scoped rules using [the instruction map](docs/development/agent-instructions.md).
+
+## Agent verification
+
+- Locally and on remote workers, run only affected unit, service integration
+  and frontend unit/component tests. Select [focused Nx targets](tests/AGENTS.md)
+  against the actual target branch. Keep required builds, lint, formatting,
+  security, contract and OpenSpec checks and Git hooks.
+- Start RED/GREEN at the [smallest real boundary](docs/testing/strategy.md).
+  Add or update tests for behavior that requires assembled or deployed proof.
+  Leave other suites to [CI](docs/delivery/ci.md), including architecture,
+  tooling, Aspire and Playwright E2E, Kubernetes/KIND and sandbox tests.
+  Run those outside CI only on explicit user request. Multica previews remain
+  available for interactive UI review independently of automated tests.
+- Report local results separately from CI evidence for the same revision.
+  Flag pending, skipped, manual or unselected checks as unverified. Never weaken
+  assertions or treat an empty selection as a pass. [Coverage](docs/testing/coverage.md)
+  is optional.
 
 ## Git and GitHub publication
 

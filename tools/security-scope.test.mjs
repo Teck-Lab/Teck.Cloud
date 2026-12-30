@@ -339,7 +339,7 @@ test("OpenSSF publication rejects workflow and Scorecard job env or defaults", (
 });
 
 test("tooling-only PRs and queued groups use affected images without reducing other main checks", () => {
-  const files = ["tools/steel-viewer.mjs", "tools/steel-preview.test.mjs", "docs/guide.md"];
+  const files = ["tools/aspire-preview.mjs", "tools/aspire-preview.test.mjs", "docs/guide.md"];
   for (const event of ["pull_request", "merge_group"]) {
     const meta = { event, target: "main", base, head };
     const plan = scope(meta, files);

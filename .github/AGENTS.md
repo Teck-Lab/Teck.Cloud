@@ -17,5 +17,5 @@ Read [CI](../docs/delivery/ci.md) before workflow changes. For artifact/release 
   verification permissions. Pin source and builder identities and reject tampering.
 - Use ephemeral workflow credentials, never developer PATs. Do not claim SLSA L3,
   branch protection or successful GitHub execution from local YAML validation.
-- Validate with Actionlint, Zizmor and applicable tooling tests. Explain narrow
-  exceptions; never suppress a security rule broadly just to obtain a pass.
+- Validate with Actionlint and Zizmor. Check CI for applicable tooling tests.
+  Explain narrow exceptions and never suppress a security rule broadly to pass.
