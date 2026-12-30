@@ -2,7 +2,11 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SharedKernel.Persistence.Database;
 using Shouldly;
+using Teck.Cloud.SampleDomain.SampleService.Application;
+using Teck.Cloud.SampleDomain.SampleService.Application.Items;
+using Teck.Cloud.SampleDomain.SampleService.Infrastructure;
 using Teck.Cloud.SampleDomain.SampleService.Infrastructure.Database;
+using Teck.Cloud.SampleDomain.SampleService.Infrastructure.Items;
 using Xunit;
 
 namespace SampleService.IntegrationTests;
@@ -20,9 +24,13 @@ public sealed class PersistenceTests
         const string Primary = "Host=primary.invalid";
         var services = new ServiceCollection();
         _ = services.AddPersistenceFoundation();
-        services.AddSampleServicePersistence(Primary, replica);
+        _ = services.AddSampleServiceApplication();
+        _ = services.AddSampleServiceInfrastructure(Primary, replica);
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
+        _ = scope.ServiceProvider.GetRequiredService<SampleServiceItemPolicy>();
+        var store = scope.ServiceProvider.GetRequiredService<SampleServiceItemStore>();
+        store.ShouldBeSameAs(scope.ServiceProvider.GetRequiredService<SampleServiceItemStore>());
         var read = scope.ServiceProvider.GetRequiredService<SampleServiceReadDbContext>();
         read.Database.GetConnectionString().ShouldBe(replica ?? Primary);
         read.ChangeTracker.QueryTrackingBehavior.ShouldBe(QueryTrackingBehavior.NoTracking);

@@ -114,9 +114,14 @@ trusted configuration. Use the generated service's actual name in connection key
 Keep the service on private ingress. Wire Aspire, migrations, gateway routes and
 broker destinations explicitly for the approved feature.
 
-After changing handlers or dependencies in a newly generated service, run the
-build-only Wolverine generator with the host settings supplied, then rebuild
-the normal host. Review the generated files and the codegen lockfile.
+Generated `Application/DependencyInjection.cs` and
+`Infrastructure/DependencyInjection.cs` use ServiceScan.SourceGenerator with
+explicit assembly/type filters; the Host calls both entry points. Keep
+configured options, contexts, explicitly routed repositories, factories,
+decorators and provider wiring explicit. After changing handlers or dependencies
+in a newly generated service, run the build-only Wolverine generator with the
+host settings supplied, then rebuild the normal host. Review the generated files
+and the codegen lockfile.
 
 ```sh
 dotnet run --project src/services/commerce/inventory/Inventory.Host -p:GenerateHandlers=true -- codegen write
@@ -154,5 +159,8 @@ absence of mandatory Host validators, restores in locked mode, builds Release
 and runs all three test suites. The generated integration test exercises
 invalid and valid static dispatch and all five verb mappings through the real
 host composition; it needs no live database or broker. The persistence test
-verifies connection selection without opening a database. Live SQL, messaging
-and authorization require [service integration tests](../testing/strategy.md).
+verifies connection selection without opening a database. The generated host and
+integration tests also resolve the ServiceScan-registered Application helper and
+Infrastructure store through the real composition, checking singleton reuse and
+scoped separation without substituting registrations. Live SQL, messaging and
+authorization require [service integration tests](../testing/strategy.md).

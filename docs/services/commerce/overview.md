@@ -81,9 +81,17 @@ add-on's `AmountMinor`. Prices are positive minor-unit integers no greater than
 uppercase ASCII letters when supplied; omission retains the `USD` default. A
 missing or malformed family fails startup instead of defaulting to `postgresql`.
 Non-numeric or out-of-64-bit-range amounts fail startup with a safe key and
-reason; prices beyond the documented money bound fail startup as well. An
-offer with an unrecognized `Tier` is skipped rather than preventing startup, so
-valid offers and unrelated order reads remain available.
+reason; prices beyond the documented money bound fail startup as well. Blank offer
+or add-on identifiers, names or tier, and malformed add-on members, fail startup
+rather than disappearing beside valid offers. An offer with a nonblank but
+unrecognized `Tier` is skipped rather than preventing startup, so valid offers,
+unsupported-option selection, unrelated order reads and same-key replay remain
+available. Orders builds one immutable typed catalog snapshot through its
+singleton factory and resolves that same instance before ordinary readiness;
+customer catalog reads, checkout pricing and the staff catalog query consume it
+while evaluating tenant placement eligibility at request time. Staff response
+limits are enforced only by the Application admin catalog query, never by customer
+selection.
 
 The local AppHost and Commerce fixtures already configure `postgresql`. Before
 strict rollout, the Orders and deployment configuration owners must supply a

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using ServiceScan.SourceGenerator;
 using SharedKernel.Persistence.Database;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Application.Orders.ReadModels;
@@ -17,10 +18,13 @@ using Teck.Cloud.Commerce.Orders.Infrastructure.Work;
 
 namespace Teck.Cloud.Commerce.Orders.Infrastructure;
 
-/// <summary>Explicit persistence, port and worker-store registrations.</summary>
-public static class DependencyInjection
+/// <summary>Generated persistence and worker-store registrations with explicit context and factory wiring.</summary>
+public static partial class DependencyInjection
 {
     /// <summary>Registers the distinct read/write contexts, repositories, ports and worker stores.</summary>
+    /// <remarks>Connection-specific contexts, the data source, repositories with an explicitly chosen
+    /// context, and primary-entitlement read/write repositories remain explicit here; conventional
+    /// ports and stores come from the generated registrations below.</remarks>
     /// <param name="services">Host registrations.</param>
     /// <param name="configuration">Host configuration.</param>
     /// <returns>The configured registrations.</returns>
@@ -51,14 +55,50 @@ public static class DependencyInjection
         _ = services.AddReadRepository<OrderReadModel, Guid, OrdersReadDbContext>();
         _ = services.AddReadRepository<OrderAuditReadModel, Guid, OrdersReadDbContext>();
         _ = services.AddReadRepository<BasketReadModel, Guid, OrdersReadDbContext>();
-        _ = services.AddSingleton<IOrderCursorCodec, HmacOrderCursorCodec>();
-        _ = services.AddScoped<ICheckoutIntentLock, AdvisoryCheckoutIntentLock>();
-        _ = services.AddScoped<ProbeWorkStore>();
-        _ = services.AddScoped<ReconciliationJobStore>();
-        _ = services.AddScoped<OrderWorkStore>();
-        _ = services.AddScoped<ExpiredEntitlementStore>();
-        _ = services.AddScoped<ProviderReceiptStore>();
-        _ = services.AddScoped<StripeWebhookIntake>();
-        return services;
+        return services.AddGeneratedOrdersInfrastructureServices();
     }
+
+    [GenerateServiceRegistrations(
+        FromAssemblyOf = typeof(HmacOrderCursorCodec),
+        AssignableTo = typeof(IOrderCursorCodec),
+        TypeNameFilter = "Teck.Cloud.Commerce.Orders.Infrastructure.HmacOrderCursorCodec",
+        Lifetime = ServiceLifetime.Singleton,
+        AsImplementedInterfaces = true)]
+    [GenerateServiceRegistrations(
+        FromAssemblyOf = typeof(AdvisoryCheckoutIntentLock),
+        AssignableTo = typeof(ICheckoutIntentLock),
+        TypeNameFilter = "Teck.Cloud.Commerce.Orders.Infrastructure.AdvisoryCheckoutIntentLock",
+        Lifetime = ServiceLifetime.Scoped,
+        AsImplementedInterfaces = true)]
+    [GenerateServiceRegistrations(
+        FromAssemblyOf = typeof(ProbeWorkStore),
+        TypeNameFilter = "Teck.Cloud.Commerce.Orders.Infrastructure.Work.ProbeWorkStore",
+        Lifetime = ServiceLifetime.Scoped,
+        AsSelf = true)]
+    [GenerateServiceRegistrations(
+        FromAssemblyOf = typeof(ReconciliationJobStore),
+        TypeNameFilter = "Teck.Cloud.Commerce.Orders.Infrastructure.Work.ReconciliationJobStore",
+        Lifetime = ServiceLifetime.Scoped,
+        AsSelf = true)]
+    [GenerateServiceRegistrations(
+        FromAssemblyOf = typeof(OrderWorkStore),
+        TypeNameFilter = "Teck.Cloud.Commerce.Orders.Infrastructure.Work.OrderWorkStore",
+        Lifetime = ServiceLifetime.Scoped,
+        AsSelf = true)]
+    [GenerateServiceRegistrations(
+        FromAssemblyOf = typeof(ExpiredEntitlementStore),
+        TypeNameFilter = "Teck.Cloud.Commerce.Orders.Infrastructure.Work.ExpiredEntitlementStore",
+        Lifetime = ServiceLifetime.Scoped,
+        AsSelf = true)]
+    [GenerateServiceRegistrations(
+        FromAssemblyOf = typeof(ProviderReceiptStore),
+        TypeNameFilter = "Teck.Cloud.Commerce.Orders.Infrastructure.Work.ProviderReceiptStore",
+        Lifetime = ServiceLifetime.Scoped,
+        AsSelf = true)]
+    [GenerateServiceRegistrations(
+        FromAssemblyOf = typeof(StripeWebhookIntake),
+        TypeNameFilter = "Teck.Cloud.Commerce.Orders.Infrastructure.Work.StripeWebhookIntake",
+        Lifetime = ServiceLifetime.Scoped,
+        AsSelf = true)]
+    private static partial IServiceCollection AddGeneratedOrdersInfrastructureServices(this IServiceCollection services);
 }

@@ -258,7 +258,8 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     /// <param name="catalogPriceSnapshot">The immutable serialized catalog price request.</param>
     /// <param name="now">The current UTC instant.</param>
     /// <returns>The new order.</returns>
-    /// <exception cref="ArgumentException">A required creation fact is blank or the total is invalid.</exception>
+    /// <exception cref="ArgumentException">A required creation fact is blank.</exception>
+    /// <exception cref="ArgumentNullException">The validated total or family is missing.</exception>
     public static Order Create(
         string tenantId,
         string subjectId,
@@ -276,11 +277,7 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         ArgumentException.ThrowIfNullOrWhiteSpace(catalogPriceSnapshot);
         ArgumentNullException.ThrowIfNull(selection);
         ArgumentNullException.ThrowIfNull(productFamilyId);
-        var validatedTotal = Money.Create(total.AmountMinor, total.Currency);
-        if (validatedTotal.IsError)
-        {
-            throw new ArgumentException(validatedTotal.FirstError.Description, nameof(total));
-        }
+        ArgumentNullException.ThrowIfNull(total);
 
         var order = new Order
         {
@@ -292,8 +289,8 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
             ProductFamilyId = productFamilyId.Value,
             Tier = tier,
             AddOnCodesCsv = selection.EncodeAddOnCodes(),
-            TotalAmountMinor = validatedTotal.Value.AmountMinor,
-            Currency = validatedTotal.Value.Currency,
+            TotalAmountMinor = total.AmountMinor,
+            Currency = total.Currency,
             Revision = 1,
             SortKey = orderId.ToString("D"),
             CheckoutRequestedAt = now,

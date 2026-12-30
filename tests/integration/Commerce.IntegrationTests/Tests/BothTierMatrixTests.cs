@@ -155,14 +155,18 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         catalog.Json()["code"]!.GetValue<string>().ShouldBe("dependency_unavailable");
 
         var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffReadOnly, ct).ConfigureAwait(true);
+        var staffCatalogPath = "/v1/admin/commerce/tenants/" + keycloak.TenantTwoId.ToString("D") + "/catalog";
         var staffCatalog = await admin.GetAsync(
-            "/v1/admin/commerce/tenants/" + keycloak.TenantTwoId.ToString("D") + "/catalog",
+            staffCatalogPath,
             staffToken,
             ct).ConfigureAwait(true);
-        staffCatalog.Status.ShouldBe(HttpStatusCode.ServiceUnavailable, staffCatalog.Body);
-        staffCatalog.MediaType.ShouldBe("application/problem+json");
-        staffCatalog.Code().ShouldBe(CommerceErrorCodes.DependencyUnavailable);
+        AssertCatalogUnavailable(staffCatalog);
         staffCatalog.Body.ShouldNotContain(CommerceTestConfiguration.DedicatedOfferId, Case.Insensitive);
+        var staffOrdersToken = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, ct).ConfigureAwait(true);
+        using var staffOrders = new CommerceHttp(stack.OrdersHttpAddress);
+        var directStaffCatalog = await staffOrders.GetAsync(staffCatalogPath, staffOrdersToken, ct).ConfigureAwait(true);
+        AssertCatalogUnavailable(directStaffCatalog);
+        directStaffCatalog.Body.ShouldNotContain(CommerceTestConfiguration.DedicatedOfferId, Case.Insensitive);
 
         var delegated = await CommerceFlow.CustomerOrdersTokenAsync(keycloak, token, keycloak.TenantTwoAlias, ct).ConfigureAwait(true);
         using var orders = new CommerceHttp(stack.OrdersHttpAddress);
@@ -188,7 +192,14 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         var dedicatedCustomerToken = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, ct).ConfigureAwait(true)).AccessToken;
         using var admin = new CommerceHttp(stack.AdminGatewayAddress);
         using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        using var staffOrders = new CommerceHttp(stack.OrdersHttpAddress);
         var staffPath = "/v1/admin/commerce/tenants/" + keycloak.TenantTwoId.ToString("D") + "/catalog";
+
+        async Task<ApiResponse> DirectStaffCatalogAsync(string path, CancellationToken cancellationToken)
+        {
+            var ordersToken = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(true);
+            return await staffOrders.GetAsync(path, ordersToken, cancellationToken).ConfigureAwait(true);
+        }
 
         await stack.Orders.RestartAsync([.. baseArgs, .. CatalogArguments(20)], ct).ConfigureAwait(true);
         var full = await admin.GetAsync(staffPath, staffToken, ct).ConfigureAwait(true);
@@ -209,17 +220,22 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         AssertCatalogUnavailable(overflow);
         overflow.Body.ShouldNotContain(OfferId(0), Case.Insensitive);
         overflow.Body.ShouldNotContain(OfferId(20), Case.Insensitive);
+        var directOverflow = await DirectStaffCatalogAsync(staffPath, ct).ConfigureAwait(true);
+        AssertCatalogUnavailable(directOverflow);
+        directOverflow.Body.ShouldNotContain(OfferId(0), Case.Insensitive);
+        directOverflow.Body.ShouldNotContain(OfferId(20), Case.Insensitive);
         var stillSelectable = await CommerceFlow.PutBasketAsync(customer, customerToken, OfferId(20), [], ct).ConfigureAwait(true);
         stillSelectable.Selected.ShouldBeTrue();
         stillSelectable.TotalMinor.ShouldBe(1_020L);
 
         await stack.Orders.RestartAsync([.. baseArgs, .. DedicatedAddOnArguments(21)], ct).ConfigureAwait(true);
-        var addOnOverflow = await admin.GetAsync(
-            "/v1/admin/commerce/tenants/" + keycloak.TenantOneId.ToString("D") + "/catalog",
-            staffToken,
-            ct).ConfigureAwait(true);
+        var addOnPath = "/v1/admin/commerce/tenants/" + keycloak.TenantOneId.ToString("D") + "/catalog";
+        var addOnOverflow = await admin.GetAsync(addOnPath, staffToken, ct).ConfigureAwait(true);
         AssertCatalogUnavailable(addOnOverflow);
         addOnOverflow.Body.ShouldNotContain(CommerceTestConfiguration.DedicatedOfferId, Case.Insensitive);
+        var directAddOnOverflow = await DirectStaffCatalogAsync(addOnPath, ct).ConfigureAwait(true);
+        AssertCatalogUnavailable(directAddOnOverflow);
+        directAddOnOverflow.Body.ShouldNotContain(CommerceTestConfiguration.DedicatedOfferId, Case.Insensitive);
 
         var overlongOfferId = new string('o', 65);
         await stack.Orders.RestartAsync(
@@ -233,6 +249,10 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         AssertCatalogUnavailable(overlongIdCatalog);
         overlongIdCatalog.Body.ShouldNotContain(overlongOfferId, Case.Insensitive);
         overlongIdCatalog.Body.ShouldNotContain("fixture-overlong-valid", Case.Insensitive);
+        var directOverlongIdCatalog = await DirectStaffCatalogAsync(staffPath, ct).ConfigureAwait(true);
+        AssertCatalogUnavailable(directOverlongIdCatalog);
+        directOverlongIdCatalog.Body.ShouldNotContain(overlongOfferId, Case.Insensitive);
+        directOverlongIdCatalog.Body.ShouldNotContain("fixture-overlong-valid", Case.Insensitive);
         var validStillSelectable = await CommerceFlow.PutBasketAsync(customer, customerToken, "fixture-overlong-valid", [], ct).ConfigureAwait(true);
         validStillSelectable.Selected.ShouldBeTrue();
         validStillSelectable.TotalMinor.ShouldBe(1_000L);
@@ -242,18 +262,22 @@ public sealed class BothTierMatrixTests(CommerceKeycloakFixture keycloak)
         var overlongNameCatalog = await admin.GetAsync(staffPath, staffToken, ct).ConfigureAwait(true);
         AssertCatalogUnavailable(overlongNameCatalog);
         overlongNameCatalog.Body.ShouldNotContain(overlongOfferName, Case.Insensitive);
+        var directOverlongNameCatalog = await DirectStaffCatalogAsync(staffPath, ct).ConfigureAwait(true);
+        AssertCatalogUnavailable(directOverlongNameCatalog);
+        directOverlongNameCatalog.Body.ShouldNotContain(overlongOfferName, Case.Insensitive);
         var overlongNameSelection = await CommerceFlow.PutBasketAsync(customer, customerToken, "fixture-overlong-name", [], ct).ConfigureAwait(true);
         overlongNameSelection.Selected.ShouldBeTrue();
         overlongNameSelection.TotalMinor.ShouldBe(1_000L);
 
         var overlongAddOnName = new string('a', 121);
         await stack.Orders.RestartAsync([.. baseArgs, .. DedicatedAddOnArguments(1, overlongAddOnName)], ct).ConfigureAwait(true);
-        var overlongAddOnCatalog = await admin.GetAsync(
-            "/v1/admin/commerce/tenants/" + keycloak.TenantOneId.ToString("D") + "/catalog",
-            staffToken,
-            ct).ConfigureAwait(true);
+        var overlongAddOnPath = "/v1/admin/commerce/tenants/" + keycloak.TenantOneId.ToString("D") + "/catalog";
+        var overlongAddOnCatalog = await admin.GetAsync(overlongAddOnPath, staffToken, ct).ConfigureAwait(true);
         AssertCatalogUnavailable(overlongAddOnCatalog);
         overlongAddOnCatalog.Body.ShouldNotContain(overlongAddOnName, Case.Insensitive);
+        var directOverlongAddOnCatalog = await DirectStaffCatalogAsync(overlongAddOnPath, ct).ConfigureAwait(true);
+        AssertCatalogUnavailable(directOverlongAddOnCatalog);
+        directOverlongAddOnCatalog.Body.ShouldNotContain(overlongAddOnName, Case.Insensitive);
         var overlongAddOnSelection = await CommerceFlow.PutBasketAsync(
             customer,
             dedicatedCustomerToken,

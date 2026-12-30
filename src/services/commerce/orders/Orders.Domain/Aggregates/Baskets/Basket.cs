@@ -72,21 +72,16 @@ public sealed class Basket : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     public ErrorOr<Success> Replace(BasketSelection selection, Common.Money total, uint expectedRevision, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(selection);
+        ArgumentNullException.ThrowIfNull(total);
         if (expectedRevision != Revision)
         {
             return BasketErrors.StaleRevision;
         }
 
-        var validatedTotal = Common.Money.Create(total.AmountMinor, total.Currency);
-        if (validatedTotal.IsError)
-        {
-            return validatedTotal.FirstError;
-        }
-
         OfferId = selection.OfferId;
         AddOnCodesCsv = selection.EncodeAddOnCodes();
-        TotalAmountMinor = validatedTotal.Value.AmountMinor;
-        TotalCurrency = validatedTotal.Value.Currency;
+        TotalAmountMinor = total.AmountMinor;
+        TotalCurrency = total.Currency;
         Advance(now);
         return Result.Success;
     }

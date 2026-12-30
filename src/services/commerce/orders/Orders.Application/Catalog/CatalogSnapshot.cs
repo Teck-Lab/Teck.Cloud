@@ -1,4 +1,7 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
+using ErrorOr;
+using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Settings;
 using Teck.Cloud.Commerce.Orders.Domain.Common;
 
@@ -16,84 +19,150 @@ public sealed class CatalogSnapshot
     /// <summary>Gets the validated uppercase ISO 4217 currency.</summary>
     public string Currency { get; }
 
-    /// <summary>Gets the configured offers in declaration order.</summary>
+    /// <summary>Gets configured offers in declaration order, excluding unrecognized tiers.</summary>
     public IReadOnlyList<CatalogOffer> Offers { get; }
 
-    /// <summary>Validates the bound catalog configuration before the host serves requests.</summary>
-    /// <param name="options">The bound options.</param>
-    /// <exception cref="InvalidOperationException">The configured catalog is invalid.</exception>
-    internal static void Validate(CatalogOptions options) => _ = Parse(options);
-
-    internal static CatalogSnapshot Parse(CatalogOptions options)
+    /// <summary>Builds one immutable validated snapshot from the configured catalog options.</summary>
+    /// <param name="options">The bound catalog configuration.</param>
+    /// <returns>The immutable snapshot, or safe validation errors for configured catalog data.</returns>
+    public static ErrorOr<CatalogSnapshot> Create(CatalogOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         var currency = options.Currency ?? string.Empty;
         if (Money.Create(1, currency).IsError)
         {
-            throw new InvalidOperationException("CommerceOrders:Catalog:Currency must be a three-letter uppercase ISO 4217 code.");
+            return Invalid("CommerceOrders:Catalog:Currency must be a three-letter uppercase ISO 4217 code.");
         }
 
+        var errors = new List<Error>();
         var offers = new List<CatalogOffer>(options.Offers.Count);
         for (var index = 0; index < options.Offers.Count; index++)
         {
-            var offer = ParseOffer(options.Offers[index], index, currency);
+            var offer = BuildOffer(options.Offers[index], index, currency, errors);
             if (offer is not null)
             {
                 offers.Add(offer);
             }
         }
 
-        return new CatalogSnapshot(currency, [.. offers]);
+        return errors.Count > 0 ? errors : new CatalogSnapshot(currency, [.. offers]);
     }
 
-    private static CatalogOffer? ParseOffer(CatalogOfferOptions? configured, int index, string currency)
+    private static CatalogOffer? BuildOffer(
+        CatalogOfferOptions? configured,
+        int index,
+        string currency,
+        List<Error> errors)
     {
         var label = "CommerceOrders:Catalog:Offers:" + index.ToString(CultureInfo.InvariantCulture);
-        var offer = configured ?? throw new InvalidOperationException(label + " is null.");
-        if (!TryParseTier(offer.Tier, out var tier))
+        if (configured is null)
         {
-            // Preserve the established behavior: an offer with an unrecognized
-            // tier is skipped without preventing valid offers or order reads.
+            errors.Add(Invalid(label + " is null."));
             return null;
         }
 
-        var family = ProductFamilyId.Create(offer.ProductFamilyId);
+        var start = errors.Count;
+        if (string.IsNullOrWhiteSpace(configured.OfferId))
+        {
+            errors.Add(Invalid(label + ": OfferId must not be blank."));
+        }
+
+        if (string.IsNullOrWhiteSpace(configured.DisplayName))
+        {
+            errors.Add(Invalid(label + ": DisplayName must not be blank."));
+        }
+
+        var tierPresent = !string.IsNullOrWhiteSpace(configured.Tier);
+        if (!tierPresent)
+        {
+            errors.Add(Invalid(label + ": Tier must not be blank."));
+        }
+
+        var tier = default(Tier);
+        var tierKnown = tierPresent && TryParseTier(configured.Tier, out tier);
+        var family = ProductFamilyId.Create(configured.ProductFamilyId);
         if (family.IsError)
         {
-            throw new InvalidOperationException(label + ": ProductFamilyId is missing or invalid.");
+            errors.Add(Invalid(label + ": ProductFamilyId is missing or invalid."));
         }
 
-        var basePrice = ParsePrice(offer.AmountMinor, currency, label, "base price");
-        var addOns = new List<CatalogAddOn>(offer.AddOns.Count);
-        for (var addOnIndex = 0; addOnIndex < offer.AddOns.Count; addOnIndex++)
-        {
-            var addOnLabel = label + ".AddOns:" + addOnIndex.ToString(CultureInfo.InvariantCulture);
-            var addOn = offer.AddOns[addOnIndex] ?? throw new InvalidOperationException(addOnLabel + " is null.");
-            var price = ParsePrice(addOn.AmountMinor, currency, addOnLabel, "price");
-            addOns.Add(new CatalogAddOn(addOn.Code, family.Value, addOn.DisplayName, price));
-        }
-
-        return new CatalogOffer(
-            offer.OfferId,
-            family.Value,
-            tier,
-            offer.DisplayName,
-            basePrice,
-            addOns.AsReadOnly());
+        var basePrice = ParsePrice(configured.AmountMinor, currency, label, "base price", errors);
+        var addOns = BuildAddOns(configured.AddOns ?? [], label, family.IsError ? null : family.Value, currency, errors);
+        return errors.Count != start || !tierKnown
+            ? null
+            : new CatalogOffer(
+                configured.OfferId,
+                family.Value,
+                tier,
+                configured.DisplayName,
+                basePrice!,
+                addOns);
     }
 
-    private static Money ParsePrice(string? configured, string currency, string label, string description)
+    private static ReadOnlyCollection<CatalogAddOn> BuildAddOns(
+        IList<CatalogAddOnOptions> configured,
+        string label,
+        ProductFamilyId? family,
+        string currency,
+        List<Error> errors)
+    {
+        var result = new List<CatalogAddOn>(configured.Count);
+        for (var index = 0; index < configured.Count; index++)
+        {
+            var addOnLabel = label + ".AddOns:" + index.ToString(CultureInfo.InvariantCulture);
+            var addOn = configured[index];
+            if (addOn is null)
+            {
+                errors.Add(Invalid(addOnLabel + " is null."));
+                continue;
+            }
+
+            var start = errors.Count;
+            if (string.IsNullOrWhiteSpace(addOn.Code))
+            {
+                errors.Add(Invalid(addOnLabel + ": Code must not be blank."));
+            }
+
+            if (string.IsNullOrWhiteSpace(addOn.DisplayName))
+            {
+                errors.Add(Invalid(addOnLabel + ": DisplayName must not be blank."));
+            }
+
+            var price = ParsePrice(addOn.AmountMinor, currency, addOnLabel, "price", errors);
+            if (errors.Count == start && price is not null && family is not null)
+            {
+                result.Add(new CatalogAddOn(addOn.Code, family, addOn.DisplayName, price));
+            }
+        }
+
+        return Array.AsReadOnly(result.ToArray());
+    }
+
+    private static Money? ParsePrice(
+        string? configured,
+        string currency,
+        string label,
+        string description,
+        List<Error> errors)
     {
         if (!long.TryParse(configured, NumberStyles.Integer, CultureInfo.InvariantCulture, out var amountMinor))
         {
-            throw new InvalidOperationException(label + ".AmountMinor must be a valid 64-bit integer.");
+            errors.Add(Invalid(label + ".AmountMinor must be a valid 64-bit integer."));
+            return null;
         }
 
         var price = Money.Create(amountMinor, currency);
-        return price.IsError
-            ? throw new InvalidOperationException(label + ": " + description + " is invalid. " + price.FirstError.Description)
-            : price.Value;
+        if (price.IsError)
+        {
+            errors.Add(Invalid(label + ": " + description + " is invalid. " + price.FirstError.Description));
+            return null;
+        }
+
+        return price.Value;
     }
+
+    private static Error Invalid(string description) =>
+        Error.Validation(CommerceErrorCodes.InvalidRequest, description);
 
     private static bool TryParseTier(string? value, out Tier tier)
     {

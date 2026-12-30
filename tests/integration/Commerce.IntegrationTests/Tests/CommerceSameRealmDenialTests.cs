@@ -27,7 +27,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
     private const string AdminDetailHandler = "Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetAdminOrder.V1.GetAdminOrderHandler";
     private const string DecideHandler = "Teck.Cloud.Commerce.Orders.Application.Orders.Features.DecideOrder.V1.DecideOrderHandler";
     private const string PlacementHandler = "Teck.Cloud.Commerce.Orders.Application.Orders.Features.RecordPlacementEvidence.V1.RecordPlacementEvidenceHandler";
-    private const string CatalogHandler = "Teck.Cloud.Commerce.Orders.Application.Catalog.Features.GetCatalog.V1.GetCatalogHandler";
+    private const string CatalogHandler = "Teck.Cloud.Commerce.Orders.Application.Catalog.Features.GetAdminCatalog.V1.GetAdminCatalogHandler";
     private const string EntitlementHandler = "Teck.Cloud.Commerce.Orders.Application.Orders.Features.CheckCurrentEntitlement.V1.CheckCurrentEntitlementHandler";
     private const string LicenseReadHandler = "Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.GetCurrentLicense.V1.GetCurrentLicenseHandler";
     private const string LicenseVerifyHandler = "Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.VerifyLicense.V1.VerifyLicenseHandler";
@@ -477,7 +477,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         response.Code().ShouldBe(CommerceErrorCodes.Forbidden, because);
         response.Body.ShouldNotContain(CommerceTestConfiguration.SharedOfferId, Case.Insensitive);
         response.Body.ShouldNotContain(CommerceTestConfiguration.DedicatedOfferId, Case.Insensitive);
-        marker.Dispatches.ShouldBe(0, because + " must not dispatch GetCatalogQuery");
+        marker.Dispatches.ShouldBe(0, because + " must not dispatch GetAdminCatalogQuery");
     }
 
 #pragma warning disable SA1202, SA1204 // Public scenarios and static helpers sit beside the private scenarios that use them.

@@ -1,6 +1,12 @@
 # Orders Host
 
-Follow the [service layout](../../../../../docs/architecture/service-structure.md#layout).
+Follow the [service layout](../../../../../docs/architecture/service-structure.md#layout)
+and the generated registration rules in
+[service structure](../../../../../docs/architecture/service-structure.md#registration-and-source-generation).
+`AddOrdersServices` composes generated Application/Infrastructure registrations,
+binds configuration and eagerly resolves the one immutable `CatalogSnapshot`
+before ordinary readiness; migration and non-serving codegen paths do not resolve
+that snapshot.
 Follow `Http/GetCommerceOrder/` for FastEndpoints slices and generated versioned
 documents. Keep requests and responses typed for [build-time JSON generation](../../../../../docs/architecture/service-structure.md#registration-and-source-generation).
 Register the generated serializers once in OrdersHost. Declare Keycloak permissions

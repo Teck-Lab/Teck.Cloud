@@ -1,7 +1,5 @@
 using ErrorOr;
-using Microsoft.Extensions.Options;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Settings;
 using Teck.Cloud.Commerce.Orders.Domain.Aggregates.Baskets;
 using Teck.Cloud.Commerce.Orders.Domain.Common;
 
@@ -16,17 +14,17 @@ public sealed class CatalogService
     private readonly IPlacementProbe placement;
 
     /// <summary>Initializes a new instance of the <see cref="CatalogService"/> class.</summary>
-    /// <param name="options">The bound catalog configuration.</param>
+    /// <param name="catalog">The validated immutable catalog snapshot.</param>
     /// <param name="placement">The configured allowlisted placements.</param>
-    public CatalogService(IOptions<CatalogOptions> options, IPlacementProbe placement)
+    public CatalogService(CatalogSnapshot catalog, IPlacementProbe placement)
     {
-        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(placement);
-        catalog = CatalogSnapshot.Parse(options.Value);
+        this.catalog = catalog;
         this.placement = placement;
     }
 
-    /// <summary>Lists only currently configured and backed offers.</summary>
+    /// <summary>Lists only currently eligible and backed offers.</summary>
     /// <param name="tenantId">The authenticated tenant.</param>
     /// <returns>The advertised offers.</returns>
     public IReadOnlyList<CatalogOffer> GetOffers(string tenantId)
@@ -53,30 +51,14 @@ public sealed class CatalogService
         var advertised = new List<CatalogOffer>();
         foreach (var offer in catalog.Offers)
         {
-            if (string.IsNullOrWhiteSpace(offer.OfferId) || string.IsNullOrWhiteSpace(offer.DisplayName))
-            {
-                continue;
-            }
-
             if (offer.Tier == Tier.Dedicated && !dedicated)
             {
                 continue;
             }
 
-            var addOns = new List<CatalogAddOn>();
-            foreach (var addOn in offer.AddOns)
-            {
-                if (!string.Equals(addOn.Code, ReplicaAddOn, StringComparison.Ordinal)
-                    || offer.Tier != Tier.Dedicated
-                    || !replica
-                    || string.IsNullOrWhiteSpace(addOn.DisplayName))
-                {
-                    continue;
-                }
-
-                addOns.Add(addOn);
-            }
-
+            var addOns = offer.Tier == Tier.Dedicated && replica
+                ? offer.AddOns.Where(static addOn => string.Equals(addOn.Code, ReplicaAddOn, StringComparison.Ordinal)).ToArray()
+                : [];
             advertised.Add(offer with { AddOns = addOns });
         }
 

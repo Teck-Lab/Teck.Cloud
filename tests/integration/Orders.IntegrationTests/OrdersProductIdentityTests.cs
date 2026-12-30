@@ -1,16 +1,21 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using SharedKernel.Core.MultiTenancy;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Catalog;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Entitlements;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Settings;
 using Teck.Cloud.Commerce.Orders.Domain.Aggregates.Baskets;
 using Teck.Cloud.Commerce.Orders.Domain.Common;
+using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
+using Teck.Cloud.Commerce.Orders.Infrastructure.Work;
 using Xunit;
 
 namespace Orders.IntegrationTests;
@@ -20,6 +25,48 @@ namespace Orders.IntegrationTests;
 public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : IClassFixture<OrdersHarnessFixture>
 {
     private const string TenantOrdersQuery = "?limit=100";
+
+    /// <summary>Generated registrations resolve on the real host with singleton identity, scoped separation and tenant routing.</summary>
+    /// <returns>The registration and scope assertion task.</returns>
+    [Fact]
+    public async Task GeneratedRegistrationsResolveExpectedScopesAndTenantContexts()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = fixture.Harness;
+        var root = harness.Orders.Application.Services;
+        var snapshot = root.GetRequiredService<CatalogSnapshot>();
+        var catalog = root.GetRequiredService<CatalogService>();
+        var history = root.GetRequiredService<OrderProductFamilyHistory>();
+        var cursor = root.GetRequiredService<IOrderCursorCodec>();
+        root.GetServices<CatalogService>().Count().ShouldBe(1);
+        root.GetServices<OrderProductFamilyHistory>().Count().ShouldBe(1);
+        root.GetServices<IOrderCursorCodec>().Count().ShouldBe(1);
+
+        await using var scopeOne = root.CreateAsyncScope();
+        var tenantOne = harness.Keycloak.TenantOneId.ToString("D");
+        var tenantTwo = harness.Keycloak.TenantTwoId.ToString("D");
+        scopeOne.ServiceProvider.GetRequiredService<OperationContext>().Initialize(DataScope.ForTenant(tenantOne));
+        await using var scopeTwo = root.CreateAsyncScope();
+        scopeTwo.ServiceProvider.GetRequiredService<OperationContext>().Initialize(DataScope.ForTenant(tenantTwo));
+
+        scopeOne.ServiceProvider.GetRequiredService<CatalogSnapshot>().ShouldBeSameAs(snapshot);
+        scopeTwo.ServiceProvider.GetRequiredService<CatalogSnapshot>().ShouldBeSameAs(snapshot);
+        scopeOne.ServiceProvider.GetRequiredService<CatalogService>().ShouldBeSameAs(catalog);
+        scopeTwo.ServiceProvider.GetRequiredService<OrderProductFamilyHistory>().ShouldBeSameAs(history);
+        scopeOne.ServiceProvider.GetRequiredService<IOrderCursorCodec>().ShouldBeSameAs(cursor);
+
+        AssertScopedIsolation<OrderWorkStore>(scopeOne.ServiceProvider, scopeTwo.ServiceProvider);
+        AssertScopedIsolation<ReconciliationJobStore>(scopeOne.ServiceProvider, scopeTwo.ServiceProvider);
+        AssertScopedIsolation<ICheckoutIntentLock>(scopeOne.ServiceProvider, scopeTwo.ServiceProvider);
+        AssertScopedIsolation<CommerceLicenseResolver>(scopeOne.ServiceProvider, scopeTwo.ServiceProvider);
+        AssertScopedIsolation<OrdersWriteDbContext>(scopeOne.ServiceProvider, scopeTwo.ServiceProvider);
+        AssertScopedIsolation<OrdersReadDbContext>(scopeOne.ServiceProvider, scopeTwo.ServiceProvider);
+        scopeOne.ServiceProvider.GetRequiredService<OrdersWriteDbContext>().Scope.TenantId.ShouldBe(tenantOne);
+        scopeTwo.ServiceProvider.GetRequiredService<OrdersWriteDbContext>().Scope.TenantId.ShouldBe(tenantTwo);
+        scopeOne.ServiceProvider.GetRequiredService<OrdersReadDbContext>().Scope.TenantId.ShouldBe(tenantOne);
+        scopeTwo.ServiceProvider.GetRequiredService<OrdersReadDbContext>().Scope.TenantId.ShouldBe(tenantTwo);
+        ct.ThrowIfCancellationRequested();
+    }
 
     /// <summary>Both base offers expose the configured family and only eligible tenants receive dedicated offers.</summary>
     /// <returns>The catalog classification assertion task.</returns>
@@ -645,28 +692,31 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
         }
     }
 
-    /// <summary>Catalog options validation rejects missing or malformed typed values without echoing configured values.</summary>
+    /// <summary>Catalog snapshot validation rejects missing or malformed typed values without echoing configured values.</summary>
     [Fact]
-    public void CatalogOptionsValidationRejectsMissingOrInvalidConfiguration()
+    public void CatalogSnapshotRejectsMissingOrInvalidConfiguration()
     {
         new CatalogOptions().Currency.ShouldBe("USD");
-        var validation = new CatalogOptionsValidation();
-        validation.Validate(name: null, ValidCatalogOptions()).Succeeded.ShouldBeTrue();
+        CatalogSnapshot.Create(ValidCatalogOptions()).IsError.ShouldBeFalse();
 
-        void AssertRejected(string expectedReason, Action<CatalogOptions> mutate, string? forbidden = null)
+        static void AssertRejected(string expectedReason, Action<CatalogOptions> mutate, string? forbidden = null)
         {
             var options = ValidCatalogOptions();
             mutate(options);
-            var result = validation.Validate(name: null, options);
-            result.Failed.ShouldBeTrue();
-            result.FailureMessage.ShouldContain(expectedReason, Case.Sensitive);
+            var result = CatalogSnapshot.Create(options);
+            result.IsError.ShouldBeTrue();
+            var message = string.Join(' ', result.Errors.Select(static error => error.Description).ToArray());
+            message.ShouldContain(expectedReason, Case.Sensitive);
             if (forbidden is not null)
             {
-                result.FailureMessage.ShouldNotContain(forbidden, Case.Sensitive);
+                message.ShouldNotContain(forbidden, Case.Sensitive);
             }
         }
 
         var overlong = new string('a', ProductFamilyId.MaxLength + 1);
+        AssertRejected("Offers:0: OfferId must not be blank", options => options.Offers[0].OfferId = " ");
+        AssertRejected("Offers:0: DisplayName must not be blank", options => options.Offers[0].DisplayName = string.Empty);
+        AssertRejected("Offers:0: Tier must not be blank", options => options.Offers[0].Tier = " ");
         AssertRejected("Offers:0: ProductFamilyId is missing or invalid", options => options.Offers[0].ProductFamilyId = null);
         AssertRejected("Offers:0: ProductFamilyId is missing or invalid", options => options.Offers[0].ProductFamilyId = "PostgreSQL", "PostgreSQL");
         AssertRejected("Offers:0: ProductFamilyId is missing or invalid", options => options.Offers[0].ProductFamilyId = overlong, overlong);
@@ -675,10 +725,36 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
         AssertRejected("Offers:0.AmountMinor must be a valid 64-bit integer", options => options.Offers[0].AmountMinor = "9223372036854775808", "9223372036854775808");
         AssertRejected("Offers:0: base price is invalid", options => options.Offers[0].AmountMinor = "0");
         AssertRejected("Offers:0: base price is invalid", options => options.Offers[0].AmountMinor = "9007199254740992");
+        AssertRejected("Offers:1.AddOns:0: Code must not be blank", options => options.Offers[1].AddOns[0].Code = " ");
+        AssertRejected("Offers:1.AddOns:0: DisplayName must not be blank", options => options.Offers[1].AddOns[0].DisplayName = string.Empty);
+        AssertRejected("Offers:1.AddOns:0.AmountMinor must be a valid 64-bit integer", options => options.Offers[1].AddOns[0].AmountMinor = "not-a-number", "not-a-number");
+        AssertRejected("Offers:1.AddOns:0.AmountMinor must be a valid 64-bit integer", options => options.Offers[1].AddOns[0].AmountMinor = "9223372036854775808", "9223372036854775808");
+        AssertRejected("Offers:1.AddOns:0: price is invalid", options => options.Offers[1].AddOns[0].AmountMinor = "0");
         AssertRejected("Offers:0.AddOns:0.AmountMinor must be a valid 64-bit integer", options => options.Offers[0].AddOns.Add(new CatalogAddOnOptions { Code = "replicaReadAccess", DisplayName = "Replica", AmountMinor = "not-a-number" }), "not-a-number");
         AssertRejected("Offers:0.AddOns:0.AmountMinor must be a valid 64-bit integer", options => options.Offers[0].AddOns.Add(new CatalogAddOnOptions { Code = "replicaReadAccess", DisplayName = "Replica", AmountMinor = "9223372036854775808" }), "9223372036854775808");
         AssertRejected("Offers:0.AddOns:0: price is invalid", options => options.Offers[0].AddOns.Add(new CatalogAddOnOptions { Code = "replicaReadAccess", DisplayName = "Replica", AmountMinor = "0" }));
         AssertRejected("Currency must be", options => options.Currency = "usd", "usd");
+        AssertRejected(
+            "Offers:2.AmountMinor must be a valid 64-bit integer",
+            options => options.Offers.Add(new CatalogOfferOptions
+            {
+                OfferId = "future-tier-malformed",
+                ProductFamilyId = CommerceTestConfiguration.FixtureProductFamilyId,
+                Tier = "experimental",
+                DisplayName = "Unknown tier with malformed amount",
+                AmountMinor = "not-a-number",
+            }),
+            "not-a-number");
+        AssertRejected(
+            "Offers:2: OfferId must not be blank",
+            options => options.Offers.Add(new CatalogOfferOptions
+            {
+                OfferId = string.Empty,
+                ProductFamilyId = CommerceTestConfiguration.FixtureProductFamilyId,
+                Tier = "experimental",
+                DisplayName = "Unknown tier with blank offer id",
+                AmountMinor = "2500",
+            }));
     }
 
     /// <summary>An unrecognized configured tier is skipped while valid offers remain available.</summary>
@@ -694,11 +770,12 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
             DisplayName = "Future tier offer",
             AmountMinor = "2500",
         });
-        new CatalogOptionsValidation().Validate(name: null, options).Succeeded.ShouldBeTrue();
+        var snapshot = CatalogSnapshot.Create(options);
+        snapshot.IsError.ShouldBeFalse();
 
         var placement = Substitute.For<IPlacementProbe>();
         _ = placement.Registrations.Returns([]);
-        var service = new CatalogService(Options.Create(options), placement);
+        var service = new CatalogService(snapshot.Value, placement);
         var offer = service.GetOffers(Guid.NewGuid().ToString("D")).ShouldHaveSingleItem();
         offer.OfferId.ShouldBe(CommerceTestConfiguration.SharedOfferId);
     }
@@ -729,7 +806,9 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
             AmountMinor = "1",
         });
         options.Offers.Add(offer);
-        var service = new CatalogService(Options.Create(options), placement);
+        var snapshot = CatalogSnapshot.Create(options);
+        snapshot.IsError.ShouldBeFalse();
+        var service = new CatalogService(snapshot.Value, placement);
         var tenant = tenantId.ToString("D");
         var advertised = service.GetOffers(tenant).ShouldHaveSingleItem();
         advertised.ProductFamilyId.Value.ShouldBe(CommerceTestConfiguration.FixtureProductFamilyId);
@@ -813,7 +892,7 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
         {
             foreach (var (arguments, expectedReason, forbidden) in InvalidCatalogStartupCases(harness.Arguments()))
             {
-                var error = await Should.ThrowAsync<OptionsValidationException>(
+                var error = await Should.ThrowAsync<InvalidOperationException>(
                     () => harness.RestartOrdersAsync(arguments, ct)).ConfigureAwait(true);
                 error.Message.ShouldContain(expectedReason, Case.Sensitive);
                 if (forbidden is not null)
@@ -834,7 +913,9 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
     private static (string[] Arguments, string ExpectedReason, string? Forbidden)[] InvalidCatalogStartupCases(string[] standard) =>
     [
         .. InvalidCatalogFamilyAndCurrencyCases(standard),
+        .. InvalidCatalogFieldCases(standard),
         .. InvalidCatalogAmountCases(standard),
+        .. MixedMalformedStartupCases(standard),
     ];
 
     private static (string[] Arguments, string ExpectedReason, string? Forbidden)[] InvalidCatalogFamilyAndCurrencyCases(string[] standard)
@@ -869,6 +950,45 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
                 "usd"),
         ];
     }
+
+    private static (string[] Arguments, string ExpectedReason, string? Forbidden)[] InvalidCatalogFieldCases(string[] standard) =>
+    [
+        (
+            ReplaceCatalogArgument(
+                "--CommerceOrders:Catalog:Offers:0:OfferId=" + CommerceTestConfiguration.SharedOfferId,
+                "--CommerceOrders:Catalog:Offers:0:OfferId=",
+                standard),
+            "Offers:0: OfferId must not be blank",
+            null),
+        (
+            ReplaceCatalogArgument(
+                "--CommerceOrders:Catalog:Offers:0:DisplayName=PostgreSQL shared monthly",
+                "--CommerceOrders:Catalog:Offers:0:DisplayName=",
+                standard),
+            "Offers:0: DisplayName must not be blank",
+            null),
+        (
+            ReplaceCatalogArgument(
+                "--CommerceOrders:Catalog:Offers:0:Tier=shared",
+                "--CommerceOrders:Catalog:Offers:0:Tier=",
+                standard),
+            "Offers:0: Tier must not be blank",
+            null),
+        (
+            ReplaceCatalogArgument(
+                "--CommerceOrders:Catalog:Offers:1:AddOns:0:Code=" + CommerceTestConfiguration.ReplicaAddOnCode,
+                "--CommerceOrders:Catalog:Offers:1:AddOns:0:Code=",
+                standard),
+            "Offers:1.AddOns:0: Code must not be blank",
+            null),
+        (
+            ReplaceCatalogArgument(
+                "--CommerceOrders:Catalog:Offers:1:AddOns:0:DisplayName=Read replica access",
+                "--CommerceOrders:Catalog:Offers:1:AddOns:0:DisplayName=",
+                standard),
+            "Offers:1.AddOns:0: DisplayName must not be blank",
+            null),
+    ];
 
     private static (string[] Arguments, string ExpectedReason, string? Forbidden)[] InvalidCatalogAmountCases(string[] standard) =>
     [
@@ -926,6 +1046,27 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
         "--CommerceOrders:Catalog:Offers:2:AmountMinor=2500",
     ];
 
+    private static (string[] Arguments, string ExpectedReason, string? Forbidden)[] MixedMalformedStartupCases(string[] standard) =>
+    [
+        (
+            [
+                .. UnknownTierConfigurationArguments(standard)
+                    .Where(static argument => !argument.StartsWith("--CommerceOrders:Catalog:Offers:2:AmountMinor=", StringComparison.Ordinal)),
+                "--CommerceOrders:Catalog:Offers:2:AmountMinor=not-a-number",
+            ],
+            "Offers:2.AmountMinor must be a valid 64-bit integer",
+            "not-a-number"),
+        (
+            [
+                .. UnknownTierConfigurationArguments(standard),
+                "--CommerceOrders:Catalog:Offers:2:AddOns:0:Code=",
+                "--CommerceOrders:Catalog:Offers:2:AddOns:0:DisplayName=Malformed hidden add-on",
+                "--CommerceOrders:Catalog:Offers:2:AddOns:0:AmountMinor=not-a-number",
+            ],
+            "Offers:2.AddOns:0: Code must not be blank",
+            "not-a-number"),
+    ];
+
     private static async Task AssertUnknownTierSelectionRejectedAsync(
         CommerceHttp http,
         HttpBearer customer,
@@ -964,6 +1105,15 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
         var dedicated = offers.Single(offer =>
             string.Equals((string?)offer!["offerId"], CommerceTestConfiguration.DedicatedOfferId, StringComparison.Ordinal))!;
         AssertOffer(dedicated, CommerceTestConfiguration.DedicatedOfferId, "dedicated", 3_000L);
+    }
+
+    private static void AssertScopedIsolation<T>(IServiceProvider first, IServiceProvider second)
+        where T : notnull
+    {
+        var one = first.GetRequiredService<T>();
+        one.ShouldBeSameAs(first.GetRequiredService<T>());
+        second.GetRequiredService<T>().ShouldNotBeSameAs(one);
+        first.GetServices<T>().Count().ShouldBe(1);
     }
 
     private static CatalogOptions ValidCatalogOptions()
