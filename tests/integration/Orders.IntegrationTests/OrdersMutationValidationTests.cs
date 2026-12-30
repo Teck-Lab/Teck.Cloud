@@ -55,6 +55,27 @@ public sealed class OrdersMutationValidationTests(OrdersHarnessFixture fixture) 
             endpoint,
             body);
 
+    /// <summary>Kestrel's request-body limit stays a client error instead of becoming a dependency 503.</summary>
+    /// <returns>The transport status assertion task.</returns>
+    [Fact]
+    public async Task OversizedCheckoutBodyPreservesPayloadTooLargeStatus()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = fixture.Harness;
+        using var http = harness.Http();
+        var token = await harness.CustomerTokenAsync(harness.Keycloak.CustomerA, ct).ConfigureAwait(true);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/commerce/orders")
+        {
+            Content = new StringContent(new string(' ', 2048) + """{"basketRevision":0}""", Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Add(OrdersStoreObserver.RequestBodyLimitHeader, "1024");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await token.IssueAsync(ct).ConfigureAwait(true));
+        using var response = await http.Client.SendAsync(request, ct).ConfigureAwait(true);
+        var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(true);
+        response.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge, body);
+        body.ShouldNotContain(CommerceErrorCodes.DependencyUnavailable, Case.Insensitive);
+    }
+
     /// <summary>Missing limits default normally. Explicit invalid values must not silently become 25.</summary>
     /// <param name="admin">Whether to use the staff route.</param>
     /// <returns>The paging contract assertion task.</returns>

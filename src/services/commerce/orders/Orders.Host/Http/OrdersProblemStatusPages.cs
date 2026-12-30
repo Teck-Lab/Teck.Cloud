@@ -68,6 +68,7 @@ public static class OrdersProblemStatusPages
     private static bool IsRecognizedDependencyException(Exception exception, CancellationToken requestAborted) =>
         exception switch
         {
+            BadHttpRequestException => false,
             OperationCanceledException => !requestAborted.IsCancellationRequested,
             AggregateException aggregate => aggregate.InnerExceptions.Any(inner => IsRecognizedDependencyException(inner, requestAborted)),
             DbException

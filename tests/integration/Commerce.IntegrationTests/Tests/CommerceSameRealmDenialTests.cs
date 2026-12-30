@@ -319,7 +319,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
 #pragma warning restore MA0051
 
 #pragma warning disable MA0051 // The direct and proxied Problem assertions share one fixture-owned dependency failure.
-    /// <summary>A wrapped derived directory/cache failure returns a sanitized 503 Problem at Orders and through Admin.</summary>
+    /// <summary>A wrapped directory/cache failure and a dependency I/O failure return sanitized 503 Problems at Orders and through Admin.</summary>
     /// <returns>The dependency-failure Problem assertions.</returns>
     [Fact]
     public async Task StaffCatalogDirectoryFailureReturnsSanitizedProblemAtOrdersAndAdmin()
@@ -344,6 +344,12 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         AssertSanitizedUnavailable(directoryDirect, "direct Orders directory failure");
         var directoryProxied = await admin.GetAsync(path, staffToken, cancellationToken).ConfigureAwait(true);
         AssertSanitizedUnavailable(directoryProxied, "Admin proxy directory failure");
+        failingDirectory.UseIoFailure();
+        staffOrdersToken = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(true);
+        var ioDirect = await orders.GetAsync(path, staffOrdersToken, cancellationToken).ConfigureAwait(true);
+        AssertSanitizedUnavailable(ioDirect, "direct Orders I/O dependency failure");
+        var ioProxied = await admin.GetAsync(path, staffToken, cancellationToken).ConfigureAwait(true);
+        AssertSanitizedUnavailable(ioProxied, "Admin proxy I/O dependency failure");
         stack.TenantDirectoryOverride.ShouldBeSameAs(failingDirectory);
     }
 #pragma warning restore MA0051
@@ -358,6 +364,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         response.Body.ShouldNotContain("fixture-directory-unavailable", Case.Insensitive);
         response.Body.ShouldNotContain("fixture-cache-failure", Case.Insensitive);
         response.Body.ShouldNotContain("fixture-redis-failure", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-io-failure", Case.Insensitive);
         response.Body.ShouldNotContain("fixture-inner-failure", Case.Insensitive);
         response.Body.ShouldNotContain(CommerceTestConfiguration.SharedOfferId, Case.Insensitive);
     }
@@ -1497,18 +1504,32 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
 
     private sealed class FailingTenantDirectory : ITenantDirectory
     {
-        private volatile bool directoryUnavailable;
+        private volatile FailureMode mode = FailureMode.WrappedCache;
 
-        public void UseDirectoryUnavailable() => directoryUnavailable = true;
+        private enum FailureMode
+        {
+            WrappedCache = 0,
+            DirectoryUnavailable = 1,
+            Io = 2,
+        }
+
+        public void UseDirectoryUnavailable() => mode = FailureMode.DirectoryUnavailable;
+
+        public void UseIoFailure() => mode = FailureMode.Io;
 
         public Task<bool> IsActiveAsync(string tenantId, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (directoryUnavailable)
+            if (mode == FailureMode.DirectoryUnavailable)
             {
                 throw new TenantDirectoryUnavailableException(
                     "fixture-directory-unavailable",
                     new InvalidOperationException("fixture-inner-failure"));
+            }
+
+            if (mode == FailureMode.Io)
+            {
+                throw new IOException("fixture-io-failure");
             }
 
             throw new InvalidOperationException(
