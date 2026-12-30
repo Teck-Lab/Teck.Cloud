@@ -5,8 +5,15 @@ Follow `Http/GetCommerceOrder/` for FastEndpoints slices and generated versioned
 documents. Keep requests and responses typed for [build-time JSON generation](../../../../../docs/architecture/service-structure.md#registration-and-source-generation).
 Register the generated serializers once in OrdersHost. Declare Keycloak permissions
 with `RequireProtectedResource` directly using [Keycloak](../../../../../docs/identity/keycloak-authservices.md).
-Follow [HTTP validation](../../../../../docs/development/validation.md#http-requests) and the
+Follow [validation boundaries](../../../../../docs/development/validation.md) and the
 [error contract](../../../../../docs/development/dotnet-quality.md#erroror-at-the-http-boundary).
+Keep Host validators transport-only and omit them when binding enforces shape.
+Application validators own deterministic message rules and are discovered through
+the shared Wolverine middleware. Eligible public business endpoints carry
+`PublicOperationMetadata.Instance`; the Orders public problem contract owns
+frozen field mapping and failure classification. Preserve listener isolation,
+admission order, started responses, cancellation and Kestrel transport statuses,
+and translate only Application validation failures to `InvalidArgument` at gRPC.
 Use `Http/Common/` only for types consumed by multiple slices.
 Use `Grpc/` for the internal eligibility endpoint, `Composition/` for transport
 settings and `Workers/` for hosted processes. Keep listener addresses configurable.

@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Options;
 using SharedKernel.Infrastructure.Auth;
 using SharedKernel.Infrastructure.Hosting;
+using SharedKernel.Infrastructure.Http;
 using SharedKernel.Infrastructure.MultiTenancy;
 using SharedKernel.Persistence.Caching;
 using SharedKernel.Persistence.Database;
@@ -13,6 +14,7 @@ using Teck_Cloud_Commerce_Orders_Host;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Entitlements;
+using Teck.Cloud.Commerce.Orders.Application.Orders.EventHandlers.IntegrationEvents;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Settings;
 using Teck.Cloud.Commerce.Orders.Host.Composition;
@@ -25,6 +27,7 @@ using Teck.Cloud.Commerce.Orders.Infrastructure.Clients.Placement;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Clients.Stripe;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Messaging;
 using Wolverine;
+using Wolverine.FluentValidation;
 using LicensingRpc = Teck.Cloud.Commerce.Licensing.V2;
 
 namespace Teck.Cloud.Commerce.Orders.Host;
@@ -38,14 +41,26 @@ public static class OrdersHost
     /// <param name="args">Process arguments.</param>
     /// <returns>The composed application.</returns>
     /// <exception cref="InvalidOperationException">A required host setting is missing or unsafe.</exception>
-    public static WebApplication Build(string[] args) => Build(args, configureServices: null);
+    public static WebApplication Build(string[] args) => Build(args, configureServices: null, configureWolverine: null);
 
     /// <summary>Builds the service host with an isolated test hook for replacing foundational services.</summary>
     /// <param name="args">Process arguments.</param>
     /// <param name="configureServices">An optional final registration callback used by isolated tests.</param>
     /// <returns>The composed application.</returns>
     /// <exception cref="InvalidOperationException">A required host setting is missing or unsafe.</exception>
-    public static WebApplication Build(string[] args, Action<IServiceCollection>? configureServices)
+    public static WebApplication Build(string[] args, Action<IServiceCollection>? configureServices) =>
+        Build(args, configureServices, configureWolverine: null);
+
+    /// <summary>Builds the service host with isolated service and pre-build Wolverine hooks.</summary>
+    /// <param name="args">Process arguments.</param>
+    /// <param name="configureServices">An optional final registration callback used by isolated tests.</param>
+    /// <param name="configureWolverine">An optional pre-build Wolverine configuration callback used by isolated tests.</param>
+    /// <returns>The composed application.</returns>
+    /// <exception cref="InvalidOperationException">A required host setting is missing or unsafe.</exception>
+    public static WebApplication Build(
+        string[] args,
+        Action<IServiceCollection>? configureServices,
+        Action<WolverineOptions>? configureWolverine)
     {
         var builder = WebApplication.CreateBuilder(args);
         var configuration = builder.Configuration;
@@ -54,8 +69,9 @@ public static class OrdersHost
         var licensing = CommerceLicensingSettings.Load(section, builder.Environment);
         var serviceTransport = OrdersTransport.ReadCommerceTransport(configuration, builder.Environment);
         var listeners = OrdersTransport.ConfigureListeners(builder, section, serviceTransport);
-        AddHostServices(builder, configuration, section, identity, licensing);
+        AddHostServices(builder, configuration, section, identity, licensing, configureWolverine);
         configureServices?.Invoke(builder.Services);
+        OrdersTenantDirectoryRegistration.AddOrdersTenantDirectory(builder.Services);
         var app = builder.Build();
         ConfigurePipeline(app, listeners.Http, listeners.Grpc);
         return app;
@@ -77,16 +93,19 @@ public static class OrdersHost
         IConfiguration configuration,
         IConfigurationSection section,
         (OrdersIdentityOptions Identity, Uri ServerUrl, IdentityTransport Transport) identity,
-        CommerceLicensingSettings licensing)
+        CommerceLicensingSettings licensing,
+        Action<WolverineOptions>? configureWolverine)
     {
         builder.AddFoundationHost();
         _ = builder.Services.Configure<ForwardedHeadersOptions>(options =>
             options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto);
         _ = builder.Services.AddPersistenceFoundation();
+        _ = builder.Services.AddPublicProblemContract<OrdersPublicProblemContract>();
+        _ = builder.Services.AddSingleton<IFailureAction<LicenseStateEvent>, LicenseStateValidationFailureAction>();
         AddOrdersServices(builder, configuration, section);
         AddIdentityServices(builder, identity);
         AddLicensingServices(builder, identity, licensing);
-        AddMessaging(builder, configuration);
+        AddMessaging(builder, configuration, configureWolverine);
 
         // Start Wolverine before workers can claim durable work and dispatch commands.
         _ = builder.Services.AddHostedService<PlacementProbeWorker>();
@@ -183,7 +202,10 @@ public static class OrdersHost
         _ = builder.Services.AddScoped<CommerceLicenseResolver>();
     }
 
-    private static void AddMessaging(WebApplicationBuilder builder, IConfiguration configuration)
+    private static void AddMessaging(
+        WebApplicationBuilder builder,
+        IConfiguration configuration,
+        Action<WolverineOptions>? configureWolverine)
     {
 #if !COMMERCE_WOLVERINE_CODEGEN
         SharedKernel.Infrastructure.Messaging.GeneratedHandlerRegistry.Require(typeof(OrdersHost).Assembly, "Commerce static Wolverine registry invalid:");
@@ -199,12 +221,14 @@ public static class OrdersHost
             options.ServiceName = typeof(OrdersHost).Assembly.GetName().Name!;
             options.AutoBuildMessageStorageOnStartup = AutoCreate.None;
             options.ConfigureOrdersMessaging(writeConnection, messagingSchema, new Uri(rabbit, UriKind.Absolute));
+            options.Policies.Add(new OrdersLicenseStateHandlerPolicy());
             ConfigureCodeGeneration(options.CodeGeneration);
             _ = options.Services.Configure<JasperFxOptions>(jasperFx =>
             {
                 ConfigureCodeGenerationProfile(jasperFx.Development);
                 ConfigureCodeGenerationProfile(jasperFx.Production);
             });
+            configureWolverine?.Invoke(options);
         });
     }
 
@@ -251,8 +275,8 @@ public static class OrdersHost
             return next(context);
         });
         _ = app.UseForwardedHeaders();
-        _ = app.UseOrdersProblemStatusPages();
-        _ = app.UseOrdersDependencyFailurePages();
+        _ = app.UsePublicOperationStatusPages();
+        _ = app.UsePublicOperationExceptionHandling();
         _ = app.UseAuthentication();
         _ = app.UseAuthorization();
         _ = app.UseMiddleware<OperationScopeMiddleware>();

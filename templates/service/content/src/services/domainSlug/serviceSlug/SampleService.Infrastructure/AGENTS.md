@@ -1,6 +1,6 @@
 # SampleService Infrastructure
 
-Use SampleServiceWriteDbContext for migrations and tracked changes. SampleServiceReadDbContext can use the configured replica. Keep separate mappings in Database/Configurations/Read and Write. Review `docs/shared-kernel/runtime.md` before adding clients or messaging.
+Use SampleServiceWriteDbContext for migrations and tracked changes. SampleServiceReadDbContext can use the configured replica. Keep separate mappings in Database/Configurations/Read and Write. Review `docs/shared-kernel/runtime.md` before adding clients or messaging. Follow `docs/development/validation.md` for consumer validation and explicit dead-letter/retry classification.
 
 Follow `docs/development/database-migrations.md`. Scaffold migrations with the write
 context. Let Wolverine provision its own storage during `--migrate`.
