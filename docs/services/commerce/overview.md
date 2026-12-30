@@ -80,6 +80,10 @@ add-on's `AmountMinor`. Prices are positive minor-unit integers no greater than
 `9007199254740991`. `CommerceOrders:Catalog:Currency` must contain three
 uppercase ASCII letters when supplied; omission retains the `USD` default. A
 missing or malformed family fails startup instead of defaulting to `postgresql`.
+Non-numeric or out-of-64-bit-range amounts fail startup with a safe key and
+reason; prices beyond the documented money bound fail startup as well. An
+offer with an unrecognized `Tier` is skipped rather than preventing startup, so
+valid offers and unrelated order reads remain available.
 
 The local AppHost and Commerce fixtures already configure `postgresql`. Before
 strict rollout, the Orders and deployment configuration owners must supply a

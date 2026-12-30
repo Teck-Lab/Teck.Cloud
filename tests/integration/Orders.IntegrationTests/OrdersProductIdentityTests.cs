@@ -670,11 +670,37 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
         AssertRejected("Offers:0: ProductFamilyId is missing or invalid", options => options.Offers[0].ProductFamilyId = null);
         AssertRejected("Offers:0: ProductFamilyId is missing or invalid", options => options.Offers[0].ProductFamilyId = "PostgreSQL", "PostgreSQL");
         AssertRejected("Offers:0: ProductFamilyId is missing or invalid", options => options.Offers[0].ProductFamilyId = overlong, overlong);
-        AssertRejected("Offers:0: base price is invalid", options => options.Offers[0].AmountMinor = 0);
-        AssertRejected("Offers:0: base price is invalid", options => options.Offers[0].AmountMinor = 9_007_199_254_740_992L);
-        AssertRejected("Offers:0.AddOns:0: price is invalid", options => options.Offers[0].AddOns.Add(new CatalogAddOnOptions { Code = "replicaReadAccess", DisplayName = "Replica", AmountMinor = 0 }));
+        AssertRejected("Offers:0.AmountMinor must be a valid 64-bit integer", options => options.Offers[0].AmountMinor = null);
+        AssertRejected("Offers:0.AmountMinor must be a valid 64-bit integer", options => options.Offers[0].AmountMinor = "not-a-number", "not-a-number");
+        AssertRejected("Offers:0.AmountMinor must be a valid 64-bit integer", options => options.Offers[0].AmountMinor = "9223372036854775808", "9223372036854775808");
+        AssertRejected("Offers:0: base price is invalid", options => options.Offers[0].AmountMinor = "0");
+        AssertRejected("Offers:0: base price is invalid", options => options.Offers[0].AmountMinor = "9007199254740992");
+        AssertRejected("Offers:0.AddOns:0.AmountMinor must be a valid 64-bit integer", options => options.Offers[0].AddOns.Add(new CatalogAddOnOptions { Code = "replicaReadAccess", DisplayName = "Replica", AmountMinor = "not-a-number" }), "not-a-number");
+        AssertRejected("Offers:0.AddOns:0.AmountMinor must be a valid 64-bit integer", options => options.Offers[0].AddOns.Add(new CatalogAddOnOptions { Code = "replicaReadAccess", DisplayName = "Replica", AmountMinor = "9223372036854775808" }), "9223372036854775808");
+        AssertRejected("Offers:0.AddOns:0: price is invalid", options => options.Offers[0].AddOns.Add(new CatalogAddOnOptions { Code = "replicaReadAccess", DisplayName = "Replica", AmountMinor = "0" }));
         AssertRejected("Currency must be", options => options.Currency = "usd", "usd");
-        AssertRejected("Tier must be", options => options.Offers[0].Tier = "cluster");
+    }
+
+    /// <summary>An unrecognized configured tier is skipped while valid offers remain available.</summary>
+    [Fact]
+    public void UnknownTierIsSkippedByValidationAndCatalog()
+    {
+        var options = ValidCatalogOptions();
+        options.Offers.Add(new CatalogOfferOptions
+        {
+            OfferId = "future-tier-offer",
+            ProductFamilyId = CommerceTestConfiguration.FixtureProductFamilyId,
+            Tier = "experimental",
+            DisplayName = "Future tier offer",
+            AmountMinor = "2500",
+        });
+        new CatalogOptionsValidation().Validate(name: null, options).Succeeded.ShouldBeTrue();
+
+        var placement = Substitute.For<IPlacementProbe>();
+        _ = placement.Registrations.Returns([]);
+        var service = new CatalogService(Options.Create(options), placement);
+        var offer = service.GetOffers(Guid.NewGuid().ToString("D")).ShouldHaveSingleItem();
+        offer.OfferId.ShouldBe(CommerceTestConfiguration.SharedOfferId);
     }
 
     /// <summary>A resolved total beyond the money boundary is rejected instead of overflowing the snapshot.</summary>
@@ -694,13 +720,13 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
             ProductFamilyId = CommerceTestConfiguration.FixtureProductFamilyId,
             Tier = "dedicated",
             DisplayName = "Maximum safe offer",
-            AmountMinor = 9_007_199_254_740_991L,
+            AmountMinor = "9007199254740991",
         };
         offer.AddOns.Add(new CatalogAddOnOptions
         {
             Code = CommerceTestConfiguration.ReplicaAddOnCode,
             DisplayName = "Read replica access",
-            AmountMinor = 1,
+            AmountMinor = "1",
         });
         options.Offers.Add(offer);
         var service = new CatalogService(Options.Create(options), placement);
@@ -714,6 +740,66 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
         var resolved = service.Resolve(selection.Value, tenant);
         resolved.IsError.ShouldBeTrue();
         resolved.FirstError.Code.ShouldBe(CommerceErrorCodes.InvalidRequest);
+    }
+
+    /// <summary>An unknown tier is skipped by startup while valid offers, order reads and replay remain available.</summary>
+    /// <returns>The unknown-tier compatibility assertion task.</returns>
+    [Fact]
+    public async Task UnknownTierConfigurationIsSkippedWithoutBlockingOffersReadsOrReplay()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = fixture.Harness;
+        var standard = harness.Arguments();
+        try
+        {
+            await harness.RestartOrdersAsync(standard, ct).ConfigureAwait(true);
+            using var http = harness.Http();
+            var account = harness.Keycloak.CustomerA;
+            var customer = await harness.CustomerTokenAsync(account, ct).ConfigureAwait(true);
+            var admin = await harness.AdminTokenAsync(harness.Keycloak.StaffFull, ct).ConfigureAwait(true);
+            var basket = await OrdersFlow.PutBasketAsync(
+                http,
+                customer,
+                CommerceTestConfiguration.SharedOfferId,
+                [],
+                ct).ConfigureAwait(true);
+            var key = Guid.NewGuid().ToString("D");
+            var created = await http.PostAsync(
+                "/v1/commerce/orders",
+                customer,
+                new JsonObject { ["basketRevision"] = basket.Revision },
+                ct,
+                new Dictionary<string, string>(StringComparer.Ordinal) { ["Idempotency-Key"] = key }).ConfigureAwait(true);
+            created.Status.ShouldBe(HttpStatusCode.Created, created.Body);
+            var orderId = created.Json()["order"]!["orderId"]!.GetValue<Guid>();
+
+            await harness.RestartOrdersAsync(UnknownTierConfigurationArguments(standard), ct).ConfigureAwait(true);
+
+            var catalog = await OrdersFlow.CatalogAsync(http, customer, ct).ConfigureAwait(true);
+            var offers = catalog["offers"]!.AsArray();
+            offers.Count.ShouldBe(2);
+            offers.Any(offer => string.Equals((string?)offer!["offerId"], "future-tier-offer", StringComparison.Ordinal)).ShouldBeFalse();
+
+            await AssertUnknownTierSelectionRejectedAsync(http, customer, ct).ConfigureAwait(true);
+
+            _ = await AssertAllIdentitySurfacesAsync(
+                harness,
+                http,
+                account,
+                customer,
+                admin,
+                orderId,
+                key,
+                basket.Revision,
+                CommerceTestConfiguration.SharedOfferId,
+                CommerceTestConfiguration.FixtureProductFamilyId,
+                ct).ConfigureAwait(true);
+        }
+        finally
+        {
+            using var restore = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await harness.RestartOrdersAsync(standard, restore.Token).ConfigureAwait(true);
+        }
     }
 
     /// <summary>Invalid catalog configuration fails host startup before serving; prepared configuration still starts and preserves offers.</summary>
@@ -745,7 +831,13 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
         }
     }
 
-    private static (string[] Arguments, string ExpectedReason, string? Forbidden)[] InvalidCatalogStartupCases(string[] standard)
+    private static (string[] Arguments, string ExpectedReason, string? Forbidden)[] InvalidCatalogStartupCases(string[] standard) =>
+    [
+        .. InvalidCatalogFamilyAndCurrencyCases(standard),
+        .. InvalidCatalogAmountCases(standard),
+    ];
+
+    private static (string[] Arguments, string ExpectedReason, string? Forbidden)[] InvalidCatalogFamilyAndCurrencyCases(string[] standard)
     {
         var overlong = new string('a', ProductFamilyId.MaxLength + 1);
         return
@@ -770,26 +862,92 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
                 overlong),
             (
                 ReplaceCatalogArgument(
-                    "--CommerceOrders:Catalog:Offers:0:AmountMinor=1000",
-                    "--CommerceOrders:Catalog:Offers:0:AmountMinor=0",
-                    standard),
-                "Offers:0: base price is invalid",
-                null),
-            (
-                ReplaceCatalogArgument(
-                    "--CommerceOrders:Catalog:Offers:1:AddOns:0:AmountMinor=500",
-                    "--CommerceOrders:Catalog:Offers:1:AddOns:0:AmountMinor=9007199254740992",
-                    standard),
-                "Offers:1.AddOns:0: price is invalid",
-                "9007199254740992"),
-            (
-                ReplaceCatalogArgument(
                     "--CommerceOrders:Catalog:Currency=USD",
                     "--CommerceOrders:Catalog:Currency=usd",
                     standard),
                 "CommerceOrders:Catalog:Currency must be",
                 "usd"),
         ];
+    }
+
+    private static (string[] Arguments, string ExpectedReason, string? Forbidden)[] InvalidCatalogAmountCases(string[] standard) =>
+    [
+        (
+            ReplaceCatalogArgument(
+                "--CommerceOrders:Catalog:Offers:0:AmountMinor=1000",
+                "--CommerceOrders:Catalog:Offers:0:AmountMinor=0",
+                standard),
+            "Offers:0: base price is invalid",
+            null),
+        (
+            ReplaceCatalogArgument(
+                "--CommerceOrders:Catalog:Offers:0:AmountMinor=1000",
+                "--CommerceOrders:Catalog:Offers:0:AmountMinor=not-a-number",
+                standard),
+            "Offers:0.AmountMinor must be a valid 64-bit integer",
+            "not-a-number"),
+        (
+            ReplaceCatalogArgument(
+                "--CommerceOrders:Catalog:Offers:0:AmountMinor=1000",
+                "--CommerceOrders:Catalog:Offers:0:AmountMinor=9223372036854775808",
+                standard),
+            "Offers:0.AmountMinor must be a valid 64-bit integer",
+            "9223372036854775808"),
+        (
+            ReplaceCatalogArgument(
+                "--CommerceOrders:Catalog:Offers:1:AddOns:0:AmountMinor=500",
+                "--CommerceOrders:Catalog:Offers:1:AddOns:0:AmountMinor=not-a-number",
+                standard),
+            "Offers:1.AddOns:0.AmountMinor must be a valid 64-bit integer",
+            "not-a-number"),
+        (
+            ReplaceCatalogArgument(
+                "--CommerceOrders:Catalog:Offers:1:AddOns:0:AmountMinor=500",
+                "--CommerceOrders:Catalog:Offers:1:AddOns:0:AmountMinor=9223372036854775808",
+                standard),
+            "Offers:1.AddOns:0.AmountMinor must be a valid 64-bit integer",
+            "9223372036854775808"),
+        (
+            ReplaceCatalogArgument(
+                "--CommerceOrders:Catalog:Offers:1:AddOns:0:AmountMinor=500",
+                "--CommerceOrders:Catalog:Offers:1:AddOns:0:AmountMinor=9007199254740992",
+                standard),
+            "Offers:1.AddOns:0: price is invalid",
+            "9007199254740992"),
+    ];
+
+    private static string[] UnknownTierConfigurationArguments(string[] standard) =>
+    [
+        .. standard,
+        "--CommerceOrders:Catalog:Offers:2:OfferId=future-tier-offer",
+        "--CommerceOrders:Catalog:Offers:2:ProductFamilyId=" + CommerceTestConfiguration.FixtureProductFamilyId,
+        "--CommerceOrders:Catalog:Offers:2:Tier=experimental",
+        "--CommerceOrders:Catalog:Offers:2:DisplayName=Experimental tier offer",
+        "--CommerceOrders:Catalog:Offers:2:AmountMinor=2500",
+    ];
+
+    private static async Task AssertUnknownTierSelectionRejectedAsync(
+        CommerceHttp http,
+        HttpBearer customer,
+        CancellationToken ct)
+    {
+        var current = await http.GetAsync("/v1/commerce/basket", customer, ct).ConfigureAwait(true);
+        current.Status.ShouldBe(HttpStatusCode.OK, current.Body);
+        var rejected = await http.PutAsync(
+            "/v1/commerce/basket",
+            customer,
+            new JsonObject
+            {
+                ["expectedRevision"] = current.Json()["revision"]!.GetValue<uint>(),
+                ["selection"] = new JsonObject
+                {
+                    ["offerId"] = "future-tier-offer",
+                    ["addOnCodes"] = new JsonArray(),
+                },
+            },
+            ct).ConfigureAwait(true);
+        rejected.Status.ShouldBe(HttpStatusCode.UnprocessableEntity, rejected.Body);
+        rejected.Code().ShouldBe(CommerceErrorCodes.UnsupportedOption);
     }
 
     private static async Task AssertPreparedCatalogOffersAsync(OrdersHarness harness, CancellationToken ct)
@@ -817,7 +975,7 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
             ProductFamilyId = CommerceTestConfiguration.FixtureProductFamilyId,
             Tier = "shared",
             DisplayName = "PostgreSQL shared monthly",
-            AmountMinor = 1_000,
+            AmountMinor = "1000",
         });
         var dedicated = new CatalogOfferOptions
         {
@@ -825,13 +983,13 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
             ProductFamilyId = CommerceTestConfiguration.FixtureProductFamilyId,
             Tier = "dedicated",
             DisplayName = "PostgreSQL dedicated monthly",
-            AmountMinor = 3_000,
+            AmountMinor = "3000",
         };
         dedicated.AddOns.Add(new CatalogAddOnOptions
         {
             Code = CommerceTestConfiguration.ReplicaAddOnCode,
             DisplayName = "Read replica access",
-            AmountMinor = 500,
+            AmountMinor = "500",
         });
         options.Offers.Add(dedicated);
         return options;
