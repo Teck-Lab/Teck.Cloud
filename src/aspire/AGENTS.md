@@ -24,4 +24,5 @@ and [Redis Sentinel](../../docs/platform/redis-sentinel.md) before Redis network
 
 - KIND uses TECK_KIND_MODE: full by default, sandbox only when explicitly selected
   in the AppHost environment. Keep reduced mode free of Cilium/Istio ambient and
-  never silently downgrade a full-mode failure. Verify both modes after changes.
+  never silently downgrade a full-mode failure. Check CI results for each
+  required mode and flag missing results.
