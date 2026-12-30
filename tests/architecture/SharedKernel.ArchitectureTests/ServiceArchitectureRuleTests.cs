@@ -125,6 +125,19 @@ public sealed class ServiceArchitectureRuleTests
         Assert.Contains("ExternalEventValidator", failure.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>A foreign non-event validator in the configured consumer area is rejected.</summary>
+    [Fact]
+    public void ForeignNonIntegrationEventValidatorInConsumerAreaIsRejected()
+    {
+        var invalidApplication = typeof(ArchitectureRuleFixtures.Invalid.Application.Sales.EventHandlers.IntegrationEvents.ForeignNonEventValidator).Assembly;
+        var failure = Assert.ThrowsAny<Exception>(() => ApplicationSliceRules.TypesShouldFollowVerticalSlices(
+            invalidApplication,
+            "ArchitectureRuleFixtures.Invalid.Application",
+            "ArchitectureRuleFixtures.Invalid.Application.Sales.EventHandlers.IntegrationEvents"));
+
+        Assert.Contains("ForeignNonEventValidator", failure.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>A same-assembly non-command validator outside its request's slice is rejected.</summary>
     [Fact]
     public void SameAssemblyNonCommandValidatorOutsideRequestSliceIsRejected()

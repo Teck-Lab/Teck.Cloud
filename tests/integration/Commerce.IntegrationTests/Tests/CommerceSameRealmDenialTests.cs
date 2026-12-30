@@ -356,7 +356,8 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             AssertSameProblem(direct, proxied, label);
         }
 
-        // Caller cancellation is preserved, and an authoritative inactive directory remains false rather than unavailable.
+        // Caller cancellation is preserved through wrappers, an unrelated cancellation is not an outage,
+        // and an authoritative inactive directory remains false rather than unavailable.
         failingDirectory.UseCancellation();
         await using (var scope = stack.Orders.Application.Services.CreateAsyncScope())
         {
@@ -366,14 +367,29 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             var cancellation = await Should.ThrowAsync<OperationCanceledException>(
                 () => directory.IsActiveAsync(keycloak.TenantOneId.ToString("D"), canceled.Token)).ConfigureAwait(true);
             cancellation.ShouldNotBeOfType<TenantDirectoryUnavailableException>();
+            failingDirectory.UseWrappedCancellation();
+            var wrappedCancellation = await Should.ThrowAsync<OperationCanceledException>(
+                () => directory.IsActiveAsync(keycloak.TenantOneId.ToString("D"), canceled.Token)).ConfigureAwait(true);
+            wrappedCancellation.ShouldNotBeOfType<TenantDirectoryUnavailableException>();
+            wrappedCancellation.CancellationToken.ShouldBe(canceled.Token);
+            failingDirectory.UseUnrelatedCancellation();
+            var unrelatedCancellation = await Should.ThrowAsync<OperationCanceledException>(
+                () => directory.IsActiveAsync(keycloak.TenantOneId.ToString("D"), cancellationToken)).ConfigureAwait(true);
+            unrelatedCancellation.ShouldNotBeOfType<TenantDirectoryUnavailableException>();
             failingDirectory.UseInactive();
             (await directory.IsActiveAsync(keycloak.TenantOneId.ToString("D"), cancellationToken).ConfigureAwait(true)).ShouldBeFalse();
         }
 
+        failingDirectory.UseUnrelatedCancellation();
+        var staffOrdersTokenAfter = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(true);
+        var unrelated = await orders.GetAsync(path, staffOrdersTokenAfter, cancellationToken).ConfigureAwait(true);
+        unrelated.Status.ShouldBe(HttpStatusCode.InternalServerError, unrelated.Body);
+        unrelated.Body.ShouldNotContain("fixture-unrelated-cancellation", Case.Insensitive);
+
         // A non-outage provider authorization failure is not broadened into a dependency 503.
         failingDirectory.UseUnauthorized();
-        var staffOrdersTokenAfter = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(true);
-        var unauthorized = await orders.GetAsync(path, staffOrdersTokenAfter, cancellationToken).ConfigureAwait(true);
+        var staffOrdersTokenBeforeUnauthorized = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(true);
+        var unauthorized = await orders.GetAsync(path, staffOrdersTokenBeforeUnauthorized, cancellationToken).ConfigureAwait(true);
         unauthorized.Status.ShouldBe(HttpStatusCode.InternalServerError, unauthorized.Body);
         unauthorized.Body.ShouldNotContain("fixture-keycloak-unauthorized", Case.Insensitive);
         stack.TenantDirectoryOverride.ShouldBeSameAs(failingDirectory);
@@ -1600,6 +1616,8 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             Cancellation = 8,
             Inactive = 9,
             Unauthorized = 10,
+            WrappedCancellation = 11,
+            UnrelatedCancellation = 12,
         }
 
         public void UseWrappedCache() => mode = FailureMode.WrappedCache;
@@ -1624,9 +1642,12 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
 
         public void UseUnauthorized() => mode = FailureMode.Unauthorized;
 
+        public void UseWrappedCancellation() => mode = FailureMode.WrappedCancellation;
+
+        public void UseUnrelatedCancellation() => mode = FailureMode.UnrelatedCancellation;
+
         public Task<bool> IsActiveAsync(string tenantId, CancellationToken cancellationToken)
         {
-            cancellationToken.ThrowIfCancellationRequested();
             return mode switch
             {
                 FailureMode.DirectoryUnavailable => throw new TenantDirectoryUnavailableException(
@@ -1649,6 +1670,10 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
                     new NpgsqlException("fixture-wrapped-db-failure")),
                 FailureMode.Cancellation => Task.FromCanceled<bool>(cancellationToken),
                 FailureMode.Inactive => Task.FromResult(false),
+                FailureMode.WrappedCancellation => throw new InvalidOperationException(
+                    "fixture-wrapped-cancellation",
+                    new OperationCanceledException("fixture-caller-cancellation", cancellationToken)),
+                FailureMode.UnrelatedCancellation => throw new OperationCanceledException("fixture-unrelated-cancellation"),
                 FailureMode.Unauthorized => throw new ApiException("fixture-keycloak-unauthorized")
                 {
                     ResponseStatusCode = (int)HttpStatusCode.Unauthorized,

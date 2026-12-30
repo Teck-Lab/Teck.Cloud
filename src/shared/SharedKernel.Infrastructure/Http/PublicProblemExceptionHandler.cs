@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Serilog.Context;
 
 namespace SharedKernel.Infrastructure.Http;
 
@@ -12,6 +13,8 @@ internal sealed class PublicProblemExceptionHandler(
     IPublicProblemContract contract,
     ILogger<PublicProblemExceptionHandler> logger) : IExceptionHandler
 {
+    internal const string TenantTraceExcludedProperty = "TenantTraceExcluded";
+
     private static readonly Action<ILogger, string, Exception?> LogUnhandled =
         LoggerMessage.Define<string>(
             LogLevel.Error,
@@ -49,7 +52,11 @@ internal sealed class PublicProblemExceptionHandler(
         }
 
         var traceId = Activity.Current?.Id ?? httpContext.TraceIdentifier;
-        LogUnhandled(logger, traceId, null);
+        using (LogContext.PushProperty(TenantTraceExcludedProperty, value: true, destructureObjects: false))
+        {
+            LogUnhandled(logger, traceId, null);
+        }
+
         var unexpected = TypedResults.Problem(statusCode: StatusCodes.Status500InternalServerError);
         unexpected.ProblemDetails.Extensions["traceId"] = traceId;
         await unexpected.ExecuteAsync(httpContext).ConfigureAwait(false);

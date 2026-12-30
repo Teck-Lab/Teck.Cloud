@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.ExceptionServices;
 using Microsoft.Kiota.Abstractions;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.MultiTenancy;
@@ -18,25 +19,54 @@ internal sealed class OrdersTenantDirectory(ITenantDirectory inner) : ITenantDir
         {
             return await inner.IsActiveAsync(tenantId, cancellationToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (Exception exception)
         {
+            if (FindCallerCancellation(exception, cancellationToken) is { } cancellation)
+            {
+                ExceptionDispatchInfo.Capture(cancellation).Throw();
+            }
+
+            if (IsDirectoryFailure(exception))
+            {
+                throw new TenantDirectoryUnavailableException("The tenant directory is unavailable.", exception);
+            }
+
             throw;
         }
-        catch (Exception exception) when (IsDirectoryFailure(exception))
+    }
+
+    private static OperationCanceledException? FindCallerCancellation(Exception exception, CancellationToken cancellationToken)
+    {
+        OperationCanceledException? fallback = null;
+        foreach (var current in SelfAndInners(exception))
         {
-            throw new TenantDirectoryUnavailableException("The tenant directory is unavailable.", exception);
+            if (current is not OperationCanceledException cancellation)
+            {
+                continue;
+            }
+
+            if (cancellation.CancellationToken == cancellationToken)
+            {
+                return cancellation;
+            }
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                fallback ??= cancellation;
+            }
         }
+
+        return fallback;
     }
 
     private static bool IsDirectoryFailure(Exception exception)
     {
-        for (var current = exception; current is not null; current = current.InnerException)
+        foreach (var current in SelfAndInners(exception))
         {
             if (current is TenantDirectoryUnavailableException
                 or IOException
                 or HttpRequestException
                 or TimeoutException
-                or OperationCanceledException
                 or FusionCacheBackplaneException
                 or FusionCacheDistributedCacheException
                 or FusionCacheDistributedLockerException
@@ -49,6 +79,31 @@ internal sealed class OrdersTenantDirectory(ITenantDirectory inner) : ITenantDir
         }
 
         return false;
+    }
+
+    private static IEnumerable<Exception> SelfAndInners(Exception exception)
+    {
+        yield return exception;
+        if (exception is AggregateException aggregate)
+        {
+            foreach (var inner in aggregate.InnerExceptions)
+            {
+                foreach (var nested in SelfAndInners(inner))
+                {
+                    yield return nested;
+                }
+            }
+
+            yield break;
+        }
+
+        if (exception.InnerException is { } innerException)
+        {
+            foreach (var nested in SelfAndInners(innerException))
+            {
+                yield return nested;
+            }
+        }
     }
 
     private static bool IsUpstreamUnavailable(ApiException exception) =>

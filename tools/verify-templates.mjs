@@ -189,28 +189,29 @@ try {
 
 function generatedStaticDispatchTestSource() {
   return `using System.Net;
+using System.Security.Claims;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using ErrorOr;
 using FluentValidation;
 using JasperFx;
 using JasperFx.CodeGeneration;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using SharedKernel.Core.MultiTenancy;
-using SharedKernel.Infrastructure.Hosting;
-using SharedKernel.Infrastructure.Http;
 using SharedKernel.Infrastructure.Messaging;
 using Shouldly;
 using Teck.Cloud.Warehouse.Inventory.Application.Items.ReadModels;
 using Teck.Cloud.Warehouse.Inventory.Application.Products.Features.FindProduct.V1;
 using Teck.Cloud.Warehouse.Inventory.Host;
-using Teck.Cloud.Warehouse.Inventory.Host.Composition;
 using Teck.Cloud.Warehouse.Inventory.Infrastructure.Database;
 using Wolverine;
 using Xunit;
@@ -220,6 +221,21 @@ namespace Inventory.IntegrationTests;
 /// <summary>Exercises the generated static handler and endpoint path rather than generated field names.</summary>
 public sealed class GeneratedStaticDispatchTests
 {
+    private const string TestScheme = "Test";
+
+    private static readonly string[] HostArguments =
+    [
+        "--urls=http://127.0.0.1:0",
+        "--ConnectionStrings:InventoryWrite=Host=127.0.0.1;Port=1;Database=unused",
+        "--ConnectionStrings:InventoryRead=Host=127.0.0.1;Port=1;Database=unused",
+        "--ConnectionStrings:rabbitmq=amqp://guest:guest@127.0.0.1:1/",
+        "--ConnectionStrings:redis=127.0.0.1:1,serviceName=primary",
+        "--Identity:ServerUrl=https://identity.invalid/",
+        "--Identity:Realm=fixture",
+        "--Identity:Audience=inventory",
+        "--Identity:TenantReaderSecret=fixture",
+    ];
+
     /// <summary>Generated endpoints expose all five verbs and translate invalid validation while admitting a valid static query.</summary>
     /// <returns>The generated endpoint assertion task.</returns>
     [Fact]
@@ -227,22 +243,10 @@ public sealed class GeneratedStaticDispatchTests
     {
         var ct = TestContext.Current.CancellationToken;
         GeneratedHandlerRegistry.Require(typeof(InventoryHost).Assembly, "Generated template registry invalid:");
-        var builder = WebApplication.CreateBuilder();
-        _ = builder.WebHost.UseUrls("http://127.0.0.1:0");
-        ConfigureServices(builder.Services);
-        _ = builder.UseWolverine(ConfigureWolverineOptions);
-        _ = builder.Services.AddPublicProblemContract<InventoryPublicProblemContract>();
-        builder.Services.AddServiceApi("inventory", "Inventory API", [ServiceApi.V1], global::Inventory.Host.DiscoveredTypes.All);
-        await using var app = builder.Build();
-        _ = app.UseRouting();
-        _ = app.Use((context, next) =>
-        {
-            context.RequestServices.GetRequiredService<OperationContext>().Initialize(DataScope.ForTenant("tenant-a"));
-            return next(context);
-        });
-        _ = app.UsePublicOperationStatusPages();
-        _ = app.UsePublicOperationExceptionHandling();
-        app.UseServiceApi();
+        await using var app = InventoryHost.Build(
+            HostArguments,
+            ConfigureHttpCompositionServices,
+            ConfigureHttpCompositionWolverine);
         await app.StartAsync(ct).ConfigureAwait(true);
         try
         {
@@ -261,7 +265,12 @@ public sealed class GeneratedStaticDispatchTests
             var valid = await client.GetAsync("/v1/{{serviceDir}}/getproduct/" + Guid.NewGuid().ToString("D"), ct).ConfigureAwait(true);
             var validBody = await valid.Content.ReadAsStringAsync(ct).ConfigureAwait(true);
             valid.StatusCode.ShouldBe(HttpStatusCode.InternalServerError, validBody);
-            validBody.ShouldNotContain("invalid_request", Case.Sensitive);
+            using (var problem = JsonDocument.Parse(validBody))
+            {
+                problem.RootElement.GetProperty("status").GetInt32().ShouldBe(500);
+                problem.RootElement.GetProperty("title").GetString().ShouldBe("An unexpected error occurred.");
+                problem.RootElement.TryGetProperty("code", out _).ShouldBeFalse();
+            }
         }
         finally
         {
@@ -326,6 +335,30 @@ public sealed class GeneratedStaticDispatchTests
         }
     }
 
+    private static void ConfigureHttpCompositionServices(IServiceCollection services)
+    {
+        _ = services.RemoveAll<ITenantDirectory>();
+        _ = services.AddScoped<ITenantDirectory, ActiveTenantDirectory>();
+        _ = services.RemoveAll<IAuthorizationPolicyProvider>();
+        _ = services.AddSingleton<IAuthorizationPolicyProvider, AllowAllPolicyProvider>();
+        _ = services.AddAuthentication(TestScheme).AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestScheme, static _ => { });
+        _ = services.PostConfigure<AuthenticationOptions>(static options =>
+        {
+            options.DefaultScheme = TestScheme;
+            options.DefaultAuthenticateScheme = TestScheme;
+            options.DefaultChallengeScheme = TestScheme;
+            options.DefaultForbidScheme = TestScheme;
+        });
+    }
+
+    private static void ConfigureHttpCompositionWolverine(WolverineOptions options)
+    {
+        options.Durability.Mode = DurabilityMode.MediatorOnly;
+        options.DisableAllExternalListeners = true;
+        options.ResourceMigrationFailureMode = ResourceMigrationFailureMode.ContinueOnFailures;
+        options.StubAllExternalTransports();
+    }
+
     private static void ConfigureServices(IServiceCollection services)
     {
         _ = services.AddRouting();
@@ -364,6 +397,24 @@ public sealed class GeneratedStaticDispatchTests
     private sealed class ActiveTenantDirectory : ITenantDirectory
     {
         public Task<bool> IsActiveAsync(string tenantId, CancellationToken cancellationToken) => Task.FromResult(true);
+    }
+
+    private sealed class TestAuthHandler(
+        IOptionsMonitor<AuthenticationSchemeOptions> options,
+        ILoggerFactory logger,
+        UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            var identity = new ClaimsIdentity(
+                [
+                    new Claim("sub", "fixture-subject"),
+                    new Claim("organization", "11111111-1111-1111-1111-111111111111"),
+                ],
+                Scheme.Name);
+            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));
+        }
     }
 
     private sealed class AllowAllPolicyProvider : IAuthorizationPolicyProvider

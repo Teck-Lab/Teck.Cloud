@@ -19,7 +19,25 @@ public static class Program
         _ = builder.Services.AddFoundationApi(DiscoveredTypes.All);
         var app = builder.Build();
         await using var disposeApp = app.ConfigureAwait(false);
+        var probeState = app.Services.GetRequiredService<PublicProblemProbeState>();
         _ = app.UseRouting();
+        _ = app.Use(async (context, next) =>
+        {
+            try
+            {
+                await next(context).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (string.Equals(context.Request.Path.Value, "/public-problem-probe", StringComparison.Ordinal)
+                    && string.Equals(context.Request.Query["mode"], "cancel", StringComparison.Ordinal))
+                {
+                    probeState.RecordCompleted(new PublicProblemProbeState.ProbeCompletion(
+                        context.Response.StatusCode,
+                        context.Response.HasStarted));
+                }
+            }
+        });
         _ = app.UsePublicOperationStatusPages();
         _ = app.UsePublicOperationExceptionHandling();
         _ = app.UseAuthorization();

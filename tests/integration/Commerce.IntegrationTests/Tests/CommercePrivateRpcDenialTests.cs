@@ -192,10 +192,15 @@ public sealed class CommercePrivateRpcDenialTests(CommerceKeycloakFixture keyclo
             error.StatusCode.ShouldBe(StatusCode.InvalidArgument);
             CommerceRpc.ErrorCode(error).ShouldBe(CommerceErrorCodes.InvalidRequest);
             error.Status.Detail.ShouldBeEmpty();
+            var transportTrailers = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "grpc-status",
+                "grpc-message",
+                "date",
+                "server",
+            };
             var applicationTrailers = error.Trailers
-                .Where(trailer => !trailer.Key.StartsWith("grpc-", StringComparison.Ordinal)
-                    && !string.Equals(trailer.Key, "date", StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(trailer.Key, "server", StringComparison.OrdinalIgnoreCase))
+                .Where(trailer => !transportTrailers.Contains(trailer.Key))
                 .ToArray();
             var trailer = applicationTrailers.ShouldHaveSingleItem();
             trailer.Key.ShouldBe(CommerceRpc.ErrorTrailer);

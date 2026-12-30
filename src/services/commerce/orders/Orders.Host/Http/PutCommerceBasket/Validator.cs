@@ -16,10 +16,15 @@ public sealed class PutCommerceBasketValidator : Validator<PutCommerceBasketRequ
         {
             _ = RuleFor(req => req.Selection!.OfferId).NotNull();
             _ = RuleFor(req => req.Selection!.AddOnCodes).NotNull();
-            _ = RuleForEach(req => req.Selection!.AddOnCodes).NotNull();
+            _ = RuleForEach(req => req.Selection!.AddOnCodes!).NotNull();
         });
         _ = When(
-            req => req.ExpectedRevision is null && req.Selection?.OfferId is not null,
+            req => req.Selection?.OfferId is not null && RejectsBeforeDispatch(req),
             () => _ = RuleFor(req => req.Selection!.OfferId).NotEmpty());
     }
+
+    private static bool RejectsBeforeDispatch(PutCommerceBasketRequest request) =>
+        request.ExpectedRevision is null
+        || (request.Selection is not null
+            && (request.Selection.AddOnCodes?.Any(static code => code is null) ?? true));
 }

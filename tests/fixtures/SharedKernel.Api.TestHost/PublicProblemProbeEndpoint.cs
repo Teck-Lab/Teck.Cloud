@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using FastEndpoints;
 using SharedKernel.Infrastructure.Http;
 using SharedKernel.Infrastructure.MultiTenancy;
@@ -26,6 +27,7 @@ public sealed class PublicProblemProbeEndpoint(PublicProblemProbeState state) : 
             case "dependency":
                 throw new PublicProblemDependencyException("fixture-dependency-private-marker");
             case "unexpected":
+                _ = Activity.Current?.SetTag("tenant.id", "fixture-tenant-private-marker");
                 throw new InvalidOperationException("fixture-unexpected-private-marker");
             case "payload-too-large":
                 throw new BadHttpRequestException("fixture-too-large-private-marker", StatusCodes.Status413PayloadTooLarge);
@@ -33,15 +35,7 @@ public sealed class PublicProblemProbeEndpoint(PublicProblemProbeState state) : 
                 throw new BadHttpRequestException("fixture-malformed-private-marker", StatusCodes.Status400BadRequest);
             case "cancel":
                 state.RecordEntered();
-                try
-                {
-                    await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
-                }
-                finally
-                {
-                    state.RecordCompleted();
-                }
-
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
                 return;
             case "auth-401-empty":
                 HttpContext.Response.Headers.WWWAuthenticate = "Bearer";

@@ -20,7 +20,26 @@ public static class SampleServiceHost
     /// <param name="args">Host configuration arguments.</param>
     /// <returns>The application ready to start.</returns>
     /// <exception cref="InvalidOperationException">A required setting is missing.</exception>
-    public static WebApplication Build(string[] args)
+    public static WebApplication Build(string[] args) => Build(args, configureServices: null, configureWolverine: null);
+
+    /// <summary>Builds the configured application with an isolated test hook for replacing foundational services.</summary>
+    /// <param name="args">Host configuration arguments.</param>
+    /// <param name="configureServices">An optional final registration callback used by isolated tests.</param>
+    /// <returns>The application ready to start.</returns>
+    /// <exception cref="InvalidOperationException">A required setting is missing.</exception>
+    public static WebApplication Build(string[] args, Action<IServiceCollection>? configureServices) =>
+        Build(args, configureServices, configureWolverine: null);
+
+    /// <summary>Builds the configured application with isolated service and pre-build Wolverine hooks.</summary>
+    /// <param name="args">Host configuration arguments.</param>
+    /// <param name="configureServices">An optional final registration callback used by isolated tests.</param>
+    /// <param name="configureWolverine">An optional pre-build Wolverine configuration callback used by isolated tests.</param>
+    /// <returns>The application ready to start.</returns>
+    /// <exception cref="InvalidOperationException">A required setting is missing.</exception>
+    public static WebApplication Build(
+        string[] args,
+        Action<IServiceCollection>? configureServices,
+        Action<WolverineOptions>? configureWolverine)
     {
         var builder = WebApplication.CreateBuilder(args);
         builder.AddFoundationHost();
@@ -59,7 +78,9 @@ public static class SampleServiceHost
                 ConfigureProfile(settings.Development);
                 ConfigureProfile(settings.Production);
             });
+            configureWolverine?.Invoke(options);
         });
+        configureServices?.Invoke(builder.Services);
 
         var app = builder.Build();
         _ = app.UseRouting();

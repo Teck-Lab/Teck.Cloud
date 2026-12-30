@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,6 +14,7 @@ using Xunit;
 namespace SharedKernel.Infrastructure.IntegrationTests;
 
 /// <summary>Verifies the opt-in public problem pipeline on real HTTP endpoints.</summary>
+[Collection(TelemetryGroup.Name)]
 public sealed class PublicProblemTests
 {
     /// <summary>Eligible operations map known and unexpected failures without exposing input or private details.</summary>
@@ -45,6 +48,7 @@ public sealed class PublicProblemTests
         unexpected.Content.Headers.ContentType?.MediaType.ShouldBe("application/problem+json");
         var body = await unexpected.Content.ReadAsStringAsync(ct).ConfigureAwait(true);
         body.ShouldNotContain("fixture-unexpected-private-marker", Case.Sensitive);
+        body.ShouldNotContain("fixture-tenant-private-marker", Case.Sensitive);
         body.ShouldNotContain("private-request-secret", Case.Sensitive);
         body.ShouldNotContain("private-query-secret", Case.Sensitive);
         string traceId;
@@ -87,10 +91,55 @@ public sealed class PublicProblemTests
         _ = await Should.ThrowAsync<OperationCanceledException>(() => request).ConfigureAwait(true);
 #pragma warning restore VSTHRD003
 #pragma warning disable VSTHRD003 // Test-owned probe signals are awaited under bounded deadlines.
-        await state.Completed.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(true);
+        var completion = await state.Completed.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(true);
 #pragma warning restore VSTHRD003
+        completion.StatusCode.ShouldBe(StatusCodes.Status499ClientClosedRequest);
+        completion.ResponseStarted.ShouldBeFalse();
         capture.Entries.Where(entry =>
             string.Equals(entry.Category, "SharedKernel.Infrastructure.Http.PublicProblemExceptionHandler", StringComparison.Ordinal)).ShouldBeEmpty();
+    }
+
+    /// <summary>The production Serilog enrichers do not attach tenant data to the unexpected-operation diagnostic.</summary>
+    /// <returns>The enriched diagnostic assertion task.</returns>
+    [Fact]
+    public async Task UnexpectedPublicOperationDiagnosticExcludesEnrichedTenantData()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var console = new StringWriter(CultureInfo.InvariantCulture);
+        var previous = Console.Out;
+        Console.SetOut(console);
+        try
+        {
+            await using var factory = new WebApplicationFactory<ProbeEndpoint>();
+            using var client = factory.CreateClient();
+            using var response = await client.GetAsync(new Uri("/public-problem-probe?mode=unexpected", UriKind.Relative), ct).ConfigureAwait(true);
+            response.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(true);
+            using var problem = JsonDocument.Parse(body);
+            var traceId = problem.RootElement.GetProperty("traceId").GetString() ?? string.Empty;
+            traceId.ShouldNotBeNullOrWhiteSpace();
+
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(10));
+            var output = console.ToString();
+            while (!output.Contains("Unhandled exception while serving a public operation", StringComparison.Ordinal)
+                || !output.Contains(traceId, StringComparison.Ordinal))
+            {
+                await Task.Delay(25, deadline.Token).ConfigureAwait(true);
+                output = console.ToString();
+            }
+
+            var line = output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Where(candidate => candidate.Contains("Unhandled exception while serving a public operation", StringComparison.Ordinal)
+                    && candidate.Contains(traceId, StringComparison.Ordinal))
+                .ShouldHaveSingleItem();
+            line.ShouldNotContain("fixture-tenant-private-marker", Case.Sensitive);
+            line.ShouldNotContain("TenantId", Case.Sensitive);
+        }
+        finally
+        {
+            Console.SetOut(previous);
+        }
     }
 
     /// <summary>Only matched, metadata-selected operations receive empty auth bodies or mapped failures.</summary>
@@ -146,6 +195,7 @@ public sealed class PublicProblemTests
         diagnostic.State.Keys.ShouldBe(["TraceId", "{OriginalFormat}"], ignoreOrder: true);
         diagnostic.Message.ShouldContain(traceId, Case.Sensitive);
         diagnostic.Message.ShouldNotContain("fixture-unexpected-private-marker", Case.Sensitive);
+        diagnostic.Message.ShouldNotContain("fixture-tenant-private-marker", Case.Sensitive);
         diagnostic.Message.ShouldNotContain("private-request-secret", Case.Sensitive);
         diagnostic.Message.ShouldNotContain("private-query-secret", Case.Sensitive);
     }

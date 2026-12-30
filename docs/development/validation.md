@@ -90,6 +90,12 @@ HTTP failure translation is an explicit, metadata-selected pipeline in
   [OrdersPublicProblemContract](../../src/services/commerce/orders/Orders.Host/Http/OrdersPublicProblemContract.cs),
   owns frozen response codes and JSON shape. Mark only eligible public business
   operations with the metadata; do not install global exception rewriting.
+- Metadata alone selects the pipeline; it does not install it. An existing
+  service must register `AddPublicProblemContract<TContract>()`, call
+  `UsePublicOperationStatusPages()` and `UsePublicOperationExceptionHandling()`
+  in its host pipeline before authentication and scope, and provide a contract
+  that maps its Application validation failures and public field names. The
+  generated endpoint and host templates include that wiring.
 
 Preserve these failure boundaries:
 

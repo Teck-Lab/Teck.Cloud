@@ -187,44 +187,50 @@ public sealed class OrdersMutationValidationTests(OrdersHarnessFixture fixture) 
     /// <summary>Putting a basket without a revision and with a blank offer reports both transport and value errors without dispatch.</summary>
     /// <returns>The combined basket validation assertion task.</returns>
     [Fact]
-    public async Task PutBasketMissingRevisionAndBlankOfferReportsBothErrors()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var harness = fixture.Harness;
-        var account = harness.Keycloak.CustomerA;
-        using var http = harness.Http();
-        var token = await harness.CustomerTokenAsync(account, ct).ConfigureAwait(true);
-        var before = await ReadMutationStateAsync(harness, account, ct).ConfigureAwait(true);
-        var body = new JsonObject
-        {
-            ["expectedRevision"] = null,
-            ["selection"] = new JsonObject
+    public Task PutBasketMissingRevisionAndBlankOfferReportsBothErrors() =>
+        AssertBasketRejectedWithoutDispatchAsync(
+            new JsonObject
             {
-                ["offerId"] = " ",
-                ["addOnCodes"] = new JsonArray(),
+                ["expectedRevision"] = null,
+                ["selection"] = new JsonObject
+                {
+                    ["offerId"] = " ",
+                    ["addOnCodes"] = new JsonArray(),
+                },
             },
-        };
-        var (response, work) = await harness.Store.ObserveAsync(
-            scope => http.SendAsync(
-                HttpMethod.Put,
-                "/v1/commerce/basket",
-                token,
-                body,
-                ct,
-                new Dictionary<string, string>(StringComparer.Ordinal) { [OrdersStoreObserver.RequestHeader] = scope }),
-            ct).ConfigureAwait(true);
-        response.Status.ShouldBe(HttpStatusCode.BadRequest, response.Body);
-        response.MediaType.ShouldBe("application/problem+json");
-        response.Code().ShouldBe(CommerceErrorCodes.InvalidRequest, response.Body);
-        using var problem = JsonDocument.Parse(response.Body);
-        var errors = problem.RootElement.GetProperty("errors").EnumerateArray().ToArray();
-        errors.Length.ShouldBe(2);
-        errors.Select(error => error.GetProperty("name").GetString()).ShouldContain("expectedRevision", StringComparer.Ordinal);
-        errors.Select(error => error.GetProperty("name").GetString()).ShouldContain("selection.offerId", StringComparer.Ordinal);
-        errors.ShouldAllBe(error => string.Equals(error.GetProperty("code").GetString(), CommerceErrorCodes.InvalidRequest, StringComparison.Ordinal));
-        work.Commands.ShouldBeEmpty();
-        (await ReadMutationStateAsync(harness, account, ct).ConfigureAwait(true)).ShouldBe(before);
-    }
+            ["expectedRevision", "selection.offerId"]);
+
+    /// <summary>A valid revision with a blank offer and null add-ons preserves both baseline diagnostics.</summary>
+    /// <returns>The combined basket validation assertion task.</returns>
+    [Fact]
+    public Task PutBasketValidRevisionBlankOfferAndNullAddOnsReportsBothErrors() =>
+        AssertBasketRejectedWithoutDispatchAsync(
+            new JsonObject
+            {
+                ["expectedRevision"] = 0,
+                ["selection"] = new JsonObject
+                {
+                    ["offerId"] = " ",
+                    ["addOnCodes"] = null,
+                },
+            },
+            ["selection.addOnCodes", "selection.offerId"]);
+
+    /// <summary>A transport-valid blank offer reports one Application validation error without duplicate dispatch validation.</summary>
+    /// <returns>The single basket validation assertion task.</returns>
+    [Fact]
+    public Task PutBasketValidTransportBlankOfferReportsSingleError() =>
+        AssertBasketRejectedWithoutDispatchAsync(
+            new JsonObject
+            {
+                ["expectedRevision"] = 0,
+                ["selection"] = new JsonObject
+                {
+                    ["offerId"] = " ",
+                    ["addOnCodes"] = new JsonArray(),
+                },
+            },
+            ["selection.offerId"]);
 
     /// <summary>The tenant-bound Orders bus validates before handler work and admits valid queries.</summary>
     /// <returns>The bus validation assertion task.</returns>
@@ -454,6 +460,35 @@ public sealed class OrdersMutationValidationTests(OrdersHarnessFixture fixture) 
         problem.RootElement.GetProperty("title").GetString().ShouldNotBeNullOrWhiteSpace();
         problem.RootElement.GetProperty("code").GetString().ShouldBe(CommerceErrorCodes.InvalidRequest);
         problem.RootElement.GetProperty("errors").GetArrayLength().ShouldBeGreaterThan(0);
+        (await ReadMutationStateAsync(harness, account, ct).ConfigureAwait(true)).ShouldBe(before);
+    }
+
+    private async Task AssertBasketRejectedWithoutDispatchAsync(JsonObject body, string[] expectedNames)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = fixture.Harness;
+        var account = harness.Keycloak.CustomerA;
+        using var http = harness.Http();
+        var token = await harness.CustomerTokenAsync(account, ct).ConfigureAwait(true);
+        var before = await ReadMutationStateAsync(harness, account, ct).ConfigureAwait(true);
+        var (response, work) = await harness.Store.ObserveAsync(
+            scope => http.SendAsync(
+                HttpMethod.Put,
+                "/v1/commerce/basket",
+                token,
+                body,
+                ct,
+                new Dictionary<string, string>(StringComparer.Ordinal) { [OrdersStoreObserver.RequestHeader] = scope }),
+            ct).ConfigureAwait(true);
+        response.Status.ShouldBe(HttpStatusCode.BadRequest, response.Body);
+        response.MediaType.ShouldBe("application/problem+json");
+        response.Code().ShouldBe(CommerceErrorCodes.InvalidRequest, response.Body);
+        using var problem = JsonDocument.Parse(response.Body);
+        var errors = problem.RootElement.GetProperty("errors").EnumerateArray().ToArray();
+        errors.Length.ShouldBe(expectedNames.Length, response.Body);
+        errors.Select(error => error.GetProperty("name").GetString()).ShouldBe(expectedNames, ignoreOrder: true);
+        errors.ShouldAllBe(error => string.Equals(error.GetProperty("code").GetString(), CommerceErrorCodes.InvalidRequest, StringComparison.Ordinal));
+        work.Commands.ShouldBeEmpty();
         (await ReadMutationStateAsync(harness, account, ct).ConfigureAwait(true)).ShouldBe(before);
     }
 }

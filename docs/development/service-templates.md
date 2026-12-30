@@ -93,10 +93,12 @@ bun run generate:query --name FindProduct --service Inventory --capability Produ
   `PublicOperationMetadata.Instance`, and generated hosts opt into the shared
   public problem pipeline with `SampleServicePublicProblemContract` so
   Application validation failures return `400 invalid_request`. Extend that
-  contract when adding service-specific error codes. Generated
-  `ServiceArchitectureTests` declares `ExternalEventConsumerNamespace` for
-  services that consume shared external events. Follow
-  [validation boundaries](validation.md).
+  contract when adding service-specific error codes. For an existing service,
+  install the shared public-problem pipeline and update its contract to support
+  the generated validation field names before adding the metadata; metadata
+  alone does not install translation. Generated `ServiceArchitectureTests`
+  declares `ExternalEventConsumerNamespace` for services that consume shared
+  external events. Follow [validation boundaries](validation.md).
 - Generated handlers deliberately return `Error.Failure` until implemented.
   Check actor ownership and use the validated tenant. Replace any
   `replace-resource` and `replace-scope` placeholders and provision matching

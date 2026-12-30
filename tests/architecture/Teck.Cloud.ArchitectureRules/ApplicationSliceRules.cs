@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using FluentValidation;
 using SharedKernel.Core.CQRS;
+using SharedKernel.Core.Events;
 using Xunit;
 
 namespace Teck.Cloud.ArchitectureRules;
@@ -156,6 +157,7 @@ public static class ApplicationSliceRules
             ? string.Equals(request.Namespace, validator.Namespace, StringComparison.Ordinal)
                 && IsFeatureNamespace(validator.Namespace!, applicationNamespace)
             : externalEventConsumerNamespace is not null
+                && typeof(IIntegrationEvent).IsAssignableFrom(request)
                 && IsInNamespace(validator.Namespace, externalEventConsumerNamespace);
 
     private static bool IsInNamespace(string? typeNamespace, string namespaceRoot) =>

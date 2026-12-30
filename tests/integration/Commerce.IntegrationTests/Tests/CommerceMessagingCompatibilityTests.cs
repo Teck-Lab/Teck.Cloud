@@ -261,6 +261,7 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
                 cancellationToken).ConfigureAwait(true);
             directory.Calls(tenantId).ShouldBe(successCallsBefore + 2);
             _ = stack.OrdersStoreReads.CorrelatedReads(readsBeforeSuccess, checkout.OrderId, CommerceStoreReadObserver.OrdersTable).ShouldHaveSingleItem();
+            await WaitInboxHandledAsync(stack, OrdersMessagingSchema, successId, cancellationToken).ConfigureAwait(true);
             (await DeadLetterJsonAsync(stack, successId, cancellationToken).ConfigureAwait(true)).ShouldBeNull();
             var snapshotAfterSuccess = await OrderSnapshotAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
             string.Equals(snapshotAfterSuccess, baselineSnapshot, StringComparison.Ordinal).ShouldBeFalse();
