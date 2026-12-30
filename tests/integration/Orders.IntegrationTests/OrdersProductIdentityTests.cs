@@ -26,6 +26,10 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
 {
     private const string TenantOrdersQuery = "?limit=100";
 
+    private const string JsonCatalogWithEmptyAddOns = """{"CommerceOrders":{"Catalog":{"Currency":"USD","Offers":[{"OfferId":"postgres-shared-monthly","ProductFamilyId":"postgresql","Tier":"shared","DisplayName":"PostgreSQL shared monthly","AmountMinor":"1000","AddOns":[]},{"OfferId":"postgres-dedicated-monthly","ProductFamilyId":"postgresql","Tier":"dedicated","DisplayName":"PostgreSQL dedicated monthly","AmountMinor":"3000","AddOns":[]}]}}}""";
+
+    private const string JsonCatalogWithEmptyOffers = """{"CommerceOrders":{"Catalog":{"Currency":"USD","Offers":[]}}}""";
+
     /// <summary>Generated registrations resolve on the real host with singleton identity, scoped separation and tenant routing.</summary>
     /// <returns>The registration and scope assertion task.</returns>
     [Fact]
@@ -907,6 +911,59 @@ public sealed class OrdersProductIdentityTests(OrdersHarnessFixture fixture) : I
         {
             using var restore = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             await harness.RestartOrdersAsync(harness.Arguments(), restore.Token).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>JSON empty-array catalog values start valid empty collections and preserve required-offer responses.</summary>
+    /// <returns>The JSON-backed startup regression assertion task.</returns>
+    [Fact]
+    public async Task JsonEmptyCatalogCollectionsStartAndKeepRequiredOfferRules()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = fixture.Harness;
+        var root = Directory.CreateTempSubdirectory("orders-json-catalog-");
+        try
+        {
+            var settings = Path.Combine(root.FullName, "appsettings.Testing.json");
+            var arguments = harness.Arguments()
+                .Where(static argument => !argument.StartsWith("--CommerceOrders:Catalog:", StringComparison.Ordinal))
+                .Append("--contentRoot=" + root.FullName)
+                .ToArray();
+
+            await File.WriteAllTextAsync(settings, JsonCatalogWithEmptyAddOns, ct).ConfigureAwait(true);
+            await harness.RestartOrdersAsync(arguments, ct).ConfigureAwait(true);
+            using var http = harness.Http();
+            var customer = await harness.CustomerTokenAsync(harness.Keycloak.CustomerA, ct).ConfigureAwait(true);
+            var catalog = await OrdersFlow.CatalogAsync(http, customer, ct).ConfigureAwait(true);
+            var offers = catalog["offers"]!.AsArray();
+            offers.Count.ShouldBe(2);
+            var shared = offers.Single(offer =>
+                string.Equals((string?)offer!["offerId"], CommerceTestConfiguration.SharedOfferId, StringComparison.Ordinal))!;
+            AssertOffer(shared, CommerceTestConfiguration.SharedOfferId, "shared", 1_000L);
+            shared["addOns"]!.AsArray().ShouldBeEmpty();
+            var dedicated = offers.Single(offer =>
+                string.Equals((string?)offer!["offerId"], CommerceTestConfiguration.DedicatedOfferId, StringComparison.Ordinal))!;
+            AssertOffer(dedicated, CommerceTestConfiguration.DedicatedOfferId, "dedicated", 3_000L);
+            dedicated["addOns"]!.AsArray().ShouldBeEmpty();
+
+            await File.WriteAllTextAsync(settings, JsonCatalogWithEmptyOffers, ct).ConfigureAwait(true);
+            await harness.RestartOrdersAsync(arguments, ct).ConfigureAwait(true);
+            var unavailable = await http.GetAsync("/v1/commerce/catalog", customer, ct).ConfigureAwait(true);
+            unavailable.Status.ShouldBe(HttpStatusCode.ServiceUnavailable, unavailable.Body);
+            unavailable.Code().ShouldBe(CommerceErrorCodes.DependencyUnavailable);
+            var staff = await harness.AdminTokenAsync(harness.Keycloak.StaffReadOnly, ct).ConfigureAwait(true);
+            var staffCatalog = await http.GetAsync(
+                "/v1/admin/commerce/tenants/" + harness.Keycloak.TenantOneId.ToString("D") + "/catalog",
+                staff,
+                ct).ConfigureAwait(true);
+            staffCatalog.Status.ShouldBe(HttpStatusCode.ServiceUnavailable, staffCatalog.Body);
+            staffCatalog.Code().ShouldBe(CommerceErrorCodes.DependencyUnavailable);
+        }
+        finally
+        {
+            using var restore = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await harness.RestartOrdersAsync(harness.Arguments(), restore.Token).ConfigureAwait(true);
+            root.Delete(recursive: true);
         }
     }
 

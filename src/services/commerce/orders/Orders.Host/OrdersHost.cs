@@ -171,7 +171,9 @@ public static class OrdersHost
         else
         {
             var offers = catalog.GetSection("Offers");
-            if (offers.Value is not null)
+
+            // JSON configuration represents an empty array as an empty-string value at the collection key.
+            if (offers.Value is { Length: > 0 })
             {
                 errors.Add(offers.Path + " must be a collection of objects, not a scalar value.");
             }
@@ -186,7 +188,7 @@ public static class OrdersHost
                     }
 
                     var addOns = offer.GetSection("AddOns");
-                    if (addOns.Value is not null)
+                    if (addOns.Value is { Length: > 0 })
                     {
                         errors.Add(addOns.Path + " must be a collection of objects, not a scalar value.");
                         continue;
