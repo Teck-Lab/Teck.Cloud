@@ -46,17 +46,11 @@ Before designing tests, read the relevant tests guidance below.
   and tests. For C# or build-policy changes, read [quality](docs/development/dotnet-quality.md);
   do not weaken analyzers or remove generated compilation inputs. Run
   bun run verify:dotnet-policy after changing packages, analyzers or C# policy.
-- Start RED/GREEN with the smallest useful test at the
-  [smallest real boundary](docs/testing/strategy.md). Verify assembled behavior where a
-  narrower test cannot prove it. [Coverage](docs/testing/coverage.md) is optional.
-  Run applicable tests and never skip assertions to conceal a regression.
 - Tenant-owned work requires validated scope; no default-tenant or global fallback.
   Never commit credentials, expose secrets in telemetry, or bypass ownership/auth.
 - Before asserting existing behavior, trace inherited contracts, callers,
   registrations and tests. Use [the verification gate](docs/development/agent-instructions.md#verify-a-contract-before-claiming-it-works)
   for foundation changes.
-- Run checks appropriate to the changed paths; report what actually passed and
-  what remains unverified. Empty target sets and documentation are not evidence.
 - For substantive behavior changes, use the [OpenSpec project guidance](openspec/config.yaml)
   to plan contracts and feasible verification before implementation. Confirm a
   proposed CI or runtime check can access its target artifact; CI-built images
@@ -67,6 +61,23 @@ Before designing tests, read the relevant tests guidance below.
 - Runtime agent roles and orchestration skills belong in the host/plugin.
   Maintain these scoped rules using [the instruction map](docs/development/agent-instructions.md).
 
+## Agent verification
+
+- Locally and on remote workers, run only affected unit, service integration
+  and frontend unit/component tests. Select [focused Nx targets](tests/AGENTS.md)
+  against the actual target branch. Keep required builds, lint, formatting,
+  security, contract and OpenSpec checks and Git hooks.
+- Start RED/GREEN at the [smallest real boundary](docs/testing/strategy.md).
+  Add or update tests for behavior that requires assembled or deployed proof.
+  Leave other suites to [CI](docs/delivery/ci.md), including architecture,
+  tooling, Aspire and Playwright E2E, Kubernetes/KIND and sandbox tests.
+  Run those outside CI only on explicit user request. Multica previews remain
+  available for interactive UI review independently of automated tests.
+- Report local results separately from CI evidence for the same revision.
+  Flag pending, skipped, manual or unselected checks as unverified. Never weaken
+  assertions or treat an empty selection as a pass. [Coverage](docs/testing/coverage.md)
+  is optional.
+
 ## Git and GitHub publication
 
 - **Multica agents** use `teck-agent[bot]` on both local and remote runtimes.
@@ -74,8 +85,14 @@ Before designing tests, read the relevant tests guidance below.
   Use Multica managed Git only for an assigned child branch targeting the
   recorded integration branch when branch rules permit. Use GitHub App MCP for
   PRs, parent and standalone publication, and approved child squash merges at
-  the reviewed SHA. For Product delivery, let Multica complete the issue when
-  all linked PRs merge.
+  the reviewed SHA. For Product delivery in this repository, only assigned
+  Coordination may enqueue an accepted final or standalone PR to `main`
+  through GitHub App MCP. Require independent approval on the exact head,
+  passing required checks and no outstanding hold. Within approved scope
+  no additional human approval is needed. Let Multica complete the issue
+  when all linked PRs merge.
+  Use [Teck.Cloud Project #6](https://github.com/orgs/Teck-Lab/projects/6)
+  (`PVT_kwDODGBztc4Bvs2r`) for Product Area and Sprint assignments.
 - **Local assistants outside Multica** may sign commits with the developer's
   local Git identity and publish using Git and `gh` only when the developer
   explicitly authorizes publication for the task. An existing login alone
@@ -84,6 +101,9 @@ Before designing tests, read the relevant tests guidance below.
 
 Within approved scope, routine corrections and target sync do not require
 another plan approval. A newer `main` alone does not invalidate review.
+For a confirmed Product ancestry conflict, follow
+[final PR recovery](docs/delivery/ci.md#final-pr-recovery) on the same issue.
+An equivalent replacement PR needs fresh review and CI, no new plan or sign-off.
 Independent reviewers with an assigned GitHub review identity submit their
 [PR verdict](docs/delivery/ci.md#independent-pr-reviews) on the reviewed commit.
 Never use the publisher's identity to approve its own work.

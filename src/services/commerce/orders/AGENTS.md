@@ -10,6 +10,6 @@ eligibility. Licensing owns signed license documents.
 - [Infrastructure](Orders.Infrastructure/AGENTS.md) implements storage and outbound calls.
 - [Host](Orders.Host/AGENTS.md) receives requests and runs workers.
 
-Run `tests/architecture/Commerce.ArchitectureTests` for service boundaries and
-`tests/integration/Orders.IntegrationTests` for the Orders host. Use
+Check CI for `tests/architecture/Commerce.ArchitectureTests` on service boundaries.
+Run `tests/integration/Orders.IntegrationTests` for the Orders host. Use
 `tests/integration/Commerce.IntegrationTests` for cross-service behavior.

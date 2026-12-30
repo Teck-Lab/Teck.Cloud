@@ -249,13 +249,8 @@ test("service images and backend tests run independently even with no affected t
 
 test("preview scripts, tooling tests and prose do not start backend or identity jobs", () => {
   for (const eventName of ["pull_request", "merge_group", "push"]) {
-    for (const file of [
-      "tools/steel-preview.mjs",
-      "tools/steel-viewer.mjs",
-      "tools/aspire-preview.test.mjs",
-      "tools/steel-viewer.test.mjs",
-      "tools/example.test.mjs",
-    ]) {
+    const scripts = ["tools/aspire-preview.mjs", "tools/aspire-preview.test.mjs"];
+    for (const file of [...scripts, "tools/example.test.mjs"]) {
       const plan = selectLanes([file, "docs/guide.md"], empty, "main", { eventName });
       assert.equal(plan.toolingOnly, true);
       assert.equal(plan.docsOnly, false);
@@ -265,12 +260,12 @@ test("preview scripts, tooling tests and prose do not start backend or identity 
   for (const file of [
     "tools/build-service-image.mjs",
     "tools/foo.mjs",
-    "tools/steel-preview-other.mjs",
+    "tools/aspire-preview-other.mjs",
     "src/shared/Thing.cs",
     "nx.json",
     "tools/ci-scope.mjs",
   ]) {
-    const plan = selectLanes(["tools/steel-preview.mjs", file], empty, "main", pr);
+    const plan = selectLanes(["tools/aspire-preview.mjs", file], empty, "main", pr);
     assert.equal(plan.toolingOnly, false);
     assert.equal(plan.backend, false);
   }
@@ -320,7 +315,7 @@ test("Nx test targets select only affected owners, including custom project name
 });
 
 test("a real project hit or uncertain deletion takes priority over a tooling shortcut", () => {
-  const files = ["tools/steel-preview.mjs"];
+  const files = ["tools/aspire-preview.mjs"];
   assert.equal(
     selectLanes(files, { ...empty, affectedProject: true }, "main", pr).toolingOnly,
     false,

@@ -5,7 +5,6 @@
     {
       "plugin": "./tools/nx-tooling.cjs",
       "options": {
-        "aspire-preview": ["tools/steel-preview.mjs", "tools/steel-viewer.mjs"],
         "ci-scope": [
           "tools/backend-tests.mjs",
           "tests/integration/**/*.csproj",
@@ -37,7 +36,6 @@
           "tools/gitleaks-range.mjs",
           ".github/workflows/security.yml"
         ],
-        "steel-preview": ["tools/aspire-preview.mjs", "tools/steel-viewer.mjs"],
         "verify-service-layout": ["templates/**/*"]
       }
     },

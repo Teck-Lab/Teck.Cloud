@@ -121,7 +121,11 @@ test("fingerprinting rejects a file replaced between open and read", (t) => {
   const open = fs.openSync;
   const hook = t.mock.method(fs, "openSync", (path, flags) => {
     const fd = open(path, flags);
-    if (path === file) fs.renameSync(replacement, file);
+    if (path === file) {
+      // Windows allows moving an open file but refuses to overwrite it in place.
+      if (process.platform === "win32") fs.renameSync(file, join(root, "original"));
+      fs.renameSync(replacement, file);
+    }
     return fd;
   });
   syncBuiltinESMExports();

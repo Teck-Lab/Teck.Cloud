@@ -57,6 +57,8 @@ test("the public entry only redirects to its assigned dashboard and keeps the to
     config.split("\n").filter((line) => line.includes("fixture")),
     ["   rewrite /__preview/login /login?t=fixture"],
   );
+  assert.doesNotMatch(config, /reverse_proxy unix/);
+  assert.deepEqual(config.match(/^https:\/\/[^ ]+/gm), ["https://auth-2.tecklab.dk"]);
   assert.match(config, /bind 127\.0\.0\.3/);
   assert.match(config, /handle \/c\/pay\/\*/);
   assert.match(config, /@enrollment path \/enroll \/enrolled/);
@@ -74,11 +76,13 @@ test("rejects foreign, insecure or malformed upstream data", () => {
   assert.throws(() => render(options, routes, "https://localhost:17000/"));
 });
 
-test("Steel adds local TLS only for its Commerce hosts and preserves the dashboard-only option", () => {
-  const options = preview("41010", "tecklab.dk", 2);
-  const config = render(options, routes, dashboard, true);
-  assert.match(config, /https:\/\/store-2\.tecklab\.dk, https:\/\/admin-2\.tecklab\.dk/);
-  assert.match(config, /reverse_proxy unix\/\/run\/teck-preview\/slot-2\.sock/);
-  assert.doesNotMatch(config, /-1\.tecklab|tls_insecure_skip_verify/);
-  assert.doesNotMatch(render(options, routes, dashboard), /reverse_proxy unix/);
+test("WARP uses an isolated private socket without public or legacy listeners", () => {
+  const id = "0123456789abcdef";
+  const config = render(preview("41000", "dev.tecklab.dk", id), routes, dashboard);
+  assert.match(config, /bind unix\/\/run\/teck-preview\/warp-0123456789abcdef\.sock/);
+  assert.match(config, /admin-api-0123456789abcdef\.dev\.tecklab\.dk/);
+  assert.doesNotMatch(config, /slot-|entry-|bind 127|preview\.tecklab\.dk|tls_insecure/);
+  assert.throws(() => preview("41000", "tecklab.dk", id));
+  assert.throws(() => preview("41000", "dev.tecklab.dk", 1));
+  assert.throws(() => preview("41000", "dev.tecklab.dk", "../evil"));
 });

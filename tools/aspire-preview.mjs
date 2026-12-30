@@ -7,7 +7,6 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { clearSteel, launchSteel } from "./steel-preview.mjs";
 
 const exec = promisify(execFile);
 const shared = "/run/teck-preview";
@@ -31,15 +30,15 @@ export async function reserve(scope = "teck-commerce-preview") {
 }
 
 export function preview(port, domain, id) {
+  const warp = domain === "dev.tecklab.dk" && typeof id === "string" && /^[a-f0-9]{16}$/.test(id);
   if (
     !/^[1-9]\d{3,4}$/.test(port) ||
     Number(port) > 65535 ||
-    domain !== "tecklab.dk" ||
-    ![1, 2].includes(id)
+    (!warp && (domain !== "tecklab.dk" || ![1, 2].includes(id)))
   ) {
     throw new Error("Expected the configured remote worker and an allocated Multica port.");
   }
-  return { id, port, host: (name) => `${name}-${id}.${domain}`, entry: `preview.${domain}` };
+  return { id, port, warp, host: (name) => `${name}-${id}.${domain}`, entry: `preview.${domain}` };
 }
 
 function upstream(value, secure = true) {
@@ -57,7 +56,7 @@ function upstream(value, secure = true) {
 
 // The dashboard sees the token only on the private hop. Access authenticates
 // the reviewer before the connector can reach either Unix socket.
-export function render({ id, port, host, entry }, routes, dashboard, steel = false) {
+export function render({ id, port, host, entry, warp }, routes, dashboard) {
   const url = new URL(dashboard);
   const dash = upstream(dashboard);
   const token = url.searchParams.get("t");
@@ -92,10 +91,14 @@ export function render({ id, port, host, entry }, routes, dashboard, steel = fal
   }
 }
 :8080 {
- bind unix//run/teck-preview/entry-${port}.sock|0660 unix//run/teck-preview/slot-${id}.sock|0660
+ ${
+   warp
+     ? `bind unix//run/teck-preview/warp-${id}.sock|0660`
+     : `bind unix//run/teck-preview/entry-${port}.sock|0660 unix//run/teck-preview/slot-${id}.sock|0660
  @open {
    host ${entry}
    path /${port}/
+ }`
  }
  @dashboard host ${host("aspire")}
  @auth host ${host("auth")}
@@ -103,8 +106,12 @@ export function render({ id, port, host, entry }, routes, dashboard, steel = fal
  @admin host ${host("admin")}
  @customer host ${host("api")}
  @staff host ${host("admin-api")}
- handle @open {
+ ${
+   warp
+     ? ""
+     : `handle @open {
    redir https://${host("aspire")}/__preview/login 302
+ }`
  }
  handle @dashboard {
    rewrite /__preview/login /login?t=${encodeURIComponent(token)}
@@ -140,21 +147,15 @@ export function render({ id, port, host, entry }, routes, dashboard, steel = fal
    respond 404
  }
 }
-https://${host("auth")} {
+${
+  warp
+    ? ""
+    : `https://${host("auth")} {
  bind 127.0.0.${id + 1}
  tls ${dir}/preview.crt ${dir}/preview.key
  ${auth}
-}
-${
-  steel
-    ? `${["store", "admin", "api", "admin-api", "aspire"].map((name) => `https://${host(name)}`).join(", ")} {
- bind 127.0.0.${id + 1}
- tls ${dir}/preview.crt ${dir}/preview.key
- reverse_proxy unix//run/teck-preview/slot-${id}.sock
 }`
-    : ""
-}
-`;
+}\n`;
 }
 
 async function dashboard() {
@@ -175,43 +176,51 @@ export function previewCertDirs(home, existing) {
   return [...new Set([trust, ...(existing || "/etc/ssl/certs").split(":")])].join(":");
 }
 
-// Keep children in Multica's foreground process group. Never pipe Aspire's
-// login URL, TLS paths, environment or generated Caddy configuration to issue logs.
-async function launch() {
-  const steel = process.argv.includes("--steel");
-  if (steel && !existsSync("/etc/teck/Dockerfile.steel"))
-    throw new Error("Deploy the Steel-enabled worker before selecting Live Preview.");
-  let browser;
+// Keep raw logs and dashboard credentials out of Multica.
+export async function launch(control) {
   const { MULTICA_PORT: port, TECK_PREVIEW_DOMAIN: domain } = process.env;
-  if (process.platform !== "linux" || !existsSync(shared))
+  if (!control && (process.argv.length > 2 || process.env.TECK_WARP_ENABLED === "1"))
+    throw new Error("Use a declared private Commerce environment.");
+  const remote = !control || control.remote;
+  if (remote && (process.platform !== "linux" || !existsSync(shared)))
     throw new Error("Run this environment on the full remote worker.");
-  const slot = await reserve();
-  const dir = mkdtempSync("/tmp/teck-preview-");
-  const env = {
-    ...process.env,
-    SSL_CERT_DIR: previewCertDirs(homedir(), process.env.SSL_CERT_DIR),
-    TECK_PREVIEW_RUN: dir,
-    TECK_PREVIEW_SLOT: String(slot.id),
-  };
+  const slot = control ?? (await reserve());
+  const dir = control?.dir ?? mkdtempSync("/tmp/teck-preview-");
+  const env = { ...process.env };
+  if (control) env.TECK_COMMERCE_CONTROL = dir;
+  if (remote) {
+    env.SSL_CERT_DIR = previewCertDirs(homedir(), process.env.SSL_CERT_DIR);
+    delete env.TECK_PREVIEW_IMAGE;
+    env.TECK_PREVIEW_RUN = dir;
+    env.TECK_PREVIEW_SLOT = String(slot.id);
+    // Keep the theme cache stable across launches of one checkout. Browser origins rotate.
+    if (control) env.TECK_PREVIEW_IMAGE = control.imageId;
+  }
   const children = new Set();
-  const lifecycle = new AbortController();
+  const lifecycle = control?.lifecycle ?? new AbortController();
   const { signal } = lifecycle;
   const stop = () => lifecycle.abort();
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
-  function start(command, args, stage, pipe = false) {
+  function start(command, args, stage) {
     signal.throwIfAborted();
-    console.log(stage);
+    if (control) control.report(stage);
+    else console.log(stage);
     const child = spawn(command, args, {
       env,
-      stdio: pipe ? ["pipe", "ignore", "ignore"] : "ignore",
+      stdio: "ignore",
     });
     children.add(child);
+    const terminate = () => child.kill("SIGTERM");
+    signal.addEventListener("abort", terminate, { once: true });
     const done = once(child, "exit")
       .then(([code]) => {
         if (code !== 0 && !signal.aborted) throw new Error(`${stage} failed (exit ${code}).`);
       })
-      .finally(() => children.delete(child));
+      .finally(() => {
+        signal.removeEventListener("abort", terminate);
+        children.delete(child);
+      });
     return done;
   }
   const fail = (error) => lifecycle.abort(error);
@@ -220,26 +229,28 @@ async function launch() {
     response.end();
   });
   try {
-    const options = preview(port, domain, slot.id);
+    const options = remote ? preview(port, control ? "dev.tecklab.dk" : domain, slot.id) : null;
     if (await dashboard())
       throw new Error("This checkout already has an AppHost. Reuse its environment.");
-    const { stdout } = await exec(
-      "docker",
-      ["network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"],
-      { timeout: 10000 },
-    );
-    env["Parameters__redis-advertised-host"] = stdout.trim();
-    await start(
-      "dotnet",
-      ["dev-certs", "https", "--trust"],
-      "Prepare HTTPS development certificate",
-    );
-    await start("bun", ["install", "--frozen-lockfile"], "Restore web dependencies");
-    await start(
-      "dotnet",
-      ["restore", "Teck.Cloud.slnx", "--locked-mode"],
-      "Restore .NET dependencies",
-    );
+    if (remote) {
+      const { stdout } = await exec(
+        "docker",
+        ["network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"],
+        { timeout: 10000 },
+      );
+      env["Parameters__redis-advertised-host"] = stdout.trim();
+      await start(
+        "dotnet",
+        ["dev-certs", "https", "--trust"],
+        "Prepare HTTPS development certificate",
+      );
+      await start("bun", ["install", "--frozen-lockfile"], "Restore web dependencies");
+      await start(
+        "dotnet",
+        ["restore", "Teck.Cloud.slnx", "--locked-mode"],
+        "Restore .NET dependencies",
+      );
+    }
     await start(
       "node",
       ["src/apps/keycloak-theme/image/build.mjs", "--if-changed"],
@@ -264,29 +275,43 @@ async function launch() {
     };
     const timeout = setTimeout(() => fail(new Error("Commerce startup timed out.")), 600000);
     timeout.unref();
-    await waitFor("routes");
-    const routes = JSON.parse(readFileSync(`${dir}/routes`, "utf8"));
-    const config = render(options, routes, await dashboard(), steel);
-    writeFileSync(`${dir}/Caddyfile`, config, { mode: 0o600, flag: "wx" });
-    start(
-      "caddy",
-      ["run", "--config", `${dir}/Caddyfile`, "--adapter", "caddyfile"],
-      "Connect preview routes",
-    ).then(() => fail(new Error("Preview router stopped.")), fail);
-    await waitFor("ready");
-    await waitForRoute(options, signal);
-    clearTimeout(timeout);
-    if (steel) {
-      browser = await launchSteel(options, routes.certificates, dir, start, fail, signal);
-      await waitForRoute(options, AbortSignal.any([signal, AbortSignal.timeout(15000)]), browser);
+    if (remote) {
+      await waitFor("routes");
+      const routes = JSON.parse(readFileSync(`${dir}/routes`, "utf8"));
+      const config = render(options, routes, await dashboard());
+      writeFileSync(`${dir}/Caddyfile`, config, { mode: 0o600, flag: "wx" });
+      start(
+        "caddy",
+        ["run", "--config", `${dir}/Caddyfile`, "--adapter", "caddyfile"],
+        "Connect preview routes",
+      ).then(() => fail(new Error("Preview router stopped.")), fail);
+      await waitFor("ready");
+      if (control) {
+        // Check the real wildcard TLS certificate and the dynamic route from inside the worker.
+        while (true) {
+          signal.throwIfAborted();
+          const response = await fetch(
+            `https://${options.host("auth")}/realms/commerce-admin/.well-known/openid-configuration`,
+            {
+              signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+              redirect: "manual",
+            },
+          ).catch(() => null);
+          await response?.body?.cancel();
+          if (response?.ok) break;
+          await delay(500, undefined, { signal });
+        }
+      } else await waitForRoute(options, signal);
     }
-    ready.listen(Number(port), "127.0.0.1");
-    await once(ready, "listening", { signal });
-    console.log(
-      steel
-        ? "Open Live Preview from Environments."
-        : "Commerce is ready. Open Aspire Dashboard from Environments.",
-    );
+    if (control) {
+      await waitFor("backend.ready");
+      control.ready();
+    } else {
+      ready.listen(Number(port), "127.0.0.1");
+      await once(ready, "listening", { signal });
+      console.log("Commerce is ready. Open Aspire Dashboard from Environments.");
+    }
+    clearTimeout(timeout);
     signal.throwIfAborted();
     await once(signal, "abort");
     signal.throwIfAborted();
@@ -298,47 +323,33 @@ async function launch() {
     stop();
     const pending = [...children].map(async (child) => {
       const done = once(child, "exit").catch(() => {});
-      child.stdin?.end();
-      child.kill("SIGTERM");
       const kill = setTimeout(() => child.kill("SIGKILL"), 8000);
       await done;
       clearTimeout(kill);
     });
     await Promise.all(pending);
-    if (browser) clearSteel(browser);
-    rmSync(dir, { recursive: true, force: true });
-    slot.close();
+    if (!control) {
+      rmSync(dir, { recursive: true, force: true });
+      slot.close();
+    } else if (remote) {
+      rmSync(`${shared}/warp-${slot.id}.sock`, { force: true });
+    }
   }
 }
 
-async function waitForRoute({ entry, port, host }, signal, browser) {
+async function waitForRoute({ entry, port, host }, signal) {
   // A stale socket file is not proof that this launch owns a working route.
   while (true) {
     signal.throwIfAborted();
     const connected = await new Promise((done) => {
       const probe = request(
         {
-          socketPath: `${shared}/${browser ? "browser" : "entry"}-${port}.sock`,
+          socketPath: `${shared}/entry-${port}.sock`,
           headers: { Host: entry },
-          path: browser ? `/${port}/browser/${browser}` : `/${port}/`,
+          path: `/${port}/`,
           signal,
         },
         (response) => {
-          if (browser) {
-            let html = "";
-            response.setEncoding("utf8");
-            response.on("data", (chunk) => {
-              html += chunk;
-            });
-            response.on("end", () =>
-              done(
-                response.statusCode === 200 &&
-                  html.includes(`wss://${entry}/${port}/v1/sessions/cast/${browser}`),
-              ),
-            );
-            response.on("error", () => done(false));
-            return;
-          }
           response.resume();
           done(
             response.statusCode === 302 &&
