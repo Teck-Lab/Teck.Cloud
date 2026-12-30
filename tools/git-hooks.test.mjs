@@ -27,7 +27,7 @@ test("pre-push uses Git's actual destination tip even for an explicit child refs
   assert.equal(pushBase(update(zero), head, "origin/integration/demo"), "origin/integration/demo");
 });
 
-test("first child push selects only a unique integration ancestor outside main", (t) => {
+test("first child push selects a unique integration ancestor with or without origin/main", (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "push-base-"));
   t.after(() => rmSync(cwd, { force: true, recursive: true }));
   const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -39,13 +39,11 @@ test("first child push selects only a unique integration ancestor outside main",
     return git("rev-parse", "HEAD");
   };
   const main = commit("main");
-  git("update-ref", "refs/remotes/origin/main", main);
-  git("update-ref", "refs/remotes/origin/integration/landed", main);
   const base = commit("parent");
   const child = commit("child");
   const first = update(zero, child);
   const resolve = (line = first, override) => pushBase(line, child, override, cwd);
-  assert.equal(resolve(), "origin/main");
+  assert.throws(() => resolve(), /Fetch origin\/main or set NX_BASE/);
   git("update-ref", "refs/remotes/origin/integration/admin", base);
   assert.equal(resolve(), base);
   assert.equal(resolve(first, "explicit"), "explicit");
@@ -53,6 +51,11 @@ test("first child push selects only a unique integration ancestor outside main",
   assert.equal(resolve(update(previous, child)), previous);
   git("update-ref", "refs/remotes/origin/integration/unrelated", commit("other"));
   assert.equal(resolve(), base);
+  git("update-ref", "refs/remotes/origin/integration/landed", main);
+  assert.throws(() => resolve(), /Fetch origin\/main or set NX_BASE/);
+  git("update-ref", "refs/remotes/origin/main", main);
+  assert.equal(resolve(), base);
+  assert.equal(pushBase(update(zero, main), main, undefined, cwd), "origin/main");
   git("update-ref", "refs/remotes/origin/integration/ambiguous", child);
   assert.equal(resolve(), "origin/main");
 });

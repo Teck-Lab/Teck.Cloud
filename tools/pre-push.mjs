@@ -1,9 +1,14 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-// A new child ref has no destination tip. Only narrow the check when one
-// fetched integration tip is in this child's history and still outside main.
+// Managed checkouts may fetch only the child and its integration branch.
+// Exclude landed integration tips whenever the main ref is available.
 function childBase(head, cwd) {
+  const main = "refs/remotes/origin/main";
+  const probe = spawnSync("git", ["show-ref", "--verify", "--quiet", main], { cwd });
+  if (probe.error) throw probe.error;
+  if (probe.status !== 0 && probe.status !== 1) throw new Error("Cannot check origin/main.");
+  const hasMain = probe.status === 0;
   const tips = execFileSync(
     "git",
     [
@@ -11,12 +16,14 @@ function childBase(head, cwd) {
       "--format=%(objectname)",
       "--count=2",
       `--merged=${head}`,
-      "--no-merged=refs/remotes/origin/main",
+      ...(hasMain ? [`--no-merged=${main}`] : []),
       "refs/remotes/origin/integration/",
     ],
     { cwd, encoding: "utf8" },
   ).trim();
-  return tips && !tips.includes("\n") ? tips : "origin/main";
+  if (tips && !tips.includes("\n")) return tips;
+  if (hasMain) return "origin/main";
+  throw new Error("No unique integration base. Fetch origin/main or set NX_BASE.");
 }
 
 // Git supplies the actual destination tip even for HEAD:refs/heads/agent/...,
