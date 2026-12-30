@@ -32,7 +32,8 @@ public sealed class ServiceArchitectureRuleTests
             infrastructureAssembly,
             hostAssembly,
             DomainNamespace,
-            ApplicationNamespace);
+            ApplicationNamespace,
+            "ArchitectureRuleFixtures.Valid.Application.Sales.EventHandlers.IntegrationEvents");
     }
 
     /// <summary>A compiled Domain-to-Application reference violates the inward dependency boundary.</summary>
@@ -109,6 +110,19 @@ public sealed class ServiceArchitectureRuleTests
             "ArchitectureRuleFixtures.Invalid.Domain"));
 
         Assert.Contains(nameof(InvalidServiceDomain.Order), failure.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>An external event validator outside the designated consumer area is rejected.</summary>
+    [Fact]
+    public void ExternalEventValidatorOutsideConsumerAreaIsRejected()
+    {
+        var invalidApplication = typeof(ArchitectureRuleFixtures.Invalid.Application.Sales.Queries.ExternalEventValidator).Assembly;
+        var failure = Assert.ThrowsAny<Exception>(() => ApplicationSliceRules.TypesShouldFollowVerticalSlices(
+            invalidApplication,
+            "ArchitectureRuleFixtures.Invalid.Application",
+            "ArchitectureRuleFixtures.Invalid.Application.Orders.EventHandlers.IntegrationEvents"));
+
+        Assert.Contains("ExternalEventValidator", failure.Message, StringComparison.Ordinal);
     }
 
     /// <summary>Authored types outside a capability feature namespace fail the slice convention.</summary>

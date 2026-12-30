@@ -354,12 +354,42 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
     }
 #pragma warning restore MA0051
 
+    /// <summary>Empty auth, unknown routes and health keep their transport responses alongside public problems.</summary>
+    /// <returns>The transport-shape assertion task.</returns>
+    [Fact]
+    public async Task AuthChallengesAndUnknownRoutesKeepTheirTransportShape()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        using var orders = new CommerceHttp(stack.OrdersHttpAddress);
+        using var challenge = await orders.Client.GetAsync("/v1/commerce/orders", cancellationToken).ConfigureAwait(true);
+        challenge.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        challenge.Headers.WwwAuthenticate.ShouldNotBeEmpty();
+        var challengeBody = await challenge.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(true);
+        using (var problem = JsonDocument.Parse(challengeBody))
+        {
+            problem.RootElement.GetProperty("status").GetInt32().ShouldBe(401);
+            problem.RootElement.GetProperty("code").GetString().ShouldBe(CommerceErrorCodes.Unauthenticated);
+        }
+
+        using var missing = await orders.Client.GetAsync("/v1/commerce/not-a-route", cancellationToken).ConfigureAwait(true);
+        missing.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await missing.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(true)).ShouldBeEmpty();
+
+        using var health = await orders.Client.GetAsync("/health/live", cancellationToken).ConfigureAwait(true);
+        health.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
     private static void AssertSanitizedUnavailable(ApiResponse response, string because)
     {
         response.Status.ShouldBe(HttpStatusCode.ServiceUnavailable, because + " " + response.Body);
         response.MediaType.ShouldBe("application/problem+json", because);
         response.IsProblem().ShouldBeTrue(because + " must return Problem Details");
         response.Code().ShouldBe(CommerceErrorCodes.DependencyUnavailable, because);
+        using var problem = JsonDocument.Parse(response.Body);
+        problem.RootElement.GetProperty("status").GetInt32().ShouldBe(503, because);
+        problem.RootElement.GetProperty("type").GetString().ShouldNotBeNullOrWhiteSpace(because);
+        problem.RootElement.GetProperty("title").GetString().ShouldNotBeNullOrWhiteSpace(because);
         response.Body.ShouldNotContain("fixture-directory-failure", Case.Insensitive);
         response.Body.ShouldNotContain("fixture-directory-unavailable", Case.Insensitive);
         response.Body.ShouldNotContain("fixture-cache-failure", Case.Insensitive);

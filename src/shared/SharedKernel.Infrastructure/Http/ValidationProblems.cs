@@ -28,10 +28,26 @@ public static class ValidationProblems
             .Select(error => new ValidationError { Name = "request", Code = error.Code, Reason = error.Description }));
     }
 
-    internal static ProblemDetails FromRequest(IEnumerable<ValidationFailure> failures, int status) =>
-        Create(InvalidRequest, status, failures.Select(ToPublicError)).ProblemDetails;
+    /// <summary>Includes public validation errors produced by a Wolverine-dispatched message validator.</summary>
+    /// <param name="failures">The validator failures to expose using the public contract.</param>
+    /// <param name="mapPropertyPath">Optional adapter translation from message property paths to public wire names.</param>
+    /// <param name="code">The public problem code.</param>
+    /// <param name="status">The HTTP status of the operation's validation failure.</param>
+    /// <returns>Problem Details with a list of validation errors.</returns>
+    public static ProblemHttpResult FromValidationFailures(
+        IEnumerable<ValidationFailure> failures,
+        Func<string, string>? mapPropertyPath = null,
+        string code = InvalidRequest,
+        int status = StatusCodes.Status400BadRequest)
+    {
+        ArgumentNullException.ThrowIfNull(failures);
+        return Create(code, status, failures.Select(failure => ToPublicError(failure, mapPropertyPath)));
+    }
 
-    private static ValidationError ToPublicError(ValidationFailure failure)
+    internal static ProblemDetails FromRequest(IEnumerable<ValidationFailure> failures, int status) =>
+        FromValidationFailures(failures, status: status).ProblemDetails;
+
+    private static ValidationError ToPublicError(ValidationFailure failure, Func<string, string>? mapPropertyPath)
     {
         // Only use paths supplied by FluentValidation rules. Binder failures can
         // contain caller-controlled JSON paths, private values or exception text.
@@ -40,6 +56,11 @@ public static class ValidationProblems
         if (failure.FormattedMessagePlaceholderValues?.TryGetValue("PropertyPath", out var value) == true
             && value is string { Length: > 0 } path)
         {
+            if (mapPropertyPath is not null && mapPropertyPath(path) is { Length: > 0 } mapped)
+            {
+                path = mapped;
+            }
+
             name = path.Contains('-', StringComparison.Ordinal)
                 ? path
                 : string.Join('.', path.Split('.').Select(JsonNamingPolicy.CamelCase.ConvertName));

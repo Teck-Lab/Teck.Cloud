@@ -14,14 +14,14 @@ public static class TenantMessageMiddleware
     /// <param name="context">Wolverine message context.</param>
     /// <param name="cancellationToken">Delivery cancellation.</param>
     /// <returns>The validation task.</returns>
-    /// <exception cref="InvalidOperationException">The tenant scope or its resolver is invalid.</exception>
+    /// <exception cref="TenantMessageScopeException">The tenant scope is missing, inactive or inconsistent.</exception>
     public static async Task BeforeAsync(Envelope envelope, OperationContext operation, ITenantDirectory directory, IMessageContext context, CancellationToken cancellationToken)
     {
         if (envelope.Message is not ITenantMessage message || message is IGlobalMessage || string.IsNullOrWhiteSpace(message.TenantId) || WolverineTenant.IsUnspecified(message.TenantId)
             || WolverineTenant.IsUnspecified(context.TenantId) || !string.Equals(context.TenantId, message.TenantId, StringComparison.Ordinal)
             || !await directory.IsActiveAsync(message.TenantId, cancellationToken).ConfigureAwait(false))
         {
-            throw new InvalidOperationException("Message tenant scope is missing, inactive or inconsistent.");
+            throw new TenantMessageScopeException("Message tenant scope is missing, inactive or inconsistent.");
         }
 
         operation.Initialize(DataScope.ForTenant(message.TenantId));

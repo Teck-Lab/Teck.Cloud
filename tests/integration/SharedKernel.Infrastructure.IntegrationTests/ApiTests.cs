@@ -36,6 +36,9 @@ public sealed class ApiTests(ApiApp app) : TestBase<ApiApp>
         document.RootElement.GetProperty("paths").TryGetProperty("/probe", out _).ShouldBeTrue();
         using var scalar = await client.GetAsync(new Uri("/scalar/v1", UriKind.Relative), cancellation).ConfigureAwait(true);
         scalar.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var missing = await client.GetAsync(new Uri("/v1/not-a-route", UriKind.Relative), cancellation).ConfigureAwait(true);
+        missing.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await missing.Content.ReadAsStringAsync(cancellation).ConfigureAwait(true)).ShouldBeEmpty();
     }
 
     /// <summary>Malformed input cannot turn binder diagnostics into public validation messages.</summary>

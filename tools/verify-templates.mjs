@@ -84,6 +84,27 @@ try {
     ],
     root,
   );
+  for (const [name, method, scope] of [
+    ["ReplaceProduct", "PUT", "replace"],
+    ["PatchProduct", "PATCH", "update"],
+    ["DeleteProduct", "DELETE", "delete"],
+  ]) {
+    instantiate(
+      [
+        "endpoint",
+        "--name",
+        name,
+        ...owner,
+        "--method",
+        method,
+        "--resource",
+        "products",
+        "--scope",
+        scope,
+      ],
+      root,
+    );
+  }
   instantiate(["command", "--name", "ArchiveProduct", ...owner], root);
   instantiate(["query", "--name", "FindProduct", ...owner], root);
   assert.deepEqual(validateServiceLayout(root), []);
@@ -122,13 +143,35 @@ try {
     },
   );
   const registry = read("Internal/Generated/WolverineHandlers/GeneratedHandlerRegistry.cs");
-  for (const type of [
-    "CreateProductCommand",
-    "GetProductQuery",
-    "ArchiveProductCommand",
-    "FindProductQuery",
-  ])
-    assert.ok(registry.includes(`${type}Handler`), type);
+  const handlerDirectory = path.join(root, host, "Internal/Generated/WolverineHandlers");
+  const generatedHandlers = fs
+    .readdirSync(handlerDirectory)
+    .filter((file) => file.endsWith(".cs"))
+    .map((file) => fs.readFileSync(path.join(handlerDirectory, file), "utf8"))
+    .join("\n");
+  for (const [feature, type] of [
+    ["CreateProduct", "Command"],
+    ["GetProduct", "Query"],
+    ["ReplaceProduct", "Command"],
+    ["PatchProduct", "Command"],
+    ["DeleteProduct", "Command"],
+    ["ArchiveProduct", "Command"],
+    ["FindProduct", "Query"],
+  ]) {
+    const messageType = `${feature}${type}`;
+    assert.ok(registry.includes(`${messageType}Handler`), messageType);
+    assert.ok(generatedHandlers.includes(`_validatorOf${messageType}`), messageType);
+    const applicationValidator = path.join(
+      root,
+      "src/services/warehouse/inventory/Inventory.Application/Products/Features",
+      feature,
+      "V1",
+      `${messageType}Validator.cs`,
+    );
+    assert.ok(fs.existsSync(applicationValidator), messageType);
+    const hostValidator = path.join(root, host, "Http", feature, "Validator.cs");
+    assert.ok(!fs.existsSync(hostValidator), messageType);
+  }
   dotnet("restore", "Teck.Cloud.slnx", "--locked-mode");
   dotnet("build", "Teck.Cloud.slnx", "--no-restore", "-c", "Release");
   for (const project of projects)

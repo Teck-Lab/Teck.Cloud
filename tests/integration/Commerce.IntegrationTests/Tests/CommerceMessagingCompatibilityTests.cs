@@ -1,6 +1,9 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Commerce.IntegrationTests.Infrastructure;
+using RabbitMQ.Client;
+using SharedKernel.Infrastructure.MultiTenancy;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
 using Wolverine.Util;
@@ -123,6 +126,305 @@ public sealed class CommerceMessagingCompatibilityTests(CommerceKeycloakFixture 
         finally
         {
             await RestoreStackAsync(stack, capture).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>Poison, inactive-tenant, transient and replay facts keep durable broker outcomes exact.</summary>
+    /// <returns>The durable consumer-boundary assertion task.</returns>
+#pragma warning disable MA0051 // The isolated broker scenario shares one controllable directory and one committed order.
+    [Fact]
+    public async Task BrokerValidationRetriesAndDeadLettersPreserveCommittedFacts()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var directory = new ControllableTenantDirectory();
+        await using var stack = await CommerceStack.StartAsync(
+            keycloak,
+            cancellationToken,
+            tenantDirectoryOverride: directory).ConfigureAwait(true);
+        var customerToken = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffFull, cancellationToken).ConfigureAwait(true);
+        using var orders = new CommerceHttp(stack.OrdersHttpAddress);
+        var capture = await CommerceMessageCapture.StartAsync(stack, cancellationToken).ConfigureAwait(true);
+        try
+        {
+            var checkout = await ActivateDirectAsync(
+                stack,
+                orders,
+                keycloak,
+                customerToken,
+                staffToken,
+                cancellationToken).ConfigureAwait(true);
+            var tenantId = keycloak.CustomerA.TenantId;
+            var desiredRevision = await CommerceFlow.DesiredRevisionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+            var state = await CaptureMatchingEventAsync(
+                capture,
+                orders: false,
+                capture.StateQueue,
+                CommerceMessaging.LicenseState,
+                typeof(LicenseStateEvent),
+                payload => PayloadGuid(payload, "tenantId") == tenantId
+                    && PayloadGuid(payload, "orderId") == checkout.OrderId
+                    && PayloadUInt(payload, "desiredRevision") == desiredRevision
+                    && string.Equals(payload["state"]?.GetValue<string>(), CommerceMessaging.ActiveState, StringComparison.Ordinal),
+                "The fixture active state envelope was not captured.",
+                cancellationToken).ConfigureAwait(true);
+            var template = ParsePayload(state.Broker);
+            await WaitOrdersOutboxEmptyAsync(stack, cancellationToken).ConfigureAwait(true);
+            var baselineSnapshot = await OrderSnapshotAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+            var baselineDirectoryCalls = directory.Calls(tenantId);
+            var tenantTwoCalls = directory.Calls(keycloak.TenantTwoId);
+
+            // 1. Malformed but decodable payload: validator rejects before handler reads or writes.
+            var malformedPayload = template.DeepClone().AsObject();
+            malformedPayload["messageId"] = Guid.NewGuid().ToString("D");
+            malformedPayload["state"] = "malformed-secret-state-marker";
+            var malformedId = PayloadGuid(malformedPayload, "messageId");
+            var readsBeforeMalformed = stack.OrdersStoreReads.Sequence;
+            await PublishStateAsync(stack, malformedId, tenantId, malformedPayload, cancellationToken).ConfigureAwait(true);
+            var malformedRow = await WaitDeadLetterRowAsync(stack, malformedId, cancellationToken).ConfigureAwait(true);
+            AssertDeadLetterRow(malformedRow, malformedId, "FluentValidation.ValidationException", tenantId, checkout.OrderId, "malformed-secret-state-marker");
+            directory.Calls(tenantId).ShouldBe(baselineDirectoryCalls + 1);
+            stack.OrdersStoreReads.CorrelatedReads(readsBeforeMalformed, checkout.OrderId, CommerceStoreReadObserver.OrdersTable).ShouldBeEmpty();
+            (await OrderSnapshotAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(baselineSnapshot);
+            await AssertOrdersOutboxEmptyAsync(stack, cancellationToken).ConfigureAwait(true);
+            var tenantOneCallsAfterMalformed = directory.Calls(tenantId);
+
+            // 2. Inactive tenant is permanent: one attempt, no loop, no handler read or write.
+            directory.SetInactive(keycloak.TenantTwoId);
+            var inactivePayload = template.DeepClone().AsObject();
+            inactivePayload["messageId"] = Guid.NewGuid().ToString("D");
+            inactivePayload["tenantId"] = keycloak.TenantTwoId.ToString("D");
+            var inactiveId = PayloadGuid(inactivePayload, "messageId");
+            var readsBeforeInactive = stack.OrdersStoreReads.Sequence;
+            await PublishStateAsync(stack, inactiveId, keycloak.TenantTwoId, inactivePayload, cancellationToken).ConfigureAwait(true);
+            var inactiveRow = await WaitDeadLetterRowAsync(stack, inactiveId, cancellationToken).ConfigureAwait(true);
+            AssertDeadLetterRow(
+                inactiveRow,
+                inactiveId,
+                "SharedKernel.Infrastructure.Messaging.TenantMessageScopeException",
+                keycloak.TenantTwoId,
+                checkout.OrderId);
+            directory.Calls(keycloak.TenantTwoId).ShouldBe(tenantTwoCalls + 1);
+            stack.OrdersStoreReads.CorrelatedReads(readsBeforeInactive, checkout.OrderId, CommerceStoreReadObserver.OrdersTable).ShouldBeEmpty();
+            (await OrderSnapshotAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(baselineSnapshot);
+
+            // 3. Mismatched envelope tenant is permanent before directory or business work.
+            var mismatchPayload = template.DeepClone().AsObject();
+            mismatchPayload["messageId"] = Guid.NewGuid().ToString("D");
+            mismatchPayload["tenantId"] = keycloak.TenantTwoId.ToString("D");
+            var mismatchId = PayloadGuid(mismatchPayload, "messageId");
+            var readsBeforeMismatch = stack.OrdersStoreReads.Sequence;
+            await PublishStateAsync(stack, mismatchId, tenantId, mismatchPayload, cancellationToken).ConfigureAwait(true);
+            var mismatchRow = await WaitDeadLetterRowAsync(stack, mismatchId, cancellationToken).ConfigureAwait(true);
+            AssertDeadLetterRow(
+                mismatchRow,
+                mismatchId,
+                "SharedKernel.Infrastructure.Messaging.TenantMessageScopeException",
+                keycloak.TenantTwoId,
+                checkout.OrderId);
+            directory.Calls(tenantId).ShouldBe(tenantOneCallsAfterMalformed);
+            directory.Calls(keycloak.TenantTwoId).ShouldBe(tenantTwoCalls + 1);
+            stack.OrdersStoreReads.CorrelatedReads(readsBeforeMismatch, checkout.OrderId, CommerceStoreReadObserver.OrdersTable).ShouldBeEmpty();
+            (await OrderSnapshotAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(baselineSnapshot);
+
+            // 4. Valid replayed equivalent state is accepted and remains a no-op.
+            var replayPayload = template.DeepClone().AsObject();
+            replayPayload["messageId"] = Guid.NewGuid().ToString("D");
+            var replayId = PayloadGuid(replayPayload, "messageId");
+            await PublishStateAsync(stack, replayId, tenantId, replayPayload, cancellationToken).ConfigureAwait(true);
+            await WaitInboxHandledAsync(stack, OrdersMessagingSchema, replayId, cancellationToken).ConfigureAwait(true);
+            (await OrderSnapshotAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(baselineSnapshot);
+            await AssertOrdersOutboxEmptyAsync(stack, cancellationToken).ConfigureAwait(true);
+            (await DeadLetterJsonAsync(stack, replayId, cancellationToken).ConfigureAwait(true)).ShouldBeNull();
+
+            // 5. Recognized transient failure recovers after two attempts, with one handler read and no failed-attempt write.
+            var currentLicenseRevision = checked((uint)await Db.ScalarAsync(
+                stack.Postgres.Orders.ConnectionString,
+                """SELECT "LicenseRevision" FROM orders."Orders" WHERE "Id" = $1""",
+                cancellationToken,
+                checkout.OrderId).ConfigureAwait(true));
+            var successPayload = ActivePayloadWithLicenseRevision(template, checkout.OrderId, currentLicenseRevision + 100u);
+            var successId = PayloadGuid(successPayload, "messageId");
+            directory.FailNext(tenantId, 1, static () => new IOException("fixture-transient-io"));
+            var successCallsBefore = directory.Calls(tenantId);
+            var readsBeforeSuccess = stack.OrdersStoreReads.Sequence;
+            await PublishStateAsync(stack, successId, tenantId, successPayload, cancellationToken).ConfigureAwait(true);
+            await BoundedWait.UntilAsync(
+                async probe => await Db.ScalarAsync(
+                    stack.Postgres.Orders.ConnectionString,
+                    """SELECT "LicenseRevision" FROM orders."Orders" WHERE "Id" = $1""",
+                    probe,
+                    checkout.OrderId).ConfigureAwait(false) == currentLicenseRevision + 100u,
+                TimeSpan.FromSeconds(30),
+                "Orders did not recover the transient license-state failure.",
+                cancellationToken).ConfigureAwait(true);
+            directory.Calls(tenantId).ShouldBe(successCallsBefore + 2);
+            _ = stack.OrdersStoreReads.CorrelatedReads(readsBeforeSuccess, checkout.OrderId, CommerceStoreReadObserver.OrdersTable).ShouldHaveSingleItem();
+            (await DeadLetterJsonAsync(stack, successId, cancellationToken).ConfigureAwait(true)).ShouldBeNull();
+            var snapshotAfterSuccess = await OrderSnapshotAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+            string.Equals(snapshotAfterSuccess, baselineSnapshot, StringComparison.Ordinal).ShouldBeFalse();
+            await AssertOrdersOutboxEmptyAsync(stack, cancellationToken).ConfigureAwait(true);
+
+            // 6. Exhausting the bounded transient policy dead-letters after exactly three attempts, with no handler work.
+            var exhaustionPayload = ActivePayloadWithLicenseRevision(template, checkout.OrderId, currentLicenseRevision + 100u);
+            exhaustionPayload["licenseRevision"] = currentLicenseRevision + 200u;
+            var exhaustionId = PayloadGuid(exhaustionPayload, "messageId");
+            directory.FailNext(tenantId, 3, static () => new TenantDirectoryUnavailableException("fixture-transient-exhausted"));
+            var exhaustionCallsBefore = directory.Calls(tenantId);
+            var readsBeforeExhaustion = stack.OrdersStoreReads.Sequence;
+            var snapshotBeforeExhaustion = await OrderSnapshotAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+            await PublishStateAsync(stack, exhaustionId, tenantId, exhaustionPayload, cancellationToken).ConfigureAwait(true);
+            var exhaustionRow = await WaitDeadLetterRowAsync(stack, exhaustionId, cancellationToken).ConfigureAwait(true);
+            AssertDeadLetterRow(
+                exhaustionRow,
+                exhaustionId,
+                "SharedKernel.Infrastructure.MultiTenancy.TenantDirectoryUnavailableException",
+                tenantId,
+                checkout.OrderId);
+            directory.Calls(tenantId).ShouldBe(exhaustionCallsBefore + 3);
+            stack.OrdersStoreReads.CorrelatedReads(readsBeforeExhaustion, checkout.OrderId, CommerceStoreReadObserver.OrdersTable).ShouldBeEmpty();
+            (await OrderSnapshotAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(snapshotBeforeExhaustion);
+            await AssertOrdersOutboxEmptyAsync(stack, cancellationToken).ConfigureAwait(true);
+
+            // The dead letter does not loop when the listener later processes a normal message.
+            var sentinelPayload = template.DeepClone().AsObject();
+            sentinelPayload["messageId"] = Guid.NewGuid().ToString("D");
+            sentinelPayload["licenseRevision"] = currentLicenseRevision + 100u;
+            var sentinelId = PayloadGuid(sentinelPayload, "messageId");
+            var sentinelCallsBefore = directory.Calls(tenantId);
+            await PublishStateAsync(stack, sentinelId, tenantId, sentinelPayload, cancellationToken).ConfigureAwait(true);
+            await WaitInboxHandledAsync(stack, OrdersMessagingSchema, sentinelId, cancellationToken).ConfigureAwait(true);
+            directory.Calls(tenantId).ShouldBe(sentinelCallsBefore + 1);
+            _ = (await DeadLetterJsonAsync(stack, exhaustionId, cancellationToken).ConfigureAwait(true)).ShouldNotBeNull();
+            (await OrderSnapshotAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true)).ShouldBe(snapshotBeforeExhaustion);
+        }
+        finally
+        {
+            await capture.DisposeAsync().ConfigureAwait(true);
+        }
+    }
+#pragma warning restore MA0051
+
+    private static JsonObject ActivePayloadWithLicenseRevision(JsonObject template, Guid orderId, uint licenseRevision)
+    {
+        var payload = template.DeepClone().AsObject();
+        payload["messageId"] = Guid.NewGuid().ToString("D");
+        payload["orderId"] = orderId.ToString("D");
+        payload["licenseRevision"] = licenseRevision;
+        return payload;
+    }
+
+    private static async Task PublishStateAsync(
+        CommerceStack stack,
+        Guid envelopeId,
+        Guid tenantHeader,
+        JsonObject payload,
+        CancellationToken cancellationToken)
+    {
+        var connection = await new ConnectionFactory { Uri = stack.Rabbit.Uri }
+            .CreateConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var connectionLifetime = connection.ConfigureAwait(false);
+        var channel = await connection.CreateChannelAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        await using var channelLifetime = channel.ConfigureAwait(false);
+        var properties = new BasicProperties
+        {
+            MessageId = envelopeId.ToString("D"),
+            ContentType = "application/json",
+            Type = typeof(LicenseStateEvent).ToMessageTypeName(),
+            Headers = new Dictionary<string, object?>(StringComparer.Ordinal) { ["tenant-id"] = tenantHeader.ToString("D") },
+            Persistent = true,
+        };
+        await channel.BasicPublishAsync(
+            string.Empty,
+            CommerceMessaging.LicenseState,
+            mandatory: true,
+            properties,
+            JsonSerializer.SerializeToUtf8Bytes(payload),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private static Task WaitOrdersOutboxEmptyAsync(CommerceStack stack, CancellationToken cancellationToken) =>
+        BoundedWait.UntilAsync(
+            async probe => await Db.ScalarAsync(
+                stack.Postgres.Orders.ConnectionString,
+                "SELECT count(*) FROM orders_messaging.wolverine_outgoing_envelopes",
+                probe).ConfigureAwait(false) == 0,
+            TimeSpan.FromSeconds(30),
+            "The Orders outbox did not drain before the broker scenario.",
+            cancellationToken);
+
+    private static async Task AssertOrdersOutboxEmptyAsync(CommerceStack stack, CancellationToken cancellationToken)
+    {
+        var count = await Db.ScalarAsync(
+            stack.Postgres.Orders.ConnectionString,
+            "SELECT count(*) FROM orders_messaging.wolverine_outgoing_envelopes",
+            cancellationToken).ConfigureAwait(false);
+        count.ShouldBe(0, "A rejected, failed or replay license-state delivery must not emit an outbox event.");
+    }
+
+    private static Task<string?> OrderSnapshotAsync(CommerceStack stack, Guid orderId, CancellationToken cancellationToken) => Db.TextAsync(
+        stack.Postgres.Orders.ConnectionString,
+        """SELECT to_jsonb(o)::text FROM orders."Orders" AS o WHERE o."Id" = $1""",
+        cancellationToken,
+        orderId);
+
+    private static async Task<string> WaitDeadLetterRowAsync(CommerceStack stack, Guid envelopeId, CancellationToken cancellationToken)
+    {
+        string? row = null;
+        await BoundedWait.UntilAsync(
+            async probe =>
+            {
+                row = await DeadLetterJsonAsync(stack, envelopeId, probe).ConfigureAwait(false);
+                return row is not null;
+            },
+            TimeSpan.FromSeconds(30),
+            "The broker delivery did not reach the durable Orders dead-letter store: " + envelopeId.ToString("D"),
+            cancellationToken).ConfigureAwait(false);
+        return row ?? throw new InvalidOperationException("The dead-letter row disappeared before assertion.");
+    }
+
+    private static Task<string?> DeadLetterJsonAsync(CommerceStack stack, Guid envelopeId, CancellationToken cancellationToken)
+    {
+        const string query =
+            "SELECT jsonb_build_object(" +
+            "'id', id, 'message_type', message_type, 'source', source, 'exception_type', exception_type, " +
+            "'exception_message', exception_message, 'body_text', encode(body, 'escape'))::text " +
+            "FROM orders_messaging.wolverine_dead_letters WHERE id = $1";
+        return Db.TextAsync(stack.Postgres.Orders.ConnectionString, query, cancellationToken, envelopeId);
+    }
+
+    private static void AssertDeadLetterRow(
+        string row,
+        Guid envelopeId,
+        string exceptionType,
+        Guid? tenantId = null,
+        Guid? orderId = null,
+        string? forbiddenPayloadMarker = null)
+    {
+        using var document = JsonDocument.Parse(row);
+        var root = document.RootElement;
+        root.GetProperty("id").GetGuid().ShouldBe(envelopeId);
+        root.GetProperty("message_type").GetString().ShouldBe(typeof(LicenseStateEvent).ToMessageTypeName());
+        var source = root.GetProperty("source").GetString() ?? string.Empty;
+        source.ShouldNotContain("fixture-", Case.Sensitive);
+        root.GetProperty("exception_type").GetString().ShouldBe(exceptionType);
+        var exceptionMessage = root.GetProperty("exception_message").GetString() ?? string.Empty;
+        exceptionMessage.ShouldNotContain("fixture-", Case.Sensitive);
+        if (forbiddenPayloadMarker is not null)
+        {
+            exceptionMessage.ShouldNotContain(forbiddenPayloadMarker, Case.Sensitive);
+        }
+
+        var bodyText = root.GetProperty("body_text").GetString() ?? string.Empty;
+        bodyText.ShouldNotBeNullOrWhiteSpace();
+        if (tenantId is { } tenant)
+        {
+            bodyText.ShouldContain(tenant.ToString("D"), Case.Insensitive);
+        }
+
+        if (orderId is { } order)
+        {
+            bodyText.ShouldContain(order.ToString("D"), Case.Insensitive);
         }
     }
 

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
 using JasperFx.CodeGeneration;
@@ -67,6 +68,20 @@ public sealed class OrdersStaticStartupTests(CommerceKeycloakFixture keycloak)
         eligible.ShouldBeFalse();
         harness.Store.CorrelatedReads(before, order, OrdersStoreObserver.OrdersTable).ShouldNotBeEmpty();
         await AssertAbsentAsync(harness, order, subscription, cancellationToken).ConfigureAwait(true);
+
+        var customer = await harness.CustomerTokenAsync(harness.Keycloak.CustomerA, cancellationToken).ConfigureAwait(true);
+        using var http = harness.Http();
+        var beforeInvalid = harness.Store.Sequence;
+        var invalid = await http.GetAsync($"/v1/commerce/orders/{Guid.Empty:D}", customer, cancellationToken).ConfigureAwait(true);
+        invalid.Status.ShouldBe(HttpStatusCode.BadRequest, invalid.Body);
+        invalid.Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
+        harness.Store.CorrelatedReads(beforeInvalid, Guid.Empty).ShouldBeEmpty();
+        var missingOrder = Guid.NewGuid();
+        var beforeValid = harness.Store.Sequence;
+        var valid = await http.GetAsync($"/v1/commerce/orders/{missingOrder:D}", customer, cancellationToken).ConfigureAwait(true);
+        valid.Status.ShouldBe(HttpStatusCode.NotFound, valid.Body);
+        valid.Code().ShouldBe(CommerceErrorCodes.NotFound);
+        harness.Store.CorrelatedReads(beforeValid, missingOrder).ShouldNotBeEmpty();
     }
 
     private static async Task AssertAbsentAsync(OrdersHarness harness, Guid order, Guid subscription, CancellationToken cancellationToken)

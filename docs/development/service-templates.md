@@ -77,6 +77,8 @@ bun run generate:query --name FindProduct --service Inventory --capability Produ
 
 - An endpoint includes its application slice. GET creates a query. POST, PUT, PATCH
   and DELETE create commands. Use the other two commands for standalone use cases.
+  The generated Application slice owns deterministic validation; keep Host
+  validators only for transport checks that binding cannot express.
 - Supply PascalCase names and a lowercase domain. The wrapper resolves the owning
   service from its projects. It refuses to overwrite an existing destination.
   Add `--dry-run` to preview file changes. A failed build leaves files for diagnosis.
@@ -84,6 +86,12 @@ bun run generate:query --name FindProduct --service Inventory --capability Produ
   type of the aggregate (command) or read model (query). Adapt the generated Guid
   key, result, route, validation, version and HTTP success response to the contract.
   For a new release, update the host's published `AddServiceApi` release groups too.
+- Generated endpoints keep transport binding and verbs but do not generate a
+  mandatory Host validator. Deterministic input rules live in the generated
+  Application validator beside the command or query; add a Host validator only
+  for a transport shape that binding cannot express. Follow
+  [validation boundaries](validation.md) and wire the public Problem contract
+  only when the service opts into shared failure translation.
 - Generated handlers deliberately return `Error.Failure` until implemented.
   Check actor ownership and use the validated tenant. Replace any
   `replace-resource` and `replace-scope` placeholders and provision matching
@@ -133,8 +141,9 @@ distinct from the CLI's `create` subcommand.
 ## Verification
 
 Run `bun run verify:templates`. The smoke test creates a temporary service,
-builds it before adding HTTP, generates both endpoint types and standalone
-handlers, checks the layout and Wolverine registry, restores in locked mode,
-builds Release and runs all three test suites. The persistence test verifies
-connection selection without opening a database. Live SQL, messaging and
-authorization require [service integration tests](../testing/strategy.md).
+builds it before adding HTTP, generates GET, POST, PUT, PATCH and DELETE endpoint
+shapes plus standalone handlers, checks the layout, Application validators,
+absence of mandatory Host validators and the static Wolverine registry, restores
+in locked mode, builds Release and runs all three test suites. The persistence
+test verifies connection selection without opening a database. Live SQL, messaging
+and authorization require [service integration tests](../testing/strategy.md).

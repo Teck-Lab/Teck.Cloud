@@ -31,5 +31,6 @@ public sealed class ServiceArchitectureTests
             host,
             "Teck.Cloud.SampleDomain.SampleService.Domain",
             "Teck.Cloud.SampleDomain.SampleService.Application");
+        ServiceLayerRules.EndpointsShouldNotDependOnRepositories(architecture, host);
     }
 }

@@ -25,4 +25,8 @@ adding/changing a suite. Follow the child AGENTS.md for the lane being edited.
   or remove assertions to obtain a pass or meet a timing target.
 - New features need actual behavioral tests. Name missing prerequisites and the
   proof they block; readiness or an empty runner result is not acceptance evidence.
+  Exercise validation and failure translation at the smallest real boundary:
+  rejected inputs before handler or protected reads, admitted controls, complete
+  public error lists through gateways, and broker retry/dead-letter outcomes
+  without partial writes. Do not add wiring or source-text tests.
 - Mobile testing remains undecided.

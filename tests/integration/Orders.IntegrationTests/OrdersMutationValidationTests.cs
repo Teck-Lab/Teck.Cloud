@@ -2,8 +2,14 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using ErrorOr;
+using FluentValidation;
+using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetCustomerOrder.V1;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
+using Wolverine;
 using Xunit;
 
 namespace Orders.IntegrationTests;
@@ -54,6 +60,83 @@ public sealed class OrdersMutationValidationTests(OrdersHarnessFixture fixture) 
             string.Equals(endpoint, "checkout", StringComparison.Ordinal) ? fixture.Harness.Keycloak.CustomerB : fixture.Harness.Keycloak.CustomerA,
             endpoint,
             body);
+
+    /// <summary>The bound decision body reports all invalid fields before any handler or protected read.</summary>
+    /// <returns>The combined-decision validation assertion task.</returns>
+    [Fact]
+    public async Task BoundAdminDecisionReportsAllInvalidFieldsWithoutHandlerReads()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = fixture.Harness;
+        var account = harness.Keycloak.CustomerA;
+        using var http = harness.Http();
+        var customerToken = await harness.CustomerTokenAsync(account, ct).ConfigureAwait(true);
+        var checkout = await OrdersFlow.CreatePayableOrderAsync(
+            harness,
+            http,
+            customerToken,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            ct).ConfigureAwait(true);
+        _ = await OrdersFlow.AwaitBoundProviderSessionAsync(harness, checkout.OrderId, ct).ConfigureAwait(true);
+        await OrdersFlow.WaitForInitialVerificationToResettleAsync(harness, checkout.OrderId, ct).ConfigureAwait(true);
+        var adminToken = await harness.AdminTokenAsync(harness.Keycloak.StaffFull, ct).ConfigureAwait(true);
+        var path = OrdersFlow.AdminPath(account.TenantId, checkout.OrderId) + "/decision";
+        var before = await ReadMutationStateAsync(harness, account, ct).ConfigureAwait(true);
+        var readsBefore = harness.Store.Sequence;
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, path)
+        {
+            Content = new StringContent("""{"decision":"maybe","reason":"   ","expectedRevision":0}""", Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await adminToken.IssueAsync(ct).ConfigureAwait(true));
+        using var response = await http.Client.SendAsync(request, ct).ConfigureAwait(true);
+        var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(true);
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, body);
+        response.Content.Headers.ContentType?.MediaType.ShouldBe("application/problem+json");
+        using var problem = JsonDocument.Parse(body);
+        problem.RootElement.GetProperty("status").GetInt32().ShouldBe(400);
+        problem.RootElement.GetProperty("code").GetString().ShouldBe(CommerceErrorCodes.InvalidRequest);
+        var errors = problem.RootElement.GetProperty("errors").EnumerateArray().ToArray();
+        errors.Length.ShouldBe(3);
+        var names = errors.Select(error => error.GetProperty("name").GetString()).ToHashSet(StringComparer.Ordinal);
+        names.SetEquals(["decision", "reason", "expectedRevision"]).ShouldBeTrue();
+        errors.ShouldAllBe(error =>
+            string.Equals(error.GetProperty("code").GetString(), CommerceErrorCodes.InvalidRequest, StringComparison.Ordinal)
+            && !string.IsNullOrWhiteSpace(error.GetProperty("reason").GetString()));
+
+        (await ReadMutationStateAsync(harness, account, ct).ConfigureAwait(true)).ShouldBe(before);
+        harness.Store.CorrelatedReads(readsBefore, checkout.OrderId).ShouldBeEmpty();
+    }
+
+    /// <summary>The tenant-bound Orders bus validates before handler work and admits valid queries.</summary>
+    /// <returns>The bus validation assertion task.</returns>
+    [Fact]
+    public async Task TenantBoundBusValidationRejectsBeforeHandlerAndAcceptsValidQuery()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = fixture.Harness;
+        await using var scope = harness.Orders.Application.Services.CreateAsyncScope();
+        var bus = scope.ServiceProvider.GetRequiredService<IMessageBus>();
+        var tenant = harness.Keycloak.TenantOneId.ToString("D");
+        var subject = harness.Keycloak.CustomerA.SubjectId;
+        var before = harness.Store.Sequence;
+
+        var failure = await Should.ThrowAsync<ValidationException>(() => bus.InvokeForTenantAsync<ErrorOr<CustomerOrderDto>>(
+            tenant,
+            new GetCustomerOrderQuery(tenant, subject, Guid.Empty),
+            ct)).ConfigureAwait(true);
+        failure.Errors.ShouldContain(error => string.Equals(error.PropertyName, "OrderId", StringComparison.OrdinalIgnoreCase));
+        harness.Store.CorrelatedReads(before, Guid.Empty).ShouldBeEmpty();
+
+        var validId = Guid.NewGuid();
+        var valid = await bus.InvokeForTenantAsync<ErrorOr<CustomerOrderDto>>(
+            tenant,
+            new GetCustomerOrderQuery(tenant, subject, validId),
+            ct).ConfigureAwait(true);
+        valid.IsError.ShouldBeTrue();
+        harness.Store.CorrelatedReads(before, validId).ShouldNotBeEmpty();
+    }
 
     /// <summary>Kestrel's request-body limit stays a client error instead of becoming a dependency 503.</summary>
     /// <returns>The transport status assertion task.</returns>

@@ -52,9 +52,11 @@ public sealed class WolverineValidationTests
             var error = await Should.ThrowAsync<ValidationException>(() => bus.InvokeAsync(new WolverineValidationMessage(string.Empty), cancellation)).ConfigureAwait(true);
             error.Message.ShouldContain("Validation failure", Case.Sensitive);
             recorder.Calls.ShouldBe(0);
+            recorder.Validations.ShouldBe(1);
 
             await bus.InvokeAsync(new WolverineValidationMessage("Teck"), cancellation).ConfigureAwait(true);
             recorder.Calls.ShouldBe(1);
+            recorder.Validations.ShouldBe(2);
 
             var resultState = host.Services.GetRequiredService<WolverineResultProbeState>();
             var id = Guid.NewGuid();
@@ -67,6 +69,7 @@ public sealed class WolverineValidationTests
             failure.IsError.ShouldBeTrue();
             failure.FirstError.Description.ShouldBe("Requested result failure.");
             resultState.SuccessfulCount.ShouldBe(1);
+            recorder.Validations.ShouldBe(2);
         }
         finally
         {
