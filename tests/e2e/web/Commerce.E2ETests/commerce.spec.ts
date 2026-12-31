@@ -213,7 +213,68 @@ async function openStaffOrder(page: Page, tier: Tier, order: string) {
   await expect(page.getByRole("heading", { name: tier, exact: true })).toBeVisible();
   await page.getByRole("link", { name: order, exact: true }).click();
   await expect(page.getByRole("heading", { name: order })).toBeVisible();
+  const purchase = page
+    .locator("article")
+    .filter({ has: page.getByRole("heading", { name: "Purchase", exact: true }) });
+  await expect(purchase).toBeVisible();
+  await expect(purchase.getByText("Product family", { exact: true })).toBeVisible();
+  await expect(purchase.getByText("PostgreSQL", { exact: true })).toBeVisible();
+  await expect(purchase.getByText("Original offer", { exact: true })).toBeVisible();
+  await expect(purchase.getByText(`postgres-${tier}-monthly`, { exact: true })).toBeVisible();
+  await expect(
+    purchase.getByText(tier === "dedicated" ? "Dedicated" : "Shared", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    purchase.getByText(tier === "dedicated" ? "$35.00" : "$10.00", { exact: true }),
+  ).toBeVisible();
   await pending(page, "Approval pending");
+}
+
+async function openStaffOffers(page: Page, tier: Tier) {
+  await page.getByRole("link", { name: "Offers", exact: true }).click();
+  await page.waitForURL((url) => url.origin === run.admin && url.pathname === "/offers");
+  await page.getByLabel("Tenant UUID").fill(run.tenants[tier]);
+  await button(page, "Open tenant").click();
+  await expect(page.getByRole("heading", { name: "Offers", exact: true })).toBeVisible();
+  const offerName =
+    tier === "dedicated" ? "PostgreSQL dedicated monthly" : "PostgreSQL shared monthly";
+  const card = page
+    .locator("article")
+    .filter({ has: page.getByRole("heading", { name: offerName, exact: true }) });
+  await expect(card).toBeVisible();
+  const offerFacts = card.locator("dl").first();
+  await expect(offerFacts.getByText("PostgreSQL", { exact: true })).toBeVisible();
+  await expect(card.getByText(`postgres-${tier}-monthly`, { exact: true })).toBeVisible();
+  await expect(
+    card.getByText(tier === "dedicated" ? "Dedicated" : "Shared", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    card.getByText(tier === "dedicated" ? "$30.00" : "$10.00", { exact: true }),
+  ).toBeVisible();
+  if (tier === "dedicated") {
+    await expect(
+      card.getByRole("heading", { name: "Eligible add-ons", exact: true }),
+    ).toBeVisible();
+    await expect(card.getByText("Read replica access", { exact: true })).toBeVisible();
+    await expect(card.getByText("replicaReadAccess", { exact: true })).toBeVisible();
+    await expect(card.getByText("$5.00", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "PostgreSQL shared monthly", exact: true }),
+    ).toBeVisible();
+  } else {
+    await expect(card.getByRole("heading", { name: "Eligible add-ons", exact: true })).toHaveCount(
+      0,
+    );
+    await expect(
+      page.getByRole("heading", { name: "PostgreSQL dedicated monthly", exact: true }),
+    ).toHaveCount(0);
+  }
+  for (const control of [
+    page.getByRole("button", { name: /publish|unpublish|edit|create|delete|archive/i }),
+    page.getByRole("link", { name: /publish|unpublish|edit|create|delete|archive/i }),
+  ]) {
+    await expect(control).toHaveCount(0);
+  }
 }
 
 async function readOnly(page: Page, evidence: boolean, placement: string) {
@@ -355,9 +416,17 @@ for (const tier of ["shared", "dedicated"] as const) {
           ).map(async ([staffPage, role]) => {
             const user = `${tier}-${role}`;
             await login(staffPage, user, undefined, await enroll(browser, user));
-            await openStaffOrder(staffPage, tier, order);
           }),
         );
+      });
+      await test.step("staff offers catalog", () => openStaffOffers(admin, tier));
+      await test.step("staff and reader order family", async () => {
+        await admin.getByRole("link", { name: "Orders", exact: true }).click();
+        await admin.waitForURL((url) => url.origin === run.admin && url.pathname === "/orders");
+        await Promise.all([
+          openStaffOrder(admin, tier, order),
+          openStaffOrder(viewer, tier, order),
+        ]);
       });
       await test.step("work queue drilldown", async () => {
         await admin.goto(`${run.admin}/orders/queue`);

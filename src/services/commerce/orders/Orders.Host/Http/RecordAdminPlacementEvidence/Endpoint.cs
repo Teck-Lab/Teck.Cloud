@@ -3,6 +3,7 @@ using FastEndpoints;
 using Keycloak.AuthServices.Authorization;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.Hosting;
+using SharedKernel.Infrastructure.Http;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.RecordPlacementEvidence.V1;
@@ -34,7 +35,8 @@ public sealed class RecordAdminPlacementEvidenceEndpoint(IMessageBus bus, Operat
             .RequireProtectedResource("placement-evidence", "record")
             .WithName("recordAdminPlacementEvidence")
             .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.PlacementRecordPolicy))
-            .WithMetadata(new StaffGrantRequirement(CommerceAuth.PlacementRecordPermission, "tenantId", Operation: null)));
+            .WithMetadata(new StaffGrantRequirement(CommerceAuth.PlacementRecordPermission, "tenantId", Operation: null))
+            .WithMetadata(PublicOperationMetadata.Instance));
     }
 
     /// <inheritdoc/>
@@ -47,8 +49,8 @@ public sealed class RecordAdminPlacementEvidenceEndpoint(IMessageBus bus, Operat
             new RecordPlacementEvidenceCommand(
                 tenantId,
                 orderId,
-                req.PlacementId,
-                req.EvidenceReference.Trim(),
+                req.PlacementId ?? string.Empty,
+                req.EvidenceReference?.Trim() ?? string.Empty,
                 req.ExpectedRevision,
                 operation.ActorId!),
             ct).ConfigureAwait(false);

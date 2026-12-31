@@ -5,11 +5,12 @@ using Teck.Cloud.Commerce.Contracts;
 
 namespace AdminGateway.IntegrationTests;
 
-/// <summary>Concrete requests and authorization expectations for the eight documented Admin operations.</summary>
+/// <summary>Concrete requests and authorization expectations for the nine documented Admin operations.</summary>
 internal static class AdminStaffRoutes
 {
     internal const string OrdersTemplate = "/v1/admin/commerce/tenants/{tenantId}/orders";
     internal const string DetailTemplate = OrdersTemplate + "/{orderId}";
+    internal const string CatalogTemplate = "/v1/admin/commerce/tenants/{tenantId}/catalog";
     internal const string ListQuery = "?limit=17&cursor=two%2Bparts%2Fnext";
     internal const string OrganizationsTemplate = "/v1/admin/commerce/organizations";
     internal const string OrderLookupTemplate = "/v1/admin/commerce/order-lookup/{orderId}";
@@ -39,10 +40,12 @@ internal static class AdminStaffRoutes
             CommerceAuth.PlacementRecordPolicy,
             CommerceAuth.PlacementRecordPermission,
             "{\n  \"placementId\": \"11111111-1111-4111-8111-111111111111\", \"evidenceReference\": \"evidence-1\", \"expectedRevision\": 2\n}"),
+        new("getAdminCommerceCatalog", HttpMethod.Get, CatalogTemplate, CommerceAuth.OrdersReadPolicy, CommerceAuth.OrdersReadPermission),
         new("searchAdminCommerceOrganizations", HttpMethod.Get, OrganizationsTemplate, CommerceAuth.OrdersReadPolicy, CommerceAuth.OrdersReadPermission, Query: SearchQuery),
         new("resolveAdminCommerceOrder", HttpMethod.Get, OrderLookupTemplate, CommerceAuth.OrdersReadPolicy, CommerceAuth.OrdersReadPermission),
         new("getAdminCommerceWorkspace", HttpMethod.Get, WorkspaceTemplate, CommerceAuth.OrdersReadPolicy, CommerceAuth.OrdersReadPermission),
         new("listAdminCommerceOrderWorkQueue", HttpMethod.Get, WorkQueueTemplate, CommerceAuth.OrdersReadPolicy, CommerceAuth.OrdersReadPermission, Query: WorkQueueQuery),
+<<:open /home/agent/multica_workspaces/teck-cloud-53edd68071c8/teccl-75-74951fcc5880/workdir/Teck.Cloud/tests/integration/AdminGateway.IntegrationTests/AdminStaffEdgeTests.cs
     ];
 
     internal static string Expand(string template, Guid tenant, Guid order) => Expand(template, tenant.ToString("D"), order);

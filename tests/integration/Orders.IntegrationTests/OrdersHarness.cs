@@ -2,8 +2,10 @@ using System.Globalization;
 using Grpc.Net.Client;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Teck.Cloud.Commerce.Contracts;
+using Teck.Cloud.Commerce.Orders.Host.Workers;
 using OrdersHostApi = Teck.Cloud.Commerce.Orders.Host.OrdersHost;
 
 namespace Orders.IntegrationTests;
@@ -21,6 +23,7 @@ internal sealed class OrdersHarness(
 {
     private readonly bool _backgroundWorkers = backgroundWorkers;
     private readonly TimeProvider? _clock = clock;
+    private readonly ProviderWorkStartFence _providerWorkFence = new();
     private OwnedLoopbackListener? _grpc;
     private OwnedLoopbackListener? _http;
     private OrdersLicensingServer? _licensing;
@@ -130,12 +133,22 @@ internal sealed class OrdersHarness(
 
     internal Task RestartOrdersAsync(CancellationToken cancellationToken) => Orders.RestartAsync(cancellationToken);
 
+    internal Task RestartOrdersAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken) =>
+        Orders.RestartAsync([.. arguments], cancellationToken);
+
+    internal Task RestartOrdersWithArgumentsAsync(IEnumerable<string> additionalArguments, CancellationToken cancellationToken) =>
+        Orders.RestartAsync([.. Arguments(), .. additionalArguments], cancellationToken);
+
     internal Task RestartOrdersWithReadConnectionAsync(string? connection, CancellationToken cancellationToken) =>
         Orders.RestartAsync(Arguments(connection), cancellationToken);
 
     internal Task StopOrdersAsync(CancellationToken cancellationToken) => Orders.StopAsync(cancellationToken);
 
     internal Task StartOrdersAsync(CancellationToken cancellationToken) => Orders.StartAsync(cancellationToken);
+
+    internal void HoldProviderWork() => _providerWorkFence.Hold();
+
+    internal void ReleaseProviderWork() => _providerWorkFence.Release();
 
     internal Task<CommerceHost> StartAuxiliaryOrdersHostAsync(
         CancellationToken cancellationToken,
@@ -206,6 +219,136 @@ internal sealed class OrdersHarness(
             {
                 _ = services.AddSingleton<TimeProvider>(_clock);
             }
+
+            if (_providerWorkFence.IsHeld)
+            {
+                var registered = services.SingleOrDefault(descriptor =>
+                    descriptor.ServiceType == typeof(IHostedService)
+                    && descriptor.ImplementationType == typeof(ProviderReconciliationWorker));
+                if (registered is not null)
+                {
+                    _ = services.Remove(registered);
+                }
+
+                _ = services.AddSingleton<IHostedService>(provider => new GatedProviderReconciliationWorker(provider, _providerWorkFence));
+            }
         });
+    }
+
+    private sealed class ProviderWorkStartFence
+    {
+        private readonly Lock _sync = new();
+        private TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool _held;
+
+        internal bool IsHeld
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return _held;
+                }
+            }
+        }
+
+        internal void Hold()
+        {
+            lock (_sync)
+            {
+                if (_held)
+                {
+                    return;
+                }
+
+                _held = true;
+                _released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+        }
+
+        internal void Release()
+        {
+            TaskCompletionSource released;
+            lock (_sync)
+            {
+                _held = false;
+                released = _released;
+            }
+
+            _ = released.TrySetResult();
+        }
+
+        internal Task WaitForReleaseAsync(CancellationToken cancellationToken)
+        {
+            TaskCompletionSource released;
+            lock (_sync)
+            {
+                if (!_held)
+                {
+                    return Task.CompletedTask;
+                }
+
+                released = _released;
+            }
+
+            return released.Task.WaitAsync(cancellationToken);
+        }
+    }
+
+    private sealed class GatedProviderReconciliationWorker(
+        IServiceProvider services,
+        ProviderWorkStartFence fence) : BackgroundService
+    {
+        private readonly Lock _sync = new();
+        private ProviderReconciliationWorker? _inner;
+
+        public override async Task StopAsync(CancellationToken cancellationToken)
+        {
+            ProviderReconciliationWorker? inner;
+            lock (_sync)
+            {
+                inner = _inner;
+            }
+
+            if (inner is not null)
+            {
+                await inner.StopAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            await base.StopAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        {
+            try
+            {
+                await fence.WaitForReleaseAsync(stoppingToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var inner = ActivatorUtilities.CreateInstance<ProviderReconciliationWorker>(services);
+            lock (_sync)
+            {
+                _inner = inner;
+            }
+
+            await inner.StartAsync(stoppingToken).ConfigureAwait(false);
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                // Host shutdown.
+            }
+        }
     }
 }

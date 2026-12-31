@@ -3,6 +3,7 @@ using FastEndpoints;
 using Keycloak.AuthServices.Authorization;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.Hosting;
+using SharedKernel.Infrastructure.Http;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Entitlements;
@@ -38,7 +39,9 @@ public sealed class GetCommerceOrderEndpoint(
             .ProducesProblem(404)
             .ProducesProblem(503)
             .RequireProtectedResource("orders", "read")
-            .WithName(RouteName).WithMetadata(OperationScope.Tenant));
+            .WithName(RouteName)
+            .WithMetadata(OperationScope.Tenant)
+            .WithMetadata(PublicOperationMetadata.Instance));
     }
 
     /// <inheritdoc/>

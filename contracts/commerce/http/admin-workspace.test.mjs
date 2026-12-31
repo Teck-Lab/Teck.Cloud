@@ -130,6 +130,12 @@ test("live Admin workspace contract validates and preserves the published HTTP b
     [
       [
         "GET",
+        "/v1/admin/commerce/tenants/{tenantId}/catalog",
+        "getAdminCommerceCatalog",
+        "CommerceOrdersRead",
+      ],
+      [
+        "GET",
         "/v1/admin/commerce/tenants/{tenantId}/orders",
         "listAdminCommerceOrders",
         "CommerceOrdersRead",
@@ -177,9 +183,15 @@ test("live Admin workspace contract validates and preserves the published HTTP b
         "CommerceOrdersRead",
       ],
     ].sort(),
-    "live admin exposes exactly the four existing and four workspace operations",
+    "live admin exposes exactly the five existing and four workspace operations",
   );
   const liveAdminShapes = [
+    [
+      "/v1/admin/commerce/tenants/{tenantId}/catalog",
+      "get",
+      ["200", "400", "401", "403", "503"],
+      "CatalogResponse",
+    ],
     [
       "/v1/admin/commerce/tenants/{tenantId}/orders",
       "get",
@@ -298,6 +310,7 @@ test("live Admin workspace contract validates and preserves the published HTTP b
       "customer GET /v1/commerce/orders listCommerceOrders",
       "customer POST /v1/commerce/orders createCommerceOrder",
       "customer GET /v1/commerce/orders/{orderId} getCommerceOrder",
+      "admin GET /v1/admin/commerce/tenants/{tenantId}/catalog getAdminCommerceCatalog",
       "admin GET /v1/admin/commerce/tenants/{tenantId}/orders listAdminCommerceOrders",
       "admin GET /v1/admin/commerce/tenants/{tenantId}/orders/{orderId} getAdminCommerceOrder",
       "admin POST /v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision decideAdminCommerceOrder",
@@ -307,7 +320,7 @@ test("live Admin workspace contract validates and preserves the published HTTP b
       "admin GET /v1/admin/commerce/tenants/{tenantId}/workspace getAdminCommerceWorkspace",
       "admin GET /v1/admin/commerce/order-work-queue listAdminCommerceOrderWorkQueue",
     ].sort(),
-    "live edge topology exposes exactly the fourteen frozen routes",
+    "live edge topology exposes exactly the fifteen frozen routes",
   );
 });
 
@@ -323,7 +336,7 @@ test("Admin workspace verifier rejects invalid scope and path declarations", () 
         };
       }),
     "admin path outside approved scope",
-    /admin path GET \/v1\/commerce\/leak is outside the approved eight-operation Admin v1 scope/u,
+    /admin path GET \/v1\/commerce\/leak is outside the approved nine-operation Admin v1 scope/u,
   );
   expectCandidateRejected(
     (directory) =>
@@ -335,8 +348,8 @@ test("Admin workspace verifier rejects invalid scope and path declarations", () 
           },
         };
       }),
-    "admin path outside approved eight-operation scope",
-    /outside the approved eight-operation Admin v1 scope/u,
+    "admin path outside approved nine-operation scope",
+    /outside the approved nine-operation Admin v1 scope/u,
   );
   expectCandidateRejected(
     (directory) =>

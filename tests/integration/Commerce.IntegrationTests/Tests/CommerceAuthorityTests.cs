@@ -74,8 +74,8 @@ public sealed class CommerceAuthorityTests(CommerceKeycloakFixture keycloak)
         await AssertDesignatedCallersAcceptedAsync(stack, tenant, cancellationToken).ConfigureAwait(true);
     }
 
-    /// <summary>All eight admin operations deny customer ingress and customer-delegated principals before tenant handling.</summary>
-    /// <returns>The eight-operation authorization assertion task.</returns>
+    /// <summary>All nine admin operations deny customer ingress and customer-delegated principals before tenant handling.</summary>
+    /// <returns>The nine-operation authorization assertion task.</returns>
     [Fact]
     public async Task AdminOperationsDenyCustomerIngressAndDelegatedIdentity()
     {
@@ -529,6 +529,7 @@ public sealed class CommerceAuthorityTests(CommerceKeycloakFixture keycloak)
         yield return (HttpMethod.Get, prefix + "/" + orderId.ToString("D"));
         yield return (HttpMethod.Post, prefix + "/" + orderId.ToString("D") + "/decision");
         yield return (HttpMethod.Post, prefix + "/" + orderId.ToString("D") + "/placement-evidence");
+        yield return (HttpMethod.Get, "/v1/admin/commerce/tenants/" + tenant.ToString("D") + "/catalog");
         yield return (HttpMethod.Get, "/v1/admin/commerce/organizations?name=Commerce");
         yield return (HttpMethod.Get, "/v1/admin/commerce/order-lookup/" + orderId.ToString("D"));
         yield return (HttpMethod.Get, "/v1/admin/commerce/tenants/" + tenant.ToString("D") + "/workspace");

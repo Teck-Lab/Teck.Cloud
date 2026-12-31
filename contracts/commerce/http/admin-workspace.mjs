@@ -807,8 +807,8 @@ export function verifyCommerceAdminWorkspace({ root } = {}) {
   );
   assert.match(
     adminDescription,
-    /four existing staff routes/u,
-    "admin info.description must document the tenant-grant behavior for the four existing routes",
+    /five existing staff routes/u,
+    "admin info.description must document the tenant-grant behavior for the five existing routes",
   );
   assertPagedCursorBindingDescription(adminDescription, "admin info.description", {
     filterPattern: /\bnormalized query or filters\b/iu,
@@ -834,6 +834,7 @@ export function verifyCommerceAdminWorkspace({ root } = {}) {
 
   const legacyAdminOperations = [
     ["get", "/v1/admin/commerce/tenants/{tenantId}/orders", "listAdminCommerceOrders"],
+    ["get", "/v1/admin/commerce/tenants/{tenantId}/catalog", "getAdminCommerceCatalog"],
     ["get", "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}", "getAdminCommerceOrder"],
     [
       "post",
@@ -869,8 +870,8 @@ export function verifyCommerceAdminWorkspace({ root } = {}) {
   );
   assert.equal(
     topology.routes.length,
-    14,
-    `edge topology must expose exactly fourteen routes; found ${topology.routes.length}`,
+    15,
+    `edge topology must expose exactly fifteen routes; found ${topology.routes.length}`,
   );
   for (const [method, route, operationId] of legacyAdminOperations) {
     const match = adminOperations.find(({ operation }) => operation.operationId === operationId);
@@ -930,13 +931,13 @@ export function verifyCommerceAdminWorkspace({ root } = {}) {
     );
     assert.ok(
       legacy,
-      `admin path ${method.toUpperCase()} ${route} is outside the approved eight-operation Admin v1 scope`,
+      `admin path ${method.toUpperCase()} ${route} is outside the approved nine-operation Admin v1 scope`,
     );
   }
   assert.equal(
     adminOperations.length,
     legacyAdminOperations.length + CANDIDATE_ADMIN_WORKSPACE_OPERATIONS.length,
-    `admin must expose exactly the four existing and ${CANDIDATE_ADMIN_WORKSPACE_OPERATIONS.length} workspace operations; found ${adminOperations.length}`,
+    `admin must expose exactly the five existing and ${CANDIDATE_ADMIN_WORKSPACE_OPERATIONS.length} workspace operations; found ${adminOperations.length}`,
   );
   assert.equal(
     candidateOperations.length,

@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using SharedKernel.Core.MultiTenancy;
+using Wolverine;
 using AdminGatewayHostApi = Teck.Cloud.Commerce.AdminGateway.Host.AdminGatewayHost;
 using CustomerGatewayHostApi = Teck.Cloud.Commerce.CustomerGateway.Host.CustomerGatewayHost;
 using LicensingHostApi = Teck.Cloud.Commerce.Licensing.Host.LicensingHost;
@@ -25,11 +26,13 @@ internal sealed class CommerceStack : IAsyncDisposable
     private CommerceStack(
         CommerceKeycloakFixture keycloak,
         PrivateRpcDataAccessWitness? dataAccessWitness,
-        ITenantDirectory? tenantDirectoryOverride)
+        ITenantDirectory? tenantDirectoryOverride,
+        Action<WolverineOptions>? configureOrdersWolverine)
     {
         Keycloak = keycloak;
         DataAccessWitness = dataAccessWitness;
         TenantDirectoryOverride = tenantDirectoryOverride;
+        ConfigureOrdersWolverine = configureOrdersWolverine;
         Postgres = new CommercePostgresFixture();
         Rabbit = new CommerceRabbitMqFixture();
         Redis = new CommerceRedisFixture();
@@ -42,6 +45,8 @@ internal sealed class CommerceStack : IAsyncDisposable
 
     internal ITenantDirectory? TenantDirectoryOverride { get; }
 
+    internal Action<WolverineOptions>? ConfigureOrdersWolverine { get; }
+
     internal CommercePostgresFixture Postgres { get; }
 
     internal CommerceRabbitMqFixture Rabbit { get; }
@@ -53,6 +58,8 @@ internal sealed class CommerceStack : IAsyncDisposable
     internal CommerceKeyRing KeyRing { get; } = new();
 
     internal CommerceStoreReadObserver OrdersStoreReads { get; } = new();
+
+    internal CommerceCatalogDispatchWitness CatalogDispatch { get; } = new();
 
     internal CommerceStoreReadObserver LicensingStoreReads { get; } = new();
 
@@ -112,9 +119,10 @@ internal sealed class CommerceStack : IAsyncDisposable
         CommerceKeycloakFixture keycloak,
         CancellationToken cancellationToken,
         PrivateRpcDataAccessWitness? dataAccessWitness = null,
-        ITenantDirectory? tenantDirectoryOverride = null)
+        ITenantDirectory? tenantDirectoryOverride = null,
+        Action<WolverineOptions>? configureOrdersWolverine = null)
     {
-        var stack = new CommerceStack(keycloak, dataAccessWitness, tenantDirectoryOverride);
+        var stack = new CommerceStack(keycloak, dataAccessWitness, tenantDirectoryOverride, configureOrdersWolverine);
         try
         {
             await stack.InitializeAsync(cancellationToken).ConfigureAwait(false);
@@ -296,7 +304,7 @@ internal sealed class CommerceStack : IAsyncDisposable
     private static async Task<CommerceStack> StartDependencyFixturesAsync(
         CommerceKeycloakFixture keycloak, CancellationToken cancellationToken)
     {
-        var stack = new CommerceStack(keycloak, dataAccessWitness: null, tenantDirectoryOverride: null);
+        var stack = new CommerceStack(keycloak, dataAccessWitness: null, tenantDirectoryOverride: null, configureOrdersWolverine: null);
         try
         {
             await stack.InitializeDependenciesAsync(cancellationToken).ConfigureAwait(false);
@@ -357,22 +365,26 @@ internal sealed class CommerceStack : IAsyncDisposable
     private WebApplication BuildOrdersHost(string[] args, OwnedLoopbackListener grpc, OwnedLoopbackListener http)
     {
         _ = OrdersLogs.BeginStart();
-        return OrdersHostApi.Build(args, services =>
-        {
-            OwnedLoopbackListener.Attach(services, grpc, http);
-            AttachLogCapture(services, OrdersLogs);
-            CommerceStoreReadObserver.AttachOrders(services, OrdersStoreReads);
-            if (DataAccessWitness is not null)
+        return OrdersHostApi.Build(
+            args,
+            services =>
             {
-                PrivateRpcDataAccessWitness.Attach(services, DataAccessWitness);
-            }
+                OwnedLoopbackListener.Attach(services, grpc, http);
+                AttachLogCapture(services, OrdersLogs);
+                CommerceStoreReadObserver.AttachOrders(services, OrdersStoreReads);
+                CatalogDispatch.Attach(services);
+                if (DataAccessWitness is not null)
+                {
+                    PrivateRpcDataAccessWitness.Attach(services, DataAccessWitness);
+                }
 
-            if (TenantDirectoryOverride is not null)
-            {
-                _ = services.RemoveAll<ITenantDirectory>();
-                _ = services.AddSingleton(TenantDirectoryOverride);
-            }
-        });
+                if (TenantDirectoryOverride is not null)
+                {
+                    _ = services.RemoveAll<ITenantDirectory>();
+                    _ = services.AddSingleton(TenantDirectoryOverride);
+                }
+            },
+            ConfigureOrdersWolverine);
     }
 
     private WebApplication BuildLicensingHost(string[] args, OwnedLoopbackListener bind)

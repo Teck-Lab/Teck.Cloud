@@ -2,7 +2,7 @@ using Teck.Cloud.Commerce.Contracts;
 
 namespace Teck.Cloud.Commerce.Gateway.Proxy;
 
-/// <summary>The exact eight admin edge operations of the frozen v1 route table.</summary>
+/// <summary>The exact nine admin edge operations of the frozen v1 route table.</summary>
 /// <remarks>
 /// Every route forwards the same verb and exact path to the fixed <c lang="text">orders-v1</c> cluster and
 /// requires the staff policy named by the OpenAPI <c lang="text">x-required-permission</c> extension. The route
@@ -17,6 +17,7 @@ public static class AdminCommerceRoutes
         Route("getAdminCommerceOrder", "GET", "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}", CommerceAuth.OrdersReadPolicy),
         Route("decideAdminCommerceOrder", "POST", "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision", CommerceAuth.OrdersDecidePolicy),
         Route("recordAdminPlacementEvidence", "POST", "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence", CommerceAuth.PlacementRecordPolicy),
+        Route("getAdminCommerceCatalog", "GET", "/v1/admin/commerce/tenants/{tenantId}/catalog", CommerceAuth.OrdersReadPolicy),
         Route("searchAdminCommerceOrganizations", "GET", "/v1/admin/commerce/organizations", CommerceAuth.OrdersReadPolicy),
         Route("resolveAdminCommerceOrder", "GET", "/v1/admin/commerce/order-lookup/{orderId}", CommerceAuth.OrdersReadPolicy),
         Route("getAdminCommerceWorkspace", "GET", "/v1/admin/commerce/tenants/{tenantId}/workspace", CommerceAuth.OrdersReadPolicy),
@@ -24,7 +25,7 @@ public static class AdminCommerceRoutes
     ];
 
     /// <summary>Creates the YARP route identifiers of the admin operations.</summary>
-    /// <returns>The eight route identifiers in contract order.</returns>
+    /// <returns>The nine route identifiers in contract order.</returns>
     public static IReadOnlyList<string> RouteIds() => [.. PublicRoutes.Select(route => route.RouteId)];
 
     private static CommerceEdgeRoute Route(

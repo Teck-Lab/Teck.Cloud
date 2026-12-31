@@ -6,6 +6,7 @@ using ErrorOr;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -29,6 +30,7 @@ internal sealed class OrdersStoreObserver
     internal const string OrdersTable = "orders.\"Orders\"";
 
     internal const string RequestHeader = "x-test-request-scope";
+    internal const string RequestBodyLimitHeader = "x-test-max-request-body-size";
 
     private readonly ConcurrentDictionary<string, RequestWork> _pending = new(StringComparer.Ordinal);
     private readonly AsyncLocal<RequestWork?> _current = new();
@@ -185,6 +187,13 @@ internal sealed class OrdersStoreObserver
         {
             _ = app.Use(async (http, invoke) =>
             {
+                if (http.Request.Headers.TryGetValue(RequestBodyLimitHeader, out var limit)
+                    && long.TryParse(limit.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out var bytes)
+                    && http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } feature)
+                {
+                    feature.MaxRequestBodySize = bytes;
+                }
+
                 if (!http.Request.Headers.TryGetValue(RequestHeader, out var scope)
                     || !observer._pending.TryRemove(scope.ToString(), out var work))
                 {

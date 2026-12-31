@@ -8,7 +8,17 @@ const routes = {
   dashboard: "/",
   orders: "/orders",
   workQueue: "/orders/queue",
+  offers: "/offers",
 } as const;
+
+type RouteKey = keyof typeof routes;
+
+const icons: Record<RouteKey, "dashboard" | "orders" | "catalog"> = {
+  dashboard: "dashboard",
+  orders: "orders",
+  workQueue: "orders",
+  offers: "catalog",
+};
 
 function isQueuePath(pathname: string): boolean {
   return pathname === routes.workQueue || pathname.startsWith(`${routes.workQueue}/`);
@@ -17,15 +27,15 @@ function isQueuePath(pathname: string): boolean {
 export function Navigation() {
   const pathname = usePathname();
   const t = useTranslations();
-  function item(icon: keyof typeof routes) {
-    const href = routes[icon];
+  function item(key: RouteKey) {
+    const href = routes[key];
     const active =
-      icon === "orders"
+      key === "orders"
         ? pathname === href || (pathname.startsWith(`${href}/`) && !isQueuePath(pathname))
         : pathname === href || pathname.startsWith(`${href}/`);
     return {
-      icon: icon === "workQueue" ? ("orders" as const) : icon,
-      label: t(icon),
+      icon: icons[key],
+      label: t(key),
       link: <Link href={href} />,
       active,
     };
@@ -34,7 +44,7 @@ export function Navigation() {
     <ApplicationMenu
       label={t("admin")}
       section={t("ui.platform")}
-      items={[item("dashboard"), item("orders"), item("workQueue")]}
+      items={[item("dashboard"), item("orders"), item("workQueue"), item("offers")]}
     />
   );
 }

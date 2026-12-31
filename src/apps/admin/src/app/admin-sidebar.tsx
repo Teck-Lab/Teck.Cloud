@@ -50,6 +50,7 @@ export function AdminSidebar({ name, email }: { name?: string; email?: string })
         { title: t("dashboard"), description: t("administration"), href: "/" },
         { title: t("orders"), description: t("reviewOrders"), href: "/orders" },
         { title: t("workQueue"), description: t("queueHelp"), href: "/orders/queue" },
+        { title: t("offers"), description: t("reviewOffers"), href: "/offers" },
       ]),
     [t],
   );

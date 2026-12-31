@@ -4,7 +4,12 @@ import { Badge } from "@teck/ui/components/badge";
 import { useLocale, useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 import type { OrderDetailResult } from "@/server/commerce/orders";
-import { formatMoney, formatTimestamp, MESSAGES } from "@/server/commerce/types";
+import {
+  formatMoney,
+  formatProductFamily,
+  formatTimestamp,
+  MESSAGES,
+} from "@/server/commerce/types";
 import type { AdminOrderView } from "@/server/commerce/validate";
 import type { MutationAction } from "./action-state";
 import { DecisionForm, type DecisionNotice } from "./decision-form";
@@ -221,6 +226,24 @@ export function OrderDetailView({ result, actions, returnHref = null }: OrderDet
           {formatTimestamp(order.createdAt, locale)}
         </p>
       </header>
+
+      <article className="rounded-lg border border-border bg-card p-4">
+        <h2 className="text-sm font-medium text-foreground">{t("purchase")}</h2>
+        <dl className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Fact label={t("productFamily")}>
+            {formatProductFamily(order.productFamilyId, t("familyUnavailable"))}
+          </Fact>
+          <Fact label={t("originalOffer")}>
+            {order.offerId === undefined ? (
+              t("notRecorded")
+            ) : (
+              <span className="break-all font-mono text-xs">{order.offerId}</span>
+            )}
+          </Fact>
+          <Fact label={t("tier")}>{order.tier === "dedicated" ? t("dedicated") : t("shared")}</Fact>
+          <Fact label={t("total")}>{formatMoney(order.total, locale)}</Fact>
+        </dl>
+      </article>
 
       <div className="grid gap-4 lg:grid-cols-3">
         <article className="rounded-lg border border-border bg-card p-4">

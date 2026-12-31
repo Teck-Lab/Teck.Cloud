@@ -3,6 +3,7 @@ using FastEndpoints;
 using Keycloak.AuthServices.Authorization;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.Hosting;
+using SharedKernel.Infrastructure.Http;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.DecideOrder.V1;
@@ -35,7 +36,8 @@ public sealed class DecideAdminCommerceOrderEndpoint(IMessageBus bus, OperationC
             .RequireProtectedResource("admin-orders", "decide")
             .WithName("decideAdminCommerceOrder")
             .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.OrdersDecidePolicy))
-            .WithMetadata(new StaffGrantRequirement(CommerceAuth.OrdersDecidePermission, "tenantId", Operation: null)));
+            .WithMetadata(new StaffGrantRequirement(CommerceAuth.OrdersDecidePermission, "tenantId", Operation: null))
+            .WithMetadata(PublicOperationMetadata.Instance));
     }
 
     /// <inheritdoc/>
@@ -43,15 +45,22 @@ public sealed class DecideAdminCommerceOrderEndpoint(IMessageBus bus, OperationC
     {
         var tenantId = Route<string>("tenantId")!;
         var orderId = Route<Guid>("orderId");
+        var decision = req.Decision switch
+        {
+            "approve" => Decision.Approve,
+            "reject" => Decision.Reject,
+            _ => default,
+        };
+        var command = new DecideOrderCommand(
+            tenantId,
+            orderId,
+            decision,
+            req.Reason?.Trim() ?? string.Empty,
+            req.ExpectedRevision,
+            operation.ActorId!);
         var result = await bus.InvokeForTenantAsync<ErrorOr<AdminOrderDto>>(
             tenantId,
-            new DecideOrderCommand(
-                tenantId,
-                orderId,
-                string.Equals(req.Decision, "approve", StringComparison.Ordinal) ? Decision.Approve : Decision.Reject,
-                req.Reason.Trim(),
-                req.ExpectedRevision,
-                operation.ActorId!),
+            command,
             ct).ConfigureAwait(false);
         if (result.IsError)
         {

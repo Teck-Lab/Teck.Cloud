@@ -33,7 +33,8 @@ public sealed class SampleActionEndpoint(IMessageBus bus, OperationContext opera
 #endif
         Options(builder => builder
             .RequireProtectedResource("resourcePlaceholder", "scopePlaceholder")
-            .WithMetadata(OperationScope.Tenant));
+            .WithMetadata(OperationScope.Tenant)
+            .WithMetadata(PublicOperationMetadata.Instance));
     }
 
     /// <inheritdoc/>

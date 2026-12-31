@@ -1,3 +1,4 @@
+using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
 using Teck.Cloud.Commerce.Orders.Application.Orders.ReadModels;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Teck.Cloud.Commerce.Orders.Domain.Aggregates.Baskets;
@@ -10,16 +11,26 @@ namespace Teck.Cloud.Commerce.Orders.Application.Orders.Mapping;
 /// <summary>Projects loaded facts into the Application response contracts.</summary>
 internal static class OrderProjection
 {
-    internal static OrderView From(Order order)
+    internal static OrderView From(Order order, OrderProductFamilyHistory familyHistory)
     {
         ArgumentNullException.ThrowIfNull(order);
-        return OrderResponseMapper.ToView(order);
+        ArgumentNullException.ThrowIfNull(familyHistory);
+        var view = OrderResponseMapper.ToView(order);
+        return view with
+        {
+            ProductFamilyId = familyHistory.Resolve(view.ProductFamilyId, view.OfferId, view.Tier, view.CreatedAt),
+        };
     }
 
-    internal static OrderView From(OrderReadModel order)
+    internal static OrderView From(OrderReadModel order, OrderProductFamilyHistory familyHistory)
     {
         ArgumentNullException.ThrowIfNull(order);
-        return OrderResponseMapper.ToView(order);
+        ArgumentNullException.ThrowIfNull(familyHistory);
+        var view = OrderResponseMapper.ToView(order);
+        return view with
+        {
+            ProductFamilyId = familyHistory.Resolve(view.ProductFamilyId, view.OfferId, view.Tier, view.CreatedAt),
+        };
     }
 
     internal static CustomerOrderDto Customer(OrderView view, DateTimeOffset now)
@@ -29,6 +40,8 @@ internal static class OrderProjection
         return new CustomerOrderDto(
             view.Id,
             view.SubscriptionId,
+            view.OfferId,
+            view.ProductFamilyId,
             view.Tier,
             view.AddOnCodes,
             new MoneyDto(view.TotalAmountMinor, view.Currency),
@@ -47,6 +60,8 @@ internal static class OrderProjection
         return new AdminOrderDto(
             view.Id,
             view.SubscriptionId,
+            view.OfferId,
+            view.ProductFamilyId,
             view.Tier,
             view.AddOnCodes,
             new MoneyDto(view.TotalAmountMinor, view.Currency),

@@ -1,5 +1,5 @@
 import type { components, paths } from "./api.generated";
-import type { AdminOrderView } from "./validate";
+import type { AdminOfferView, AdminOrderView } from "./validate";
 
 /**
  * Server-only commerce types for the Admin console.
@@ -10,6 +10,7 @@ import type { AdminOrderView } from "./validate";
  */
 export type AdminOrder = components["schemas"]["AdminOrder"];
 export type AdminOrderPage = components["schemas"]["AdminOrderPage"];
+export type AdminOffer = components["schemas"]["Offer"];
 export type Organization = components["schemas"]["Organization"];
 export type OrganizationPage = components["schemas"]["OrganizationPage"];
 export type OrderSummary = components["schemas"]["OrderSummary"];
@@ -24,6 +25,7 @@ export type OrderRow = {
   tier: string;
   status: string;
   total: string;
+  family: string;
 };
 
 export const ADMIN_ORDERS_PATH =
@@ -34,6 +36,8 @@ export const ADMIN_ORDER_DECISION_PATH =
   "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision" satisfies keyof paths;
 export const ADMIN_PLACEMENT_EVIDENCE_PATH =
   "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence" satisfies keyof paths;
+export const ADMIN_CATALOG_PATH =
+  "/v1/admin/commerce/tenants/{tenantId}/catalog" satisfies keyof paths;
 export const ADMIN_ORGANIZATIONS_PATH = "/v1/admin/commerce/organizations" satisfies keyof paths;
 export const ADMIN_ORDER_LOOKUP_PATH =
   "/v1/admin/commerce/order-lookup/{orderId}" satisfies keyof paths;
@@ -172,6 +176,15 @@ export type OrderLoadResult =
   | { kind: "unavailable" }
   | { kind: "error"; message: string };
 
+export type CatalogLoadResult =
+  | { kind: "ok"; tenantId: string; offers: AdminOfferView[] }
+  | { kind: "selectTenant" }
+  | { kind: "invalidTenant"; message: string }
+  | { kind: "unauthorized" }
+  | { kind: "forbidden" }
+  | { kind: "unavailable" }
+  | { kind: "error"; message: string };
+
 export type MutationConflictCode = "stale_revision" | "invalid_transition";
 
 export type MutationResult =
@@ -261,13 +274,38 @@ export function formatTimestamp(value: string | null, locale = "en"): string {
   }).format(date);
 }
 
-export function toOrderRows(items: AdminOrderView[], tenantId: string, locale = "en"): OrderRow[] {
+const KNOWN_PRODUCT_FAMILIES: Readonly<Record<string, string>> = {
+  postgresql: "PostgreSQL",
+};
+
+/**
+ * Product family identifiers are opaque and extensible. A known family uses
+ * its product name, an unknown valid token stays visible as issued, and a
+ * missing historical classification stays explicitly unavailable.
+ */
+export function formatProductFamily(
+  productFamilyId: string | undefined,
+  unavailable: string,
+): string {
+  if (productFamilyId === undefined) return unavailable;
+  return Object.hasOwn(KNOWN_PRODUCT_FAMILIES, productFamilyId)
+    ? (KNOWN_PRODUCT_FAMILIES[productFamilyId] as string)
+    : productFamilyId;
+}
+
+export function toOrderRows(
+  items: AdminOrderView[],
+  tenantId: string,
+  locale: string,
+  familyUnavailable: string,
+): OrderRow[] {
   return items.map((order) => ({
     id: order.orderId,
     href: `/orders/${tenantId}/${order.orderId}`,
     tier: order.tier,
     status: order.status,
     total: formatMoney(order.total, locale),
+    family: formatProductFamily(order.productFamilyId, familyUnavailable),
   }));
 }
 

@@ -1,4 +1,5 @@
 import {
+  ADMIN_CATALOG_PATH,
   ADMIN_ORDER_DECISION_PATH,
   ADMIN_ORDER_LOOKUP_PATH,
   ADMIN_ORDER_PATH,
@@ -7,6 +8,7 @@ import {
   ADMIN_PLACEMENT_EVIDENCE_PATH,
   ADMIN_WORK_QUEUE_PATH,
   ADMIN_WORKSPACE_PATH,
+  type CatalogLoadResult,
   type CommerceDeps,
   type DecisionInput,
   DISCOVERY_PAGE_LIMIT,
@@ -35,6 +37,7 @@ import {
   isCursor,
   isUuid,
   problemCode,
+  readAdminCatalogView,
   readAdminOrderPageView,
   readAdminOrderView,
   readOrganizationPageView,
@@ -69,6 +72,7 @@ export type AdminCommerce = {
     headers: Headers,
     input: { tenantId: string; cursor: string | null },
   ): Promise<OrdersLoadResult>;
+  getCatalog(headers: Headers, input: { tenantId: string }): Promise<CatalogLoadResult>;
   getOrder(
     headers: Headers,
     input: { tenantId: string; orderId: string },
@@ -251,6 +255,10 @@ function ordersPath(tenantId: string, cursor: string | null): string {
     "{tenantId}",
     encodeURIComponent(tenantId),
   )}?${search.toString()}`;
+}
+
+function catalogPath(tenantId: string): string {
+  return ADMIN_CATALOG_PATH.replace("{tenantId}", encodeURIComponent(tenantId));
 }
 
 function mapAuthFailure(identity: Identity): { kind: "unauthorized" } | { kind: "unavailable" } {
@@ -445,6 +453,33 @@ export function createAdminCommerce(deps: CommerceDeps): AdminCommerce {
       if (response.status === 404) {
         return { kind: "notFound", message: MESSAGES.tenantNotFound };
       }
+      if (response.status === 503) return { kind: "unavailable" };
+      return { kind: "error", message: MESSAGES.genericError };
+    },
+
+    async getCatalog(headers, input) {
+      if (!isUuid(input.tenantId)) {
+        return { kind: "invalidTenant", message: MESSAGES.invalidTenant };
+      }
+
+      const identity = await resolveIdentity(headers, deps);
+      if (identity.kind !== "ok") return mapAuthFailure(identity);
+
+      const response = await request(deps, {
+        bearer: identity.token,
+        method: "GET",
+        path: catalogPath(input.tenantId),
+      });
+      if (response.kind === "unavailable") return { kind: "unavailable" };
+      if (response.status === 200) {
+        const catalog = readAdminCatalogView(response.body);
+        if (catalog === null) {
+          return { kind: "error", message: MESSAGES.genericError };
+        }
+        return { kind: "ok", tenantId: input.tenantId, offers: catalog.offers };
+      }
+      if (response.status === 401) return { kind: "unauthorized" };
+      if (response.status === 403) return { kind: "forbidden" };
       if (response.status === 503) return { kind: "unavailable" };
       return { kind: "error", message: MESSAGES.genericError };
     },

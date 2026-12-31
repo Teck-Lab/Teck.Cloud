@@ -1,55 +1,15 @@
 import { Notice } from "@teck/ui/blocks/notice";
-import { OrderTable } from "@teck/ui/blocks/order-table";
 import { Pagination } from "@teck/ui/blocks/pagination";
-import { Button } from "@teck/ui/components/button";
-import { Field } from "@teck/ui/components/field";
-import { Input } from "@teck/ui/components/input";
 import { useLocale, useTranslations } from "next-intl";
 import type { ReactNode } from "react";
+import { TenantForm } from "@/app/tenant-form";
 import { MESSAGES, type OrdersLoadResult, toOrderRows } from "@/server/commerce/types";
+import { OrdersTable } from "./orders-table";
 
 type OrdersViewProps = {
   result: OrdersLoadResult;
   tenantInput?: string | null;
 };
-
-function TenantForm({ defaultValue, invalid }: { defaultValue: string; invalid?: boolean }) {
-  const t = useTranslations();
-  return (
-    <form
-      action="/orders"
-      method="get"
-      className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 sm:flex-row sm:items-end"
-    >
-      <div className="min-w-0 flex-1">
-        <Field label={t("tenantUuid")} htmlFor="tenant-id">
-          <Input
-            id="tenant-id"
-            name="tenantId"
-            defaultValue={defaultValue}
-            required
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="00000000-0000-0000-0000-000000000000"
-            aria-invalid={invalid === true}
-            aria-describedby="tenant-id-help"
-          />
-        </Field>
-        <p id="tenant-id-help" className="mt-1 text-xs text-muted-foreground">
-          {t("tenantHelp")}
-        </p>
-      </div>
-      <div className="flex items-center gap-2">
-        <Button type="submit">{t("openTenant")}</Button>
-        {defaultValue.length > 0 ? (
-          <a className="text-sm text-muted-foreground underline" href="/orders">
-            {t("clear")}
-          </a>
-        ) : null}
-      </div>
-    </form>
-  );
-}
 
 function StateNotice({ children }: { children: ReactNode }) {
   return <Notice tone="error">{children}</Notice>;
@@ -73,6 +33,7 @@ export function OrdersView({ result, tenantInput }: OrdersViewProps) {
 
       <TenantForm
         key={defaultValue}
+        action="/orders"
         defaultValue={defaultValue}
         invalid={result.kind === "invalidTenant"}
       />
@@ -122,15 +83,13 @@ export function OrdersView({ result, tenantInput }: OrdersViewProps) {
           {result.items.length === 0 ? (
             <Notice tone="info">{t("noOrders")}</Notice>
           ) : (
-            <OrderTable
-              labels={t.raw("ui")}
-              rows={toOrderRows(result.items, result.tenantId, locale).map((row) => ({
-                ...row,
-                tier:
-                  locale === "da" && (row.tier === "shared" || row.tier === "dedicated")
-                    ? t(row.tier)
-                    : row.tier,
-              }))}
+            <OrdersTable
+              rows={toOrderRows(result.items, result.tenantId, locale, t("familyUnavailable")).map(
+                (row) => ({
+                  ...row,
+                  tier: row.tier === "shared" || row.tier === "dedicated" ? t(row.tier) : row.tier,
+                }),
+              )}
             />
           )}
           {result.cursor !== null || result.nextCursor !== null ? (

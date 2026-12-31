@@ -16,7 +16,7 @@ partial class OrdersWriteDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261228183521_AddOrdersStaffTenantGrants";
+    public override string LastMigrationId => "20261228181345_AddOrderProductFamily";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -408,6 +408,10 @@ partial class OrdersWriteDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset?>("PaymentVerifiedAt")
                     .HasColumnType("timestamp with time zone");
 
+                b.Property<string>("ProductFamilyId")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
                 b.Property<long>("ProofEvidenceRevision")
                     .HasColumnType("bigint");
 
@@ -740,112 +744,6 @@ partial class OrdersWriteDbContextModelSnapshot : ModelSnapshot
                     .HasFilter("\"Status\" = 1");
 
                 b.ToTable("ReconciliationJobs", "orders");
-            });
-
-        modelBuilder.Entity("Teck.Cloud.Commerce.Orders.Infrastructure.Database.Models.StaffGrant", b =>
-            {
-                b.Property<string>("Issuer")
-                    .HasMaxLength(512)
-                    .HasColumnType("character varying(512)");
-
-                b.Property<string>("Subject")
-                    .HasMaxLength(128)
-                    .HasColumnType("character varying(128)");
-
-                b.Property<string>("TenantId")
-                    .HasMaxLength(36)
-                    .HasColumnType("character varying(36)");
-
-                b.Property<string>("Permission")
-                    .HasMaxLength(32)
-                    .HasColumnType("character varying(32)");
-
-                b.Property<DateTimeOffset>("GrantedAt")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("timestamp with time zone")
-                    .HasDefaultValueSql("now()");
-
-                b.HasKey("Issuer", "Subject", "TenantId", "Permission");
-
-                b.HasIndex("Issuer", "Subject", "Permission")
-                    .HasDatabaseName("IX_StaffGrants_Issuer_Subject_Permission");
-
-                b.ToTable("StaffGrants", "orders_authorization", t =>
-                    {
-                        t.HasCheckConstraint("CK_StaffGrants_Issuer", "char_length(\"Issuer\") BETWEEN 1 AND 512");
-
-                        t.HasCheckConstraint("CK_StaffGrants_Permission", "\"Permission\" IN ('CommerceOrdersRead', 'CommerceOrdersDecide', 'CommercePlacementRecord')");
-
-                        t.HasCheckConstraint("CK_StaffGrants_Subject", "char_length(\"Subject\") BETWEEN 1 AND 128");
-
-                        t.HasCheckConstraint("CK_StaffGrants_TenantId", "\"TenantId\" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'");
-                    });
-            });
-
-        modelBuilder.Entity("Teck.Cloud.Commerce.Orders.Infrastructure.Database.Models.StaffGrantAuditEntry", b =>
-            {
-                var id = b.Property<long>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("bigint");
-
-                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
-
-                b.Property<string>("Action")
-                    .IsRequired()
-                    .HasMaxLength(16)
-                    .HasColumnType("character varying(16)");
-
-                b.Property<string>("Actor")
-                    .IsRequired()
-                    .HasMaxLength(128)
-                    .HasColumnType("character varying(128)");
-
-                b.Property<bool>("Changed")
-                    .HasColumnType("boolean");
-
-                b.Property<string>("Issuer")
-                    .IsRequired()
-                    .HasMaxLength(512)
-                    .HasColumnType("character varying(512)");
-
-                b.Property<DateTimeOffset>("OccurredAt")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("timestamp with time zone")
-                    .HasDefaultValueSql("now()");
-
-                b.Property<string>("Permission")
-                    .IsRequired()
-                    .HasMaxLength(32)
-                    .HasColumnType("character varying(32)");
-
-                b.Property<string>("Reason")
-                    .IsRequired()
-                    .HasMaxLength(512)
-                    .HasColumnType("character varying(512)");
-
-                b.Property<string>("Subject")
-                    .IsRequired()
-                    .HasMaxLength(128)
-                    .HasColumnType("character varying(128)");
-
-                b.Property<string>("TenantId")
-                    .IsRequired()
-                    .HasMaxLength(36)
-                    .HasColumnType("character varying(36)");
-
-                b.HasKey("Id");
-
-                b.HasIndex("Issuer", "Subject", "OccurredAt")
-                    .HasDatabaseName("IX_StaffGrantAudit_Subject");
-
-                b.ToTable("StaffGrantAudit", "orders_authorization", t =>
-                    {
-                        t.HasCheckConstraint("CK_StaffGrantAudit_Action", "\"Action\" IN ('grant', 'revoke')");
-
-                        t.HasCheckConstraint("CK_StaffGrantAudit_Actor", "char_length(\"Actor\") BETWEEN 1 AND 128");
-
-                        t.HasCheckConstraint("CK_StaffGrantAudit_Reason", "char_length(\"Reason\") BETWEEN 1 AND 512");
-                    });
             });
 
         modelBuilder.Entity("Teck.Cloud.Commerce.Orders.Domain.Aggregates.OrderAudit.OrderAuditEntry", b =>
