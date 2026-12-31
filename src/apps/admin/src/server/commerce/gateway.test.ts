@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   jsonResponse,
   makeAdminOrder,
+  makeCatalogOffer,
   makeDeps,
   makeGateway,
   makeOrderPage,
@@ -186,5 +187,27 @@ describe("admin commerce gateway boundary", () => {
     );
     expect(JSON.stringify(result)).not.toContain("license");
     expect(JSON.stringify(result)).not.toContain("provider");
+  });
+
+  it("uses one authenticated cookie-free no-store GET for the staff catalog", async () => {
+    const { calls, fetch } = makeGateway([jsonResponse(200, { offers: [makeCatalogOffer()] })]);
+    const commerce = createAdminCommerce(makeDeps(fetch));
+
+    const result = await commerce.getCatalog(sessionHeaders, { tenantId: TENANT_ID });
+
+    expect(result.kind).toBe("ok");
+    expect(calls).toHaveLength(1);
+    const call = calls[0];
+    if (call === undefined) throw new Error("expected a gateway call");
+    expect(call.url).toBe(`https://gateway.example/v1/admin/commerce/tenants/${TENANT_ID}/catalog`);
+    expect(call.init.method).toBe("GET");
+    expect(call.init.body).toBeUndefined();
+    expect(call.init.cache).toBe("no-store");
+    expect(call.init.redirect).toBe("error");
+    expect(call.init.credentials).toBe("omit");
+    expect(requestHeader(call, "authorization")).toBe("Bearer fixture-token");
+    expect(requestHeader(call, "cookie")).toBeNull();
+    expect(JSON.stringify(result)).not.toContain("fixture-token");
+    expect(JSON.stringify(result)).not.toContain("never-forward-this");
   });
 });

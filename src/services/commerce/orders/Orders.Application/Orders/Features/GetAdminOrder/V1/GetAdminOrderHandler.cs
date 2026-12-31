@@ -1,5 +1,6 @@
 using ErrorOr;
 using SharedKernel.Core.Database;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Mapping;
 using Teck.Cloud.Commerce.Orders.Application.Orders.ReadModels;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
@@ -16,6 +17,7 @@ public static class GetAdminOrderHandler
     /// <param name="query">The query.</param>
     /// <param name="orders">The read-only order repository.</param>
     /// <param name="audit">The read-only audit repository.</param>
+    /// <param name="familyHistory">The historical family resolver.</param>
     /// <param name="clock">The application clock.</param>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The projection, or a scoped not-found error.</returns>
@@ -23,17 +25,19 @@ public static class GetAdminOrderHandler
         GetAdminOrderQuery query,
         IGenericReadRepository<OrderReadModel, Guid> orders,
         IGenericReadRepository<OrderAuditReadModel, Guid> audit,
+        OrderProductFamilyHistory familyHistory,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
-        return HandleCoreAsync(query, orders, audit, clock, cancellationToken);
+        return HandleCoreAsync(query, orders, audit, familyHistory, clock, cancellationToken);
     }
 
     private static async Task<ErrorOr<AdminOrderDto>> HandleCoreAsync(
         GetAdminOrderQuery query,
         IGenericReadRepository<OrderReadModel, Guid> orders,
         IGenericReadRepository<OrderAuditReadModel, Guid> audit,
+        OrderProductFamilyHistory familyHistory,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
@@ -45,7 +49,7 @@ public static class GetAdminOrderHandler
 
         var entries = await audit.FindAsync(entry => entry.OrderId == query.OrderId, cancellationToken).ConfigureAwait(false);
         return OrderProjection.Admin(
-            OrderProjection.From(order),
+            OrderProjection.From(order, familyHistory),
             [.. entries.Select(OrderProjection.Audit)],
             clock.GetUtcNow());
     }

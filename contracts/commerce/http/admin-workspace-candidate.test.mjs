@@ -120,6 +120,12 @@ test("candidate Admin workspace contract validates and preserves the published H
     [
       [
         "GET",
+        "/v1/admin/commerce/tenants/{tenantId}/catalog",
+        "getAdminCommerceCatalog",
+        "CommerceOrdersRead",
+      ],
+      [
+        "GET",
         "/v1/admin/commerce/tenants/{tenantId}/orders",
         "listAdminCommerceOrders",
         "CommerceOrdersRead",
@@ -143,9 +149,15 @@ test("candidate Admin workspace contract validates and preserves the published H
         "CommercePlacementRecord",
       ],
     ].sort(),
-    "live admin exposes exactly the four frozen staff operations",
+    "live admin exposes exactly the five frozen staff operations",
   );
   const liveAdminShapes = [
+    [
+      "/v1/admin/commerce/tenants/{tenantId}/catalog",
+      "get",
+      ["200", "400", "401", "403", "503"],
+      "CatalogResponse",
+    ],
     [
       "/v1/admin/commerce/tenants/{tenantId}/orders",
       "get",
@@ -228,12 +240,13 @@ test("candidate Admin workspace contract validates and preserves the published H
       "customer GET /v1/commerce/orders listCommerceOrders",
       "customer POST /v1/commerce/orders createCommerceOrder",
       "customer GET /v1/commerce/orders/{orderId} getCommerceOrder",
+      "admin GET /v1/admin/commerce/tenants/{tenantId}/catalog getAdminCommerceCatalog",
       "admin GET /v1/admin/commerce/tenants/{tenantId}/orders listAdminCommerceOrders",
       "admin GET /v1/admin/commerce/tenants/{tenantId}/orders/{orderId} getAdminCommerceOrder",
       "admin POST /v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision decideAdminCommerceOrder",
       "admin POST /v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence recordAdminPlacementEvidence",
     ].sort(),
-    "live edge topology exposes exactly the ten frozen routes",
+    "live edge topology exposes exactly the eleven frozen routes",
   );
 
   const candidateRoutes = [

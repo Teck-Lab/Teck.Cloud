@@ -19,6 +19,7 @@ namespace Commerce.IntegrationTests.Tests;
 public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak)
 {
     private const string AdminDetailHandler = "Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetAdminOrder.V1.GetAdminOrderHandler";
+    private const string AdminCatalogHandler = "Teck.Cloud.Commerce.Orders.Application.Catalog.Features.GetAdminCatalog.V1.GetAdminCatalogHandler";
     private const string EntitlementHandler = "Teck.Cloud.Commerce.Orders.Application.Orders.Features.CheckCurrentEntitlement.V1.CheckCurrentEntitlementHandler";
     private const string LicenseReadHandler = "Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.GetCurrentLicense.V1.GetCurrentLicenseHandler";
     private const string LicenseVerifyHandler = "Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.VerifyLicense.V1.VerifyLicenseHandler";
@@ -33,6 +34,7 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
         AdminDetailHandler,
         "Teck.Cloud.Commerce.Orders.Application.Orders.Features.DecideOrder.V1.DecideOrderHandler",
         "Teck.Cloud.Commerce.Orders.Application.Orders.Features.RecordPlacementEvidence.V1.RecordPlacementEvidenceHandler",
+        AdminCatalogHandler,
         EntitlementHandler,
         LicenseReadHandler,
         LicenseVerifyHandler,
@@ -45,7 +47,7 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
         CommerceAuth.PlacementRecordPermission,
     ];
 
-    /// <summary>The second realm's real signed storefront token is denied at all seven Commerce operation boundaries.</summary>
+    /// <summary>The second realm's real signed storefront token is denied at all eight Commerce operation boundaries.</summary>
     /// <returns>The denial-matrix assertion task.</returns>
     [Fact]
     public async Task SecondRealmSignedTokenIsDeniedOnEveryCommerceBoundary()
@@ -146,6 +148,14 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
             scenario.LicenseOrder.OrderId,
             cancellationToken).ConfigureAwait(true);
         string.Equals((string?)validAdmin["status"], "active", StringComparison.Ordinal).ShouldBeTrue();
+        var validCatalog = await scenario.Admin.GetAsync(
+            "/v1/admin/commerce/tenants/" + scenario.Keycloak.TenantOneId.ToString("D") + "/catalog",
+            scenario.StaffToken,
+            cancellationToken).ConfigureAwait(true);
+        validCatalog.Status.ShouldBe(HttpStatusCode.OK, validCatalog.Body);
+        validCatalog.Json()["offers"]!.AsArray().ShouldContain(offer =>
+            string.Equals((string?)offer!["offerId"], CommerceTestConfiguration.SharedOfferId, StringComparison.Ordinal)
+            && string.Equals((string?)offer["productFamilyId"], CommerceTestConfiguration.FixtureProductFamilyId, StringComparison.Ordinal));
 
         var licensingWorkloadToken = await CommerceFlow.LicensingWorkloadTokenAsync(scenario.Keycloak, cancellationToken).ConfigureAwait(true);
         var ordersWorkloadToken = await CommerceFlow.WorkloadTokenAsync(scenario.Keycloak, cancellationToken).ConfigureAwait(true);
@@ -198,6 +208,7 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
         await BoundedWait.UntilAsync(
             _ => Task.FromResult(
                 observed.HandlerCount(AdminDetailHandler) > 0
+                && observed.HandlerCount(AdminCatalogHandler) > 0
                 && observed.HandlerCount(EntitlementHandler) > 0
                 && observed.HandlerCount(LicenseReadHandler) > 0
                 && observed.HandlerCount(LicenseVerifyHandler) > 0),
@@ -218,6 +229,7 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
 
         // Prove the server-span observation itself works before relying on a zero delta.
         ordersHttp.GetValueOrDefault(CommerceFlow.AdminPath(scenario.Keycloak.TenantOneId, scenario.LicenseOrder.OrderId)).ShouldBeGreaterThan(0);
+        ordersHttp.GetValueOrDefault("/v1/admin/commerce/tenants/" + scenario.Keycloak.TenantOneId.ToString("D") + "/catalog").ShouldBeGreaterThan(0);
         ordersRpc.GetValueOrDefault(OrdersEntitlementPath).ShouldBeGreaterThan(0);
         licensingRpc.GetValueOrDefault(LicensingReadPath).ShouldBeGreaterThan(0);
         licensingRpc.GetValueOrDefault(LicensingVerifyPath).ShouldBeGreaterThan(0);
@@ -242,6 +254,7 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
         CancellationToken cancellationToken)
     {
         var tenantOrdersPath = "/v1/admin/commerce/tenants/" + scenario.Keycloak.TenantOneId.ToString("D") + "/orders";
+        var tenantCatalogPath = "/v1/admin/commerce/tenants/" + scenario.Keycloak.TenantOneId.ToString("D") + "/catalog";
         var staffCalls = new (HttpMethod Method, string Path, JsonObject? Body)[]
         {
             (HttpMethod.Get, tenantOrdersPath, null),
@@ -258,6 +271,7 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
                 ["evidenceReference"] = "second-realm-denied",
                 ["expectedRevision"] = scenario.StaffTargetRevision,
             }),
+            (HttpMethod.Get, tenantCatalogPath, null),
         };
         foreach (var (method, path, body) in staffCalls)
         {
@@ -373,6 +387,7 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
         new JsonWebToken(licensingWorkloadToken).Kid.ShouldBe(primaryStaffKid, "The second realm workload must reuse the primary signing key.");
 
         var tenantOrdersPath = "/v1/admin/commerce/tenants/" + scenario.Keycloak.TenantOneId.ToString("D") + "/orders";
+        var tenantCatalogPath = "/v1/admin/commerce/tenants/" + scenario.Keycloak.TenantOneId.ToString("D") + "/catalog";
         var orderPath = tenantOrdersPath + "/" + scenario.StaffTarget.OrderId.ToString("D");
         var staffCalls = new (HttpMethod Method, string Path, JsonObject? Body)[]
         {
@@ -390,6 +405,7 @@ public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak
                 ["evidenceReference"] = "second-realm-staff-denied",
                 ["expectedRevision"] = scenario.StaffTargetRevision,
             }),
+            (HttpMethod.Get, tenantCatalogPath, null),
         };
         foreach (var (method, path, body) in staffCalls)
         {

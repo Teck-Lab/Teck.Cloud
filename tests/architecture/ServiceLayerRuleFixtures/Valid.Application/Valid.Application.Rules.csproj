@@ -4,6 +4,7 @@
     <RootNamespace>ArchitectureRuleFixtures.Valid.Application</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="FluentValidation" />
     <PackageReference Include="Riok.Mapperly" PrivateAssets="all" />
     <ProjectReference Include="../Valid.Domain/Valid.Domain.Rules.csproj" />
     <ProjectReference Include="../../../../src/shared/SharedKernel.Core/SharedKernel.Core.csproj" />

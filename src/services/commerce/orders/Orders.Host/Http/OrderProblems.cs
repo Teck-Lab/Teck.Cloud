@@ -8,6 +8,17 @@ namespace Teck.Cloud.Commerce.Orders.Host.Http;
 /// <summary>Owns the public Orders status and code decisions.</summary>
 internal static class OrderProblems
 {
+    internal static ProblemHttpResult ForStatus(int status) =>
+        status switch
+        {
+            StatusCodes.Status401Unauthorized => Problem(CommerceErrorCodes.Unauthenticated, status),
+            StatusCodes.Status403Forbidden => Problem(CommerceErrorCodes.Forbidden, status),
+            _ => throw new ArgumentOutOfRangeException(nameof(status)),
+        };
+
+    internal static ProblemHttpResult DependencyUnavailable() =>
+        Problem(CommerceErrorCodes.DependencyUnavailable, StatusCodes.Status503ServiceUnavailable);
+
     internal static ProblemHttpResult From(IReadOnlyList<Error> errors)
     {
         var code = errors[0].Code;

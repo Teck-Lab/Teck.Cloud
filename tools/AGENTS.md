@@ -12,6 +12,6 @@ for coverage tools and [quality](../docs/development/dotnet-quality.md) for .NET
 - Security tooling fails on actual findings and operational errors; an unavailable
   scanner is not a clean result.
 - Test behavioral changes, including rejection/error paths, with node:test in
-  tools/*.test.mjs. Run bun run test:tooling and the relevant real command.
+  tools/*.test.mjs. Check CI for affected `test:tooling` results.
 - Keep generated reports under .artifacts and out of source. Align workflow calls
   and documentation when interfaces change.

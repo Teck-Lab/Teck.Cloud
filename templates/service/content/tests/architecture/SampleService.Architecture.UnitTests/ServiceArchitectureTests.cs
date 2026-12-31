@@ -12,6 +12,8 @@ namespace SampleService.Architecture.UnitTests;
 /// <summary>Checks the compiled service against the shared architecture rules.</summary>
 public sealed class ServiceArchitectureTests
 {
+    private const string ExternalEventConsumerNamespace = "";
+
     /// <summary>Enforces references, slices, handler dependencies and persistence boundaries.</summary>
     [Fact]
     public void ServiceFollowsSharedArchitecture()
@@ -30,6 +32,8 @@ public sealed class ServiceArchitectureTests
             infrastructure,
             host,
             "Teck.Cloud.SampleDomain.SampleService.Domain",
-            "Teck.Cloud.SampleDomain.SampleService.Application");
+            "Teck.Cloud.SampleDomain.SampleService.Application",
+            externalEventConsumerNamespace: ExternalEventConsumerNamespace.Length == 0 ? null : ExternalEventConsumerNamespace);
+        ServiceLayerRules.EndpointsShouldNotDependOnRepositories(architecture, host);
     }
 }

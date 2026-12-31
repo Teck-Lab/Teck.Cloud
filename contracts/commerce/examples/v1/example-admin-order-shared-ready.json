@@ -3,6 +3,8 @@
   "order": {
     "orderId": "0f0e0d0c-0b0a-4999-8877-665544332211",
     "subscriptionId": "1a1b1c1d-2e2f-4a3b-8c4d-5e6f708192a3",
+    "offerId": "postgres-shared-monthly",
+    "productFamilyId": "postgresql",
     "tier": "shared",
     "addOnCodes": [],
     "total": { "amountMinor": 1000, "currency": "USD" },

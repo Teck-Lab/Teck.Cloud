@@ -1,4 +1,4 @@
-import type { AdminOrder, AdminOrderPage, CommerceDeps, FetchLike } from "./types";
+import type { AdminOffer, AdminOrder, AdminOrderPage, CommerceDeps, FetchLike } from "./types";
 
 export const TENANT_ID = "3f0f0f6e-6b1a-4d1e-9f4a-1c2b3d4e5f60";
 export const OTHER_TENANT_ID = "8a7b6c5d-4e3f-4210-9a8b-7c6d5e4f3021";
@@ -13,6 +13,8 @@ export const EVIDENCE_REFERENCE = "evidence://ops/2026-11-23/dedicated-primary-c
 const baseOrder: AdminOrder = {
   orderId: ORDER_ID,
   subscriptionId: SUBSCRIPTION_ID,
+  offerId: "postgres-dedicated-monthly",
+  productFamilyId: "postgresql",
   tier: "dedicated",
   addOnCodes: ["replicaReadAccess"],
   total: { amountMinor: 3500, currency: "USD" },
@@ -81,6 +83,7 @@ export function makePendingApprovalOrder(): AdminOrder {
 export function makeRejectedOrder(): AdminOrder {
   return makeAdminOrder({
     orderId: REJECTED_ORDER_ID,
+    offerId: "postgres-shared-monthly",
     status: "rejected",
     revision: 3,
     tier: "shared",
@@ -116,6 +119,26 @@ export function makeOrderPage(
   nextCursor: string | null = null,
 ): AdminOrderPage {
   return { items, nextCursor };
+}
+
+const baseOffer: AdminOffer = {
+  offerId: "postgres-dedicated-monthly",
+  productFamilyId: "postgresql",
+  tier: "dedicated",
+  displayName: "PostgreSQL dedicated monthly",
+  basePrice: { amountMinor: 3000, currency: "USD" },
+  addOns: [
+    {
+      code: "replicaReadAccess",
+      productFamilyId: "postgresql",
+      displayName: "Read replica access",
+      price: { amountMinor: 500, currency: "USD" },
+    },
+  ],
+};
+
+export function makeCatalogOffer(overrides: Partial<AdminOffer> = {}): AdminOffer {
+  return { ...baseOffer, ...overrides };
 }
 
 export type GatewayCall = {

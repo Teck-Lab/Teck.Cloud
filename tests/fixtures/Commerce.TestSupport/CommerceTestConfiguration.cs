@@ -20,6 +20,11 @@ public static class CommerceTestConfiguration
     internal const string SharedOfferId = "postgres-shared-monthly";
     internal const string DedicatedOfferId = "postgres-dedicated-monthly";
     internal const string ReplicaAddOnCode = "replicaReadAccess";
+    internal const string FixtureProductFamilyId = "postgresql";
+    internal const string FixtureFamilyMapVersion = "isolated-commerce-fixture-v1";
+    internal const string FixtureFamilySource = "isolated-commerce-fixture";
+    internal const string FixtureFamilyEffectiveFrom = "2026-01-01T00:00:00Z";
+    internal const string FixtureFamilyEffectiveTo = "2026-02-01T00:00:00Z";
 
     /// <summary>HmacOrderCursorCodec refuses to construct without at least 32 characters.</summary>
     internal static readonly string CursorSigningKey = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
@@ -126,6 +131,58 @@ public static class CommerceTestConfiguration
 
     internal static string Argument(string key, string value) => "--" + key + "=" + value;
 
+    /// <summary>
+    /// Historical family provenance configured only for disposable fixture stores.
+    /// Production leaves the map absent.
+    /// </summary>
+    /// <returns>The fixture-only configuration arguments.</returns>
+    internal static IReadOnlyList<string> ProductFamilyHistoryArguments() =>
+    [
+        Argument("CommerceOrders:ProductFamilyHistory:Version", FixtureFamilyMapVersion),
+        Argument("CommerceOrders:ProductFamilyHistory:Entries:0:OfferId", SharedOfferId),
+        Argument("CommerceOrders:ProductFamilyHistory:Entries:0:Tier", "shared"),
+        Argument("CommerceOrders:ProductFamilyHistory:Entries:0:ProductFamilyId", FixtureProductFamilyId),
+        Argument("CommerceOrders:ProductFamilyHistory:Entries:0:EffectiveFrom", FixtureFamilyEffectiveFrom),
+        Argument("CommerceOrders:ProductFamilyHistory:Entries:0:EffectiveTo", FixtureFamilyEffectiveTo),
+        Argument("CommerceOrders:ProductFamilyHistory:Entries:0:Source", FixtureFamilySource),
+        Argument("CommerceOrders:ProductFamilyHistory:Entries:1:OfferId", DedicatedOfferId),
+        Argument("CommerceOrders:ProductFamilyHistory:Entries:1:Tier", "dedicated"),
+        Argument("CommerceOrders:ProductFamilyHistory:Entries:1:ProductFamilyId", FixtureProductFamilyId),
+        Argument("CommerceOrders:ProductFamilyHistory:Entries:1:EffectiveFrom", FixtureFamilyEffectiveFrom),
+        Argument("CommerceOrders:ProductFamilyHistory:Entries:1:EffectiveTo", FixtureFamilyEffectiveTo),
+        Argument("CommerceOrders:ProductFamilyHistory:Entries:1:Source", FixtureFamilySource),
+    ];
+
+    /// <summary>Adds one extra historical family entry to a fixture-only map.</summary>
+    /// <param name="index">The zero-based entry index.</param>
+    /// <param name="offerId">The exact historical offer id.</param>
+    /// <param name="tier">The exact historical tier name.</param>
+    /// <param name="productFamilyId">The historical family id.</param>
+    /// <param name="effectiveFrom">The inclusive interval start.</param>
+    /// <param name="effectiveTo">The exclusive interval end.</param>
+    /// <param name="source">The provenance source record.</param>
+    /// <returns>The configuration arguments for one entry.</returns>
+    internal static IReadOnlyList<string> ProductFamilyHistoryEntry(
+        int index,
+        string offerId,
+        string tier,
+        string productFamilyId,
+        DateTimeOffset effectiveFrom,
+        DateTimeOffset effectiveTo,
+        string source)
+    {
+        var prefix = "CommerceOrders:ProductFamilyHistory:Entries:" + index.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":";
+        return
+        [
+            Argument(prefix + "OfferId", offerId),
+            Argument(prefix + "Tier", tier),
+            Argument(prefix + "ProductFamilyId", productFamilyId),
+            Argument(prefix + "EffectiveFrom", effectiveFrom.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture)),
+            Argument(prefix + "EffectiveTo", effectiveTo.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture)),
+            Argument(prefix + "Source", source),
+        ];
+    }
+
     private static void AddOrdersDependencies(
         List<string> args,
         string connection,
@@ -190,10 +247,12 @@ public static class CommerceTestConfiguration
     {
         args.Add(Argument("CommerceOrders:Catalog:Currency", "USD"));
         args.Add(Argument("CommerceOrders:Catalog:Offers:0:OfferId", SharedOfferId));
+        args.Add(Argument("CommerceOrders:Catalog:Offers:0:ProductFamilyId", "postgresql"));
         args.Add(Argument("CommerceOrders:Catalog:Offers:0:Tier", "shared"));
         args.Add(Argument("CommerceOrders:Catalog:Offers:0:DisplayName", "PostgreSQL shared monthly"));
         args.Add(Argument("CommerceOrders:Catalog:Offers:0:AmountMinor", "1000"));
         args.Add(Argument("CommerceOrders:Catalog:Offers:1:OfferId", DedicatedOfferId));
+        args.Add(Argument("CommerceOrders:Catalog:Offers:1:ProductFamilyId", "postgresql"));
         args.Add(Argument("CommerceOrders:Catalog:Offers:1:Tier", "dedicated"));
         args.Add(Argument("CommerceOrders:Catalog:Offers:1:DisplayName", "PostgreSQL dedicated monthly"));
         args.Add(Argument("CommerceOrders:Catalog:Offers:1:AmountMinor", "3000"));

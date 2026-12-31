@@ -171,6 +171,26 @@ internal sealed class CommerceMessageCapture
         return envelopes;
     }
 
+    /// <summary>Counts committed outbox envelopes retained by the mirror.</summary>
+    /// <param name="orders">True for the Orders message schema; false for Licensing.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>The retained committed outbox envelope count.</returns>
+    internal async Task<long> CountOutboxAsync(bool orders, CancellationToken cancellationToken)
+    {
+        var (connectionString, schema) = orders
+            ? (Connection: _ordersConnection, Schema: OrdersSchema)
+            : (Connection: _licensingConnection, Schema: LicensingSchema);
+        var connection = new NpgsqlConnection(connectionString);
+        await using var connectionLifetime = connection.ConfigureAwait(false);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        await using var commandLifetime = command.ConfigureAwait(false);
+#pragma warning disable CA2100 // The schema and capture table are generated test identifiers with no external input.
+        command.CommandText = $"SELECT count(*) FROM {schema}.{CaptureTable}";
+#pragma warning restore CA2100
+        return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture);
+    }
+
     /// <summary>Reads one captured outbox row by identity, retaining its exact message type and body bytes.</summary>
     /// <param name="orders">True for the Orders message schema; false for Licensing.</param>
     /// <param name="envelopeId">The persisted envelope identity.</param>

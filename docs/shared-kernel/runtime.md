@@ -135,7 +135,8 @@ There is no throwing WolverineUnitOfWork adapter.
 
 UseFoundationMessaging<TWrite> also enables Wolverine FluentValidation discovery
 and middleware for public application validators; invalid commands stop before
-their handlers. See [validation](../development/validation.md). It registers the actual
+their handlers, after tenant middleware establishes scope. See
+[validation](../development/validation.md). It registers the actual
 WriteDbContext as IUnitOfWork
 and teaches Wolverine that abstraction through WithDbContextAbstraction. Handlers
 can depend only on repositories and IUnitOfWork. The Eager transactional middleware
@@ -225,9 +226,13 @@ FastEndpoints configures errors once per process. All hosts install the same
 shared validation response builder. Keep domain error decisions in the owning
 service and leave proxied Problem Details intact.
 The shared test fixture exercises `AddFoundationApi` and `UseFoundationApi` with
-a standalone typed-result mapper. For new business hosts follow
+a standalone typed-result mapper. Business hosts may opt into the shared
+metadata-selected public Problem handling through `AddPublicProblemContract<T>`,
+`UsePublicOperationStatusPages` and `UsePublicOperationExceptionHandling`;
+services own frozen codes and field mapping while SharedKernel owns the safe
+exception, empty-auth and generic-500 branches. For new business hosts follow
 [service registration](../architecture/service-structure.md#registration-and-source-generation)
-and [HTTP validation](../development/validation.md#http-requests).
+and [validation and public problem translation](../development/validation.md#http-requests).
 
 Documentation access is a host/ingress policy decision.
 AddFoundationAuthentication requires an HTTPS

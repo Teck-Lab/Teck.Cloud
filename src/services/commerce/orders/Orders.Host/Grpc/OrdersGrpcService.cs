@@ -1,5 +1,6 @@
 using System.Globalization;
 using ErrorOr;
+using FluentValidation;
 using Grpc.Core;
 using Microsoft.AspNetCore.Authorization;
 using SharedKernel.Core.MultiTenancy;
@@ -26,6 +27,9 @@ public sealed class OrdersGrpcService(IMessageBus bus, OperationContext operatio
         ArgumentNullException.ThrowIfNull(context);
         return CheckCurrentEntitlementAsync(request, context);
     }
+
+    private static OrdersRpc.CheckCurrentEntitlementResponse InvalidRequest() =>
+        throw CommerceRpc.Error(CommerceErrorCodes.InvalidRequest);
 
     private async Task<OrdersRpc.CheckCurrentEntitlementResponse> CheckCurrentEntitlementAsync(
         OrdersRpc.CheckCurrentEntitlementRequest request,
@@ -55,13 +59,20 @@ public sealed class OrdersGrpcService(IMessageBus bus, OperationContext operatio
             throw CommerceRpc.Error(CommerceErrorCodes.InvalidRequest);
         }
 
-        var result = await bus.InvokeForTenantAsync<ErrorOr<EntitlementCheckDto>>(
-            tenant,
-            new CheckCurrentEntitlementQuery(tenant, orderId, subscriptionId, request.DesiredRevision),
-            context.CancellationToken).ConfigureAwait(false);
-        return result.IsError
-            ? throw CommerceRpc.Error(result.FirstError.Code)
-            : new OrdersRpc.CheckCurrentEntitlementResponse { Eligible = result.Value.Eligible };
+        try
+        {
+            var result = await bus.InvokeForTenantAsync<ErrorOr<EntitlementCheckDto>>(
+                tenant,
+                new CheckCurrentEntitlementQuery(tenant, orderId, subscriptionId, request.DesiredRevision),
+                context.CancellationToken).ConfigureAwait(false);
+            return result.IsError
+                ? throw CommerceRpc.Error(result.FirstError.Code)
+                : new OrdersRpc.CheckCurrentEntitlementResponse { Eligible = result.Value.Eligible };
+        }
+        catch (ValidationException)
+        {
+            return InvalidRequest();
+        }
     }
 
     private string RequireTenant()

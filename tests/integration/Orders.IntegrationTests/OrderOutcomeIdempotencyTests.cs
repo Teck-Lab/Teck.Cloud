@@ -9,6 +9,27 @@ namespace Orders.IntegrationTests;
 /// <summary>Order outcome idempotency independent of the transport envelope.</summary>
 public sealed class OrderOutcomeIdempotencyTests
 {
+    /// <summary>Domain model boundaries reject absent validated money rather than accepting a default struct.</summary>
+    [Fact]
+    public void DomainBoundariesRejectAbsentMoney()
+    {
+        var now = DateTimeOffset.Parse("2026-12-08T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+        var selection = new BasketSelection("shared", []);
+        var basket = Basket.CreateEmpty(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("D"));
+        _ = Should.Throw<ArgumentNullException>(() => basket.Replace(selection, null!, 0, now));
+        _ = Should.Throw<ArgumentNullException>(() => Order.Create(
+            Guid.NewGuid().ToString("D"),
+            Guid.NewGuid().ToString("D"),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            selection,
+            Tier.Shared,
+            ProductFamilyId.Create("postgresql").Value,
+            null!,
+            "{}",
+            now));
+    }
+
     /// <summary>An equivalent license outcome redelivery never bumps the public revision.</summary>
     [Fact]
     public void EquivalentLicenseOutcomeRedeliveryIsNoOp()
@@ -21,6 +42,7 @@ public sealed class OrderOutcomeIdempotencyTests
             Guid.NewGuid(),
             new BasketSelection("shared", []),
             Tier.Shared,
+            ProductFamilyId.Create("postgresql").Value,
             Money.Create(1_000, "USD").Value,
             "{}",
             now);
@@ -63,6 +85,7 @@ public sealed class OrderOutcomeIdempotencyTests
             Guid.NewGuid(),
             new BasketSelection("shared", []),
             Tier.Shared,
+            ProductFamilyId.Create("postgresql").Value,
             Money.Create(1_000, "USD").Value,
             "{}",
             now);
@@ -113,6 +136,7 @@ public sealed class OrderOutcomeIdempotencyTests
             Guid.NewGuid(),
             new BasketSelection("shared", []),
             Tier.Shared,
+            ProductFamilyId.Create("postgresql").Value,
             Money.Create(1_000, "USD").Value,
             "{}",
             now);
@@ -141,6 +165,7 @@ public sealed class OrderOutcomeIdempotencyTests
             Guid.NewGuid(),
             new BasketSelection("shared", []),
             Tier.Shared,
+            ProductFamilyId.Create("postgresql").Value,
             Money.Create(1_000, "USD").Value,
             "{}",
             now);

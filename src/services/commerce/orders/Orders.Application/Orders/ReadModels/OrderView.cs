@@ -6,6 +6,8 @@ namespace Teck.Cloud.Commerce.Orders.Application.Orders.ReadModels;
 /// <summary>Projection facts shared by command and query responses.</summary>
 /// <param name="Id">The order id.</param>
 /// <param name="SubscriptionId">The subscription id.</param>
+/// <param name="OfferId">The saved opaque offer id.</param>
+/// <param name="ProductFamilyId">The saved or historically proven product family id.</param>
 /// <param name="Tier">The tier.</param>
 /// <param name="AddOnCodes">The add-on codes.</param>
 /// <param name="TotalAmountMinor">The immutable snapshot total in minor units.</param>
@@ -38,6 +40,8 @@ namespace Teck.Cloud.Commerce.Orders.Application.Orders.ReadModels;
 internal sealed record OrderView(
     Guid Id,
     Guid SubscriptionId,
+    string OfferId,
+    string? ProductFamilyId,
     Tier Tier,
     IReadOnlyList<string> AddOnCodes,
     long TotalAmountMinor,

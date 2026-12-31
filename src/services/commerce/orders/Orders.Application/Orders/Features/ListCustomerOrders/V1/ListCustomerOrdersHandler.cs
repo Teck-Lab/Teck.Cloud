@@ -1,5 +1,6 @@
 using ErrorOr;
 using SharedKernel.Core.Database;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Mapping;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Application.Orders.ReadModels;
@@ -16,6 +17,7 @@ public static class ListCustomerOrdersHandler
     /// <param name="query">The query.</param>
     /// <param name="orders">The read-only order repository.</param>
     /// <param name="cursors">The scoped cursor codec.</param>
+    /// <param name="familyHistory">The historical family resolver.</param>
     /// <param name="clock">The application clock.</param>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The page, or a stable error.</returns>
@@ -23,17 +25,19 @@ public static class ListCustomerOrdersHandler
         ListCustomerOrdersQuery query,
         IGenericReadRepository<OrderReadModel, Guid> orders,
         IOrderCursorCodec cursors,
+        OrderProductFamilyHistory familyHistory,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
-        return HandleCoreAsync(query, orders, cursors, clock, cancellationToken);
+        return HandleCoreAsync(query, orders, cursors, familyHistory, clock, cancellationToken);
     }
 
     private static async Task<ErrorOr<PagedResultDto<CustomerOrderDto>>> HandleCoreAsync(
         ListCustomerOrdersQuery query,
         IGenericReadRepository<OrderReadModel, Guid> orders,
         IOrderCursorCodec cursors,
+        OrderProductFamilyHistory familyHistory,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
@@ -62,7 +66,7 @@ public static class ListCustomerOrdersHandler
         var hasMore = page.Count > limit;
         var items = page.Take((int)limit).ToArray();
         var now = clock.GetUtcNow();
-        var projected = items.Select(item => OrderProjection.Customer(OrderProjection.From(item), now)).ToArray();
+        var projected = items.Select(item => OrderProjection.Customer(OrderProjection.From(item, familyHistory), now)).ToArray();
         var next = hasMore && items.Length > 0
             ? cursors.Encode(scope, new OrderCursorPosition(items[^1].UpdatedOn ?? items[^1].CreatedAt, items[^1].SortKey, items[^1].Id))
             : null;

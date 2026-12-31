@@ -103,13 +103,45 @@ test("the planner checks merge parents and queue heads and ignores inherited res
   const lock = '{"packages":{"old":["old@1.2.3"],},}';
   env.BASE_SHA = commit(lock);
   env.HEAD_SHA = commit(`// changed formatting\n${lock}`, env.BASE_SHA);
-  git("update-ref", "HEAD", commit(`${lock}\n`, env.BASE_SHA, env.HEAD_SHA));
+  env.GITHUB_SHA = commit(`${lock}\n`, env.BASE_SHA, env.HEAD_SHA);
+  git("update-ref", "HEAD", env.GITHUB_SHA);
   const helper = fileURLToPath(new URL("./security-scope.mjs", import.meta.url));
   run(process.execPath, helper, "plan");
   const outputs = readFileSync(env.GITHUB_OUTPUT, "utf8").split("\n");
   assert(outputs.includes("full=false"));
   assert(!outputs.some((line) => line.startsWith("history=")));
   assert.match(run("bun", helper, "audit"), /New npm versions: \[\]/);
+
+  // An edited PR can retain the original base SHA after GitHub refreshes its test merge.
+  git("read-tree", env.BASE_SHA);
+  writeFileSync(join(cwd, "README.md"), "PR docs");
+  git("add", "README.md");
+  env.HEAD_SHA = git("commit-tree", git("write-tree"), "-m", "docs", "-p", env.BASE_SHA);
+  git("read-tree", env.BASE_SHA);
+  const advanced = commit(`// main changed the lockfile\n${lock}`, env.BASE_SHA);
+  git("add", "README.md");
+  env.GITHUB_SHA = git(
+    "commit-tree",
+    git("write-tree"),
+    "-m",
+    "merge",
+    "-p",
+    advanced,
+    "-p",
+    env.HEAD_SHA,
+  );
+  git("update-ref", "HEAD", env.GITHUB_SHA);
+  writeFileSync(env.GITHUB_OUTPUT, "");
+  assert.match(run(process.execPath, helper, "plan"), /docsOnly: true/);
+  assert(readFileSync(env.GITHUB_OUTPUT, "utf8").split("\n").includes(`base=${advanced}`));
+
+  const merge = env.GITHUB_SHA;
+  env.GITHUB_SHA = env.HEAD_SHA;
+  assert.throws(() => run(process.execPath, helper, "plan"), /Unexpected checkout merge/);
+  env.GITHUB_SHA = merge;
+  env.BASE_SHA = env.HEAD_SHA;
+  assert.throws(() => run(process.execPath, helper, "plan"), /Unexpected checkout base/);
+  env.BASE_SHA = advanced;
   env.HEAD_SHA = env.BASE_SHA;
   assert.throws(() => run(process.execPath, helper, "plan"), /Unexpected checkout head/);
 
@@ -406,7 +438,7 @@ test("OpenSSF publication rejects workflow and Scorecard job env or defaults", (
 });
 
 test("tooling-only PRs and queued groups use affected images without reducing other main checks", () => {
-  const files = ["tools/steel-viewer.mjs", "tools/steel-preview.test.mjs", "docs/guide.md"];
+  const files = ["tools/aspire-preview.mjs", "tools/aspire-preview.test.mjs", "docs/guide.md"];
   for (const event of ["pull_request", "merge_group"]) {
     const meta = { event, target: "main", base, head };
     const plan = scope(meta, files);
@@ -422,11 +454,18 @@ test("tooling-only PRs and queued groups use affected images without reducing ot
   }
   for (const event of ["push", "schedule", "workflow_dispatch"])
     assert.equal(scope({ event }, files).affectedImages, false);
-  const { steps } = readWorkflow("security").jobs.scope;
+  const security = readWorkflow("security");
+  const { steps } = security.jobs.scope;
   const env = steps.find((s) => s.id === "selection").env;
   assert.equal(
     env.FULL_SCAN,
     `\${{ steps.plan.outputs.full == 'true' && steps.plan.outputs.affectedImages != 'true' }}`,
   );
-  assert.match(env.BASE_SHA, /merge_group.base_sha/);
+  assert.match(steps.find((s) => s.id === "plan").env.BASE_SHA, /merge_group.base_sha/);
+  assert.equal(env.BASE_SHA, `\${{ steps.plan.outputs.base }}`);
+  assert.equal(security.jobs.scope.outputs.base, env.BASE_SHA);
+  const audit = security.jobs.dependencies.steps.find((s) =>
+    s.run?.includes("security-scope.mjs audit"),
+  );
+  assert.equal(audit.env.BASE_SHA, `\${{ needs.scope.outputs.base }}`);
 });

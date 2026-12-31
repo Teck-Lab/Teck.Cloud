@@ -26,7 +26,9 @@ API catalogue rules are normative in
 [edge-and-service-http.md](http/v1/edge-and-service-http.md); the route, document, token
 and transport topology is machine-checked in
 [edge-topology.json](http/v1/edge-topology.json). The public v1 wire in this directory is
-unchanged by that addendum. [grpc/v2/orders.proto](grpc/v2/orders.proto)
+unchanged by that addendum, except for the narrow product-family response-field
+exception and active Admin catalog operation in section 1.1.1 of that
+document. [grpc/v2/orders.proto](grpc/v2/orders.proto)
 and [grpc/v2/licensing.proto](grpc/v2/licensing.proto) are the
 private cutover for the three retained RPCs; the v1 protos remain historical
 compatible source.
@@ -170,6 +172,17 @@ or readiness-override operation exists in either contract.
   render unknown string enum values. Requests reject unknown properties.
 - `shared` and `dedicated` are the only tiers; `dedicated` means a
   tenant-specific database, not a cluster.
+- `productFamilyId` is an opaque string matching
+  `^[a-z][a-z0-9-]{0,63}$` on catalog offers, add-ons and order projections; it
+  is not an enum. It is optional on the customer catalog and order projections,
+  and required on offers and add-ons returned by the active staff catalog
+  `GET /v1/admin/commerce/tenants/{tenantId}/catalog`
+  (`getAdminCommerceCatalog`, permission `CommerceOrdersRead`). `offerId` on an
+  order is the original opaque saved catalog offer identifier. Orders without
+  proven family omit `productFamilyId` rather than returning `null`, and old
+  providers may omit both new order properties. The staff catalog is documented
+  on the admin gateway loopback scope only and is never exposed on the customer
+  surface.
 
 ## Basket and checkout semantics
 

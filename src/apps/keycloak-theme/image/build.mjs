@@ -31,8 +31,8 @@ const descriptorPath = "src/aspire/Teck.Cloud.AppHost/Identity/runtime.json";
 const descriptor = JSON.parse(readFileSync(join(repositoryRoot, descriptorPath), "utf8"));
 
 if (process.env.TECK_PREVIEW_RUN) {
-  const slot = process.env.TECK_PREVIEW_SLOT;
-  if (slot !== "1" && slot !== "2") throw new Error("Invalid preview slot.");
+  const slot = process.env.TECK_PREVIEW_IMAGE ?? process.env.TECK_PREVIEW_SLOT;
+  if (!/^(?:1|2|[a-f0-9]{16})$/.test(slot ?? "")) throw new Error("Invalid preview slot.");
   descriptor.image += `-preview-${slot}`;
 }
 

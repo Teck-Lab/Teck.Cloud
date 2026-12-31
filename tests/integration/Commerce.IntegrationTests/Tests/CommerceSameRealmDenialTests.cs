@@ -8,6 +8,9 @@ using Commerce.IntegrationTests.Infrastructure;
 using Grpc.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.Kiota.Abstractions;
+using Npgsql;
+using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
@@ -24,6 +27,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
     private const string AdminDetailHandler = "Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetAdminOrder.V1.GetAdminOrderHandler";
     private const string DecideHandler = "Teck.Cloud.Commerce.Orders.Application.Orders.Features.DecideOrder.V1.DecideOrderHandler";
     private const string PlacementHandler = "Teck.Cloud.Commerce.Orders.Application.Orders.Features.RecordPlacementEvidence.V1.RecordPlacementEvidenceHandler";
+    private const string CatalogHandler = "Teck.Cloud.Commerce.Orders.Application.Catalog.Features.GetAdminCatalog.V1.GetAdminCatalogHandler";
     private const string EntitlementHandler = "Teck.Cloud.Commerce.Orders.Application.Orders.Features.CheckCurrentEntitlement.V1.CheckCurrentEntitlementHandler";
     private const string LicenseReadHandler = "Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.GetCurrentLicense.V1.GetCurrentLicenseHandler";
     private const string LicenseVerifyHandler = "Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.VerifyLicense.V1.VerifyLicenseHandler";
@@ -47,6 +51,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         AdminDetailHandler,
         DecideHandler,
         PlacementHandler,
+        CatalogHandler,
     ];
 
     private static readonly string[] PrivateHandlers =
@@ -150,6 +155,11 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         var tenantOrdersPath = TenantOrdersPath(tenant.ToString("D"));
         var orderPath = tenantOrdersPath + "/" + scenario.StaffTarget.OrderId.ToString("D");
         var listCall = new OperationCall(Method: HttpMethod.Get, Path: tenantOrdersPath, Body: null, Handler: ListAdminHandler);
+        var catalogCall = new OperationCall(
+            Method: HttpMethod.Get,
+            Path: TenantCatalogPath(tenant.ToString("D")),
+            Body: null,
+            Handler: CatalogHandler);
         var detailCall = new OperationCall(Method: HttpMethod.Get, Path: orderPath, Body: null, Handler: AdminDetailHandler);
         var decisionCall = new OperationCall(
             Method: HttpMethod.Post,
@@ -177,6 +187,10 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, decideOnlyOrdersToken, listCall, cancellationToken).ConfigureAwait(true);
         await AssertEdgeOperationRoleDeniedAsync(scenario, observed, decideOnlyToken, detailCall, cancellationToken).ConfigureAwait(true);
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, decideOnlyOrdersToken, detailCall, cancellationToken).ConfigureAwait(true);
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, decideOnlyToken, catalogCall, cancellationToken).ConfigureAwait(true);
+        await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, decideOnlyOrdersToken, catalogCall, cancellationToken).ConfigureAwait(true);
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, placementOnlyToken, catalogCall, cancellationToken).ConfigureAwait(true);
+        await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, placementOnlyOrdersToken, catalogCall, cancellationToken).ConfigureAwait(true);
         await AssertEdgeOperationRoleDeniedAsync(scenario, observed, placementOnlyToken, decisionCall, cancellationToken).ConfigureAwait(true);
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, placementOnlyOrdersToken, decisionCall, cancellationToken).ConfigureAwait(true);
         await AssertEdgeOperationRoleDeniedAsync(scenario, observed, decideOnlyToken, evidenceCall, cancellationToken).ConfigureAwait(true);
@@ -186,6 +200,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         // gateway bucket. The edge must ignore the wrong-resource grants for every operation.
         await AssertEdgeOperationRoleDeniedAsync(scenario, observed, wrongResourceToken, listCall, cancellationToken).ConfigureAwait(true);
         await AssertEdgeOperationRoleDeniedAsync(scenario, observed, wrongResourceToken, detailCall, cancellationToken).ConfigureAwait(true);
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, wrongResourceToken, catalogCall, cancellationToken).ConfigureAwait(true);
         await AssertEdgeOperationRoleDeniedAsync(scenario, observed, wrongResourceToken, decisionCall, cancellationToken).ConfigureAwait(true);
         await AssertEdgeOperationRoleDeniedAsync(scenario, observed, wrongResourceToken, evidenceCall, cancellationToken).ConfigureAwait(true);
 
@@ -206,10 +221,264 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             keycloak.StaffIngressOnly.SubjectId);
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, ingressOnlyOrdersToken, listCall, cancellationToken).ConfigureAwait(true);
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, ingressOnlyOrdersToken, detailCall, cancellationToken).ConfigureAwait(true);
+        await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, ingressOnlyOrdersToken, catalogCall, cancellationToken).ConfigureAwait(true);
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, ingressOnlyOrdersToken, decisionCall, cancellationToken).ConfigureAwait(true);
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, ingressOnlyOrdersToken, evidenceCall, cancellationToken).ConfigureAwait(true);
     }
 #pragma warning restore MA0051
+
+#pragma warning disable MA0051 // The denial matrix and authorized controls share one isolated scenario.
+    /// <summary>Staff catalog denials never dispatch the query while the authorized control dispatches once.</summary>
+    /// <returns>The marked direct-listener assertion task.</returns>
+    [Fact]
+    public async Task MarkedStaffCatalogDirectDenialsNeverDispatchAndAuthorizedControlDispatchesOnce()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        using var orders = new CommerceHttp(stack.OrdersHttpAddress);
+        var tenantOne = keycloak.TenantOneId;
+        var tenantTwo = keycloak.TenantTwoId;
+
+        var readPrimary = await keycloak.StaffTokenAsync(keycloak.StaffReadOnly, cancellationToken).ConfigureAwait(true);
+        var decidePrimary = await keycloak.StaffTokenAsync(keycloak.StaffDecideOnly, cancellationToken).ConfigureAwait(true);
+        var wrongResourcePrimary = await keycloak.StaffTokenWrongResourceAsync(cancellationToken).ConfigureAwait(true);
+        var readOrders = await CommerceFlow.AdminOrdersTokenAsync(keycloak, readPrimary, cancellationToken).ConfigureAwait(true);
+        var decideOrders = await CommerceFlow.AdminOrdersTokenAsync(keycloak, decidePrimary, cancellationToken).ConfigureAwait(true);
+        var umaOrders = await CommerceFlow.AdminOrdersTokenAsync(keycloak, wrongResourcePrimary, cancellationToken).ConfigureAwait(true);
+
+        ResourceRoles(decideOrders, CommerceAuth.OrdersHttpAudience).ShouldContain(CommerceAuth.OrdersDecidePermission, StringComparer.Ordinal);
+        ResourceRoles(decideOrders, CommerceAuth.OrdersHttpAudience).ShouldNotContain(CommerceAuth.OrdersReadPermission, StringComparer.Ordinal);
+        ResourceRoles(umaOrders, CommerceAuth.OrdersHttpAudience).ShouldContain(CommerceAuth.OrdersReadPermission, StringComparer.Ordinal);
+        RealmRoles(umaOrders).ShouldNotContain(CommerceAuth.OrdersReadPermission, StringComparer.Ordinal);
+        ResourceRoles(readOrders, CommerceAuth.OrdersHttpAudience).ShouldContain(CommerceAuth.OrdersReadPermission, StringComparer.Ordinal);
+
+        // Role denial: authenticated staff lacks the read role for this route.
+        var (roleDenied, roleMarker) = await stack.CatalogDispatch.SendMarkedAsync(
+            orders,
+            HttpMethod.Get,
+            TenantCatalogPath(tenantOne.ToString("D")),
+            decideOrders,
+            body: null,
+            cancellationToken).ConfigureAwait(true);
+        AssertMarkedCatalogDenied(roleDenied, roleMarker, "missing read role");
+
+        // UMA denial: the client role is present, but no realm role satisfies the protected-resource policy.
+        var (umaDenied, umaMarker) = await stack.CatalogDispatch.SendMarkedAsync(
+            orders,
+            HttpMethod.Get,
+            TenantCatalogPath(tenantOne.ToString("D")),
+            umaOrders,
+            body: null,
+            cancellationToken).ConfigureAwait(true);
+        AssertMarkedCatalogDenied(umaDenied, umaMarker, "UMA denial");
+
+        // Tenant denial: the authenticated read role cannot establish the fixture-owned disabled organization.
+        readOrders = await CommerceFlow.AdminOrdersTokenAsync(keycloak, readPrimary, cancellationToken).ConfigureAwait(true);
+        var (tenantDenied, tenantMarker) = await stack.CatalogDispatch.SendMarkedAsync(
+            orders,
+            HttpMethod.Get,
+            TenantCatalogPath(keycloak.DisabledTenantId.ToString("D")),
+            readOrders,
+            body: null,
+            cancellationToken).ConfigureAwait(true);
+        AssertMarkedCatalogDenied(tenantDenied, tenantMarker, "disabled tenant");
+
+        // Authorized control: one real query dispatch per active tenant, with tenant-specific offers.
+        readOrders = await CommerceFlow.AdminOrdersTokenAsync(keycloak, readPrimary, cancellationToken).ConfigureAwait(true);
+        var (tenantOneResponse, tenantOneMarker) = await stack.CatalogDispatch.SendMarkedAsync(
+            orders,
+            HttpMethod.Get,
+            TenantCatalogPath(tenantOne.ToString("D")),
+            readOrders,
+            body: null,
+            cancellationToken).ConfigureAwait(true);
+        tenantOneResponse.Status.ShouldBe(HttpStatusCode.OK, tenantOneResponse.Body);
+        tenantOneMarker.Dispatches.ShouldBe(1);
+        var tenantOneOffers = tenantOneResponse.Json()["offers"]!.AsArray();
+        tenantOneOffers.Count.ShouldBe(2);
+        tenantOneOffers.ShouldContain(offer =>
+            string.Equals((string?)offer!["offerId"], CommerceTestConfiguration.DedicatedOfferId, StringComparison.Ordinal)
+            && string.Equals((string?)offer["productFamilyId"], CommerceTestConfiguration.FixtureProductFamilyId, StringComparison.Ordinal)
+            && string.Equals((string?)offer["tier"], "dedicated", StringComparison.Ordinal));
+        tenantOneOffers.ShouldContain(offer =>
+            string.Equals((string?)offer!["offerId"], CommerceTestConfiguration.SharedOfferId, StringComparison.Ordinal)
+            && string.Equals((string?)offer["productFamilyId"], CommerceTestConfiguration.FixtureProductFamilyId, StringComparison.Ordinal));
+
+        readOrders = await CommerceFlow.AdminOrdersTokenAsync(keycloak, readPrimary, cancellationToken).ConfigureAwait(true);
+        var (tenantTwoResponse, tenantTwoMarker) = await stack.CatalogDispatch.SendMarkedAsync(
+            orders,
+            HttpMethod.Get,
+            TenantCatalogPath(tenantTwo.ToString("D")),
+            readOrders,
+            body: null,
+            cancellationToken).ConfigureAwait(true);
+        tenantTwoResponse.Status.ShouldBe(HttpStatusCode.OK, tenantTwoResponse.Body);
+        tenantTwoMarker.Dispatches.ShouldBe(1);
+        var tenantTwoOffer = tenantTwoResponse.Json()["offers"]!.AsArray().ShouldHaveSingleItem()!;
+        tenantTwoOffer["offerId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.SharedOfferId);
+        tenantTwoOffer["productFamilyId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.FixtureProductFamilyId);
+    }
+#pragma warning restore MA0051
+
+#pragma warning disable MA0051 // The direct and proxied Problem assertions share one fixture-owned dependency failure.
+    /// <summary>Wrapped cache, typed directory, I/O, Keycloak and wrapped database failures return matching sanitized 503 Problems at Orders and Admin.</summary>
+    /// <returns>The dependency-failure Problem assertions.</returns>
+    [Fact]
+    public async Task StaffCatalogDirectoryFailureReturnsSanitizedProblemAtOrdersAndAdmin()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var failingDirectory = new FailingTenantDirectory();
+        var stack = await CommerceStack.StartAsync(keycloak, cancellationToken, tenantDirectoryOverride: failingDirectory).ConfigureAwait(true);
+        await using var lifetime = stack.ConfigureAwait(true);
+        var staffToken = await keycloak.StaffTokenAsync(keycloak.StaffFull, cancellationToken).ConfigureAwait(true);
+        var path = TenantCatalogPath(keycloak.TenantOneId.ToString("D"));
+        using var orders = new CommerceHttp(stack.OrdersHttpAddress);
+        using var admin = new CommerceHttp(stack.AdminGatewayAddress);
+
+        foreach (var (label, configure, marker) in new (string Label, Action Configure, string Marker)[]
+        {
+            ("wrapped cache", failingDirectory.UseWrappedCache, "fixture-cache-failure"),
+            ("typed directory", failingDirectory.UseDirectoryUnavailable, "fixture-directory-unavailable"),
+            ("plain I/O", failingDirectory.UseIoFailure, "fixture-io-failure"),
+            ("wrapped I/O", failingDirectory.UseWrappedIoFailure, "fixture-wrapped-io-failure"),
+            ("Keycloak connection", failingDirectory.UseConnectionFailure, "fixture-keycloak-connection"),
+            ("Keycloak client timeout", failingDirectory.UseClientTimeout, "fixture-keycloak-timeout"),
+            ("Keycloak upstream unavailable", failingDirectory.UseUpstreamUnavailable, "fixture-keycloak-upstream"),
+            ("wrapped database", failingDirectory.UseWrappedDatabaseFailure, "fixture-wrapped-db-failure"),
+        })
+        {
+            configure();
+            var staffOrdersToken = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(true);
+            var direct = await orders.GetAsync(path, staffOrdersToken, cancellationToken).ConfigureAwait(true);
+            AssertSanitizedUnavailable(direct, "direct Orders " + label, marker);
+            var proxied = await admin.GetAsync(path, staffToken, cancellationToken).ConfigureAwait(true);
+            AssertSanitizedUnavailable(proxied, "Admin proxy " + label, marker);
+            AssertSameProblem(direct, proxied, label);
+        }
+
+        // Caller cancellation is preserved through wrappers, an unrelated cancellation is not an outage,
+        // and an authoritative inactive directory remains false rather than unavailable.
+        failingDirectory.UseCancellation();
+        await using (var scope = stack.Orders.Application.Services.CreateAsyncScope())
+        {
+            var directory = scope.ServiceProvider.GetRequiredService<ITenantDirectory>();
+            using var canceled = new CancellationTokenSource();
+            await canceled.CancelAsync().ConfigureAwait(true);
+            var cancellation = await Should.ThrowAsync<OperationCanceledException>(
+                () => directory.IsActiveAsync(keycloak.TenantOneId.ToString("D"), canceled.Token)).ConfigureAwait(true);
+            cancellation.ShouldNotBeOfType<TenantDirectoryUnavailableException>();
+            failingDirectory.UseWrappedCancellation();
+            var wrappedCancellation = await Should.ThrowAsync<OperationCanceledException>(
+                () => directory.IsActiveAsync(keycloak.TenantOneId.ToString("D"), canceled.Token)).ConfigureAwait(true);
+            wrappedCancellation.ShouldNotBeOfType<TenantDirectoryUnavailableException>();
+            wrappedCancellation.CancellationToken.ShouldBe(canceled.Token);
+            failingDirectory.UseUnrelatedCancellation();
+            var unrelatedCancellation = await Should.ThrowAsync<OperationCanceledException>(
+                () => directory.IsActiveAsync(keycloak.TenantOneId.ToString("D"), cancellationToken)).ConfigureAwait(true);
+            unrelatedCancellation.ShouldNotBeOfType<TenantDirectoryUnavailableException>();
+            failingDirectory.UseInactive();
+            (await directory.IsActiveAsync(keycloak.TenantOneId.ToString("D"), cancellationToken).ConfigureAwait(true)).ShouldBeFalse();
+        }
+
+        failingDirectory.UseUnrelatedCancellation();
+        var staffOrdersTokenAfter = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(true);
+        var unrelated = await orders.GetAsync(path, staffOrdersTokenAfter, cancellationToken).ConfigureAwait(true);
+        unrelated.Status.ShouldBe(HttpStatusCode.InternalServerError, unrelated.Body);
+        unrelated.Body.ShouldNotContain("fixture-unrelated-cancellation", Case.Insensitive);
+
+        // A non-outage provider authorization failure is not broadened into a dependency 503.
+        failingDirectory.UseUnauthorized();
+        var staffOrdersTokenBeforeUnauthorized = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(true);
+        var unauthorized = await orders.GetAsync(path, staffOrdersTokenBeforeUnauthorized, cancellationToken).ConfigureAwait(true);
+        unauthorized.Status.ShouldBe(HttpStatusCode.InternalServerError, unauthorized.Body);
+        unauthorized.Body.ShouldNotContain("fixture-keycloak-unauthorized", Case.Insensitive);
+        stack.TenantDirectoryOverride.ShouldBeSameAs(failingDirectory);
+    }
+#pragma warning restore MA0051
+
+    /// <summary>Empty auth, unknown routes and health keep their transport responses alongside public problems.</summary>
+    /// <returns>The transport-shape assertion task.</returns>
+    [Fact]
+    public async Task AuthChallengesAndUnknownRoutesKeepTheirTransportShape()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        using var orders = new CommerceHttp(stack.OrdersHttpAddress);
+        using var challenge = await orders.Client.GetAsync("/v1/commerce/orders", cancellationToken).ConfigureAwait(true);
+        challenge.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        challenge.Headers.WwwAuthenticate.ShouldNotBeEmpty();
+        var challengeBody = await challenge.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(true);
+        using (var problem = JsonDocument.Parse(challengeBody))
+        {
+            problem.RootElement.GetProperty("status").GetInt32().ShouldBe(401);
+            problem.RootElement.GetProperty("code").GetString().ShouldBe(CommerceErrorCodes.Unauthenticated);
+        }
+
+        using var missing = await orders.Client.GetAsync("/v1/commerce/not-a-route", cancellationToken).ConfigureAwait(true);
+        missing.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await missing.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(true)).ShouldBeEmpty();
+
+        using var health = await orders.Client.GetAsync("/health/live", cancellationToken).ConfigureAwait(true);
+        health.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    private static void AssertSanitizedUnavailable(ApiResponse response, string because, string fixtureMarker)
+    {
+        response.Status.ShouldBe(HttpStatusCode.ServiceUnavailable, because + " " + response.Body);
+        response.MediaType.ShouldBe("application/problem+json", because);
+        response.IsProblem().ShouldBeTrue(because + " must return Problem Details");
+        response.Code().ShouldBe(CommerceErrorCodes.DependencyUnavailable, because);
+        using var problem = JsonDocument.Parse(response.Body);
+        problem.RootElement.GetProperty("status").GetInt32().ShouldBe(503, because);
+        problem.RootElement.GetProperty("type").GetString().ShouldNotBeNullOrWhiteSpace(because);
+        problem.RootElement.GetProperty("title").GetString().ShouldNotBeNullOrWhiteSpace(because);
+        response.Body.ShouldNotContain(fixtureMarker, Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-directory-failure", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-directory-unavailable", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-cache-failure", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-redis-failure", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-io-failure", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-wrapped-io-failure", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-wrapped-db-failure", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-inner-failure", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-keycloak-connection", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-keycloak-timeout", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-keycloak-upstream", Case.Insensitive);
+        response.Body.ShouldNotContain(CommerceTestConfiguration.SharedOfferId, Case.Insensitive);
+    }
+
+    private static void AssertSameProblem(ApiResponse direct, ApiResponse proxied, string because)
+    {
+        var directProblem = JsonNode.Parse(direct.Body).ShouldNotBeNull().AsObject();
+        var proxiedProblem = JsonNode.Parse(proxied.Body).ShouldNotBeNull().AsObject();
+        var directTraceId = directProblem["traceId"]?.GetValue<string>();
+        var proxiedTraceId = proxiedProblem["traceId"]?.GetValue<string>();
+        if (directTraceId is not null || proxiedTraceId is not null)
+        {
+            directTraceId.ShouldNotBeNullOrWhiteSpace(because + " direct trace id");
+            proxiedTraceId.ShouldNotBeNullOrWhiteSpace(because + " proxied trace id");
+            string.Equals(directTraceId, proxiedTraceId, StringComparison.Ordinal).ShouldBeFalse(because + " responses must retain independent trace ids");
+            _ = directProblem.Remove("traceId");
+            _ = proxiedProblem.Remove("traceId");
+        }
+
+        JsonNode.DeepEquals(directProblem, proxiedProblem).ShouldBeTrue(
+            because + " direct and proxied public problem fields must match: direct=" + direct.Body + " proxied=" + proxied.Body);
+    }
+
+    private static void AssertMarkedCatalogDenied(
+        ApiResponse response,
+        CommerceCatalogDispatchWitness.DispatchMarker marker,
+        string because)
+    {
+        response.Status.ShouldBe(HttpStatusCode.Forbidden, because + " " + response.Body);
+        response.MediaType.ShouldBe("application/problem+json", because);
+        response.IsProblem().ShouldBeTrue(because + " must return Problem Details");
+        response.Code().ShouldBe(CommerceErrorCodes.Forbidden, because);
+        response.Body.ShouldNotContain(CommerceTestConfiguration.SharedOfferId, Case.Insensitive);
+        response.Body.ShouldNotContain(CommerceTestConfiguration.DedicatedOfferId, Case.Insensitive);
+        marker.Dispatches.ShouldBe(0, because + " must not dispatch GetAdminCatalogQuery");
+    }
 
 #pragma warning disable SA1202, SA1204 // Public scenarios and static helpers sit beside the private scenarios that use them.
     private static async Task<DenialScenario> PrepareScenarioAsync(
@@ -293,7 +562,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         return target;
     }
 
-#pragma warning disable MA0051 // The four ordered gateway operations read as one acceptance proof.
+#pragma warning disable MA0051 // The five ordered gateway operations read as one acceptance proof.
     private static async Task AssertAllStaffRoutesAuthorizedAsync(
         DenialScenario scenario,
         Checkout evidenceTarget,
@@ -307,6 +576,11 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         var list = await scenario.Admin.GetAsync(tenantOrdersPath, staffToken, cancellationToken).ConfigureAwait(true);
         list.Status.ShouldBe(HttpStatusCode.OK, list.Body);
         _ = list.Json()["items"].ShouldNotBeNull();
+        var catalog = await scenario.Admin.GetAsync(TenantCatalogPath(tenant.ToString("D")), staffToken, cancellationToken).ConfigureAwait(true);
+        catalog.Status.ShouldBe(HttpStatusCode.OK, catalog.Body);
+        catalog.Json()["offers"]!.AsArray().ShouldContain(offer =>
+            string.Equals((string?)offer!["offerId"], CommerceTestConfiguration.SharedOfferId, StringComparison.Ordinal)
+            && string.Equals((string?)offer["productFamilyId"], CommerceTestConfiguration.FixtureProductFamilyId, StringComparison.Ordinal));
         _ = await CommerceFlow.AdminOrderAsync(
             scenario.Admin,
             staffToken,
@@ -482,6 +756,11 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         string.Equals((string?)directAdmin["status"], "active", StringComparison.Ordinal).ShouldBeTrue();
         _ = await observed.WaitForServerRootsAsync(stack.OrdersHttpAddress.Port, CommerceFlow.AdminPath(tenant, scenario.LicenseOrder.OrderId), directStarted, cancellationToken).ConfigureAwait(true);
         (observed.DirectoryRequestCount() - directoryBefore).ShouldBeGreaterThan(0, "The tenant-directory observer was not live.");
+        var directCatalog = await orders.GetAsync(TenantCatalogPath(tenant.ToString("D")), staffOrdersToken, cancellationToken).ConfigureAwait(true);
+        directCatalog.Status.ShouldBe(HttpStatusCode.OK, directCatalog.Body);
+        directCatalog.Json()["offers"]!.AsArray().ShouldContain(offer =>
+            string.Equals((string?)offer!["offerId"], CommerceTestConfiguration.SharedOfferId, StringComparison.Ordinal)
+            && string.Equals((string?)offer["productFamilyId"], CommerceTestConfiguration.FixtureProductFamilyId, StringComparison.Ordinal));
 
         // The private handler and downstream gRPC observers are live on fully authorized calls.
         // Wolverine dispatches the handler on its own activity trace, so handler-side observations are
@@ -574,6 +853,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         var calls = new (HttpMethod Method, string Path, JsonObject? Body, string Handler)[]
         {
             (HttpMethod.Get, tenantOrdersPath, null, ListAdminHandler),
+            (HttpMethod.Get, TenantCatalogPath(tenant.ToString("D")), null, CatalogHandler),
             (HttpMethod.Get, orderPath, null, AdminDetailHandler),
             (HttpMethod.Post, orderPath + "/decision", new JsonObject
             {
@@ -644,6 +924,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             var calls = new (HttpMethod Method, string Path, JsonObject? Body, string Handler)[]
             {
                 (HttpMethod.Get, prefix, null, ListAdminHandler),
+                (HttpMethod.Get, TenantCatalogPath(tenantValue), null, CatalogHandler),
                 (HttpMethod.Get, orderPath, null, AdminDetailHandler),
                 (HttpMethod.Post, orderPath + "/decision", new JsonObject
                 {
@@ -893,6 +1174,9 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
 
     private static string TenantOrdersPath(string tenantValue) =>
         "/v1/admin/commerce/tenants/" + tenantValue + "/orders";
+
+    private static string TenantCatalogPath(string tenantValue) =>
+        "/v1/admin/commerce/tenants/" + tenantValue + "/catalog";
 
     private static void AssertForbidden(ApiResponse response, string because)
     {
@@ -1313,5 +1597,99 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             string? HttpPath,
             string? Url,
             DateTime StartedUtc);
+    }
+
+    private sealed class FailingTenantDirectory : ITenantDirectory
+    {
+        private volatile FailureMode mode = FailureMode.WrappedCache;
+
+        private enum FailureMode
+        {
+            WrappedCache = 0,
+            DirectoryUnavailable = 1,
+            Io = 2,
+            WrappedIo = 3,
+            Connection = 4,
+            ClientTimeout = 5,
+            UpstreamUnavailable = 6,
+            WrappedDatabase = 7,
+            Cancellation = 8,
+            Inactive = 9,
+            Unauthorized = 10,
+            WrappedCancellation = 11,
+            UnrelatedCancellation = 12,
+        }
+
+        public void UseWrappedCache() => mode = FailureMode.WrappedCache;
+
+        public void UseDirectoryUnavailable() => mode = FailureMode.DirectoryUnavailable;
+
+        public void UseIoFailure() => mode = FailureMode.Io;
+
+        public void UseWrappedIoFailure() => mode = FailureMode.WrappedIo;
+
+        public void UseConnectionFailure() => mode = FailureMode.Connection;
+
+        public void UseClientTimeout() => mode = FailureMode.ClientTimeout;
+
+        public void UseUpstreamUnavailable() => mode = FailureMode.UpstreamUnavailable;
+
+        public void UseWrappedDatabaseFailure() => mode = FailureMode.WrappedDatabase;
+
+        public void UseCancellation() => mode = FailureMode.Cancellation;
+
+        public void UseInactive() => mode = FailureMode.Inactive;
+
+        public void UseUnauthorized() => mode = FailureMode.Unauthorized;
+
+        public void UseWrappedCancellation() => mode = FailureMode.WrappedCancellation;
+
+        public void UseUnrelatedCancellation() => mode = FailureMode.UnrelatedCancellation;
+
+        public Task<bool> IsActiveAsync(string tenantId, CancellationToken cancellationToken)
+        {
+            return mode switch
+            {
+                FailureMode.DirectoryUnavailable => throw new TenantDirectoryUnavailableException(
+                    "fixture-directory-unavailable",
+                    new InvalidOperationException("fixture-inner-failure")),
+                FailureMode.Io => throw new IOException("fixture-io-failure"),
+                FailureMode.WrappedIo => throw new InvalidOperationException(
+                    "fixture-directory-failure",
+                    new IOException("fixture-wrapped-io-failure")),
+                FailureMode.Connection => throw new HttpRequestException("fixture-keycloak-connection"),
+                FailureMode.ClientTimeout => throw new TaskCanceledException(
+                    "fixture-keycloak-timeout",
+                    new TimeoutException("fixture-inner-failure")),
+                FailureMode.UpstreamUnavailable => throw new ApiException("fixture-keycloak-upstream")
+                {
+                    ResponseStatusCode = (int)HttpStatusCode.ServiceUnavailable,
+                },
+                FailureMode.WrappedDatabase => throw new InvalidOperationException(
+                    "fixture-directory-failure",
+                    new NpgsqlException("fixture-wrapped-db-failure")),
+                FailureMode.Cancellation => Task.FromCanceled<bool>(cancellationToken),
+                FailureMode.Inactive => Task.FromResult(false),
+                FailureMode.WrappedCancellation => throw new InvalidOperationException(
+                    "fixture-wrapped-cancellation",
+                    new OperationCanceledException("fixture-caller-cancellation", cancellationToken)),
+                FailureMode.UnrelatedCancellation => throw new OperationCanceledException("fixture-unrelated-cancellation"),
+                FailureMode.Unauthorized => throw new ApiException("fixture-keycloak-unauthorized")
+                {
+                    ResponseStatusCode = (int)HttpStatusCode.Unauthorized,
+                },
+                FailureMode.WrappedCache => throw new InvalidOperationException(
+                    "fixture-directory-failure",
+                    new ZiggyCreatures.Caching.Fusion.FusionCacheDistributedCacheException(
+                        "fixture-cache-failure",
+                        new StackExchange.Redis.RedisConnectionException(
+                            StackExchange.Redis.ConnectionFailureType.UnableToConnect,
+                            StackExchange.Redis.CommandFlags.None,
+                            "fixture-redis-failure",
+                            new InvalidOperationException("fixture-inner-failure"),
+                            default))),
+                _ => throw new InvalidOperationException("Unsupported fixture directory mode."),
+            };
+        }
     }
 }

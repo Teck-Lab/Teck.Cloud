@@ -1,8 +1,12 @@
 #pragma warning disable IDE0058, MA0051, SA1204, SA1600, SA1611, SA1615, SA1642, VSTHRD202
 using Commerce.IntegrationTests.Infrastructure;
 using Grpc.Core;
+using JasperFx;
+using JasperFx.CodeGeneration;
+using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
+using Wolverine;
 using Xunit;
 
 namespace Commerce.IntegrationTests.Tests;
@@ -145,6 +149,118 @@ public sealed class CommercePrivateRpcDenialTests(CommerceKeycloakFixture keyclo
         miss.Database.ShouldBeGreaterThan(0);
         miss.Mutation.ShouldBe(0);
         miss.DownCall.ShouldBe(0);
+    }
+
+    /// <summary>Dynamic fixture validation translates only InvalidArgument and leaves the handler and data untouched.</summary>
+    /// <returns>The isolated dynamic fixture assertion task.</returns>
+    [Fact]
+    public async Task DynamicValidationTranslatesInvalidArgumentWithoutHandlerOrProtectedRead()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var witness = new PrivateRpcDataAccessWitness();
+        _witness = witness;
+        await using var stack = await CommerceStack.StartAsync(
+            keycloak,
+            cancellationToken,
+            dataAccessWitness: witness,
+            configureOrdersWolverine: ConfigureDynamicValidation).ConfigureAwait(true);
+        var customerToken = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellationToken).ConfigureAwait(true)).AccessToken;
+        using var customer = new CommerceHttp(stack.CustomerGatewayAddress);
+        var checkout = await CommerceFlow.CreatePayableOrderAsync(
+            stack,
+            customer,
+            customerToken,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            cancellationToken).ConfigureAwait(true);
+        var tenant = keycloak.CustomerA.TenantId;
+        var token = await CommerceFlow.LicensingWorkloadTokenAsync(keycloak, cancellationToken).ConfigureAwait(true);
+
+        FixtureCheckCurrentEntitlementQueryValidator.Reset();
+        var invalidTrace = Guid.NewGuid().ToString("N");
+        using (var measurement = witness.Arm(invalidTrace, OrdersPath))
+        {
+            var error = await Should.ThrowAsync<RpcException>(() => CommerceFlow.CheckEntitlementAsync(
+                stack,
+                token,
+                tenant,
+                checkout.OrderId,
+                checkout.SubscriptionId,
+                uint.MaxValue,
+                cancellationToken,
+                invalidTrace)).ConfigureAwait(true);
+            error.StatusCode.ShouldBe(StatusCode.InvalidArgument);
+            CommerceRpc.ErrorCode(error).ShouldBe(CommerceErrorCodes.InvalidRequest);
+            error.Status.Detail.ShouldBeEmpty();
+            var transportTrailers = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "grpc-status",
+                "grpc-message",
+                "date",
+                "server",
+            };
+            var applicationTrailers = error.Trailers
+                .Where(trailer => !transportTrailers.Contains(trailer.Key))
+                .ToArray();
+            var trailer = applicationTrailers.ShouldHaveSingleItem();
+            trailer.Key.ShouldBe(CommerceRpc.ErrorTrailer);
+            trailer.Value.ShouldBe(CommerceErrorCodes.InvalidRequest);
+            var counts = await measurement.WaitAsync(cancellationToken).ConfigureAwait(true);
+            counts.Ingress.ShouldBe(1);
+            counts.Completion.ShouldBe(1);
+            counts.Directory.ShouldBe(2);
+            counts.Database.ShouldBe(0);
+            counts.Mutation.ShouldBe(0);
+            counts.DownCall.ShouldBe(0);
+        }
+
+        FixtureCheckCurrentEntitlementQueryValidator.Invocations.ShouldBe(1);
+
+        var desiredRevision = await CommerceFlow.DesiredRevisionAsync(stack, checkout.OrderId, cancellationToken).ConfigureAwait(true);
+        var controlTrace = Guid.NewGuid().ToString("N");
+        using (var measurement = witness.Arm(controlTrace, OrdersPath))
+        {
+            var eligible = await CommerceFlow.CheckEntitlementAsync(
+                stack,
+                token,
+                tenant,
+                checkout.OrderId,
+                checkout.SubscriptionId,
+                desiredRevision,
+                cancellationToken,
+                controlTrace).ConfigureAwait(true);
+            eligible.ShouldBeFalse();
+            var counts = await measurement.WaitAsync(cancellationToken).ConfigureAwait(true);
+            counts.Ingress.ShouldBe(1);
+            counts.Completion.ShouldBe(1);
+            counts.Directory.ShouldBe(2);
+            counts.Database.ShouldBeGreaterThan(0);
+            counts.Mutation.ShouldBe(0);
+            counts.DownCall.ShouldBe(0);
+        }
+
+        FixtureCheckCurrentEntitlementQueryValidator.Invocations.ShouldBe(2);
+    }
+
+    private static void ConfigureDynamicValidation(WolverineOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        _ = options.UseRuntimeCompilation();
+        options.CodeGeneration.TypeLoadMode = TypeLoadMode.Dynamic;
+        options.CodeGeneration.SourceCodeWritingEnabled = false;
+        _ = options.Discovery.IncludeAssembly(typeof(CommercePrivateRpcDenialTests).Assembly);
+        _ = options.Services.Configure<JasperFxOptions>(jasperFx =>
+        {
+            ConfigureDynamicProfile(jasperFx.Development);
+            ConfigureDynamicProfile(jasperFx.Production);
+        });
+    }
+
+    private static void ConfigureDynamicProfile(Profile profile)
+    {
+        profile.GeneratedCodeMode = TypeLoadMode.Dynamic;
+        profile.SourceCodeWritingEnabled = false;
+        profile.AssertAllPreGeneratedTypesExist = false;
     }
 
     private async Task AssertDeniedAsync(string path, StatusCode expected, string expectedCode, Func<string, Task> call)

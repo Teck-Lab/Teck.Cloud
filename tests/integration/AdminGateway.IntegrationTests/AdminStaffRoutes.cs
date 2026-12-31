@@ -5,11 +5,12 @@ using Teck.Cloud.Commerce.Contracts;
 
 namespace AdminGateway.IntegrationTests;
 
-/// <summary>Concrete requests and authorization expectations for the four documented Admin operations.</summary>
+/// <summary>Concrete requests and authorization expectations for the five documented Admin operations.</summary>
 internal static class AdminStaffRoutes
 {
     internal const string OrdersTemplate = "/v1/admin/commerce/tenants/{tenantId}/orders";
     internal const string DetailTemplate = OrdersTemplate + "/{orderId}";
+    internal const string CatalogTemplate = "/v1/admin/commerce/tenants/{tenantId}/catalog";
     internal const string ListQuery = "?limit=17&cursor=two%2Bparts%2Fnext";
     internal const string ForbiddenProblem = """
         {"type":"about:blank","title":"Forbidden","status":403,"code":"forbidden"}
@@ -33,6 +34,7 @@ internal static class AdminStaffRoutes
             CommerceAuth.PlacementRecordPolicy,
             CommerceAuth.PlacementRecordPermission,
             "{\n  \"placementId\": \"11111111-1111-4111-8111-111111111111\", \"evidenceReference\": \"evidence-1\", \"expectedRevision\": 2\n}"),
+        new("getAdminCommerceCatalog", HttpMethod.Get, CatalogTemplate, CommerceAuth.OrdersReadPolicy, CommerceAuth.OrdersReadPermission),
     ];
 
     internal static string Expand(string template, Guid tenant, Guid order) => Expand(template, tenant.ToString("D"), order);

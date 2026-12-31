@@ -97,6 +97,8 @@ public sealed class CommerceLicenseResolverTests
         return new CustomerOrderDto(
             new Guid(0x0f0e0d0c, 0x0b0a, 0x4999, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11),
             new Guid(0x1a1b1c1d, 0x2e2f, 0x4a3b, 0x8c, 0x4d, 0x5e, 0x6f, 0x70, 0x81, 0x92, 0xa3),
+            "postgres-shared-monthly",
+            "postgresql",
             Tier.Shared,
             [],
             new MoneyDto(1_000, "USD"),
