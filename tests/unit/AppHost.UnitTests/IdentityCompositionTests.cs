@@ -11,7 +11,19 @@ namespace AppHost.UnitTests;
 /// <summary>Verifies shared identity inputs and generated development credentials without starting containers.</summary>
 public sealed class IdentityCompositionTests
 {
-    /// <summary>Steel trusts only the browser origins of its own slot.</summary>
+    /// <summary>Private origins are single labels under the wildcard and cannot inject a hostname.</summary>
+    [Fact]
+    public void PrivateOrigins()
+    {
+        var preview = Preview.ForSlot("0123456789abcdef", Path.GetTempPath());
+        preview.Identity.ShouldBe("https://auth-0123456789abcdef.dev.tecklab.dk");
+        preview.Origin("admin-gateway").ShouldBe("https://admin-api-0123456789abcdef.dev.tecklab.dk");
+        preview.Origin("storefront").ShouldBe("https://store-0123456789abcdef.dev.tecklab.dk");
+        _ = Should.Throw<InvalidOperationException>(() => Preview.ForSlot("0123456789abc.de", Path.GetTempPath()));
+        _ = Should.Throw<InvalidOperationException>(() => Preview.ForSlot("3", Path.GetTempPath()));
+    }
+
+    /// <summary>Only the assigned identity host needs a loopback TLS certificate.</summary>
     [Fact]
     public void PreviewCertificateNames()
     {
@@ -23,11 +35,11 @@ public sealed class IdentityCompositionTests
             using var payment = RunCertificates.Create(directory.FullName, development, preview);
             using var certificate = System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPem(
                 File.ReadAllText(Path.Combine(directory.FullName, "preview.crt")));
-            foreach (var host in new[] { "auth", "store", "admin", "aspire", "api", "admin-api" })
-            {
-                certificate.MatchesHostname(host + "-2.tecklab.dk").ShouldBeTrue();
-                certificate.MatchesHostname(host + "-1.tecklab.dk").ShouldBeFalse();
-            }
+            certificate.MatchesHostname("auth-2.tecklab.dk").ShouldBeTrue();
+            certificate.MatchesHostname("auth-1.tecklab.dk").ShouldBeFalse();
+            certificate.MatchesHostname("store-2.tecklab.dk").ShouldBeFalse();
+            certificate.MatchesHostname("admin-2.tecklab.dk").ShouldBeFalse();
+            certificate.MatchesHostname("aspire-2.tecklab.dk").ShouldBeFalse();
         }
         finally
         {

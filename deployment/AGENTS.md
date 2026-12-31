@@ -14,5 +14,5 @@ Read [deployment ownership](README.md) and [local KIND workflow](../docs/develop
 - Use secret references, least privilege and explicit resource settings. Do not
   commit credentials or silently relax security in local overrides.
 - Add real manifests with actual applications; no placeholder deployment claims.
-  Include manifest/build inputs in Nx affected selection and validate rendering,
-  configuration scanning and the relevant deployed E2E.
+  Include manifest/build inputs in Nx affected selection. Validate rendering
+  and configuration scanning locally and check CI for relevant deployed E2E.

@@ -17,6 +17,7 @@ public sealed class OrderReadModelConfiguration : IReadModelConfiguration<OrderR
         _ = builder.Property(order => order.TenantId).HasMaxLength(64).IsRequired();
         _ = builder.Property(order => order.SubjectId).HasMaxLength(128).IsRequired();
         _ = builder.Property(order => order.OfferId).HasMaxLength(64).IsRequired();
+        _ = builder.Property(order => order.ProductFamilyId).HasMaxLength(64);
         _ = builder.Property(order => order.AddOnCodesCsv).HasMaxLength(1024).IsRequired();
         _ = builder.Property(order => order.Currency).HasMaxLength(3).IsRequired();
         _ = builder.Property(order => order.SortKey).HasMaxLength(36).IsRequired();

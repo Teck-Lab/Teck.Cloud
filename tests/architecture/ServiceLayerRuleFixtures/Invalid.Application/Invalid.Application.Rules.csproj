@@ -4,6 +4,8 @@
     <RootNamespace>ArchitectureRuleFixtures.Invalid.Application</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="FluentValidation" />
+    <ProjectReference Include="../Valid.Domain/Valid.Domain.Rules.csproj" />
     <ProjectReference Include="../../../../src/shared/SharedKernel.Core/SharedKernel.Core.csproj" />
   </ItemGroup>
 </Project>

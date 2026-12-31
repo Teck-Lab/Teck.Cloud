@@ -469,6 +469,7 @@ test("external SIGINT completes before the hosted SIGINT/SIGTERM cutoff in the a
   checkSummary(output, [`${A}: CANCELLED`, `${B}: CANCELLED`]);
 });
 
+// Let fake dotnet install its SIGTERM handler before the timeout fires under load.
 test("external cancellation shortens a per-project timeout cleanup already underway", {
   skip: windows,
   timeout: 15000,
@@ -484,7 +485,7 @@ test("external cancellation shortens a per-project timeout cleanup already under
        process.on("SIGINT", () => controller.abort("SIGINT"));
        process.exitCode = await runQueue({
          signal: controller.signal,
-         timeoutFor: (project) => (project === ${JSON.stringify(A)} ? 300 : 60000),
+         timeoutFor: (project) => (project === ${JSON.stringify(A)} ? 2000 : 60000),
        });`,
     ],
   });

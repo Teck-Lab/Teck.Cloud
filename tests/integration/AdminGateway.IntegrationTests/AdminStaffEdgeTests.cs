@@ -15,7 +15,7 @@ namespace AdminGateway.IntegrationTests;
 #pragma warning disable MA0004, VSTHRD111 // xUnit test methods preserve the test context.
 #pragma warning disable CA1707 // Keep the requested AdminGateway migration-ledger test names.
 
-/// <summary>Exercises the four Admin operations with real Keycloak staff credentials and controlled Orders HTTP.</summary>
+/// <summary>Exercises the five Admin operations with real Keycloak staff credentials and controlled Orders HTTP.</summary>
 /// <param name="keycloak">The shared disposable Keycloak realms.</param>
 public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak)
 {
@@ -79,8 +79,8 @@ public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak
             delegatedIds.Add(delegated.Id).ShouldBeTrue(route.Id + " reused an exchange token");
         }
 
-        edge.Requests.Count.ShouldBe(4);
-        edge.TokenExchanges.ShouldBe(4);
+        edge.Requests.Count.ShouldBe(5);
+        edge.TokenExchanges.ShouldBe(5);
     }
 
     /// <summary>Only the allowlisted data and telemetry headers, raw target and original body leave the edge.</summary>
@@ -123,7 +123,7 @@ public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak
             }
         }
 
-        edge.Requests.Count.ShouldBe(4);
+        edge.Requests.Count.ShouldBe(5);
     }
 
     /// <summary>Invalid correlation IDs are replaced with a valid ID before forwarding.</summary>
@@ -205,8 +205,8 @@ public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak
             ResourceRoles(delegated, CommerceAuth.OrdersHttpAudience).ShouldBeEmpty();
         }
 
-        edge.Requests.Count.ShouldBe(4);
-        edge.TokenExchanges.ShouldBe(4);
+        edge.Requests.Count.ShouldBe(5);
+        edge.TokenExchanges.ShouldBe(5);
     }
 
     /// <summary>A valid customer cannot call any admin operation; staff policy runs before tenant syntax validation.</summary>
@@ -356,7 +356,7 @@ public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak
         edge.TokenExchanges.ShouldBe(1);
     }
 
-    /// <summary>Only the four documented routes exist; no other mutation, customer, private RPC or catalogue route proxies traffic.</summary>
+    /// <summary>Only the five documented routes exist; no other mutation, customer, private RPC or catalogue route proxies traffic.</summary>
     /// <returns>The route inventory and live rejection assertions.</returns>
     [Fact]
     public async Task GatewayContractsExposeNoMutationSurface_AdminGateway()
@@ -409,9 +409,9 @@ public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak
     {
         var proxy = edge.Services.GetRequiredService<IProxyConfigProvider>().GetConfig();
         var contract = documented.Where(static route => IsEdge(route, "admin")).ToArray();
-        contract.Length.ShouldBe(4);
-        permissions.Count.ShouldBe(4);
-        proxy.Routes.Count.ShouldBe(4);
+        contract.Length.ShouldBe(5);
+        permissions.Count.ShouldBe(5);
+        proxy.Routes.Count.ShouldBe(5);
         var cluster = proxy.Clusters.Single();
         cluster.ClusterId.ShouldBe("orders-v1");
         cluster.Destinations.ShouldNotBeNull().Values.Single().Address.ShouldBe(edge.OrdersAddress.AbsoluteUri);

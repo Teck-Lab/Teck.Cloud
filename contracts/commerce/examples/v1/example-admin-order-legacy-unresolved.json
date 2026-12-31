@@ -1,0 +1,25 @@
+{
+  "kind": "adminOrder",
+  "order": {
+    "orderId": "6a7b8c9d-0e1f-4a2b-9c3d-4e5f60718293",
+    "subscriptionId": "7b8c9d0e-1f2a-4b3c-8d4e-5f60718293a4",
+    "offerId": "postgres-shared-annual",
+    "tier": "shared",
+    "addOnCodes": [],
+    "total": { "amountMinor": 1000, "currency": "USD" },
+    "status": "pendingPayment",
+    "revision": 1,
+    "createdAt": "2026-11-23T19:25:00Z",
+    "updatedAt": "2026-11-23T19:25:00Z",
+    "payment": { "status": "pending", "paidThrough": null },
+    "approval": { "status": "pending", "actorId": null, "reason": null, "occurredAt": null },
+    "fulfillment": {
+      "status": "awaitingEvidence",
+      "placementId": null,
+      "evidenceReference": null,
+      "observedAt": null,
+      "failureCode": null
+    },
+    "audit": []
+  }
+}

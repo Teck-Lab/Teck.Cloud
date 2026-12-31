@@ -79,6 +79,11 @@ rules:
       required checks if the head or target branch changes. Routine main advancement alone does
       not require syncing, replanning or reapproval. Use the merge queue for main and let GitHub
       test the synthetic merge group. Preserve explicit pins, approvals and holds.
+      For a proven Product ancestry conflict, follow docs/delivery/ci.md#final-pr-recovery.
+      Reconcile the accepted change onto current main in the same issue. Treat an equivalent
+      delivery branch and replacement PR as implementation work. Require fresh PR review,
+      affected verification and CI without reopening the plan or replaying an archived delta.
+      Revisit only material changes to approved requirements or constraints.
     - >-
       Plan each required check once. Reuse passing child evidence for unchanged tested inputs.
       Address conflicts and recheck affected requirements when inputs change or evidence is stale.

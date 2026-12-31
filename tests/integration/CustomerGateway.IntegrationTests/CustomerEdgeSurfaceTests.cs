@@ -34,6 +34,9 @@ public sealed class CustomerEdgeSurfaceTests(CommerceKeycloakFixture keycloak)
             openApi.ShouldNotContain(forbidden, Case.Insensitive);
         }
 
+        openApi.ShouldNotContain("getAdminCommerceCatalog", Case.Insensitive);
+        openApi.ShouldNotContain("/tenants/{tenantId}/catalog", Case.Insensitive);
+
         var cluster = edge.ProxyConfig.Clusters.ShouldHaveSingleItem();
         cluster.ClusterId.ShouldBe("orders-v1");
         cluster.Destinations.ShouldNotBeNull().Values.ShouldHaveSingleItem().Address.ShouldBe(edge.OrdersAddress.AbsoluteUri);
@@ -120,6 +123,7 @@ public sealed class CustomerEdgeSurfaceTests(CommerceKeycloakFixture keycloak)
         const string AdminOrders = "/v1/admin/commerce/tenants/11111111-1111-4111-8111-111111111111/orders";
         const string AdminDetail = AdminOrders + "/22222222-2222-4222-8222-222222222222";
         yield return (HttpMethod.Get, AdminOrders);
+        yield return (HttpMethod.Get, "/v1/admin/commerce/tenants/11111111-1111-4111-8111-111111111111/catalog");
         yield return (HttpMethod.Get, AdminDetail);
         yield return (HttpMethod.Post, AdminDetail + "/decision");
         yield return (HttpMethod.Post, AdminDetail + "/placement-evidence");

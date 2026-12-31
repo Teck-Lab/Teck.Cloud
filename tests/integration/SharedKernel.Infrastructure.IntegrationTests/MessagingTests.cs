@@ -526,9 +526,9 @@ public sealed class MessagingTests
             result.IsError.ShouldBeFalse();
         }
 
-        _ = (await Should.ThrowAsync<InvalidOperationException>(() => bus.InvokeForTenantAsync<ErrorOr<Guid>>("inactive", new CreateTenantRecord(Guid.NewGuid(), "inactive"), cancellation)).ConfigureAwait(false)).ShouldBeOfType<InvalidOperationException>();
-        _ = (await Should.ThrowAsync<InvalidOperationException>(() => bus.InvokeAsync<ErrorOr<Guid>>(new CreateTenantRecord(Guid.NewGuid(), "alpha"), new DeliveryOptions { TenantId = "beta" }, cancellation)).ConfigureAwait(false)).ShouldBeOfType<InvalidOperationException>();
-        _ = (await Should.ThrowAsync<InvalidOperationException>(() => bus.InvokeAsync<ErrorOr<Guid>>(new CreateTenantRecord(Guid.NewGuid(), "alpha"), cancellation)).ConfigureAwait(false)).ShouldBeOfType<InvalidOperationException>();
+        _ = (await Should.ThrowAsync<TenantMessageScopeException>(() => bus.InvokeForTenantAsync<ErrorOr<Guid>>("inactive", new CreateTenantRecord(Guid.NewGuid(), "inactive"), cancellation)).ConfigureAwait(false)).ShouldBeOfType<TenantMessageScopeException>();
+        _ = (await Should.ThrowAsync<TenantMessageScopeException>(() => bus.InvokeAsync<ErrorOr<Guid>>(new CreateTenantRecord(Guid.NewGuid(), "alpha"), new DeliveryOptions { TenantId = "beta" }, cancellation)).ConfigureAwait(false)).ShouldBeOfType<TenantMessageScopeException>();
+        _ = (await Should.ThrowAsync<TenantMessageScopeException>(() => bus.InvokeAsync<ErrorOr<Guid>>(new CreateTenantRecord(Guid.NewGuid(), "alpha"), cancellation)).ConfigureAwait(false)).ShouldBeOfType<TenantMessageScopeException>();
         var scope = host.Services.CreateAsyncScope();
         await using var disposeScope = scope.ConfigureAwait(false);
         scope.ServiceProvider.GetRequiredService<OperationContext>().Initialize(DataScope.ForTenant("alpha"));

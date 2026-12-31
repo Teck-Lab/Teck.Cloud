@@ -1,10 +1,13 @@
 using Microsoft.Extensions.DependencyInjection;
+using ServiceScan.SourceGenerator;
 using Teck.Cloud.Commerce.Orders.Application.Catalog;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Entitlements;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
 
 namespace Teck.Cloud.Commerce.Orders.Application;
 
-/// <summary>Explicit application-service registrations; handlers are discovered by Wolverine.</summary>
-public static class DependencyInjection
+/// <summary>Generated application-helper registrations; handlers are discovered by Wolverine.</summary>
+public static partial class DependencyInjection
 {
     /// <summary>Registers catalog policy and application helpers.</summary>
     /// <param name="services">Host registrations.</param>
@@ -12,7 +15,26 @@ public static class DependencyInjection
     public static IServiceCollection AddOrdersApplication(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
-        _ = services.AddSingleton<CatalogService>();
-        return services;
+        return services.AddGeneratedOrdersApplicationServices();
     }
+
+    [GenerateServiceRegistrations(
+        FromAssemblyOf = typeof(CatalogService),
+        AssignableTo = typeof(CatalogService),
+        TypeNameFilter = "Teck.Cloud.Commerce.Orders.Application.Catalog.CatalogService",
+        Lifetime = ServiceLifetime.Singleton,
+        AsSelf = true)]
+    [GenerateServiceRegistrations(
+        FromAssemblyOf = typeof(OrderProductFamilyHistory),
+        AssignableTo = typeof(OrderProductFamilyHistory),
+        TypeNameFilter = "Teck.Cloud.Commerce.Orders.Application.Orders.Identity.OrderProductFamilyHistory",
+        Lifetime = ServiceLifetime.Singleton,
+        AsSelf = true)]
+    [GenerateServiceRegistrations(
+        FromAssemblyOf = typeof(CommerceLicenseResolver),
+        AssignableTo = typeof(CommerceLicenseResolver),
+        TypeNameFilter = "Teck.Cloud.Commerce.Orders.Application.Orders.Entitlements.CommerceLicenseResolver",
+        Lifetime = ServiceLifetime.Scoped,
+        AsSelf = true)]
+    private static partial IServiceCollection AddGeneratedOrdersApplicationServices(this IServiceCollection services);
 }

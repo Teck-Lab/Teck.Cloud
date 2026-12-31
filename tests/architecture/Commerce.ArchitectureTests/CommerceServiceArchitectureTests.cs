@@ -40,7 +40,8 @@ public sealed class CommerceServiceArchitectureTests
 
     /// <summary>Orders keeps the Domain/Application/Infrastructure/Host direction and slice conventions.</summary>
     [Fact]
-    public void OrdersFollowsSharedServiceArchitecture() =>
+    public void OrdersFollowsSharedServiceArchitecture()
+    {
         SharedArchitectureRules.AssertAll(
             OrdersArchitecture,
             CommerceAssemblies.OrdersDomain,
@@ -48,11 +49,15 @@ public sealed class CommerceServiceArchitectureTests
             CommerceAssemblies.OrdersInfrastructure,
             CommerceAssemblies.OrdersHost,
             CommerceAssemblies.OrdersNamespace + ".Domain",
-            CommerceAssemblies.OrdersNamespace + ".Application");
+            CommerceAssemblies.OrdersNamespace + ".Application",
+            CommerceAssemblies.OrdersNamespace + ".Application.Orders.EventHandlers.IntegrationEvents");
+        ServiceLayerRules.EndpointsShouldNotDependOnRepositories(OrdersArchitecture, CommerceAssemblies.OrdersHost);
+    }
 
     /// <summary>Licensing keeps the Domain/Application/Infrastructure/Host direction and slice conventions.</summary>
     [Fact]
-    public void LicensingFollowsSharedServiceArchitecture() =>
+    public void LicensingFollowsSharedServiceArchitecture()
+    {
         SharedArchitectureRules.AssertAll(
             LicensingArchitecture,
             CommerceAssemblies.LicensingDomain,
@@ -61,4 +66,6 @@ public sealed class CommerceServiceArchitectureTests
             CommerceAssemblies.LicensingHost,
             CommerceAssemblies.LicensingNamespace + ".Domain",
             CommerceAssemblies.LicensingNamespace + ".Application");
+        ServiceLayerRules.EndpointsShouldNotDependOnRepositories(LicensingArchitecture, CommerceAssemblies.LicensingHost);
+    }
 }

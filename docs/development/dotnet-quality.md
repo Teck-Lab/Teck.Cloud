@@ -121,9 +121,12 @@ Preserve multiple validation errors; choose an explicit precedence for mixed err
 Unexpected failures return a safe 500 response while retaining server-side evidence.
 The shared ErrorOr mapper serves typed-result consumers. Commerce preserves
 its [operation-specific codes](../../contracts/commerce/http/v1/edge-and-service-http.md)
-and [validation list](validation.md#http-requests) in the Orders host. Add tests
-for every service-specific response schema and Wolverine result path with its
-first real consumer.
+and [validation list](validation.md#http-requests) in the Orders host. Eligible
+public operations opt into the metadata-selected Problem Details handler and
+service contract for validation failures, known dependency failures, empty
+auth bodies and generic 500s; do not add a global catch-all or invent a 500
+public code. Add tests for every service-specific response schema and Wolverine
+result path with its first real consumer.
 
 Scalar renders the generated OpenAPI contract. Document each possible error status
 explicitly: a ProblemHttpResult response type alone cannot describe all statuses.

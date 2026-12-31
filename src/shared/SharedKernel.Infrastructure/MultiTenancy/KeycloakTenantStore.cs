@@ -106,11 +106,24 @@ public sealed partial class KeycloakTenantStore(KeycloakAdminApiClient client, I
         for (var attempt = 0; attempt < 2; attempt++)
         {
             var bytes = await cache.GetOrSetAsync<byte[]>(key, (_, token) => LoadAsync(id, token), options: EntryOptions, token: cancellationToken).ConfigureAwait(false);
-            var snapshot = JsonSerializer.Deserialize(bytes, SnapshotJson.Default.Snapshot)
-                ?? throw new InvalidOperationException("Tenant cache returned invalid metadata.");
+            Snapshot? snapshot;
+            try
+            {
+                snapshot = JsonSerializer.Deserialize(bytes, SnapshotJson.Default.Snapshot);
+            }
+            catch (JsonException exception)
+            {
+                throw new TenantDirectoryUnavailableException("Tenant cache returned invalid metadata.", exception);
+            }
+
+            if (snapshot is null)
+            {
+                throw new TenantDirectoryUnavailableException("Tenant cache returned invalid metadata.");
+            }
+
             if (snapshot.Tenant is { } tenant && (!string.Equals(tenant.Id, id, StringComparison.Ordinal) || !string.Equals(tenant.Identifier, id, StringComparison.Ordinal)))
             {
-                throw new InvalidOperationException("Tenant cache ownership is inconsistent.");
+                throw new TenantDirectoryUnavailableException("Tenant cache ownership is inconsistent.");
             }
 
             // A Redis hit or delayed request must not extend the original authorization window.
@@ -123,7 +136,7 @@ public sealed partial class KeycloakTenantStore(KeycloakAdminApiClient client, I
             await cache.RemoveAsync(key, EntryOptions, cancellationToken).ConfigureAwait(false);
         }
 
-        throw new InvalidOperationException("Tenant status could not be refreshed within its freshness window.");
+        throw new TenantDirectoryUnavailableException("Tenant status could not be refreshed within its freshness window.");
     }
 
     private async Task<byte[]> LoadAsync(string id, CancellationToken cancellationToken)
@@ -136,7 +149,7 @@ public sealed partial class KeycloakTenantStore(KeycloakAdminApiClient client, I
                 .GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
             if (organization?.Enabled is null || !string.Equals(organization.Id, id, StringComparison.Ordinal))
             {
-                throw new InvalidOperationException("Keycloak returned invalid organization metadata.");
+                throw new TenantDirectoryUnavailableException("Keycloak returned invalid organization metadata.");
             }
 
             if (organization.Enabled.Value)

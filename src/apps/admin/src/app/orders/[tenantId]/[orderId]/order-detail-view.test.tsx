@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import {
   EVIDENCE_REFERENCE,
   makeAdminOrder,
@@ -272,5 +272,68 @@ describe("OrderDetailView", () => {
     render(<MutationNotice state={state} />);
 
     expect(screen.getByText("Decision recorded.")).toBeDefined();
+  });
+
+  it("shows the saved product family and original offer in the purchase summary", () => {
+    render(
+      <OrderDetailView
+        result={okResult(
+          makeAdminOrder({
+            productFamilyId: "postgresql",
+            offerId: "postgres-dedicated-monthly",
+          }),
+        )}
+        actions={actions}
+      />,
+    );
+
+    const purchase = screen.getByRole("heading", { name: "Purchase" }).closest("article");
+    if (purchase === null) throw new Error("expected purchase summary");
+    expect(within(purchase).getByText("Product family")).toBeDefined();
+    expect(within(purchase).getByText("PostgreSQL")).toBeDefined();
+    expect(within(purchase).getByText("Original offer")).toBeDefined();
+    expect(within(purchase).getByText("postgres-dedicated-monthly")).toBeDefined();
+    expect(within(purchase).getByText("Dedicated")).toBeDefined();
+    expect(within(purchase).getByText("$35.00")).toBeDefined();
+    expect(within(purchase).queryByRole("button")).toBeNull();
+    expect(within(purchase).queryByRole("link")).toBeNull();
+  });
+
+  it("shows an opaque future family and localized unknown history without a catalog lookup", () => {
+    render(
+      <OrderDetailView
+        result={okResult(
+          makeAdminOrder({
+            productFamilyId: "future-db",
+            offerId: "opaque/offer-v2",
+          }),
+        )}
+        actions={actions}
+      />,
+    );
+
+    const purchase = screen.getByRole("heading", { name: "Purchase" }).closest("article");
+    if (purchase === null) throw new Error("expected purchase summary");
+    expect(within(purchase).getByText("future-db")).toBeDefined();
+    expect(within(purchase).getByText("opaque/offer-v2")).toBeDefined();
+    cleanup();
+
+    render(
+      <OrderDetailView
+        result={okResult(
+          makeAdminOrder({
+            productFamilyId: undefined,
+            offerId: undefined,
+          }),
+        )}
+        actions={actions}
+      />,
+      { locale: "da" },
+    );
+
+    const legacy = screen.getByRole("heading", { name: "Køb" }).closest("article");
+    if (legacy === null) throw new Error("expected purchase summary");
+    expect(within(legacy).getByText("Familie ikke registreret")).toBeDefined();
+    expect(within(legacy).getByText("Ikke registreret")).toBeDefined();
   });
 });

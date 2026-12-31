@@ -62,4 +62,19 @@ public static class ServiceLayerRules
             .Because("Infrastructure implements Application contracts and must not depend on the process entry point")
             .Check(architecture);
     }
+
+    /// <summary>Ensures direct business endpoints depend on application messages rather than repositories.</summary>
+    /// <param name="architecture">The architecture containing the host and shared persistence contracts.</param>
+    /// <param name="hostAssembly">The service Host assembly.</param>
+    public static void EndpointsShouldNotDependOnRepositories(Architecture architecture, Assembly hostAssembly)
+    {
+        ArgumentNullException.ThrowIfNull(architecture);
+        ArgumentNullException.ThrowIfNull(hostAssembly);
+        Types().That().ResideInAssembly(hostAssembly).And().HaveNameEndingWith("Endpoint").Should()
+            .NotDependOnAny(Types().That().ResideInNamespace("SharedKernel.Core.Database")
+                .And().HaveNameMatching("^IGeneric(Read|Write)Repository"))
+            .Because("HTTP endpoints dispatch application messages instead of depending directly on persistence repositories")
+            .WithoutRequiringPositiveResults()
+            .Check(architecture);
+    }
 }

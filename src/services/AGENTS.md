@@ -39,9 +39,11 @@ Do not create empty projects just to host instructions.
   maintain document JSON by hand. The Admin gateway hosts the Commerce Scalar
   catalogue. Keep framework-owned gRPC, YARP, Scalar and
   health-check registrations on their native middleware.
-- Use the [shared validation contract](../../docs/development/validation.md#http-requests).
-  Declare field aliases in FluentValidation rules. Keep domain status and code
-  decisions in the host and avoid per-service lists of validation field names.
+- Use the [validation boundaries](../../docs/development/validation.md). Keep
+  deterministic input rules in Application validators beside the owning message,
+  keep Host validators transport-only and map public fields at the adapter. Send
+  expected use-case outcomes through ErrorOr and reserve exceptions for unexpected
+  failures and classified dependency faults.
 - For protected business HTTP endpoints, declare the Keycloak resource and scope
   directly with `Options(ep => ep.RequireProtectedResource(resource, scope))`.
   Follow [Keycloak composition](../../docs/identity/keycloak-authservices.md).

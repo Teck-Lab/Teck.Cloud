@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Teck.Cloud.AppHost.Commerce;
 
-/// <summary>Public browser origins for a single isolated worker preview.</summary>
+/// <summary>Browser origins for a single isolated worker preview.</summary>
 internal sealed class Preview
 {
     private readonly string _suffix;
@@ -11,11 +11,15 @@ internal sealed class Preview
     private Preview(string suffix, string directory)
     {
         Slot = suffix;
-        _suffix = suffix + ".tecklab.dk";
+        _suffix = suffix + (suffix.Length == 16 ? ".dev.tecklab.dk" : ".tecklab.dk");
         _directory = directory;
     }
 
     internal string Slot { get; }
+
+    internal string ImageTag => Environment.GetEnvironmentVariable("TECK_PREVIEW_IMAGE") is { } tag
+        ? ForSlot(tag, _directory).Slot
+        : Slot;
 
     internal string Identity => Origin("auth");
 
@@ -26,7 +30,8 @@ internal sealed class Preview
     }
 
     internal static Preview ForSlot(string? slot, string path) =>
-        slot is not ("1" or "2") || !Path.IsPathFullyQualified(path)
+        !Path.IsPathFullyQualified(path) || slot is null ||
+        (slot is not ("1" or "2") && (slot.Length != 16 || !slot.All(char.IsAsciiHexDigitLower)))
             ? throw new InvalidOperationException("Invalid preview reservation.")
             : new Preview(slot, path);
 

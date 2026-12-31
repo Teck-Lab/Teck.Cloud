@@ -47,6 +47,12 @@
       "formatter": {
         "enabled": false
       }
+    },
+    {
+      "includes": ["openspec/changes/archive/2026-12-29-commerce-product-family-identity/**"],
+      "formatter": {
+        "enabled": false
+      }
     }
   ]
 }

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { formatMoney } from "./types";
+import { makeAdminOrder, ORDER_ID, TENANT_ID } from "./fixtures.testing";
+import { formatMoney, formatProductFamily, toOrderRows } from "./types";
 
 function total(amountMinor: number, currency: string) {
   return { amountMinor, currency };
@@ -28,5 +29,58 @@ describe("formatMoney", () => {
 
   test("keeps the existing fallback for an unreadable currency", () => {
     expect(formatMoney(total(1200, "US"))).toBe("12.00 US");
+  });
+});
+
+describe("formatProductFamily", () => {
+  test("shows the product name for a known family", () => {
+    expect(formatProductFamily("postgresql", "Family not recorded")).toBe("PostgreSQL");
+  });
+
+  test("keeps an opaque future identifier as issued and ignores prototypes", () => {
+    expect(formatProductFamily("future-db", "Family not recorded")).toBe("future-db");
+    expect(formatProductFamily("constructor", "Family not recorded")).toBe("constructor");
+  });
+
+  test("uses the localized unavailable label for missing history", () => {
+    expect(formatProductFamily(undefined, "Family not recorded")).toBe("Family not recorded");
+    expect(formatProductFamily(undefined, "Familie ikke registreret")).toBe(
+      "Familie ikke registreret",
+    );
+  });
+});
+
+describe("toOrderRows", () => {
+  test("projects family on each row without exposing the stored offer reference", () => {
+    const rows = toOrderRows(
+      [
+        makeAdminOrder(),
+        makeAdminOrder({
+          orderId: "9c0d1e2f-3a4b-4c5d-8e9f-001122334455",
+          productFamilyId: undefined,
+          offerId: undefined,
+        }),
+        makeAdminOrder({
+          orderId: "8b1c2d3e-4f5a-4b6c-9d7e-102132435465",
+          productFamilyId: "future-db",
+        }),
+      ],
+      TENANT_ID,
+      "en",
+      "Family not recorded",
+    );
+
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toEqual({
+      id: ORDER_ID,
+      href: `/orders/${TENANT_ID}/${ORDER_ID}`,
+      tier: "dedicated",
+      status: "pendingReadiness",
+      total: "$35.00",
+      family: "PostgreSQL",
+    });
+    expect(rows[1]?.family).toBe("Family not recorded");
+    expect(rows[2]?.family).toBe("future-db");
+    expect(JSON.stringify(rows)).not.toContain("postgres-dedicated-monthly");
   });
 });

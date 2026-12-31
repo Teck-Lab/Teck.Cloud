@@ -1,5 +1,6 @@
 using ErrorOr;
 using SharedKernel.Core.Database;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Mapping;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Application.Orders.ReadModels;
@@ -17,6 +18,7 @@ public static class ListAdminOrdersHandler
     /// <param name="orders">The read-only order repository.</param>
     /// <param name="audit">The read-only audit repository.</param>
     /// <param name="cursors">The scoped cursor codec.</param>
+    /// <param name="familyHistory">The historical family resolver.</param>
     /// <param name="clock">The application clock.</param>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The page, or a stable error.</returns>
@@ -25,11 +27,12 @@ public static class ListAdminOrdersHandler
         IGenericReadRepository<OrderReadModel, Guid> orders,
         IGenericReadRepository<OrderAuditReadModel, Guid> audit,
         IOrderCursorCodec cursors,
+        OrderProductFamilyHistory familyHistory,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
-        return HandleCoreAsync(query, orders, audit, cursors, clock, cancellationToken);
+        return HandleCoreAsync(query, orders, audit, cursors, familyHistory, clock, cancellationToken);
     }
 
     private static async Task<ErrorOr<PagedResultDto<AdminOrderDto>>> HandleCoreAsync(
@@ -37,6 +40,7 @@ public static class ListAdminOrdersHandler
         IGenericReadRepository<OrderReadModel, Guid> orders,
         IGenericReadRepository<OrderAuditReadModel, Guid> audit,
         IOrderCursorCodec cursors,
+        OrderProductFamilyHistory familyHistory,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
@@ -70,7 +74,7 @@ public static class ListAdminOrdersHandler
         var now = clock.GetUtcNow();
         var projected = items
             .Select(item => OrderProjection.Admin(
-                OrderProjection.From(item),
+                OrderProjection.From(item, familyHistory),
                 [.. byOrder[item.Id].Select(OrderProjection.Audit)],
                 now))
             .ToArray();
