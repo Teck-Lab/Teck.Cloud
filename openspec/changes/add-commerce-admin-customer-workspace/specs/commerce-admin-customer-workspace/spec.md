@@ -43,15 +43,20 @@ The system SHALL require explicit staff authorization, apply organization access
 - **WHEN** an authenticated operator assigned only to organization A looks up the name or exact order ID of organization B or pages the queue
 - **THEN** results and pagination reveal no B data, and an exact-ID lookup of an out-of-scope order has the same response as a nonexistent order.
 
+#### Scenario: Revoked staff grants do not survive in an existing session
+
+- **WHEN** a still-authenticated operator loses an organization assignment and sends a new direct detail, decision or placement-evidence request for that organization
+- **THEN** Commerce denies access before directory lookup, protected reads, or dispatch.
+
 #### Scenario: A guessed link or stale result does not confer access
 
 - **WHEN** the operator opens a link for B directly or reuses a workspace, order-detail or continuation link after losing its tenant grant
 - **THEN** Commerce denies access without returning protected data, and cannot use a cursor to widen the current scope.
 
-#### Scenario: Revoked staff grants do not survive in an existing session
+#### Scenario: Staff catalog requires the same tenant read assignment
 
-- **WHEN** an operator with a still-valid staff session loses the assignment for an organization and sends a new direct detail, decision or placement-evidence request for that organization
-- **THEN** Commerce denies the request before reading the organization or order or dispatching an action; the staff role or prior session does not restore the assignment.
+- **WHEN** a staff reader has the catalog role and resource authorization but lacks or loses the tenant read assignment and requests that tenant’s catalog through Admin Gateway or direct Orders
+- **THEN** Commerce denies access before directory lookup or catalog dispatch, even with a still-valid session. An authorized active tenant continues to receive its existing advertised catalog.
 
 #### Scenario: Missing authorization authority fails closed
 
