@@ -13,6 +13,7 @@ internal static class OrdersMigrationRunner
         return name switch
         {
             "orders" => throw new InvalidOperationException("CommerceOrders:MessagingSchema cannot use the Orders business schema 'orders'."),
+            "orders_authorization" => throw new InvalidOperationException("CommerceOrders:MessagingSchema cannot use the reserved Orders authorization schema 'orders_authorization'."),
             _ when name.Length is 0 or > 63 || char.IsAsciiDigit(name[0]) || name.StartsWith("pg_", StringComparison.Ordinal)
                 || name.Any(static c => c != '_' && !char.IsAsciiLetterLower(c) && !char.IsAsciiDigit(c))
                 => throw new InvalidOperationException("CommerceOrders:MessagingSchema must be a lowercase PostgreSQL identifier."),
