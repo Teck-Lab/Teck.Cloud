@@ -2,6 +2,7 @@ using ErrorOr;
 using FastEndpoints;
 using Keycloak.AuthServices.Authorization;
 using SharedKernel.Infrastructure.Hosting;
+using SharedKernel.Infrastructure.Http;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetAdminOrder.V1;
@@ -30,7 +31,8 @@ public sealed class GetAdminCommerceOrderEndpoint(IMessageBus bus) : Endpoint<Or
             .ProducesProblem(503)
             .RequireProtectedResource("admin-orders", "read")
             .WithName("getAdminCommerceOrder")
-            .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.OrdersReadPolicy)));
+            .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.OrdersReadPolicy))
+            .WithMetadata(PublicOperationMetadata.Instance));
     }
 
     /// <inheritdoc/>

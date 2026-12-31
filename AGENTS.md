@@ -15,7 +15,7 @@ Before designing tests, read the relevant tests guidance below.
 | Service slices, endpoints and domain models | [services](src/services/AGENTS.md) and [layout](docs/architecture/service-structure.md#layout) |
 | YARP routes and gateway operations          | [gateways](src/services/gateway/AGENTS.md)                                                     |
 | Database schema changes                     | [Generate EF migrations and provision Wolverine](docs/development/database-migrations.md)      |
-| Validation and public errors                | [HTTP and message validation](docs/development/validation.md)                                  |
+| Validation and public problems              | [Validation boundaries and failure translation](docs/development/validation.md)                |
 | Versioned API, RPC and event contracts      | [contracts](contracts/AGENTS.md)                                                               |
 | Shared .NET contracts and adapters          | [shared](src/shared/AGENTS.md), then the project's AGENTS.md                                   |
 | Web/mobile applications                     | [apps](src/apps/AGENTS.md)                                                                     |

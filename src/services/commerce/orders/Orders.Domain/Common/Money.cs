@@ -3,7 +3,11 @@ using ErrorOr;
 namespace Teck.Cloud.Commerce.Orders.Domain.Common;
 
 /// <summary>Positive minor-unit money with an uppercase ISO 4217 currency.</summary>
-public readonly record struct Money
+/// <remarks>
+/// A reference value object so <c language="csharp">default(Money)</c> is null and cannot bypass validation;
+/// the domain rejects null at its boundary and trusts every constructed instance.
+/// </remarks>
+public sealed record Money
 {
     private Money(long amountMinor, string currency)
     {
