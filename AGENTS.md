@@ -66,7 +66,10 @@ Before designing tests, read the relevant tests guidance below.
 - Locally and on remote workers, run only affected unit, service integration
   and frontend unit/component tests. Select [focused Nx targets](tests/AGENTS.md)
   against the actual target branch. Keep required builds, lint, formatting,
-  security, contract and OpenSpec checks and Git hooks.
+  security and Git hooks. Run local contract and OpenSpec checks when their
+  inputs or tooling change or when explicitly required. CI retains its own
+  selection. For a compatible manifest and lockfile fix follow
+  [dependency repairs](docs/delivery/ci.md#dependency-repairs).
 - Start RED/GREEN at the [smallest real boundary](docs/testing/strategy.md).
   Add or update tests for behavior that requires assembled or deployed proof.
   Leave other suites to [CI](docs/delivery/ci.md), including architecture,
@@ -85,7 +88,9 @@ Before designing tests, read the relevant tests guidance below.
   Use Multica managed Git only for an assigned child branch targeting the
   recorded integration branch when branch rules permit. Use GitHub App MCP for
   PRs, parent and standalone publication, and approved child squash merges at
-  the reviewed SHA. For Product delivery in this repository, only assigned
+  the reviewed SHA. The assigned child writer owns the PR through preview,
+  independent review, CI fixes and [authorized integration squash](docs/delivery/ci.md#integration-pr-ownership).
+  For Product delivery in this repository, only assigned
   Coordination may enqueue an accepted final or standalone PR to `main`
   through GitHub App MCP. Require independent approval on the exact head,
   passing required checks and no outstanding hold. Within approved scope

@@ -50,6 +50,23 @@ a representative PR and that an updated diff gets a fresh review. Check that
 the reviewer can address outstanding threads and that the reviewed change can
 enter the merge queue where applicable.
 
+## Integration PR ownership
+
+Keep the original writer, branch and checkout for review corrections, CI
+failures and conflicts. Link the child to its own PR into the recorded
+integration branch. Keep interim repairs separate from the parent's closing
+PR. Request independent review while CI runs. Provide screenshots for visual
+changes and respect any required human preview before enabling a merge.
+
+Only the publisher explicitly authorized for that PR may request a squash.
+Verify acceptance, no holds, the live target, independent approval in Multica
+and GitHub for the full head SHA, and enforced checks with stale approval
+dismissal. If only CI remains, the publisher can request squash auto-merge
+bound to that SHA and must handle failed checks. Otherwise wait for green
+checks and squash the approved SHA. Cancel and verify auto-merge is off
+before a push, retarget or hold. Renew review and checks for changed heads
+or targets. Integration branches never receive direct writes.
+
 ## Merge queue
 
 The `main` ruleset requires GitHub's merge queue, configured for one PR at a
@@ -346,6 +363,32 @@ and feed errors fail the audit. The `security-audits` artifact contains nuget.lo
 bun.json and stderr logs. The independent Gitleaks job blocks on secret findings
 and stores redacted results in `security-secrets`. Failed dependency checks print
 both output streams in the job log.
+
+### Dependency repairs
+
+Use this procedure within approved scope for compatible fixes confined to
+package manifests and lockfiles. Major upgrades and changes to code, public
+contracts, workflows or security policy follow normal delivery.
+
+1. Check for an existing repair. Trace the advisory on the PR and its actual
+   target with `bun why <package>` or `dotnet nuget why` for the affected
+   project. Record the dependency path and resolved version.
+2. Apply the smallest compatible change. Respect pins and aligned package
+   groups. Regenerate the affected lockfile with the repository toolchain.
+   Inspect the diff for unexpected resolutions. For a transitive override,
+   explain why the parent still needs it and when it can be removed.
+3. Use the pinned Bun version, run `bun install --frozen-lockfile` and
+   `bun run security:audit`. Require both Bun and locked NuGet audits to pass,
+   including for an inherited finding that an integration PR's delta check
+   would miss. Keep required hooks and .NET policy checks.
+4. Verify the affected consumer resolves the fixed version. For Nx, check
+   project discovery with `bun run nx show projects`. Select relevant local
+   tests against the actual target. Publish for independent review and CI
+   once the applicable checks pass. No extra specification or unrelated
+   local suites are needed for this repair alone.
+
+Never suppress advisories, waive required checks or retry an unchanged
+finding. Escalate a repair outside the authorized branch or scope.
 
 ### Hardened image registry access
 
