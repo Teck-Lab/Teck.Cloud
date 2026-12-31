@@ -58,14 +58,9 @@ integration branch. Keep interim repairs separate from the parent's closing
 PR. Request independent review while CI runs. Provide screenshots for visual
 changes and respect any required human preview before enabling a merge.
 
-Only the publisher explicitly authorized for that PR may request a squash.
-Verify acceptance, no holds, the live target, independent approval in Multica
-and GitHub for the full head SHA, and enforced checks with stale approval
-dismissal. If only CI remains, the publisher can request squash auto-merge
-bound to that SHA and must handle failed checks. Otherwise wait for green
-checks and squash the approved SHA. Cancel and verify auto-merge is off
-before a push, retarget or hold. Renew review and checks for changed heads
-or targets. Integration branches never receive direct writes.
+For Multica delivery, verify independent approval in both Multica and GitHub
+for the same target and full head SHA. Only the explicitly authorized publisher
+may request a squash. Never write directly to integration.
 
 ## Merge queue
 

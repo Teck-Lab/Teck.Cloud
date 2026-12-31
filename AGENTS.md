@@ -85,12 +85,12 @@ Before designing tests, read the relevant tests guidance below.
 
 - **Multica agents** use `teck-agent[bot]` on both local and remote runtimes.
   Never use personal credentials or fall back to a developer's GitHub login.
+  The [assigned child writer](docs/delivery/ci.md#integration-pr-ownership)
+  handles preview, requests independent review and fixes CI failures.
   Use Multica managed Git only for an assigned child branch targeting the
   recorded integration branch when branch rules permit. Use GitHub App MCP for
   PRs, parent and standalone publication, and approved child squash merges at
-  the reviewed SHA. The assigned child writer owns the PR through preview,
-  independent review, CI fixes and [authorized integration squash](docs/delivery/ci.md#integration-pr-ownership).
-  For Product delivery in this repository, only assigned
+  the reviewed SHA. For Product delivery in this repository, only assigned
   Coordination may enqueue an accepted final or standalone PR to `main`
   through GitHub App MCP. Require independent approval on the exact head,
   passing required checks and no outstanding hold. Within approved scope
