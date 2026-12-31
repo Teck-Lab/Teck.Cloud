@@ -29,7 +29,12 @@ internal sealed class OrdersPublicProblemContract : IPublicProblemContract
         "PlacementId",
         "EvidenceReference",
         "OrderId",
+        "Name",
+        "Status",
+        "MinAgeHours",
+        "MaxAgeHours",
         "Limit",
+        "Cursor",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <inheritdoc/>

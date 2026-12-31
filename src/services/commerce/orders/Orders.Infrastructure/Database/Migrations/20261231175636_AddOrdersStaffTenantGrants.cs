@@ -8,7 +8,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Teck.Cloud.Commerce.Orders.Infrastructure.Database.Migrations;
 
 /// <inheritdoc />
-public partial class _20261228183521_AddOrdersStaffTenantGrants : Migration
+public partial class _20261231175636_AddOrdersStaffTenantGrants : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

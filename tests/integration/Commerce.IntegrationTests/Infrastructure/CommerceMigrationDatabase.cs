@@ -313,7 +313,7 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
         if (orders)
         {
             history.ShouldContain("20261228181345_AddOrderProductFamily");
-            history.ShouldContain("AddOrdersStaffTenantGrants");
+            history.ShouldContain("20261231175636_AddOrdersStaffTenantGrants");
         }
 
         history.ShouldNotContain("MessagingCompatibility");

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Text.Json.Nodes;
 using Npgsql;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
@@ -56,12 +57,29 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         var (trimmed, _) = await harness.Store.ObserveHttpAsync(http, staff, "/v1/admin/commerce/organizations?name=%20CoMmErCe%20TeNaNt%20", body: null, ct).ConfigureAwait(true);
         trimmed.Status.ShouldBe(HttpStatusCode.OK, trimmed.Body);
         trimmed.Json()["items"]!.AsArray().Count.ShouldBe(2);
-        foreach (var invalid in new[] { "name=a", "name=%20a%20", "name=", "name=Commerce&limit=0", "name=Commerce&limit=101", "name=Commerce&limit=abc" })
+        foreach (var (invalid, expectedField) in new (string Query, string? Field)[]
+        {
+            ("name=a", "name"),
+            ("name=%20a%20", "name"),
+            ("name=", "name"),
+            ("name=Commerce&limit=0", "limit"),
+            ("name=Commerce&limit=101", "limit"),
+            ("name=Commerce&limit=abc", null),
+        })
         {
             var response = await http.GetAsync("/v1/admin/commerce/organizations?" + invalid, staff, ct).ConfigureAwait(true);
             response.Status.ShouldBe(HttpStatusCode.BadRequest, invalid + ": " + response.Body);
             response.Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
+            if (expectedField is not null)
+            {
+                ProblemFields(response).Contains(expectedField, StringComparer.Ordinal).ShouldBeTrue(invalid + " must map " + expectedField);
+            }
         }
+
+        var malformedLookup = await http.GetAsync("/v1/admin/commerce/order-lookup/not-a-uuid", staff, ct).ConfigureAwait(true);
+        malformedLookup.Status.ShouldBe(HttpStatusCode.BadRequest, malformedLookup.Body);
+        malformedLookup.Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
+        ProblemFields(malformedLookup).Contains("orderId", StringComparer.Ordinal).ShouldBeTrue("malformed lookup must map orderId");
 
         var first = await http.GetAsync("/v1/admin/commerce/organizations?name=Commerce&limit=1", staff, ct).ConfigureAwait(true);
         first.Status.ShouldBe(HttpStatusCode.OK, first.Body);
@@ -257,22 +275,26 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         var max23 = await http.GetAsync("/v1/admin/commerce/order-work-queue?status=awaiting_approval&maxAgeHours=23&limit=100", staff, ct).ConfigureAwait(true);
         max23.Status.ShouldBe(HttpStatusCode.OK, max23.Body);
         max23.Json()["items"]!.AsArray().Select(row => row!["order"]!["orderId"]!.GetValue<Guid>()).ShouldBe([tieTwo, tieOne]);
-        foreach (var invalid in new[]
+        foreach (var (invalid, expectedField) in new (string Query, string? Field)[]
         {
-            "minAgeHours=25&maxAgeHours=24",
-            "status=pendingPayment",
-            "status=active",
-            "minAgeHours=-1",
-            "minAgeHours=8761",
-            "maxAgeHours=abc",
-            "minAgeHours=1&minAgeHours=2",
-            "limit=0",
-            "limit=101",
+            ("minAgeHours=25&maxAgeHours=24", "minAgeHours"),
+            ("status=pendingPayment", "status"),
+            ("status=active", "status"),
+            ("minAgeHours=-1", "minAgeHours"),
+            ("minAgeHours=8761", "minAgeHours"),
+            ("maxAgeHours=abc", null),
+            ("minAgeHours=1&minAgeHours=2", null),
+            ("limit=0", "limit"),
+            ("limit=101", "limit"),
         })
         {
             var response = await http.GetAsync("/v1/admin/commerce/order-work-queue?" + invalid, staff, ct).ConfigureAwait(true);
             response.Status.ShouldBe(HttpStatusCode.BadRequest, invalid + ": " + response.Body);
             response.Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
+            if (expectedField is not null)
+            {
+                ProblemFields(response).Contains(expectedField, StringComparer.Ordinal).ShouldBeTrue(invalid + " must map " + expectedField);
+            }
         }
 
         var page1 = await http.GetAsync("/v1/admin/commerce/order-work-queue?status=paid_not_ready&minAgeHours=24&maxAgeHours=24&limit=1", staff, ct).ConfigureAwait(true);
@@ -374,6 +396,13 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         lookupWork.Commands.Where(command => command.CommandText.Contains(OrdersStoreObserver.OrdersTable, StringComparison.Ordinal))
             .ShouldAllBe(command => command.Port == 1);
         (await Db.ScalarAsync(primary.ConnectionString, """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1""", ct, template.OrderId).ConfigureAwait(true)).ShouldBe(1);
+    }
+
+    private static string[] ProblemFields(ApiResponse response)
+    {
+        return response.Json()["errors"] is JsonArray errors
+            ? [.. errors.Select(static error => error!["name"]!.GetValue<string>())]
+            : [];
     }
 
     private static void AssertReadUnavailable(ApiResponse response, params string[] secrets)

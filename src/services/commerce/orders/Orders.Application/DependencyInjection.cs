@@ -3,9 +3,6 @@ using ServiceScan.SourceGenerator;
 using Teck.Cloud.Commerce.Orders.Application.Catalog;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Entitlements;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetAdminWorkspace.V1;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Features.ListAdminOrderWorkQueue.V1;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Features.ResolveAdminOrder.V1;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Features.SearchAdminOrganizations.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
 
 namespace Teck.Cloud.Commerce.Orders.Application;
@@ -19,10 +16,7 @@ public static partial class DependencyInjection
     public static IServiceCollection AddOrdersApplication(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
-        _ = services.AddScoped<SearchAdminOrganizationsService>();
         _ = services.AddScoped<GetAdminWorkspaceService>();
-        _ = services.AddScoped<ResolveAdminOrderService>();
-        _ = services.AddScoped<ListAdminOrderWorkQueueService>();
         return services.AddGeneratedOrdersApplicationServices();
     }
 

@@ -1,9 +1,13 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using SharedKernel.Infrastructure.Http;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
+using Teck.Cloud.Commerce.Orders.Host.Http.Common;
 using Xunit;
 
 #pragma warning disable CA1707 // These names distinguish the Orders-owned witnesses in the extraction inventory.
@@ -16,7 +20,61 @@ namespace Orders.IntegrationTests;
 /// <param name="databases">Suite servers with private per-test databases, cache and queues.</param>
 public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, OrdersDatabaseFixture databases) : IClassFixture<OrdersDatabaseFixture>
 {
-    private const string StaffGrantsMigration = "20261228183521_AddOrdersStaffTenantGrants";
+    private const string StaffGrantsMigration = "20261231175636_AddOrdersStaffTenantGrants";
+
+    /// <summary>The live staff endpoint inventory requires server-owned grant metadata, including the catalog route.</summary>
+    /// <returns>The metadata inventory assertion task.</returns>
+    [Fact]
+    public async Task EveryStaffEndpointCarriesGrantRequirementInventory()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await OrdersHarness.StartAsync(keycloak, ct, databases, backgroundWorkers: false).ConfigureAwait(true);
+        var endpoints = harness.Orders.Application.Services.GetRequiredService<EndpointDataSource>().Endpoints
+            .OfType<RouteEndpoint>()
+            .Select(endpoint => new
+            {
+                Pattern = endpoint.RoutePattern.RawText ?? string.Empty,
+                Requirement = endpoint.Metadata.GetMetadata<StaffGrantRequirement>(),
+                Public = endpoint.Metadata.GetMetadata<PublicOperationMetadata>(),
+            })
+            .Where(static endpoint => endpoint.Requirement is not null)
+            .ToArray();
+        endpoints.Length.ShouldBe(9);
+        endpoints.ShouldAllBe(static endpoint => endpoint.Public != null);
+
+        StaffGrantRequirement Requirement(string suffix)
+        {
+            return endpoints.Single(endpoint => endpoint.Pattern.EndsWith(suffix, StringComparison.Ordinal)).Requirement!;
+        }
+
+        _ = Requirement("/admin/commerce/tenants/{tenantId}/orders");
+        _ = Requirement("/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}");
+        _ = Requirement("/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}/decision");
+        _ = Requirement("/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}/placement-evidence");
+        _ = Requirement("/admin/commerce/tenants/{tenantId}/catalog");
+        _ = Requirement("/admin/commerce/tenants/{tenantId}/workspace");
+        _ = Requirement("/admin/commerce/organizations");
+        _ = Requirement("/admin/commerce/order-lookup/{orderId}");
+        _ = Requirement("/admin/commerce/order-work-queue");
+
+        var catalog = Requirement("/admin/commerce/tenants/{tenantId}/catalog");
+        catalog.Permission.ShouldBe(CommerceAuth.OrdersReadPermission);
+        catalog.RouteTenantParameter.ShouldBe("tenantId");
+        var workspace = Requirement("/admin/commerce/tenants/{tenantId}/workspace");
+        workspace.Permission.ShouldBe(CommerceAuth.OrdersReadPermission);
+        workspace.RouteTenantParameter.ShouldBe("tenantId");
+        Requirement("/admin/commerce/tenants/{tenantId}/orders").Permission.ShouldBe(CommerceAuth.OrdersReadPermission);
+        Requirement("/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}").Permission.ShouldBe(CommerceAuth.OrdersReadPermission);
+        Requirement("/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}/decision").Permission.ShouldBe(CommerceAuth.OrdersDecidePermission);
+        Requirement("/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}/placement-evidence").Permission.ShouldBe(CommerceAuth.PlacementRecordPermission);
+        foreach (var discovery in new[] { "/admin/commerce/organizations", "/admin/commerce/order-lookup/{orderId}", "/admin/commerce/order-work-queue" })
+        {
+            var requirement = Requirement(discovery);
+            requirement.Permission.ShouldBe(CommerceAuth.OrdersReadPermission);
+            requirement.RouteTenantParameter.ShouldBeNull();
+            requirement.Operation.ShouldNotBeNullOrWhiteSpace();
+        }
+    }
 
     /// <summary>Grant and revoke procedures audit every call, enforce the 32-organization cap atomically and reject invalid input.</summary>
     /// <returns>The audit and cap assertion task.</returns>
@@ -155,6 +213,7 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
         var list = detail[..detail.LastIndexOf('/', StringComparison.Ordinal)];
         var decisionPath = detail + "/decision";
         var evidencePath = detail + "/placement-evidence";
+        var catalogPath = "/v1/admin/commerce/tenants/" + tenant.ToString("D") + "/catalog";
         var connection = harness.Postgres.Orders.ConnectionString;
         var issuer = CommerceStaffGrants.Issuer(keycloak);
         var snapshot = await SnapshotAsync(harness, checkout.OrderId, ct).ConfigureAwait(true);
@@ -172,6 +231,7 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
                 (detail, null),
                 (decisionPath, decisionBody),
                 (evidencePath, evidenceBody),
+                (catalogPath, null),
             })
             {
                 var (denied, work) = await harness.Store.ObserveHttpAsync(http, deniedToken, path, body, ct).ConfigureAwait(true);
@@ -201,6 +261,14 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
         missingWork.Grants.Single().TenantCount.ShouldBe(1);
         missingWork.DirectoryCalls.ShouldBe(0);
         missingWork.Commands.ShouldBeEmpty();
+        var (missingCatalog, missingCatalogWork) = await harness.Store.ObserveHttpAsync(http, readOnly, catalogPath, body: null, ct).ConfigureAwait(true);
+        missingCatalog.Status.ShouldBe(HttpStatusCode.Forbidden, missingCatalog.Body);
+        missingCatalog.Code().ShouldBe(CommerceErrorCodes.Forbidden);
+        _ = missingCatalogWork.Grants.ShouldHaveSingleItem();
+        missingCatalogWork.Grants.Single().Permission.ShouldBe(CommerceAuth.OrdersReadPermission);
+        missingCatalogWork.Grants.Single().TenantCount.ShouldBe(1);
+        missingCatalogWork.DirectoryCalls.ShouldBe(0);
+        missingCatalogWork.Commands.ShouldBeEmpty();
         (await SnapshotAsync(harness, checkout.OrderId, ct).ConfigureAwait(true)).ShouldBe(snapshot);
 
         _ = await CommerceStaffGrants.RevokeAsync(connection, issuer, keycloak.StaffReadOnly.SubjectId, keycloak.TenantTwoId, CommerceAuth.OrdersReadPermission, ct).ConfigureAwait(true);
@@ -210,6 +278,12 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
         mismatchWork.Grants.ShouldHaveSingleItem().TenantCount.ShouldBe(0);
         mismatchWork.DirectoryCalls.ShouldBe(0);
         mismatchWork.Commands.ShouldBeEmpty();
+        var (mismatchCatalog, mismatchCatalogWork) = await harness.Store.ObserveHttpAsync(http, readOnly, catalogPath, body: null, ct).ConfigureAwait(true);
+        mismatchCatalog.Status.ShouldBe(HttpStatusCode.Forbidden, mismatchCatalog.Body);
+        mismatchCatalog.Code().ShouldBe(CommerceErrorCodes.Forbidden);
+        mismatchCatalogWork.Grants.ShouldHaveSingleItem().TenantCount.ShouldBe(0);
+        mismatchCatalogWork.DirectoryCalls.ShouldBe(0);
+        mismatchCatalogWork.Commands.ShouldBeEmpty();
         var (roleDenied, roleWork) = await harness.Store.ObserveHttpAsync(http, readOnly, decisionPath, decisionBody, ct).ConfigureAwait(true);
         roleDenied.Status.ShouldBe(HttpStatusCode.Forbidden, roleDenied.Body);
         roleWork.Grants.ShouldBeEmpty();
@@ -218,6 +292,10 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
         (await SnapshotAsync(harness, checkout.OrderId, ct).ConfigureAwait(true)).ShouldBe(snapshot);
 
         var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
+        var (catalogResponse, catalogWork) = await harness.Store.ObserveHttpAsync(http, staff, catalogPath, body: null, ct).ConfigureAwait(true);
+        catalogResponse.Status.ShouldBe(HttpStatusCode.OK, catalogResponse.Body);
+        AssertAllowedWork(catalogWork, issuer, keycloak.StaffFull.SubjectId, CommerceAuth.OrdersReadPermission, honestTenantCount: 2, expectedOrdersWork: false);
+        catalogWork.Commands.ShouldBeEmpty();
         var (detailResponse, detailWork) = await harness.Store.ObserveHttpAsync(http, staff, detail, body: null, ct).ConfigureAwait(true);
         detailResponse.Status.ShouldBe(HttpStatusCode.OK, detailResponse.Body);
         AssertAllowedWork(detailWork, issuer, keycloak.StaffFull.SubjectId, CommerceAuth.OrdersReadPermission, honestTenantCount: 2, expectedOrdersWork: true);
@@ -245,12 +323,16 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
         await AssertAuditActorAsync(harness, checkout.OrderId, keycloak.StaffFull.SubjectId, "grant-matrix-evidence", ct).ConfigureAwait(true);
 
         var malformedBefore = await SnapshotAsync(harness, checkout.OrderId, ct).ConfigureAwait(true);
-        var (malformed, malformedWork) = await harness.Store.ObserveHttpAsync(http, staff, "/v1/admin/commerce/tenants/not-a-uuid/orders", body: null, ct).ConfigureAwait(true);
-        malformed.Status.ShouldBe(HttpStatusCode.BadRequest, malformed.Body);
-        malformed.Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
-        _ = malformedWork.Grants.ShouldHaveSingleItem();
-        malformedWork.DirectoryCalls.ShouldBe(0);
-        malformedWork.Commands.ShouldBeEmpty();
+        foreach (var malformedPath in new[] { "/v1/admin/commerce/tenants/not-a-uuid/orders", "/v1/admin/commerce/tenants/not-a-uuid/catalog" })
+        {
+            var (malformed, malformedWork) = await harness.Store.ObserveHttpAsync(http, staff, malformedPath, body: null, ct).ConfigureAwait(true);
+            malformed.Status.ShouldBe(HttpStatusCode.BadRequest, malformed.Body);
+            malformed.Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
+            _ = malformedWork.Grants.ShouldHaveSingleItem();
+            malformedWork.DirectoryCalls.ShouldBe(0);
+            malformedWork.Commands.ShouldBeEmpty();
+        }
+
         (await SnapshotAsync(harness, checkout.OrderId, ct).ConfigureAwait(true)).ShouldBe(malformedBefore);
         _ = await CommerceStaffGrants.RevokeSubjectAsync(connection, issuer, keycloak.StaffReadOnly.SubjectId, ct).ConfigureAwait(true);
     }
@@ -268,6 +350,7 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
         var issuer = CommerceStaffGrants.Issuer(keycloak);
         var tenantOne = keycloak.TenantOneId;
         var detail = OrdersFlow.AdminPath(tenantOne, checkout.OrderId);
+        var catalogPath = "/v1/admin/commerce/tenants/" + tenantOne.ToString("D") + "/catalog";
 
         var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
         var snapshot = await SnapshotAsync(harness, checkout.OrderId, ct).ConfigureAwait(true);
@@ -280,6 +363,11 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
             detailWork.Grants.ShouldHaveSingleItem().Failed.ShouldBeTrue();
             detailWork.DirectoryCalls.ShouldBe(0);
             detailWork.Commands.ShouldBeEmpty();
+            var (catalogFailure, catalogWork) = await harness.Store.ObserveHttpAsync(http, staff, catalogPath, body: null, ct).ConfigureAwait(true);
+            AssertUnavailable(catalogFailure, CommerceTestConfiguration.SharedOfferId, CommerceTestConfiguration.DedicatedOfferId);
+            catalogWork.Grants.ShouldHaveSingleItem().Failed.ShouldBeTrue();
+            catalogWork.DirectoryCalls.ShouldBe(0);
+            catalogWork.Commands.ShouldBeEmpty();
             var (searchFailure, searchWork) = await harness.Store.ObserveHttpAsync(http, staff, "/v1/admin/commerce/organizations?name=Commerce", body: null, ct).ConfigureAwait(true);
             AssertUnavailable(searchFailure, "Commerce tenant");
             searchWork.Grants.ShouldHaveSingleItem().Failed.ShouldBeTrue();
@@ -328,6 +416,10 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
         var sameToken = new HttpBearer(_ => Task.FromResult(issuedToken));
         var (issuedAllowed, _) = await harness.Store.ObserveHttpAsync(http, sameToken, detail, body: null, ct).ConfigureAwait(true);
         issuedAllowed.Status.ShouldBe(HttpStatusCode.OK, issuedAllowed.Body);
+        var (issuedCatalog, issuedCatalogWork) = await harness.Store.ObserveHttpAsync(http, sameToken, catalogPath, body: null, ct).ConfigureAwait(true);
+        issuedCatalog.Status.ShouldBe(HttpStatusCode.OK, issuedCatalog.Body);
+        AssertAllowedWork(issuedCatalogWork, issuer, keycloak.StaffFull.SubjectId, CommerceAuth.OrdersReadPermission, honestTenantCount: 2, expectedOrdersWork: false);
+        issuedCatalogWork.Commands.ShouldBeEmpty();
         _ = await CommerceStaffGrants.RevokeAsync(connection, issuer, keycloak.StaffFull.SubjectId, tenantOne, CommerceAuth.OrdersReadPermission, ct).ConfigureAwait(true);
         var (revokedOne, revokedWork) = await harness.Store.ObserveHttpAsync(http, sameToken, detail, body: null, ct).ConfigureAwait(true);
         revokedOne.Status.ShouldBe(HttpStatusCode.Forbidden, revokedOne.Body);
@@ -335,6 +427,12 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
         revokedWork.Grants.ShouldHaveSingleItem().TenantCount.ShouldBe(1);
         revokedWork.DirectoryCalls.ShouldBe(0);
         revokedWork.Commands.ShouldBeEmpty();
+        var (revokedCatalog, revokedCatalogWork) = await harness.Store.ObserveHttpAsync(http, sameToken, catalogPath, body: null, ct).ConfigureAwait(true);
+        revokedCatalog.Status.ShouldBe(HttpStatusCode.Forbidden, revokedCatalog.Body);
+        revokedCatalog.Code().ShouldBe(CommerceErrorCodes.Forbidden);
+        revokedCatalogWork.Grants.ShouldHaveSingleItem().TenantCount.ShouldBe(1);
+        revokedCatalogWork.DirectoryCalls.ShouldBe(0);
+        revokedCatalogWork.Commands.ShouldBeEmpty();
         var (remaining, remainingWork) = await harness.Store.ObserveHttpAsync(http, staff, $"/v1/admin/commerce/tenants/{keycloak.TenantTwoId:D}/orders", body: null, ct).ConfigureAwait(true);
         remaining.Status.ShouldBe(HttpStatusCode.OK, remaining.Body);
         remainingWork.Grants.ShouldHaveSingleItem().TenantCount.ShouldBe(1);

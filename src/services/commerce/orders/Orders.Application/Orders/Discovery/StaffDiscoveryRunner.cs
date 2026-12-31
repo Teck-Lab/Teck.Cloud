@@ -103,11 +103,7 @@ internal static class StaffDiscoveryRunner
         {
             throw;
         }
-        catch (OperationCanceledException)
-        {
-            results[position] = DependencyUnavailable();
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
+        catch (OperationCanceledException) when (deadlineToken.IsCancellationRequested)
         {
             results[position] = DependencyUnavailable();
         }

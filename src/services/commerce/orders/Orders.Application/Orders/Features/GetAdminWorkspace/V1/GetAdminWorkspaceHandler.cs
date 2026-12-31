@@ -1,5 +1,6 @@
 using ErrorOr;
 using SharedKernel.Core.Database;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Mapping;
 using Teck.Cloud.Commerce.Orders.Application.Orders.ReadModels;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
@@ -15,29 +16,33 @@ public static class GetAdminWorkspaceHandler
     /// <param name="query">The tenant-scoped workspace query.</param>
     /// <param name="orders">The read-only order repository.</param>
     /// <param name="clock">The application clock.</param>
+    /// <param name="familyHistory">The historical family resolver.</param>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The recent order summaries, or a stable error.</returns>
     public static Task<ErrorOr<IReadOnlyList<OrderSummaryDto>>> HandleAsync(
         GetAdminWorkspaceQuery query,
         IGenericReadRepository<OrderReadModel, Guid> orders,
         TimeProvider clock,
+        OrderProductFamilyHistory familyHistory,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(orders);
         ArgumentNullException.ThrowIfNull(clock);
-        return HandleCoreAsync(orders, clock, cancellationToken);
+        ArgumentNullException.ThrowIfNull(familyHistory);
+        return HandleCoreAsync(orders, clock, familyHistory, cancellationToken);
     }
 
     private static async Task<ErrorOr<IReadOnlyList<OrderSummaryDto>>> HandleCoreAsync(
         IGenericReadRepository<OrderReadModel, Guid> orders,
         TimeProvider clock,
+        OrderProductFamilyHistory familyHistory,
         CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow();
         var rows = await orders.ListAsync(new AdminWorkspaceRecentOrdersSpecification(), cancellationToken).ConfigureAwait(false);
         return rows
-            .Select(row => StaffWorkspaceProjection.Summary(OrderProjection.From(row), now))
+            .Select(row => StaffWorkspaceProjection.Summary(OrderProjection.From(row, familyHistory), now))
             .ToArray();
     }
 }

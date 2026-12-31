@@ -31,7 +31,7 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
     private const string OrdersBusinessMigration = "20261209030000_RestoreProvableNoDispatchCheckout";
     private const string OrdersAlignmentMigration = "20261228141207_AlignOrdersWriteModel";
     private const string OrdersFamilyMigration = "20261228181345_AddOrderProductFamily";
-    private const string StaffGrantMigration = "AddOrdersStaffTenantGrants";
+    private const string StaffGrantMigration = "20261231175636_AddOrdersStaffTenantGrants";
     private const string LegacyCompatibilityEntry = "20261217000000_AddOrdersMessagingCompatibility";
     private const string LegacyCompatibilityVersion = "10.0.15";
     private const string MigrationTenant = "migration-tenant";
@@ -113,6 +113,7 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         await AssertNoOpAsync(database).ConfigureAwait(true);
     }
 
+#pragma warning disable MA0051 // The populated upgrade witness verifies every retained history, business and messaging invariant in one ordered scenario.
     /// <summary>A populated pre-grant Orders primary upgrades additively without history, data or message drift.</summary>
     /// <returns>The populated upgrade assertion task.</returns>
     [Fact]
@@ -121,12 +122,27 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         using var deadline = Deadline();
         var database = await CreateAsync(orders: true, schema: null, deadline.Token).ConfigureAwait(true);
         await using var lifetime = database.ConfigureAwait(true);
-        await database.SeedLegacyOrdersAsync(OrdersAlignmentMigration).ConfigureAwait(true);
+        await database.SeedLegacyOrdersAsync(OrdersFamilyMigration).ConfigureAwait(true);
+        var orderId = Guid.NewGuid();
+        (await InsertOldOrderAsync(
+            database,
+            orderId,
+            CommerceTestConfiguration.SharedOfferId,
+            tier: 1,
+            totalAmountMinor: 1_000,
+            createdAt: "2026-01-15T12:00:00Z",
+            providerKey: "checkout-staff-grants",
+            deadline.Token).ConfigureAwait(true)).ShouldBe(1);
         await database.SeedAsync(database.Schema).ConfigureAwait(true);
         var business = await database.BusinessRowsAsync().ConfigureAwait(true);
         _ = business.ShouldNotBeNull();
+        var orderRows = await database.OrderRowsAsync().ConfigureAwait(true);
+        _ = orderRows.ShouldNotBeNull();
+        var purchaseFacts = await PurchaseFactsAsync(database, orderId, deadline.Token).ConfigureAwait(true);
+        _ = purchaseFacts.ShouldNotBeNull();
         var beforeHistory = await database.HistoryAsync().ConfigureAwait(true);
         _ = beforeHistory.ShouldNotBeNull();
+        beforeHistory.ShouldContain(OrdersFamilyMigration);
         beforeHistory.ShouldNotContain(StaffGrantMigration);
         var messages = await database.RowsAsync(database.Schema).ConfigureAwait(true);
         var beforeCatalog = await database.CatalogAsync(database.Schema).ConfigureAwait(true);
@@ -146,22 +162,23 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         }
 
         (await database.BusinessRowsAsync().ConfigureAwait(true)).ShouldBe(business);
+        (await database.OrderRowsAsync().ConfigureAwait(true)).ShouldBe(orderRows);
+        (await PurchaseFactsAsync(database, orderId, deadline.Token).ConfigureAwait(true)).ShouldBe(purchaseFacts);
         (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(messages);
         (await database.CatalogAsync(database.Schema).ConfigureAwait(true)).ShouldNotBeNullOrEmpty();
         (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT count(*)::text FROM orders_authorization.\"StaffGrants\"").ConfigureAwait(true)).ShouldBe("0");
         (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT count(*)::text FROM orders_authorization.\"StaffGrantAudit\"").ConfigureAwait(true)).ShouldBe("0");
-        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT count(*)::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'orders_authorization' AND p.proname IN ('grant_staff_permission', 'revoke_staff_permission', 'revoke_staff_subject')").ConfigureAwait(true)).ShouldBe("3");
-        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT has_schema_privilege('orders_user', 'orders_authorization', 'USAGE')::text").ConfigureAwait(true)).ShouldBe("true");
-        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT has_table_privilege('orders_user', 'orders_authorization.\"StaffGrants\"', 'SELECT')::text").ConfigureAwait(true)).ShouldBe("true");
-        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT has_table_privilege('orders_user', 'orders_authorization.\"StaffGrants\"', 'INSERT,UPDATE,DELETE')::text").ConfigureAwait(true)).ShouldBe("false");
-        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT has_table_privilege('orders_user', 'orders_authorization.\"StaffGrantAudit\"', 'SELECT,INSERT,UPDATE,DELETE')::text").ConfigureAwait(true)).ShouldBe("false");
+        await AssertStaffGrantSchemaAsync(database).ConfigureAwait(true);
 
         await AssertNoOpAsync(database).ConfigureAwait(true);
         (await database.BusinessRowsAsync().ConfigureAwait(true)).ShouldBe(business);
+        (await database.OrderRowsAsync().ConfigureAwait(true)).ShouldBe(orderRows);
+        (await PurchaseFactsAsync(database, orderId, deadline.Token).ConfigureAwait(true)).ShouldBe(purchaseFacts);
         (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(messages);
         (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(afterHistory);
         (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT count(*)::text FROM orders_authorization.\"StaffGrants\"").ConfigureAwait(true)).ShouldBe("0");
     }
+#pragma warning restore MA0051
 
     /// <summary>Fresh stores use the configured schema and stay bound across reruns.</summary>
     /// <param name="orders">Whether to use Orders instead of Licensing.</param>
@@ -569,7 +586,10 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         await database.MigrateAsync(searchPath: "public,orders").ConfigureAwait(true);
         var expectedHistory = string.Join(
             ',',
-            priorHistory.Split(',').Append(OrdersFamilyMigration + ":" + ProductInfo.GetVersion()).Order(StringComparer.Ordinal));
+            priorHistory.Split(',')
+                .Append(OrdersFamilyMigration + ":" + ProductInfo.GetVersion())
+                .Append(StaffGrantMigration + ":" + ProductInfo.GetVersion())
+                .Order(StringComparer.Ordinal));
         (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(expectedHistory);
         (await HistoryTableCountAsync(database, deadline.Token).ConfigureAwait(true)).ShouldBe("1");
         (await database.BusinessRowsAsync().ConfigureAwait(true)).ShouldBe(businessBefore);
@@ -960,6 +980,15 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         command.CommandText = "BEGIN; LOCK TABLE wolverine_dead_letters IN ACCESS SHARE MODE";
         _ = await command.ExecuteNonQueryAsync(token).ConfigureAwait(true);
         return connection;
+    }
+
+    private static async Task AssertStaffGrantSchemaAsync(CommerceMigrationDatabase database)
+    {
+        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT count(*)::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'orders_authorization' AND p.proname IN ('grant_staff_permission', 'revoke_staff_permission', 'revoke_staff_subject')").ConfigureAwait(true)).ShouldBe("3");
+        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT has_schema_privilege('orders_user', 'orders_authorization', 'USAGE')::text").ConfigureAwait(true)).ShouldBe("true");
+        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT has_table_privilege('orders_user', 'orders_authorization.\"StaffGrants\"', 'SELECT')::text").ConfigureAwait(true)).ShouldBe("true");
+        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT has_table_privilege('orders_user', 'orders_authorization.\"StaffGrants\"', 'INSERT,UPDATE,DELETE')::text").ConfigureAwait(true)).ShouldBe("false");
+        (await database.ScalarTextAsync(static sql => sql.CommandText = "SELECT has_table_privilege('orders_user', 'orders_authorization.\"StaffGrantAudit\"', 'SELECT,INSERT,UPDATE,DELETE')::text").ConfigureAwait(true)).ShouldBe("false");
     }
 
     private static async Task AssertNoOpAsync(CommerceMigrationDatabase database, string historySchema = "public", string? searchPath = null)

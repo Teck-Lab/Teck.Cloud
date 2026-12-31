@@ -45,7 +45,6 @@ internal static class AdminStaffRoutes
         new("resolveAdminCommerceOrder", HttpMethod.Get, OrderLookupTemplate, CommerceAuth.OrdersReadPolicy, CommerceAuth.OrdersReadPermission),
         new("getAdminCommerceWorkspace", HttpMethod.Get, WorkspaceTemplate, CommerceAuth.OrdersReadPolicy, CommerceAuth.OrdersReadPermission),
         new("listAdminCommerceOrderWorkQueue", HttpMethod.Get, WorkQueueTemplate, CommerceAuth.OrdersReadPolicy, CommerceAuth.OrdersReadPermission, Query: WorkQueueQuery),
-<<:open /home/agent/multica_workspaces/teck-cloud-53edd68071c8/teccl-75-74951fcc5880/workdir/Teck.Cloud/tests/integration/AdminGateway.IntegrationTests/AdminStaffEdgeTests.cs
     ];
 
     internal static string Expand(string template, Guid tenant, Guid order) => Expand(template, tenant.ToString("D"), order);

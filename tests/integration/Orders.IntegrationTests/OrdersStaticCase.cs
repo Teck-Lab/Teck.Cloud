@@ -1,5 +1,6 @@
 using SharedKernel.Core.Database;
 using SharedKernel.Core.MultiTenancy;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
 using OrdersHostApi = Teck.Cloud.Commerce.Orders.Host.OrdersHost;
 
@@ -32,6 +33,7 @@ internal static class OrdersStaticCase
             typeof(OrdersReadDbContext),
             typeof(OrdersWriteDbContext),
             typeof(IUnitOfWork),
+            typeof(IStaffOrganizationDirectory),
         ]);
 
     /// <summary>Reads the hosting profile used by the disposable Commerce stack.</summary>

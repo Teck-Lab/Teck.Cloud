@@ -1,6 +1,7 @@
 using SharedKernel.Core.Database;
 using SharedKernel.Core.MultiTenancy;
 using Shouldly;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
 using Xunit;
 using OrdersHostApi = Teck.Cloud.Commerce.Orders.Host.OrdersHost;
@@ -45,6 +46,7 @@ public sealed class OrdersHandlerGenerationTests(CommerceKeycloakFixture keycloa
                     typeof(OrdersReadDbContext).FullName!,
                     typeof(OrdersWriteDbContext).FullName!,
                     typeof(IUnitOfWork).FullName!,
+                    typeof(IStaffOrganizationDirectory).FullName!,
                 ],
                 "CheckCurrentEntitlementHandler",
                 () => CommerceTestConfiguration.Orders(

@@ -12,8 +12,8 @@ using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
 namespace Teck.Cloud.Commerce.Orders.Infrastructure.Database.Migrations;
 
 [DbContext(typeof(OrdersWriteDbContext))]
-[Migration("20261228183521_AddOrdersStaffTenantGrants")]
-partial class _20261228183521_AddOrdersStaffTenantGrants
+[Migration("20261231175636_AddOrdersStaffTenantGrants")]
+partial class _20261231175636_AddOrdersStaffTenantGrants
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -405,6 +405,10 @@ partial class _20261228183521_AddOrdersStaffTenantGrants
 
                 b.Property<DateTimeOffset?>("PaymentVerifiedAt")
                     .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("ProductFamilyId")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
 
                 b.Property<long>("ProofEvidenceRevision")
                     .HasColumnType("bigint");

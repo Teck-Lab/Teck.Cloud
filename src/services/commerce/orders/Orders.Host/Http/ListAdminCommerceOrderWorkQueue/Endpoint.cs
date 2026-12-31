@@ -1,16 +1,20 @@
+using ErrorOr;
 using FastEndpoints;
 using Keycloak.AuthServices.Authorization;
 using SharedKernel.Infrastructure.Hosting;
+using SharedKernel.Infrastructure.Http;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.ListAdminOrderWorkQueue.V1;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Teck.Cloud.Commerce.Orders.Host.Http.Common;
+using Wolverine;
 
 namespace Teck.Cloud.Commerce.Orders.Host.Http.ListAdminCommerceOrderWorkQueue;
 
 /// <summary>Lists the bounded, filtered, read-only order work queue over authorized organizations.</summary>
-/// <param name="queue">The merged work-queue service.</param>
-public sealed class ListAdminCommerceOrderWorkQueueEndpoint(ListAdminOrderWorkQueueService queue)
+/// <param name="bus">The application message bus.</param>
+public sealed class ListAdminCommerceOrderWorkQueueEndpoint(IMessageBus bus)
     : Endpoint<WorkQueuePageRequest, QueuePageResponse>
 {
     /// <inheritdoc/>
@@ -28,6 +32,7 @@ public sealed class ListAdminCommerceOrderWorkQueueEndpoint(ListAdminOrderWorkQu
             .RequireProtectedResource("admin-orders", "read")
             .WithName("listAdminCommerceOrderWorkQueue")
             .WithMetadata(OperationScope.Global)
+            .WithMetadata(PublicOperationMetadata.Instance)
             .WithMetadata(new StaffGrantRequirement(CommerceAuth.OrdersReadPermission, RouteTenantParameter: null, Operation: "listAdminCommerceOrderWorkQueue")));
     }
 
@@ -35,13 +40,14 @@ public sealed class ListAdminCommerceOrderWorkQueueEndpoint(ListAdminOrderWorkQu
     public override async Task HandleAsync(WorkQueuePageRequest req, CancellationToken ct)
     {
         var scope = StaffGrantRequestContext.Require(HttpContext);
-        var result = await queue.ExecuteAsync(
-            scope,
-            req.Status,
-            req.MinAgeHours,
-            req.MaxAgeHours,
-            req.Limit,
-            req.Cursor,
+        var result = await bus.InvokeAsync<ErrorOr<QueuePageDto>>(
+            new ListAdminOrderWorkQueueQuery(
+                scope,
+                req.Status,
+                req.MinAgeHours,
+                req.MaxAgeHours,
+                req.Limit,
+                req.Cursor),
             ct).ConfigureAwait(false);
         if (result.IsError)
         {

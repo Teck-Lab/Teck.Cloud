@@ -59,7 +59,9 @@ internal sealed class OrdersStoreObserver
             provider.GetRequiredService<KeycloakTenantStore>(), provider.GetRequiredService<IHttpContextAccessor>(), this));
         _ = services.RemoveAll<IStaffOrganizationDirectory>();
         _ = services.AddScoped<IStaffOrganizationDirectory>(provider => new OrganizationDirectoryObserver(
-            new KeycloakStaffOrganizationDirectory(provider.GetRequiredService<KeycloakTenantStore>()),
+            new KeycloakStaffOrganizationDirectory(
+                provider.GetRequiredService<ITenantDirectory>(),
+                provider.GetRequiredService<KeycloakTenantStore>()),
             provider.GetRequiredService<IHttpContextAccessor>(),
             this));
         _ = services.RemoveAll<IStaffGrantReader>();

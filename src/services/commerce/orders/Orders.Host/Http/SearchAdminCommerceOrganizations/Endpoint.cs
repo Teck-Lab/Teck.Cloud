@@ -1,16 +1,20 @@
+using ErrorOr;
 using FastEndpoints;
 using Keycloak.AuthServices.Authorization;
 using SharedKernel.Infrastructure.Hosting;
+using SharedKernel.Infrastructure.Http;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.SearchAdminOrganizations.V1;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Teck.Cloud.Commerce.Orders.Host.Http.Common;
+using Wolverine;
 
 namespace Teck.Cloud.Commerce.Orders.Host.Http.SearchAdminCommerceOrganizations;
 
 /// <summary>Searches active customer organizations explicitly assigned to the staff principal.</summary>
-/// <param name="search">The bounded discovery service.</param>
-public sealed class SearchAdminCommerceOrganizationsEndpoint(SearchAdminOrganizationsService search)
+/// <param name="bus">The application message bus.</param>
+public sealed class SearchAdminCommerceOrganizationsEndpoint(IMessageBus bus)
     : Endpoint<SearchOrganizationsRequest, OrganizationPageResponse>
 {
     /// <inheritdoc/>
@@ -28,6 +32,7 @@ public sealed class SearchAdminCommerceOrganizationsEndpoint(SearchAdminOrganiza
             .RequireProtectedResource("admin-orders", "read")
             .WithName("searchAdminCommerceOrganizations")
             .WithMetadata(OperationScope.Global)
+            .WithMetadata(PublicOperationMetadata.Instance)
             .WithMetadata(new StaffGrantRequirement(CommerceAuth.OrdersReadPermission, RouteTenantParameter: null, Operation: "searchAdminCommerceOrganizations")));
     }
 
@@ -35,7 +40,9 @@ public sealed class SearchAdminCommerceOrganizationsEndpoint(SearchAdminOrganiza
     public override async Task HandleAsync(SearchOrganizationsRequest req, CancellationToken ct)
     {
         var scope = StaffGrantRequestContext.Require(HttpContext);
-        var result = await search.ExecuteAsync(scope, req.Name!, req.Limit ?? 25, req.Cursor, ct).ConfigureAwait(false);
+        var result = await bus.InvokeAsync<ErrorOr<OrganizationPageDto>>(
+            new SearchAdminOrganizationsQuery(scope, req.Name, req.Limit, req.Cursor),
+            ct).ConfigureAwait(false);
         if (result.IsError)
         {
             _ = await Send.ResultAsync(OrderProblems.From(result.Errors)).ConfigureAwait(false);

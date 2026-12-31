@@ -10,11 +10,6 @@ namespace Teck.Cloud.Commerce.Orders.Application.Orders.Features.SearchAdminOrga
 /// <param name="cursors">The scope-bound discovery cursor codec.</param>
 public sealed class SearchAdminOrganizationsService(IStaffOrganizationDirectory directory, IStaffDiscoveryCursorCodec cursors)
 {
-    private const uint MaximumLimit = 100;
-    private const int MinimumNameLength = 2;
-    private const int MaximumNameLength = 100;
-    private const int MaximumCursorLength = 512;
-
     /// <summary>Matches display names within the assigned active organization set and pages by stable name order.</summary>
     /// <param name="scope">The resolved staff grant scope.</param>
     /// <param name="name">The required display-name substring.</param>
@@ -30,6 +25,7 @@ public sealed class SearchAdminOrganizationsService(IStaffOrganizationDirectory 
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scope);
+        ArgumentNullException.ThrowIfNull(name);
         return ExecuteCoreAsync(scope, name, limit, cursor, cancellationToken);
     }
 
@@ -39,12 +35,6 @@ public sealed class SearchAdminOrganizationsService(IStaffOrganizationDirectory 
         return nameOrder != 0 ? nameOrder : StringComparer.Ordinal.Compare(leftTenant, rightTenant);
     }
 
-    private static Error InvalidRequest() =>
-        Error.Validation("invalid_request", "The organization search input is invalid.");
-
-    private static Error InvalidCursor() =>
-        Error.Validation("invalid_request", "The cursor is invalid for this operation.");
-
     private async Task<ErrorOr<OrganizationPageDto>> ExecuteCoreAsync(
         StaffGrantScope scope,
         string name,
@@ -52,24 +42,11 @@ public sealed class SearchAdminOrganizationsService(IStaffOrganizationDirectory 
         string? cursor,
         CancellationToken cancellationToken)
     {
-        if (limit is 0 or > MaximumLimit
-            || name is null
-            || name.Length is < MinimumNameLength or > MaximumNameLength
-            || name.Trim().Length is < MinimumNameLength or > MaximumNameLength)
-        {
-            return InvalidRequest();
-        }
-
         var trimmed = name.Trim();
         var normalizedQuery = trimmed.ToLowerInvariant();
         StaffSearchCursorPosition? after = null;
         if (cursor is not null)
         {
-            if (string.IsNullOrWhiteSpace(cursor) || cursor.Length > MaximumCursorLength)
-            {
-                return InvalidCursor();
-            }
-
             var decoded = cursors.DecodeSearch(scope, normalizedQuery, limit, cursor);
             if (decoded.IsError)
             {

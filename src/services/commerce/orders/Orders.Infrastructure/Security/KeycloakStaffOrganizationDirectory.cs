@@ -1,15 +1,20 @@
-using System.Text.Json;
 using ErrorOr;
 using Microsoft.Kiota.Abstractions;
+using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.MultiTenancy;
+using StackExchange.Redis;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
+using ZiggyCreatures.Caching.Fusion;
 
 namespace Teck.Cloud.Commerce.Orders.Infrastructure.Security;
 
 /// <summary>Resolves only explicitly assigned organization UUIDs through the existing cached Keycloak tenant store.</summary>
+/// <param name="tenantDirectory">The decorated active-tenant directory path.</param>
 /// <param name="store">The real Keycloak-backed tenant store using the least-privileged tenant-reader identity.</param>
-public sealed class KeycloakStaffOrganizationDirectory(KeycloakTenantStore store) : IStaffOrganizationDirectory
+public sealed class KeycloakStaffOrganizationDirectory(
+    ITenantDirectory tenantDirectory,
+    KeycloakTenantStore store) : IStaffOrganizationDirectory
 {
     private const int MaximumDisplayNameLength = 255;
 
@@ -26,6 +31,11 @@ public sealed class KeycloakStaffOrganizationDirectory(KeycloakTenantStore store
 
         try
         {
+            if (!await tenantDirectory.IsActiveAsync(tenantId, cancellationToken).ConfigureAwait(false))
+            {
+                return (StaffOrganization?)null;
+            }
+
             var organization = await store.GetAsync(tenantId, cancellationToken).ConfigureAwait(false);
             return organization is null
                 ? (StaffOrganization?)null
@@ -35,7 +45,19 @@ public sealed class KeycloakStaffOrganizationDirectory(KeycloakTenantStore store
         {
             throw;
         }
-        catch (Exception exception) when (exception is ApiException or HttpRequestException or JsonException or IOException or TimeoutException or InvalidOperationException)
+        catch (TenantDirectoryUnavailableException)
+        {
+            return Unavailable;
+        }
+        catch (ApiException exception) when (exception.ResponseStatusCode is (>= 500 and <= 599) or 408)
+        {
+            return Unavailable;
+        }
+        catch (Exception exception) when (exception is RedisException
+            or FusionCacheBackplaneException
+            or FusionCacheDistributedCacheException
+            or FusionCacheDistributedLockerException
+            or FusionCacheSerializationException)
         {
             return Unavailable;
         }

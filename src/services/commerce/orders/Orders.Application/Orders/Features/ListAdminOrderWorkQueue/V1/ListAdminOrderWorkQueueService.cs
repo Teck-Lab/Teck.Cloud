@@ -19,12 +19,6 @@ public sealed class ListAdminOrderWorkQueueService(
     IStaffDiscoveryCursorCodec cursors,
     TimeProvider clock)
 {
-    private const int MinimumAgeHours = 0;
-    private const int MaximumAgeHours = 8760;
-    private const uint DefaultLimit = 25;
-    private const uint MaximumLimit = 100;
-    private const int MaximumCursorLength = 512;
-
     /// <summary>Lists one bounded, filtered, stable page over the effective active authorized organizations.</summary>
     /// <param name="scope">The resolved staff grant scope.</param>
     /// <param name="status">The optional canonical queue status filter.</param>
@@ -39,28 +33,17 @@ public sealed class ListAdminOrderWorkQueueService(
         string? status,
         int? minAgeHours,
         int? maxAgeHours,
-        uint? limit,
+        uint limit,
         string? cursor,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scope);
-        var pageLimit = limit ?? DefaultLimit;
-        if (!IsValidFilter(status, minAgeHours, maxAgeHours, pageLimit))
-        {
-            return Task.FromResult<ErrorOr<QueuePageDto>>(InvalidRequest());
-        }
-
         var filter = new StaffQueueFilter(status, minAgeHours, maxAgeHours);
         var referenceTime = clock.GetUtcNow();
         StaffQueueCursorPosition? after = null;
         if (cursor is not null)
         {
-            if (string.IsNullOrWhiteSpace(cursor) || cursor.Length > MaximumCursorLength)
-            {
-                return Task.FromResult<ErrorOr<QueuePageDto>>(InvalidCursor());
-            }
-
-            var decoded = cursors.DecodeQueue(scope, filter, pageLimit, cursor);
+            var decoded = cursors.DecodeQueue(scope, filter, limit, cursor);
             if (decoded.IsError)
             {
                 return Task.FromResult<ErrorOr<QueuePageDto>>(decoded.FirstError);
@@ -70,18 +53,8 @@ public sealed class ListAdminOrderWorkQueueService(
             after = decoded.Value.Position;
         }
 
-        return ExecuteCoreAsync(scope, filter, referenceTime, after, pageLimit, cancellationToken);
+        return ExecuteCoreAsync(scope, filter, referenceTime, after, limit, cancellationToken);
     }
-
-    private static bool IsValidFilter(string? status, int? minAgeHours, int? maxAgeHours, uint limit) =>
-        limit is >= 1 and <= MaximumLimit
-        && (status is null
-            || string.Equals(status, StaffWorkspaceProjectionStatus.AwaitingApproval, StringComparison.Ordinal)
-            || string.Equals(status, StaffWorkspaceProjectionStatus.PaidNotReady, StringComparison.Ordinal)
-            || string.Equals(status, StaffWorkspaceProjectionStatus.ActivationFailed, StringComparison.Ordinal))
-        && (minAgeHours is null or (>= MinimumAgeHours and <= MaximumAgeHours))
-        && (maxAgeHours is null or (>= MinimumAgeHours and <= MaximumAgeHours))
-        && (minAgeHours is null || maxAgeHours is null || minAgeHours <= maxAgeHours);
 
     private static bool TryParseTimestamp(string value, out DateTimeOffset timestamp) =>
         DateTimeOffset.TryParseExact(
@@ -90,12 +63,6 @@ public sealed class ListAdminOrderWorkQueueService(
             CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
             out timestamp);
-
-    private static Error InvalidRequest() =>
-        Error.Validation("invalid_request", "The work-queue filter or page size is invalid.");
-
-    private static Error InvalidCursor() =>
-        Error.Validation("invalid_request", "The cursor is invalid for this operation.");
 
     private async Task<ErrorOr<QueuePageDto>> ExecuteCoreAsync(
         StaffGrantScope scope,

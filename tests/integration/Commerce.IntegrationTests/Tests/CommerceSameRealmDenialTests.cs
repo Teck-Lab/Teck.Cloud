@@ -234,15 +234,25 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
     public async Task MarkedStaffCatalogDirectDenialsNeverDispatchAndAuthorizedControlDispatchesOnce()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
+        var directory = new ControllableTenantDirectory();
+        directory.SetInactive(keycloak.DisabledTenantId);
+        var stack = await CommerceStack.StartAsync(keycloak, cancellationToken, tenantDirectoryOverride: directory).ConfigureAwait(true);
+        await using var lifetime = stack.ConfigureAwait(true);
         using var orders = new CommerceHttp(stack.OrdersHttpAddress);
         var tenantOne = keycloak.TenantOneId;
         var tenantTwo = keycloak.TenantTwoId;
+        var disabled = keycloak.DisabledTenantId;
+        var tenantOnePath = TenantCatalogPath(tenantOne.ToString("D"));
+        var tenantTwoPath = TenantCatalogPath(tenantTwo.ToString("D"));
+        var connection = stack.Postgres.Orders.ConnectionString;
+        var issuer = CommerceStaffGrants.Issuer(keycloak);
 
+        var noRolePrimary = await keycloak.StaffTokenWithoutRolesAsync(cancellationToken).ConfigureAwait(true);
         var readPrimary = await keycloak.StaffTokenAsync(keycloak.StaffReadOnly, cancellationToken).ConfigureAwait(true);
         var decidePrimary = await keycloak.StaffTokenAsync(keycloak.StaffDecideOnly, cancellationToken).ConfigureAwait(true);
         var wrongResourcePrimary = await keycloak.StaffTokenWrongResourceAsync(cancellationToken).ConfigureAwait(true);
         var readOrders = await CommerceFlow.AdminOrdersTokenAsync(keycloak, readPrimary, cancellationToken).ConfigureAwait(true);
+        var noRoleOrders = await CommerceFlow.AdminOrdersTokenAsync(keycloak, noRolePrimary, cancellationToken).ConfigureAwait(true);
         var decideOrders = await CommerceFlow.AdminOrdersTokenAsync(keycloak, decidePrimary, cancellationToken).ConfigureAwait(true);
         var umaOrders = await CommerceFlow.AdminOrdersTokenAsync(keycloak, wrongResourcePrimary, cancellationToken).ConfigureAwait(true);
 
@@ -252,48 +262,178 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         RealmRoles(umaOrders).ShouldNotContain(CommerceAuth.OrdersReadPermission, StringComparer.Ordinal);
         ResourceRoles(readOrders, CommerceAuth.OrdersHttpAudience).ShouldContain(CommerceAuth.OrdersReadPermission, StringComparer.Ordinal);
 
+        // 401: missing credentials cannot reach grant resolution, directory lookup or dispatch.
+        var (unauthenticated, unauthenticatedMarker) = await stack.CatalogDispatch.SendMarkedAsync(
+            orders,
+            HttpMethod.Get,
+            tenantOnePath,
+            token: null,
+            body: null,
+            cancellationToken).ConfigureAwait(true);
+        AssertMarkedCatalogProblem(
+            unauthenticated,
+            unauthenticatedMarker,
+            HttpStatusCode.Unauthorized,
+            CommerceErrorCodes.Unauthenticated,
+            "unauthenticated");
+
+        // 400: an authorized malformed tenant UUID fails admission before directory lookup or dispatch.
+        var (malformed, malformedMarker) = await stack.CatalogDispatch.SendMarkedAsync(
+            orders,
+            HttpMethod.Get,
+            "/v1/admin/commerce/tenants/not-a-uuid/catalog",
+            readOrders,
+            body: null,
+            cancellationToken).ConfigureAwait(true);
+        AssertMarkedCatalogProblem(
+            malformed,
+            malformedMarker,
+            HttpStatusCode.BadRequest,
+            CommerceErrorCodes.InvalidRequest,
+            "malformed tenant UUID");
+
         // Role denial: authenticated staff lacks the read role for this route.
         var (roleDenied, roleMarker) = await stack.CatalogDispatch.SendMarkedAsync(
             orders,
             HttpMethod.Get,
-            TenantCatalogPath(tenantOne.ToString("D")),
+            tenantOnePath,
             decideOrders,
             body: null,
             cancellationToken).ConfigureAwait(true);
         AssertMarkedCatalogDenied(roleDenied, roleMarker, "missing read role");
 
-        // UMA denial: the client role is present, but no realm role satisfies the protected-resource policy.
+        // No-role denial: no staff role satisfies the route policy.
+        var (noRoleDenied, noRoleMarker) = await stack.CatalogDispatch.SendMarkedAsync(
+            orders,
+            HttpMethod.Get,
+            tenantOnePath,
+            noRoleOrders,
+            body: null,
+            cancellationToken).ConfigureAwait(true);
+        AssertMarkedCatalogDenied(noRoleDenied, noRoleMarker, "no staff role");
+
+        // UMA denial: StaffWrongResource is presented directly to Orders with the client role but no realm role.
         var (umaDenied, umaMarker) = await stack.CatalogDispatch.SendMarkedAsync(
             orders,
             HttpMethod.Get,
-            TenantCatalogPath(tenantOne.ToString("D")),
+            tenantOnePath,
             umaOrders,
             body: null,
             cancellationToken).ConfigureAwait(true);
         AssertMarkedCatalogDenied(umaDenied, umaMarker, "UMA denial");
+        directory.Calls(tenantOne).ShouldBe(0);
+        directory.Calls(tenantTwo).ShouldBe(0);
 
-        // Tenant denial: the authenticated read role cannot establish the fixture-owned disabled organization.
-        readOrders = await CommerceFlow.AdminOrdersTokenAsync(keycloak, readPrimary, cancellationToken).ConfigureAwait(true);
-        var (tenantDenied, tenantMarker) = await stack.CatalogDispatch.SendMarkedAsync(
+        // Wrong tenant grant: the read assignment exists only for tenant one after revoking tenant two.
+        _ = await CommerceStaffGrants.RevokeAsync(
+            connection,
+            issuer,
+            keycloak.StaffReadOnly.SubjectId,
+            tenantTwo,
+            CommerceAuth.OrdersReadPermission,
+            cancellationToken).ConfigureAwait(true);
+        var (wrongTenant, wrongTenantMarker) = await stack.CatalogDispatch.SendMarkedAsync(
             orders,
             HttpMethod.Get,
-            TenantCatalogPath(keycloak.DisabledTenantId.ToString("D")),
+            tenantTwoPath,
             readOrders,
             body: null,
             cancellationToken).ConfigureAwait(true);
-        AssertMarkedCatalogDenied(tenantDenied, tenantMarker, "disabled tenant");
+        AssertMarkedCatalogDenied(wrongTenant, wrongTenantMarker, "wrong tenant grant");
 
-        // Authorized control: one real query dispatch per active tenant, with tenant-specific offers.
-        readOrders = await CommerceFlow.AdminOrdersTokenAsync(keycloak, readPrimary, cancellationToken).ConfigureAwait(true);
+        // Wrong permission grant: the subject retains the read role, but only a decide assignment exists.
+        _ = await CommerceStaffGrants.RevokeAsync(
+            connection,
+            issuer,
+            keycloak.StaffReadOnly.SubjectId,
+            tenantOne,
+            CommerceAuth.OrdersReadPermission,
+            cancellationToken).ConfigureAwait(true);
+        _ = await CommerceStaffGrants.GrantAsync(
+            connection,
+            issuer,
+            keycloak.StaffReadOnly.SubjectId,
+            tenantOne,
+            CommerceAuth.OrdersDecidePermission,
+            cancellationToken).ConfigureAwait(true);
+        var (wrongPermission, wrongPermissionMarker) = await stack.CatalogDispatch.SendMarkedAsync(
+            orders,
+            HttpMethod.Get,
+            tenantOnePath,
+            readOrders,
+            body: null,
+            cancellationToken).ConfigureAwait(true);
+        AssertMarkedCatalogDenied(wrongPermission, wrongPermissionMarker, "wrong permission grant");
+        directory.Calls(tenantOne).ShouldBe(0);
+        directory.Calls(tenantTwo).ShouldBe(0);
+
+        // Restore the read assignments for active controls and give the inactive tenant a matching assignment.
+        (await CommerceStaffGrants.GrantAsync(
+            connection,
+            issuer,
+            keycloak.StaffReadOnly.SubjectId,
+            tenantOne,
+            CommerceAuth.OrdersReadPermission,
+            cancellationToken).ConfigureAwait(true)).ShouldBeTrue();
+        (await CommerceStaffGrants.GrantAsync(
+            connection,
+            issuer,
+            keycloak.StaffReadOnly.SubjectId,
+            tenantTwo,
+            CommerceAuth.OrdersReadPermission,
+            cancellationToken).ConfigureAwait(true)).ShouldBeTrue();
+        (await CommerceStaffGrants.GrantAsync(
+            connection,
+            issuer,
+            keycloak.StaffReadOnly.SubjectId,
+            disabled,
+            CommerceAuth.OrdersReadPermission,
+            cancellationToken).ConfigureAwait(true)).ShouldBeTrue();
+
+        // Inactive tenant with a matching grant still exercises directory rejection, not grant denial.
+        var disabledPath = TenantCatalogPath(disabled.ToString("D"));
+        var (inactiveDenied, inactiveMarker) = await stack.CatalogDispatch.SendMarkedAsync(
+            orders,
+            HttpMethod.Get,
+            disabledPath,
+            readOrders,
+            body: null,
+            cancellationToken).ConfigureAwait(true);
+        AssertMarkedCatalogDenied(inactiveDenied, inactiveMarker, "inactive tenant with matching assignment");
+        directory.Calls(disabled).ShouldBe(1);
+
+        // 503: an unavailable directory path with an active grant returns a sanitized Problem and no dispatch.
+        directory.FailNext(
+            tenantOne,
+            1,
+            static () => new TenantDirectoryUnavailableException("fixture-catalog-directory-outage"));
+        var (directoryUnavailable, directoryUnavailableMarker) = await stack.CatalogDispatch.SendMarkedAsync(
+            orders,
+            HttpMethod.Get,
+            tenantOnePath,
+            readOrders,
+            body: null,
+            cancellationToken).ConfigureAwait(true);
+        AssertMarkedCatalogProblem(
+            directoryUnavailable,
+            directoryUnavailableMarker,
+            HttpStatusCode.ServiceUnavailable,
+            CommerceErrorCodes.DependencyUnavailable,
+            "directory unavailable");
+        directoryUnavailable.Body.ShouldNotContain("fixture-catalog-directory-outage", Case.Insensitive);
+        directory.Calls(tenantOne).ShouldBe(1);
+
+        // Authorized controls: one real query dispatch per active tenant, with tenant-specific offers.
         var (tenantOneResponse, tenantOneMarker) = await stack.CatalogDispatch.SendMarkedAsync(
             orders,
             HttpMethod.Get,
-            TenantCatalogPath(tenantOne.ToString("D")),
+            tenantOnePath,
             readOrders,
             body: null,
             cancellationToken).ConfigureAwait(true);
         tenantOneResponse.Status.ShouldBe(HttpStatusCode.OK, tenantOneResponse.Body);
         tenantOneMarker.Dispatches.ShouldBe(1);
+        directory.Calls(tenantOne).ShouldBe(3);
         var tenantOneOffers = tenantOneResponse.Json()["offers"]!.AsArray();
         tenantOneOffers.Count.ShouldBe(2);
         tenantOneOffers.ShouldContain(offer =>
@@ -304,19 +444,37 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             string.Equals((string?)offer!["offerId"], CommerceTestConfiguration.SharedOfferId, StringComparison.Ordinal)
             && string.Equals((string?)offer["productFamilyId"], CommerceTestConfiguration.FixtureProductFamilyId, StringComparison.Ordinal));
 
-        readOrders = await CommerceFlow.AdminOrdersTokenAsync(keycloak, readPrimary, cancellationToken).ConfigureAwait(true);
         var (tenantTwoResponse, tenantTwoMarker) = await stack.CatalogDispatch.SendMarkedAsync(
             orders,
             HttpMethod.Get,
-            TenantCatalogPath(tenantTwo.ToString("D")),
+            tenantTwoPath,
             readOrders,
             body: null,
             cancellationToken).ConfigureAwait(true);
         tenantTwoResponse.Status.ShouldBe(HttpStatusCode.OK, tenantTwoResponse.Body);
         tenantTwoMarker.Dispatches.ShouldBe(1);
+        directory.Calls(tenantTwo).ShouldBe(2);
         var tenantTwoOffer = tenantTwoResponse.Json()["offers"]!.AsArray().ShouldHaveSingleItem()!;
         tenantTwoOffer["offerId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.SharedOfferId);
         tenantTwoOffer["productFamilyId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.FixtureProductFamilyId);
+
+        // Confirmed revocation takes effect on the next grant evaluation of the same raw token.
+        _ = await CommerceStaffGrants.RevokeAsync(
+            connection,
+            issuer,
+            keycloak.StaffReadOnly.SubjectId,
+            tenantOne,
+            CommerceAuth.OrdersReadPermission,
+            cancellationToken).ConfigureAwait(true);
+        var (revoked, revokedMarker) = await stack.CatalogDispatch.SendMarkedAsync(
+            orders,
+            HttpMethod.Get,
+            tenantOnePath,
+            readOrders,
+            body: null,
+            cancellationToken).ConfigureAwait(true);
+        AssertMarkedCatalogDenied(revoked, revokedMarker, "same-token revoked grant");
+        directory.Calls(tenantOne).ShouldBe(3);
     }
 #pragma warning restore MA0051
 
@@ -469,12 +627,20 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
     private static void AssertMarkedCatalogDenied(
         ApiResponse response,
         CommerceCatalogDispatchWitness.DispatchMarker marker,
+        string because) =>
+        AssertMarkedCatalogProblem(response, marker, HttpStatusCode.Forbidden, CommerceErrorCodes.Forbidden, because);
+
+    private static void AssertMarkedCatalogProblem(
+        ApiResponse response,
+        CommerceCatalogDispatchWitness.DispatchMarker marker,
+        HttpStatusCode status,
+        string code,
         string because)
     {
-        response.Status.ShouldBe(HttpStatusCode.Forbidden, because + " " + response.Body);
+        response.Status.ShouldBe(status, because + " " + response.Body);
         response.MediaType.ShouldBe("application/problem+json", because);
         response.IsProblem().ShouldBeTrue(because + " must return Problem Details");
-        response.Code().ShouldBe(CommerceErrorCodes.Forbidden, because);
+        response.Code().ShouldBe(code, because);
         response.Body.ShouldNotContain(CommerceTestConfiguration.SharedOfferId, Case.Insensitive);
         response.Body.ShouldNotContain(CommerceTestConfiguration.DedicatedOfferId, Case.Insensitive);
         marker.Dispatches.ShouldBe(0, because + " must not dispatch GetAdminCatalogQuery");

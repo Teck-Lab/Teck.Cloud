@@ -2,6 +2,7 @@
 #pragma warning disable
 using Microsoft.Extensions.DependencyInjection;
 using System;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
 
 namespace Internal.Generated.WolverineHandlers
 {
@@ -11,11 +12,13 @@ namespace Internal.Generated.WolverineHandlers
     {
         private readonly Microsoft.Extensions.DependencyInjection.IServiceScopeFactory _serviceScopeFactory;
         private readonly System.TimeProvider _timeProvider;
+        private readonly Teck.Cloud.Commerce.Orders.Application.Orders.Identity.OrderProductFamilyHistory _orderProductFamilyHistory;
 
-        public GetAdminWorkspaceQueryHandler1922519249(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory serviceScopeFactory, System.TimeProvider timeProvider)
+        public GetAdminWorkspaceQueryHandler1922519249(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory serviceScopeFactory, System.TimeProvider timeProvider, Teck.Cloud.Commerce.Orders.Application.Orders.Identity.OrderProductFamilyHistory orderProductFamilyHistory)
         {
             _serviceScopeFactory = serviceScopeFactory;
             _timeProvider = timeProvider;
+            _orderProductFamilyHistory = orderProductFamilyHistory;
         }
 
         public override async System.Threading.Tasks.Task HandleAsync(Wolverine.Runtime.MessageContext context, System.Threading.CancellationToken cancellation)
@@ -37,7 +40,7 @@ namespace Internal.Generated.WolverineHandlers
             Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)?.SetTag("handler.type", "Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetAdminWorkspace.V1.GetAdminWorkspaceHandler");
             
             // The actual message execution
-            var outgoing1 = await Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetAdminWorkspace.V1.GetAdminWorkspaceHandler.HandleAsync(getAdminWorkspaceQuery, genericReadRepositoryOfOrderReadModelAndGuidAndOrdersReadDbContext, _timeProvider, cancellation).ConfigureAwait(false);
+            var outgoing1 = await Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetAdminWorkspace.V1.GetAdminWorkspaceHandler.HandleAsync(getAdminWorkspaceQuery, genericReadRepositoryOfOrderReadModelAndGuidAndOrdersReadDbContext, _timeProvider, _orderProductFamilyHistory, cancellation).ConfigureAwait(false);
 
             
             // Outgoing, cascaded message
