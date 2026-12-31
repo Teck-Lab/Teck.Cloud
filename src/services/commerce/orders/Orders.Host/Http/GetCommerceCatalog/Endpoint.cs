@@ -3,6 +3,7 @@ using FastEndpoints;
 using Keycloak.AuthServices.Authorization;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.Hosting;
+using SharedKernel.Infrastructure.Http;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Catalog.Features.GetCatalog.V1;
@@ -28,7 +29,9 @@ public sealed class GetCommerceCatalogEndpoint(IMessageBus bus, OperationContext
             .ProducesProblem(403)
             .ProducesProblem(503)
             .RequireProtectedResource("catalog", "read")
-            .WithName("getCommerceCatalog").WithMetadata(OperationScope.Tenant));
+            .WithName("getCommerceCatalog")
+            .WithMetadata(OperationScope.Tenant)
+            .WithMetadata(PublicOperationMetadata.Instance));
     }
 
     /// <inheritdoc/>

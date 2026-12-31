@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using FluentValidation;
 using SharedKernel.Core.CQRS;
+using SharedKernel.Core.Events;
 using Xunit;
 
 namespace Teck.Cloud.ArchitectureRules;
@@ -20,7 +21,11 @@ public static class ApplicationSliceRules
     /// </summary>
     /// <param name="applicationAssembly">The service Application assembly.</param>
     /// <param name="applicationNamespace">The namespace root, for example <c lang="csharp">Orders.Application</c>.</param>
-    public static void TypesShouldFollowVerticalSlices(Assembly applicationAssembly, string applicationNamespace)
+    /// <param name="externalEventConsumerNamespace">Optional service-owned consumer area allowed to host validators for shared external events.</param>
+    public static void TypesShouldFollowVerticalSlices(
+        Assembly applicationAssembly,
+        string applicationNamespace,
+        string? externalEventConsumerNamespace = null)
     {
         ArgumentNullException.ThrowIfNull(applicationAssembly);
         ArgumentException.ThrowIfNullOrWhiteSpace(applicationNamespace);
@@ -43,8 +48,11 @@ public static class ApplicationSliceRules
         var misplacedValidators = applicationTypes
             .Where(validator => IsValidator(validator)
                 && GetValidatedTypes(validator).Any(request =>
-                    !string.Equals(request.Namespace, validator.Namespace, StringComparison.Ordinal)
-                    || !IsFeatureNamespace(validator.Namespace!, applicationNamespace)))
+                    !IsAllowedValidatorLocation(
+                        validator,
+                        request,
+                        applicationNamespace,
+                        externalEventConsumerNamespace)))
             .Select(FormatType)
             .ToArray();
         violations.AddRange(misplacedValidators.Select(type => $"Validator outside its request feature slice: {type}"));
@@ -69,7 +77,19 @@ public static class ApplicationSliceRules
         .Where(type => !type.IsNested
             && !string.Equals(type.Name, "<Module>", StringComparison.Ordinal)
             && !type.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false)
-            && !IsVerifiedJasperFxGeneratedType(type, assembly));
+            && !IsVerifiedJasperFxGeneratedType(type, assembly)
+            && !IsServiceScanGeneratedType(type));
+
+    /// <summary>Recognizes the internal attribute definitions emitted by the pinned ServiceScan analyzer.</summary>
+    /// <param name="type">The candidate generated type.</param>
+    /// <returns>Whether the type is one of the analyzer-provided registration attribute definitions.</returns>
+    private static bool IsServiceScanGeneratedType(Type type) =>
+        type is { IsClass: true, IsNotPublic: true }
+        && typeof(Attribute).IsAssignableFrom(type)
+        && (string.Equals(type.FullName, "Microsoft.CodeAnalysis.EmbeddedAttribute", StringComparison.Ordinal)
+            || (string.Equals(type.Namespace, "ServiceScan.SourceGenerator", StringComparison.Ordinal)
+                && (string.Equals(type.Name, "GenerateServiceRegistrationsAttribute", StringComparison.Ordinal)
+                    || string.Equals(type.Name, "ScanForTypesAttribute", StringComparison.Ordinal))));
 
     /// <summary>Recognizes the source-generated JasperFx event model manifest and its AOT roots type.</summary>
     /// <param name="type">The candidate generated type.</param>
@@ -128,6 +148,29 @@ public static class ApplicationSliceRules
     private static bool IsCommandOrQuery(Type type) => type.GetInterfaces().Any(contract =>
         contract.IsGenericType
         && (contract.GetGenericTypeDefinition() == typeof(ICommand<>) || contract.GetGenericTypeDefinition() == typeof(IQuery<>)));
+
+    private static bool IsAllowedValidatorLocation(
+        Type validator,
+        Type request,
+        string applicationNamespace,
+        string? externalEventConsumerNamespace) =>
+        IsInNamespace(validator.Namespace, applicationNamespace)
+        && (IsCommandOrQuery(request)
+            ? string.Equals(request.Namespace, validator.Namespace, StringComparison.Ordinal)
+                && IsFeatureNamespace(validator.Namespace!, applicationNamespace)
+            : IsExternalEventValidatorLocation(validator, request, applicationNamespace, externalEventConsumerNamespace));
+
+    private static bool IsExternalEventValidatorLocation(
+        Type validator,
+        Type request,
+        string applicationNamespace,
+        string? externalEventConsumerNamespace) =>
+        string.Equals(request.Assembly.FullName, validator.Assembly.FullName, StringComparison.Ordinal)
+            ? string.Equals(request.Namespace, validator.Namespace, StringComparison.Ordinal)
+                && IsFeatureNamespace(validator.Namespace!, applicationNamespace)
+            : externalEventConsumerNamespace is not null
+                && typeof(IIntegrationEvent).IsAssignableFrom(request)
+                && IsInNamespace(validator.Namespace, externalEventConsumerNamespace);
 
     private static bool IsInNamespace(string? typeNamespace, string namespaceRoot) =>
         typeNamespace is not null && (string.Equals(typeNamespace, namespaceRoot, StringComparison.Ordinal)

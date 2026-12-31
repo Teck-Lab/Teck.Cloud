@@ -3,10 +3,12 @@ using SharedKernel.Core.Database;
 #if (model == "")
 using Teck.Cloud.SampleDomain.SampleService.Application.Items.ReadModels;
 #endif
+using Wolverine.Attributes;
 
 namespace Teck.Cloud.SampleDomain.SampleService.Application.SampleCapability.Features.SampleAction.VReleaseNumber;
 
 /// <summary>Handles SampleAction in the established tenant scope.</summary>
+[NonTransactional]
 public static class SampleActionQueryHandler
 {
     /// <summary>Rejects the operation until its domain rules and ownership checks are implemented.</summary>

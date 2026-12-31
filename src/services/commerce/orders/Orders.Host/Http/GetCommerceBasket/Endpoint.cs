@@ -3,6 +3,7 @@ using FastEndpoints;
 using Keycloak.AuthServices.Authorization;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.Hosting;
+using SharedKernel.Infrastructure.Http;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Baskets.Features.GetBasket.V1;
@@ -27,7 +28,9 @@ public sealed class GetCommerceBasketEndpoint(IMessageBus bus, OperationContext 
             .ProducesProblem(403)
             .ProducesProblem(503)
             .RequireProtectedResource("basket", "read")
-            .WithName("getCommerceBasket").WithMetadata(OperationScope.Tenant));
+            .WithName("getCommerceBasket")
+            .WithMetadata(OperationScope.Tenant)
+            .WithMetadata(PublicOperationMetadata.Instance));
     }
 
     /// <inheritdoc/>

@@ -22,7 +22,9 @@ public static class OrdersMessaging
         _ = options.CodeGeneration.AlwaysUseServiceLocationFor<ITenantDirectory>();
         options.UseRequiredRabbitMq(broker);
         options.RouteJsonIntegrationEvent<LicenseDesiredEvent>(CommerceMessaging.LicenseDesired);
-        _ = options.ListenToRabbitQueue(CommerceMessaging.LicenseState);
+        _ = options.ListenToRabbitQueue(CommerceMessaging.LicenseState)
+            .DeadLetterQueueing(new DeadLetterQueue(CommerceMessaging.LicenseState + "-errors", DeadLetterQueueMode.WolverineStorage))
+            .UseDurableInbox();
         _ = options.Discovery.IncludeAssembly(typeof(Teck.Cloud.Commerce.Orders.Application.Orders.EventHandlers.IntegrationEvents.LicenseStateHandler).Assembly);
         _ = options.Discovery.IncludeAssembly(typeof(LicenseDesiredEvent).Assembly);
     }

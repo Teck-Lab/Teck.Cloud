@@ -18,6 +18,7 @@ public static class SharedArchitectureRules
     /// <param name="hostAssembly">The concrete service Host assembly.</param>
     /// <param name="domainNamespace">The Domain root namespace, for example <c lang="csharp">Orders.Domain</c>.</param>
     /// <param name="applicationNamespace">The Application root namespace, for example <c lang="csharp">Orders.Application</c>.</param>
+    /// <param name="externalEventConsumerNamespace">Optional service-owned consumer area allowed to host validators for shared external events.</param>
     public static void AssertAll(
         Architecture architecture,
         Assembly domainAssembly,
@@ -25,7 +26,8 @@ public static class SharedArchitectureRules
         Assembly infrastructureAssembly,
         Assembly hostAssembly,
         string domainNamespace,
-        string applicationNamespace)
+        string applicationNamespace,
+        string? externalEventConsumerNamespace = null)
     {
         ServiceLayerRules.DependenciesShouldPointTowardHost(
             architecture,
@@ -34,7 +36,7 @@ public static class SharedArchitectureRules
             infrastructureAssembly,
             hostAssembly);
         AggregateNamespaceRules.TypesShouldBeGroupedByAggregate(domainAssembly, domainNamespace);
-        ApplicationSliceRules.TypesShouldFollowVerticalSlices(applicationAssembly, applicationNamespace);
+        ApplicationSliceRules.TypesShouldFollowVerticalSlices(applicationAssembly, applicationNamespace, externalEventConsumerNamespace);
         MapperRules.AutoMapperReferencesShouldNotBeUsed(domainAssembly, applicationAssembly, infrastructureAssembly, hostAssembly);
 
         // CQRS handlers (Wolverine static Handle methods).

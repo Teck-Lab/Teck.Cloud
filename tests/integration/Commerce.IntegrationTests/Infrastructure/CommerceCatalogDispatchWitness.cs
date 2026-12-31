@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Teck.Cloud.Commerce.Orders.Application.Catalog.Features.GetCatalog.V1;
+using Teck.Cloud.Commerce.Orders.Application.Catalog.Features.GetAdminCatalog.V1;
 using Wolverine;
 
 namespace Commerce.IntegrationTests.Infrastructure;
@@ -220,7 +220,7 @@ internal sealed partial class CommerceCatalogDispatchWitness
                 throw new InvalidOperationException("The catalog dispatch witness received an invalid message-bus invocation.");
             }
 
-            if (args is not null && Array.Exists(args, static argument => argument is GetCatalogQuery))
+            if (args is not null && Array.Exists(args, static argument => argument is GetAdminCatalogQuery))
             {
                 Record(_http.HttpContext);
             }

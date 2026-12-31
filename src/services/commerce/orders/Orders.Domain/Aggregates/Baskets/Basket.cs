@@ -38,9 +38,19 @@ public sealed class Basket : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     public BasketSelection? Selection => OfferId is null ? null : new BasketSelection(OfferId, AddOnCodes);
 
     /// <summary>Gets the current snapshot total, or null for an empty basket.</summary>
-    public Common.Money? Total => TotalAmountMinor is { } amount && TotalCurrency is { } currency
-        ? Common.Money.Create(amount, currency).Value
-        : null;
+    public Common.Money? Total
+    {
+        get
+        {
+            if (TotalAmountMinor is not { } amount || TotalCurrency is not { } currency)
+            {
+                return null;
+            }
+
+            var total = Common.Money.Create(amount, currency);
+            return total.IsError ? null : total.Value;
+        }
+    }
 
     /// <summary>Creates the empty revision-zero basket for a validated subject.</summary>
     /// <param name="tenantId">The validated tenant id.</param>
@@ -62,6 +72,7 @@ public sealed class Basket : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     public ErrorOr<Success> Replace(BasketSelection selection, Common.Money total, uint expectedRevision, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(selection);
+        ArgumentNullException.ThrowIfNull(total);
         if (expectedRevision != Revision)
         {
             return BasketErrors.StaleRevision;

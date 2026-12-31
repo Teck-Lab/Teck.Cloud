@@ -16,6 +16,7 @@
     <PackageReference Include="Shouldly" />
     <PackageReference Include="coverlet.MTP" PrivateAssets="all" />
     <PackageReference Include="Google.Protobuf" />
+    <PackageReference Include="WolverineFx.RuntimeCompilation" PrivateAssets="all" />
     <PackageReference Include="Grpc.Net.ClientFactory" />
     <PackageReference Include="Grpc.AspNetCore" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />

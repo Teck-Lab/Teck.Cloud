@@ -19,7 +19,7 @@ namespace Commerce.IntegrationTests.Tests;
 public sealed class CommerceTwoRealmDenialTests(CommerceKeycloakFixture keycloak)
 {
     private const string AdminDetailHandler = "Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetAdminOrder.V1.GetAdminOrderHandler";
-    private const string AdminCatalogHandler = "Teck.Cloud.Commerce.Orders.Application.Catalog.Features.GetCatalog.V1.GetCatalogHandler";
+    private const string AdminCatalogHandler = "Teck.Cloud.Commerce.Orders.Application.Catalog.Features.GetAdminCatalog.V1.GetAdminCatalogHandler";
     private const string EntitlementHandler = "Teck.Cloud.Commerce.Orders.Application.Orders.Features.CheckCurrentEntitlement.V1.CheckCurrentEntitlementHandler";
     private const string LicenseReadHandler = "Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.GetCurrentLicense.V1.GetCurrentLicenseHandler";
     private const string LicenseVerifyHandler = "Teck.Cloud.Commerce.Licensing.Application.Entitlements.Features.VerifyLicense.V1.VerifyLicenseHandler";

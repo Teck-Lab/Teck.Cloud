@@ -6,6 +6,7 @@
   <ItemGroup>
     <PackageReference Include="ErrorOr" />
     <PackageReference Include="FluentValidation" />
+    <PackageReference Include="ServiceScan.SourceGenerator" PrivateAssets="all" />
     <PackageReference Include="WolverineFx" />
     <ProjectReference Include="../SampleService.Domain/SampleService.Domain.csproj" />
     <ProjectReference Include="../../../../shared/SharedKernel.Core/SharedKernel.Core.csproj" />

@@ -1,20 +1,30 @@
 using ErrorOr;
-using Microsoft.Extensions.Options;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Settings;
 using Teck.Cloud.Commerce.Orders.Domain.Aggregates.Baskets;
 using Teck.Cloud.Commerce.Orders.Domain.Common;
 
 namespace Teck.Cloud.Commerce.Orders.Application.Catalog;
 
 /// <summary>Server-owned catalog advertisement and pricing.</summary>
-/// <param name="options">The bound catalog configuration.</param>
-/// <param name="placement">The configured allowlisted placements.</param>
-public sealed class CatalogService(IOptions<CatalogOptions> options, IPlacementProbe placement)
+public sealed class CatalogService
 {
     private const string ReplicaAddOn = "replicaReadAccess";
 
-    /// <summary>Lists only currently configured and backed offers.</summary>
+    private readonly CatalogSnapshot catalog;
+    private readonly IPlacementProbe placement;
+
+    /// <summary>Initializes a new instance of the <see cref="CatalogService"/> class.</summary>
+    /// <param name="catalog">The validated immutable catalog snapshot.</param>
+    /// <param name="placement">The configured allowlisted placements.</param>
+    public CatalogService(CatalogSnapshot catalog, IPlacementProbe placement)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(placement);
+        this.catalog = catalog;
+        this.placement = placement;
+    }
+
+    /// <summary>Lists only currently eligible and backed offers.</summary>
     /// <param name="tenantId">The authenticated tenant.</param>
     /// <returns>The advertised offers.</returns>
     public IReadOnlyList<CatalogOffer> GetOffers(string tenantId)
@@ -39,38 +49,17 @@ public sealed class CatalogService(IOptions<CatalogOptions> options, IPlacementP
         }
 
         var advertised = new List<CatalogOffer>();
-        foreach (var offer in options.Value.Offers)
+        foreach (var offer in catalog.Offers)
         {
-            if (!TryParseTier(offer.Tier, out var tier)
-                || !TryResolveFamily(offer.ProductFamilyId, out var family)
-                || string.IsNullOrWhiteSpace(offer.OfferId)
-                || string.IsNullOrWhiteSpace(offer.DisplayName)
-                || offer.AmountMinor <= 0)
+            if (offer.Tier == Tier.Dedicated && !dedicated)
             {
                 continue;
             }
 
-            if (tier == Tier.Dedicated && !dedicated)
-            {
-                continue;
-            }
-
-            var addOns = new List<CatalogAddOn>();
-            foreach (var addOn in offer.AddOns)
-            {
-                if (!string.Equals(addOn.Code, ReplicaAddOn, StringComparison.Ordinal)
-                    || tier != Tier.Dedicated
-                    || !replica
-                    || string.IsNullOrWhiteSpace(addOn.DisplayName)
-                    || addOn.AmountMinor <= 0)
-                {
-                    continue;
-                }
-
-                addOns.Add(new CatalogAddOn(addOn.Code, family, addOn.DisplayName, addOn.AmountMinor));
-            }
-
-            advertised.Add(new CatalogOffer(offer.OfferId, family, tier, offer.DisplayName, offer.AmountMinor, options.Value.Currency, addOns));
+            var addOns = offer.Tier == Tier.Dedicated && replica
+                ? offer.AddOns.Where(static addOn => string.Equals(addOn.Code, ReplicaAddOn, StringComparison.Ordinal)).ToArray()
+                : [];
+            advertised.Add(offer with { AddOns = addOns });
         }
 
         return advertised;
@@ -91,9 +80,9 @@ public sealed class CatalogService(IOptions<CatalogOptions> options, IPlacementP
 
         var lines = new List<BillingPriceLine>
         {
-            new(offer.OfferId, offer.AmountMinor, options.Value.Currency, "month", 1),
+            new(offer.OfferId, offer.BasePrice.AmountMinor, catalog.Currency, "month", 1),
         };
-        var total = offer.AmountMinor;
+        var total = offer.BasePrice.AmountMinor;
         foreach (var code in selection.AddOnCodes)
         {
             var addOn = offer.AddOns.FirstOrDefault(candidate => string.Equals(candidate.Code, code, StringComparison.Ordinal));
@@ -102,46 +91,14 @@ public sealed class CatalogService(IOptions<CatalogOptions> options, IPlacementP
                 return BasketErrors.UnsupportedOption;
             }
 
-            lines.Add(new BillingPriceLine(addOn.Code, addOn.AmountMinor, options.Value.Currency, "month", 1));
-            total = checked(total + addOn.AmountMinor);
+            lines.Add(new BillingPriceLine(addOn.Code, addOn.Price.AmountMinor, catalog.Currency, "month", 1));
+            total = checked(total + addOn.Price.AmountMinor);
         }
 
-        var money = Money.Create(total, options.Value.Currency);
+        var money = Money.Create(total, catalog.Currency);
         return money.IsError
             ? money.FirstError
             : new ResolvedSelection(offer.Tier, offer.ProductFamilyId, money.Value, new BillingPrice(offer.OfferId, TierName(offer.Tier), lines));
-    }
-
-    /// <summary>
-    /// Compatibility for the current PostgreSQL-only catalog source: only this
-    /// configured catalog treats an omitted family as postgresql. Future product
-    /// integrations must bind an explicit family instead of relying on this default.
-    /// </summary>
-    /// <param name="configured">The configured family, or null/empty for the legacy default.</param>
-    /// <param name="family">The resolved valid family.</param>
-    /// <returns>Whether the resulting family matches the opaque contract.</returns>
-    private static bool TryResolveFamily(string? configured, out string family)
-    {
-        family = string.IsNullOrEmpty(configured) ? "postgresql" : configured;
-        return ProductFamilyIds.IsValid(family);
-    }
-
-    private static bool TryParseTier(string? value, out Tier tier)
-    {
-        if (string.Equals(value, "shared", StringComparison.OrdinalIgnoreCase))
-        {
-            tier = Tier.Shared;
-            return true;
-        }
-
-        if (string.Equals(value, "dedicated", StringComparison.OrdinalIgnoreCase))
-        {
-            tier = Tier.Dedicated;
-            return true;
-        }
-
-        tier = default;
-        return false;
     }
 
     private static string TierName(Tier tier) => tier == Tier.Dedicated ? "dedicated" : "shared";

@@ -77,6 +77,8 @@ bun run generate:query --name FindProduct --service Inventory --capability Produ
 
 - An endpoint includes its application slice. GET creates a query. POST, PUT, PATCH
   and DELETE create commands. Use the other two commands for standalone use cases.
+  The generated Application slice owns deterministic validation; keep Host
+  validators only for transport checks that binding cannot express.
 - Supply PascalCase names and a lowercase domain. The wrapper resolves the owning
   service from its projects. It refuses to overwrite an existing destination.
   Add `--dry-run` to preview file changes. A failed build leaves files for diagnosis.
@@ -84,6 +86,19 @@ bun run generate:query --name FindProduct --service Inventory --capability Produ
   type of the aggregate (command) or read model (query). Adapt the generated Guid
   key, result, route, validation, version and HTTP success response to the contract.
   For a new release, update the host's published `AddServiceApi` release groups too.
+- Generated endpoints keep transport binding and verbs but do not generate a
+  mandatory Host validator. Deterministic input rules live in the generated
+  Application validator beside the command or query; add a Host validator only
+  for a transport shape that binding cannot express. Generated endpoints carry
+  `PublicOperationMetadata.Instance`, and generated hosts opt into the shared
+  public problem pipeline with `SampleServicePublicProblemContract` so
+  Application validation failures return `400 invalid_request`. Extend that
+  contract when adding service-specific error codes. For an existing service,
+  install the shared public-problem pipeline and update its contract to support
+  the generated validation field names before adding the metadata; metadata
+  alone does not install translation. Generated `ServiceArchitectureTests`
+  declares `ExternalEventConsumerNamespace` for services that consume shared
+  external events. Follow [validation boundaries](validation.md).
 - Generated handlers deliberately return `Error.Failure` until implemented.
   Check actor ownership and use the validated tenant. Replace any
   `replace-resource` and `replace-scope` placeholders and provision matching
@@ -99,9 +114,14 @@ trusted configuration. Use the generated service's actual name in connection key
 Keep the service on private ingress. Wire Aspire, migrations, gateway routes and
 broker destinations explicitly for the approved feature.
 
-After changing handlers or dependencies in a newly generated service, run the
-build-only Wolverine generator with the host settings supplied, then rebuild
-the normal host. Review the generated files and the codegen lockfile.
+Generated `Application/DependencyInjection.cs` and
+`Infrastructure/DependencyInjection.cs` use ServiceScan.SourceGenerator with
+explicit assembly/type filters; the Host calls both entry points. Keep
+configured options, contexts, explicitly routed repositories, factories,
+decorators and provider wiring explicit. After changing handlers or dependencies
+in a newly generated service, run the build-only Wolverine generator with the
+host settings supplied, then rebuild the normal host. Review the generated files
+and the codegen lockfile.
 
 ```sh
 dotnet run --project src/services/commerce/inventory/Inventory.Host -p:GenerateHandlers=true -- codegen write
@@ -133,8 +153,14 @@ distinct from the CLI's `create` subcommand.
 ## Verification
 
 Run `bun run verify:templates`. The smoke test creates a temporary service,
-builds it before adding HTTP, generates both endpoint types and standalone
-handlers, checks the layout and Wolverine registry, restores in locked mode,
-builds Release and runs all three test suites. The persistence test verifies
-connection selection without opening a database. Live SQL, messaging and
+builds it before adding HTTP, generates GET, POST, PUT, PATCH and DELETE endpoint
+shapes plus standalone handlers, checks the layout, Application validators and
+absence of mandatory Host validators, restores in locked mode, builds Release
+and runs all three test suites. The generated integration test exercises
+invalid and valid static dispatch and all five verb mappings through the real
+host composition; it needs no live database or broker. The persistence test
+verifies connection selection without opening a database. The generated host and
+integration tests also resolve the ServiceScan-registered Application helper and
+Infrastructure store through the real composition, checking singleton reuse and
+scoped separation without substituting registrations. Live SQL, messaging and
 authorization require [service integration tests](../testing/strategy.md).
