@@ -36,6 +36,7 @@ public sealed class DecideAdminCommerceOrderEndpoint(IMessageBus bus, OperationC
             .RequireProtectedResource("admin-orders", "decide")
             .WithName("decideAdminCommerceOrder")
             .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.OrdersDecidePolicy))
+            .WithMetadata(new StaffGrantRequirement(CommerceAuth.OrdersDecidePermission, "tenantId", Operation: null))
             .WithMetadata(PublicOperationMetadata.Instance));
     }
 
