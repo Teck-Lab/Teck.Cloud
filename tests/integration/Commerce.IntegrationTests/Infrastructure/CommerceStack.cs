@@ -141,6 +141,7 @@ internal sealed class CommerceStack : IAsyncDisposable
         await LicensingHostApi.MigrateAsync(
             ["--migrate", CommerceTestConfiguration.Argument("ConnectionStrings:LicensingWrite", Postgres.Licensing.ConnectionString)],
             cancellationToken).ConfigureAwait(false);
+        await CommerceStaffGrants.SeedStandardAsync(Keycloak, Postgres.Orders.ConnectionString, cancellationToken).ConfigureAwait(false);
     }
 
     internal Task MigrateOrdersAsync(CancellationToken cancellationToken)

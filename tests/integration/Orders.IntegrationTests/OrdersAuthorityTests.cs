@@ -216,6 +216,7 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         var ingress = await keycloak.StaffTokenIngressOnlyAsync(ct).ConfigureAwait(true);
         var delegated = await OrdersFlow.AdminOrdersTokenAsync(keycloak, ingress, ct).ConfigureAwait(true);
         AssertIngressOnlyProfile(ingress, delegated);
+        var wrongResource = await harness.AdminTokenAsync(keycloak.StaffWrongResource, ct).ConfigureAwait(true);
         var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
         var detail = OrdersFlow.AdminPath(keycloak.TenantOneId, checkout.OrderId);
         var list = detail[..detail.LastIndexOf('/', StringComparison.Ordinal)];
@@ -225,6 +226,12 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         (await http.GetAsync(malformed, staff, ct).ConfigureAwait(true)).Status.ShouldBe(HttpStatusCode.BadRequest);
         const string malformedCatalog = "/v1/admin/commerce/tenants/not-a-uuid/catalog";
         (await http.GetAsync(malformedCatalog, staff, ct).ConfigureAwait(true)).Status.ShouldBe(HttpStatusCode.BadRequest);
+        var (umaDenied, umaWork) = await harness.Store.ObserveHttpAsync(http, wrongResource, detail, body: null, ct).ConfigureAwait(true);
+        umaDenied.Status.ShouldBe(HttpStatusCode.Forbidden, umaDenied.Body);
+        umaDenied.Code().ShouldBe(CommerceErrorCodes.Forbidden);
+        umaWork.Grants.ShouldBeEmpty();
+        umaWork.DirectoryCalls.ShouldBe(0);
+        umaWork.Commands.ShouldBeEmpty();
         var catalogPath = AdminCatalogPath(keycloak.TenantOneId);
         var deniedCatalog = await http.GetAsync(catalogPath, target.IngressOnly, ct).ConfigureAwait(true);
         deniedCatalog.Status.ShouldBe(HttpStatusCode.Forbidden, deniedCatalog.Body);

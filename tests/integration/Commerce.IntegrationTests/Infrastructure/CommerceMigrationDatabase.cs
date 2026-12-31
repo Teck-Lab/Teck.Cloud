@@ -290,6 +290,9 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
 
     internal Task<string?> SchemaAsync(string schema) => ReadAsync(static sql => sql.CommandText = "SELECT to_regnamespace($1)::text", schema);
 
+    internal Task<string?> ScalarTextAsync(Action<NpgsqlCommand> configure, string searchPath = "public") =>
+        ReadAsync(configure, searchPath: searchPath);
+
     internal async Task<string> RowsAsync(string schema)
     {
         var rows = await ReadAsync(static sql => sql.CommandText = Rows, searchPath: schema).ConfigureAwait(false);
@@ -310,6 +313,7 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
         if (orders)
         {
             history.ShouldContain("20261228181345_AddOrderProductFamily");
+            history.ShouldContain("20261231175636_AddOrdersStaffTenantGrants");
         }
 
         history.ShouldNotContain("MessagingCompatibility");
