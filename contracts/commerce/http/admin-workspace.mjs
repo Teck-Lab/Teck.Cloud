@@ -1,9 +1,9 @@
-// Candidate Commerce Admin v1 contract validator.
+// Live Commerce Admin v1 workspace contract validator.
 //
-// Migrated from the retired tools/verify-commerce-contract.mjs candidate
-// validator so the additive Admin workspace contract and its synthetic
-// workspace and queue examples keep their transport assertions. Importing
-// this module reads no file until verifyCommerceAdminWorkspaceCandidate runs.
+// Ported from the stage-1 candidate assertions so the accepted Admin workspace
+// contract, its synthetic examples and its live OpenAPI boundary keep their
+// transport assertions. Importing this module reads no file until
+// verifyCommerceAdminWorkspace runs.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -450,7 +450,7 @@ function parseTopologyJson(text) {
   return json;
 }
 
-export const CANDIDATE_ADMIN_WORKSPACE_FILE = "admin-workspace.candidate.openapi.yaml";
+export const ADMIN_OPENAPI_FILE = "admin.openapi.yaml";
 const CANDIDATE_ADMIN_WORKSPACE_OPERATIONS = [
   {
     method: "get",
@@ -562,16 +562,15 @@ const CANDIDATE_ADMIN_WORKSPACE_RESPONSE_COMPONENTS = {
   404: "NotFound",
   503: "Unavailable",
 };
-const CANDIDATE_ADMIN_WORKSPACE_FIXTURES = [
-  "candidate-admin-organization-search.json",
-  "candidate-admin-order-lookup.json",
-  "candidate-admin-order-lookup-no-match.json",
-  "candidate-admin-workspace-empty.json",
-  "candidate-admin-workspace-recent.json",
-  "candidate-admin-work-queue-first.json",
-  "candidate-admin-work-queue-next.json",
-  "candidate-admin-work-queue-outcomes.json",
-  "candidate-admin-problems.json",
+const ADMIN_WORKSPACE_FIXTURES = [
+  "example-admin-organization-search.json",
+  "example-admin-order-lookup.json",
+  "example-admin-order-lookup-no-match.json",
+  "example-admin-workspace-empty.json",
+  "example-admin-workspace-recent.json",
+  "example-admin-work-queue-first.json",
+  "example-admin-work-queue-next.json",
+  "example-admin-work-queue-outcomes.json",
 ];
 const CANDIDATE_ADMIN_WORKSPACE_PROBLEMS = [
   ["InvalidRequestProblem", 400, "invalid_request"],
@@ -762,55 +761,56 @@ function assertSanitizedCandidateProblem(value, label) {
   }
 }
 
-export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
+export function verifyCommerceAdminWorkspace({ root } = {}) {
   assert.equal(
     typeof root,
     "string",
-    "verifyCommerceAdminWorkspaceCandidate requires a contracts/commerce root path",
+    "verifyCommerceAdminWorkspace requires a contracts/commerce root path",
   );
   const http = path.join(root, "http/v1");
   const examples = path.join(root, "examples/v1");
-  const candidate = parse(fs.readFileSync(path.join(http, CANDIDATE_ADMIN_WORKSPACE_FILE), "utf8"));
-  const liveAdmin = parse(fs.readFileSync(path.join(http, "admin.openapi.yaml"), "utf8"));
-  const liveCustomer = parse(fs.readFileSync(path.join(http, "customer.openapi.yaml"), "utf8"));
-  const liveTopology = parseTopologyJson(
+  const admin = parse(fs.readFileSync(path.join(http, ADMIN_OPENAPI_FILE), "utf8"));
+  const customer = parse(fs.readFileSync(path.join(http, "customer.openapi.yaml"), "utf8"));
+  const topology = parseTopologyJson(
     fs.readFileSync(path.join(http, "edge-topology.json"), "utf8"),
   );
+  const candidate = admin;
+  const liveAdmin = admin;
 
-  assert.equal(candidate.openapi, "3.1.0", "candidate OpenAPI must use 3.1.0");
+  assert.equal(admin.openapi, "3.1.0", "admin OpenAPI must use 3.1.0");
   assert.equal(
-    candidate.info?.version,
-    "1.0.0-candidate.1",
-    `candidate info.version must be 1.0.0-candidate.1; found ${JSON.stringify(candidate.info?.version)}`,
+    admin.info?.version,
+    "1.0.0",
+    `admin info.version must be 1.0.0; found ${JSON.stringify(admin.info?.version)}`,
   );
   assert.match(
-    typeof candidate.info?.title === "string" ? candidate.info.title : "",
-    /candidate/iu,
-    "candidate info.title must identify the contract candidate",
+    typeof admin.info?.title === "string" ? admin.info.title : "",
+    /Commerce admin gateway API/u,
+    "admin info.title must identify the staff gateway contract",
   );
-  const candidateDescription =
-    typeof candidate.info?.description === "string" ? candidate.info.description : "";
-  assert.match(
-    candidateDescription,
-    /not mounted/u,
-    "candidate info.description must state that the candidate is not mounted by the live gateway",
+  const adminDescription =
+    typeof admin.info?.description === "string" ? admin.info.description : "";
+  assert.doesNotMatch(
+    adminDescription,
+    /\bcandidate\b/iu,
+    "admin info.description must describe the live contract, not a candidate",
   );
   assert.match(
-    candidateDescription,
+    adminDescription,
     /primary staff grant/u,
-    "candidate info.description must document the primary staff grant behavior",
+    "admin info.description must document the primary staff grant behavior",
   );
   assert.match(
-    candidateDescription,
+    adminDescription,
     /bounded discovery exception/u,
-    "candidate info.description must document the bounded discovery exception",
+    "admin info.description must document the bounded discovery exception",
   );
   assert.match(
-    candidateDescription,
-    /existing four/u,
-    "candidate info.description must document the tenant-grant behavior for the existing routes",
+    adminDescription,
+    /four existing staff routes/u,
+    "admin info.description must document the tenant-grant behavior for the four existing routes",
   );
-  assertPagedCursorBindingDescription(candidateDescription, "candidate info.description", {
+  assertPagedCursorBindingDescription(adminDescription, "admin info.description", {
     filterPattern: /\bnormalized query or filters\b/iu,
     positionPatterns: [
       /\bname sort position\b/iu,
@@ -819,81 +819,129 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
     ],
   });
   assert.deepEqual(
-    candidate.security,
+    admin.security,
     [{ bearerAuth: [] }],
-    "candidate document security must require exactly bearerAuth",
+    "admin document security must require exactly bearerAuth",
   );
-  assertNoWebhooks(candidate, "candidate");
-  assertLocalReferenceBoundary(candidate, "candidate");
-  assertFrozenEdgeOrigin(candidate, "candidate");
-  assertBearerAuthScheme(candidate, "candidate");
+  assertNoWebhooks(admin, "admin");
+  assertLocalReferenceBoundary(admin, "admin");
+  assertFrozenEdgeOrigin(admin, "admin");
+  assertBearerAuthScheme(admin, "admin");
   assert.ok(
-    candidate.components?.schemas?.Problem,
-    "candidate must define components.schemas.Problem before mounted examples are checked",
+    admin.components?.schemas?.Problem,
+    "admin must define components.schemas.Problem before mounted examples are checked",
   );
 
-  const candidateOperations = operationsOf(candidate, "candidate");
-  const liveOperationIds = new Set(
-    [...operationsOf(liveAdmin, "admin"), ...operationsOf(liveCustomer, "customer")].map(
-      ({ operation }) => operation.operationId,
-    ),
+  const legacyAdminOperations = [
+    ["get", "/v1/admin/commerce/tenants/{tenantId}/orders", "listAdminCommerceOrders"],
+    ["get", "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}", "getAdminCommerceOrder"],
+    [
+      "post",
+      "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision",
+      "decideAdminCommerceOrder",
+    ],
+    [
+      "post",
+      "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence",
+      "recordAdminPlacementEvidence",
+    ],
+  ];
+  const adminOperations = operationsOf(admin, "admin");
+  const customerOperations = operationsOf(customer, "customer");
+  const workspaceOperationIds = new Set(
+    CANDIDATE_ADMIN_WORKSPACE_OPERATIONS.map((entry) => entry.operationId),
   );
-  const livePaths = new Set([
-    ...Object.keys(liveAdmin.paths ?? {}),
-    ...Object.keys(liveCustomer.paths ?? {}),
-  ]);
-  const candidateOperationIds = candidateOperations.map(({ operation }) => operation.operationId);
+  const candidateOperations = adminOperations.filter(({ operation }) =>
+    workspaceOperationIds.has(operation.operationId),
+  );
+  const allOperationIds = [...adminOperations, ...customerOperations].map(
+    ({ operation }) => operation.operationId,
+  );
   assert.equal(
-    new Set(candidateOperationIds).size,
-    candidateOperationIds.length,
-    "candidate operationIds are unique",
+    new Set(allOperationIds).size,
+    allOperationIds.length,
+    "public operationIds must be unique",
   );
-  for (const operationId of candidateOperationIds)
+  assert.equal(
+    customerOperations.length,
+    6,
+    `customer must expose exactly six frozen operations; found ${customerOperations.length}`,
+  );
+  assert.equal(
+    topology.routes.length,
+    14,
+    `edge topology must expose exactly fourteen routes; found ${topology.routes.length}`,
+  );
+  for (const [method, route, operationId] of legacyAdminOperations) {
+    const match = adminOperations.find(({ operation }) => operation.operationId === operationId);
+    assert.ok(match, `admin must retain the existing operation ${operationId}`);
     assert.equal(
-      liveOperationIds.has(operationId),
-      false,
-      `candidate operationId ${operationId} must not collide with a live public operationId`,
-    );
-
-  for (const { method, route, operation } of candidateOperations) {
-    const operationLabel = `candidate operation ${operation.operationId} (${method.toUpperCase()} ${route})`;
-    assert.equal(
+      match.method,
       method,
-      "get",
-      `${operationLabel} must be GET; all four new candidate operations are read-only GETs`,
+      `${operationId} must remain ${method.toUpperCase()} ${route}`,
     );
-    assert.match(
-      route,
-      /^\/v1\/admin\/commerce\//u,
-      `candidate path ${route} is outside the /v1/admin/commerce scope`,
-    );
-    const expected = CANDIDATE_ADMIN_WORKSPACE_OPERATIONS.find((entry) => entry.path === route);
+    assert.equal(match.route, route, `${operationId} must keep its live path ${route}`);
     assert.ok(
-      expected,
-      `candidate path ${method.toUpperCase()} ${route} is outside the approved four-GET Admin v1 candidate scope`,
-    );
-    assert.equal(
-      operation.operationId,
-      expected.operationId,
-      `${operationLabel} must keep the approved operationId ${expected.operationId}; found ${JSON.stringify(operation.operationId)}`,
-    );
-    assert.equal(
-      livePaths.has(route),
-      false,
-      `candidate path ${route} must not be mounted in a live public OpenAPI document`,
-    );
-    assert.equal(
-      liveTopology.routes.some(
-        (liveRoute) => liveRoute.path === route || liveRoute.operationId === operation.operationId,
+      topology.routes.some(
+        (entry) =>
+          entry.edge === "admin" &&
+          entry.method === method.toUpperCase() &&
+          entry.path === route &&
+          entry.operationId === operationId &&
+          entry.clusterId === "orders-v1",
       ),
-      false,
-      `candidate operation ${operation.operationId} must not appear in live edge-topology.json routes`,
+      `existing operation ${operationId} must remain in edge-topology.json`,
+    );
+  }
+  for (const { method, route, operation } of adminOperations) {
+    const expected = CANDIDATE_ADMIN_WORKSPACE_OPERATIONS.find(
+      (entry) => entry.operationId === operation.operationId,
+    );
+    if (expected) {
+      const operationLabel = `admin operation ${operation.operationId} (${method.toUpperCase()} ${route})`;
+      assert.equal(
+        method,
+        "get",
+        `${operationLabel} must be GET; all four new Admin workspace operations are read-only GETs`,
+      );
+      assert.equal(
+        route,
+        expected.path,
+        `${operationLabel} must keep the approved path ${expected.path}`,
+      );
+      assert.ok(
+        topology.routes.some(
+          (liveRoute) =>
+            liveRoute.edge === "admin" &&
+            liveRoute.method === "GET" &&
+            liveRoute.path === route &&
+            liveRoute.operationId === operation.operationId &&
+            liveRoute.clusterId === "orders-v1",
+        ),
+        `admin operation ${operation.operationId} must appear in edge-topology.json`,
+      );
+      continue;
+    }
+    const legacy = legacyAdminOperations.some(
+      ([legacyMethod, legacyRoute, legacyOperationId]) =>
+        legacyMethod === method &&
+        legacyRoute === route &&
+        legacyOperationId === operation.operationId,
+    );
+    assert.ok(
+      legacy,
+      `admin path ${method.toUpperCase()} ${route} is outside the approved eight-operation Admin v1 scope`,
     );
   }
   assert.equal(
+    adminOperations.length,
+    legacyAdminOperations.length + CANDIDATE_ADMIN_WORKSPACE_OPERATIONS.length,
+    `admin must expose exactly the four existing and ${CANDIDATE_ADMIN_WORKSPACE_OPERATIONS.length} workspace operations; found ${adminOperations.length}`,
+  );
+  assert.equal(
     candidateOperations.length,
     CANDIDATE_ADMIN_WORKSPACE_OPERATIONS.length,
-    `candidate must expose exactly ${CANDIDATE_ADMIN_WORKSPACE_OPERATIONS.length} GET operations; found ${candidateOperations.length}`,
+    `admin must expose exactly ${CANDIDATE_ADMIN_WORKSPACE_OPERATIONS.length} workspace GET operations; found ${candidateOperations.length}`,
   );
   for (const expected of CANDIDATE_ADMIN_WORKSPACE_OPERATIONS) {
     const pathItem = candidate.paths?.[expected.path];
@@ -1082,8 +1130,8 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
 
   assert.deepEqual(
     Object.keys(candidate.components?.responses ?? {}).sort(),
-    [...new Set(Object.values(CANDIDATE_ADMIN_WORKSPACE_RESPONSE_COMPONENTS))].sort(),
-    "candidate response components must be exactly the reachable Problem responses",
+    ["Conflict", "Forbidden", "NotFound", "Unauthenticated", "Unavailable", "ValidationProblem"],
+    "admin response components must keep the reachable Problem responses and the existing Conflict response",
   );
   const parameters = candidate.components?.parameters ?? {};
   assert.deepEqual(
@@ -1249,15 +1297,16 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
   }
 
   const schemas = candidate.components?.schemas ?? {};
-  assert.deepEqual(
-    Object.keys(schemas).sort(),
-    CANDIDATE_ADMIN_WORKSPACE_SCHEMAS,
-    `candidate schemas must be exactly ${JSON.stringify(CANDIDATE_ADMIN_WORKSPACE_SCHEMAS)}; found ${JSON.stringify(Object.keys(schemas).sort())}`,
-  );
-  assert.deepEqual(
-    schemas.TenantId,
-    liveAdmin.components?.schemas?.TenantId,
-    "candidate TenantId must match live admin TenantId schema exactly",
+  for (const schemaName of CANDIDATE_ADMIN_WORKSPACE_SCHEMAS) {
+    assert.ok(
+      schemas[schemaName] && typeof schemas[schemaName] === "object",
+      `admin schema ${schemaName} must exist`,
+    );
+  }
+  assert.equal(
+    schemas.Problem.additionalProperties,
+    true,
+    "admin Problem schema must retain additionalProperties true",
   );
   assert.equal(schemas.OrderStatus?.type, "string", "candidate OrderStatus must be a string enum");
   assert.deepEqual(
@@ -1538,11 +1587,6 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
   }
 
   const candidateExamples = candidate.components?.examples ?? {};
-  assert.deepEqual(
-    Object.keys(candidateExamples).sort(),
-    Object.keys(CANDIDATE_ADMIN_WORKSPACE_EXAMPLE_SCHEMAS).sort(),
-    `candidate OpenAPI examples must be exactly ${JSON.stringify(Object.keys(CANDIDATE_ADMIN_WORKSPACE_EXAMPLE_SCHEMAS).sort())}; found ${JSON.stringify(Object.keys(candidateExamples).sort())}`,
-  );
   const exampleValues = new Map();
   for (const [exampleName, schemaName] of Object.entries(
     CANDIDATE_ADMIN_WORKSPACE_EXAMPLE_SCHEMAS,
@@ -1578,20 +1622,17 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
     exampleValues.set(exampleName, example.value);
   }
 
-  const candidateFixtureFiles = fs
-    .readdirSync(examples)
-    .filter((file) => file.startsWith("candidate-") && file.endsWith(".json"))
-    .sort();
-  const missingCandidateFixtures = CANDIDATE_ADMIN_WORKSPACE_FIXTURES.filter(
-    (file) => !candidateFixtureFiles.includes(file),
+  const exampleFiles = fs.readdirSync(examples);
+  const missingWorkspaceFixtures = ADMIN_WORKSPACE_FIXTURES.filter(
+    (file) => !exampleFiles.includes(file),
   );
-  const unexpectedCandidateFixtures = candidateFixtureFiles.filter(
-    (file) => !CANDIDATE_ADMIN_WORKSPACE_FIXTURES.includes(file),
+  const remainingCandidateFixtures = exampleFiles.filter(
+    (file) => file.startsWith("candidate-") && file.endsWith(".json"),
   );
   assert.deepEqual(
-    [missingCandidateFixtures, unexpectedCandidateFixtures],
+    [missingWorkspaceFixtures, remainingCandidateFixtures],
     [[], []],
-    `candidate fixtures must be exactly ${JSON.stringify(CANDIDATE_ADMIN_WORKSPACE_FIXTURES)}; missing ${JSON.stringify(missingCandidateFixtures)}, unexpected ${JSON.stringify(unexpectedCandidateFixtures)}`,
+    `admin workspace fixtures must be present as ${JSON.stringify(ADMIN_WORKSPACE_FIXTURES)}; missing ${JSON.stringify(missingWorkspaceFixtures)}, remaining candidate fixtures ${JSON.stringify(remainingCandidateFixtures)}`,
   );
 
   function readCandidateFixture(file) {
@@ -1603,11 +1644,11 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
     return value;
   }
 
-  const searchFixture = readCandidateFixture("candidate-admin-organization-search.json");
+  const searchFixture = readCandidateFixture("example-admin-organization-search.json");
   assert.equal(
     searchFixture.kind,
-    "candidateOrganizationSearch",
-    "candidate search fixture kind must be candidateOrganizationSearch",
+    "adminOrganizationSearch",
+    "admin search fixture kind must be adminOrganizationSearch",
   );
   assert.deepEqual(
     Object.keys(searchFixture).sort(),
@@ -1692,8 +1733,8 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
   const exampleSouth = organizations.find(({ displayName }) => displayName === "Example South");
   assert.ok(exampleNorth && exampleSouth, "candidate search example defines both organizations");
 
-  const emptyWorkspace = readCandidateFixture("candidate-admin-workspace-empty.json");
-  assert.equal(emptyWorkspace.kind, "candidateWorkspace", "candidate empty workspace fixture kind");
+  const emptyWorkspace = readCandidateFixture("example-admin-workspace-empty.json");
+  assert.equal(emptyWorkspace.kind, "adminWorkspace", "admin empty workspace fixture kind");
   assert.deepEqual(
     Object.keys(emptyWorkspace).sort(),
     ["kind", "request", "response"],
@@ -1721,12 +1762,8 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
     "candidate empty workspace fixture must match the AdminWorkspaceEmpty OpenAPI example",
   );
 
-  const recentWorkspace = readCandidateFixture("candidate-admin-workspace-recent.json");
-  assert.equal(
-    recentWorkspace.kind,
-    "candidateWorkspace",
-    "candidate recent workspace fixture kind",
-  );
+  const recentWorkspace = readCandidateFixture("example-admin-workspace-recent.json");
+  assert.equal(recentWorkspace.kind, "adminWorkspace", "admin recent workspace fixture kind");
   assert.deepEqual(
     Object.keys(recentWorkspace).sort(),
     ["kind", "request", "response"],
@@ -1777,8 +1814,8 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
     "candidate workspace recentOrders must demonstrate the null fulfillmentStatus state",
   );
 
-  const lookupFixture = readCandidateFixture("candidate-admin-order-lookup.json");
-  assert.equal(lookupFixture.kind, "candidateOrderLookup", "candidate lookup fixture kind");
+  const lookupFixture = readCandidateFixture("example-admin-order-lookup.json");
+  assert.equal(lookupFixture.kind, "adminOrderLookup", "admin lookup fixture kind");
   assert.deepEqual(
     Object.keys(lookupFixture).sort(),
     ["kind", "request", "response"],
@@ -1810,12 +1847,8 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
     "candidate lookup fixture must match the OrderLookupOrganization OpenAPI example",
   );
 
-  const noMatchFixture = readCandidateFixture("candidate-admin-order-lookup-no-match.json");
-  assert.equal(
-    noMatchFixture.kind,
-    "candidateOrderLookupNoMatch",
-    "candidate no-match fixture kind",
-  );
+  const noMatchFixture = readCandidateFixture("example-admin-order-lookup-no-match.json");
+  assert.equal(noMatchFixture.kind, "adminOrderLookupNoMatch", "admin no-match fixture kind");
   assert.deepEqual(
     Object.keys(noMatchFixture).sort(),
     ["cases", "kind", "response"],
@@ -2020,7 +2053,7 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
   }
 
   function validateQueuePage(fixture, label) {
-    assert.equal(fixture.kind, "candidateQueuePage", `${label} kind must be candidateQueuePage`);
+    assert.equal(fixture.kind, "adminQueuePage", `${label} kind must be adminQueuePage`);
     assert.deepEqual(
       Object.keys(fixture).sort(),
       ["kind", "page", "pageClock", "request"],
@@ -2134,15 +2167,15 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
   }
 
   const queueFirst = validateQueuePage(
-    readCandidateFixture("candidate-admin-work-queue-first.json"),
+    readCandidateFixture("example-admin-work-queue-first.json"),
     "candidate queue first page",
   );
   const queueNext = validateQueuePage(
-    readCandidateFixture("candidate-admin-work-queue-next.json"),
+    readCandidateFixture("example-admin-work-queue-next.json"),
     "candidate queue next page",
   );
   const queueOutcomes = validateQueuePage(
-    readCandidateFixture("candidate-admin-work-queue-outcomes.json"),
+    readCandidateFixture("example-admin-work-queue-outcomes.json"),
     "candidate queue outcomes",
   );
   assert.deepEqual(
@@ -2274,25 +2307,18 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
     "candidate queue pages must cover every eligible row exactly once in deterministic order",
   );
 
-  const problemsFixture = readCandidateFixture("candidate-admin-problems.json");
-  assert.equal(
-    problemsFixture.kind,
-    "candidateProblemCatalog",
-    "candidate problems fixture kind must be candidateProblemCatalog",
-  );
+  const problemsFixture = readCandidateFixture("example-problems.json");
+  assert.equal(problemsFixture.kind, "problemCatalog", "problem catalog fixture kind");
   assert.deepEqual(
     Object.keys(problemsFixture).sort(),
     ["examples", "kind"],
-    "candidate problems fixture fields",
+    "problem catalog fixture fields",
   );
-  assert.ok(
-    Array.isArray(problemsFixture.examples),
-    "candidate problems fixture examples must be an array",
-  );
+  assert.ok(Array.isArray(problemsFixture.examples), "problem catalog examples must be an array");
   assert.equal(
     problemsFixture.examples.length,
-    CANDIDATE_ADMIN_WORKSPACE_PROBLEMS.length,
-    "candidate problems fixture must contain exactly the five reachable failure classes",
+    PROBLEM_CODES.size,
+    "problem catalog must contain every frozen failure class",
   );
   const catalogByCode = new Map();
   for (const problem of problemsFixture.examples) {
@@ -2300,35 +2326,34 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
       candidate,
       { $ref: "#/components/schemas/Problem" },
       problem,
-      "candidate problem catalog example",
+      "problem catalog example",
     );
     assert.equal(
       PROBLEM_CODES.get(problem.code),
       problem.status,
-      `candidate problem catalog ${problem.code} status must match its frozen status mapping`,
+      `problem catalog ${problem.code} status must match its frozen status mapping`,
     );
-    assertSanitizedCandidateProblem(problem, `candidate problem catalog ${problem.code}`);
+    for (const key of Object.keys(problem)) {
+      assert.ok(
+        CANDIDATE_PROBLEM_ALLOWED_FIELDS.includes(key),
+        `problem catalog ${problem.code} must not include unexpected Problem extension field ${JSON.stringify(key)}`,
+      );
+    }
     catalogByCode.set(problem.code, problem);
   }
   for (const [exampleName, status, code] of CANDIDATE_ADMIN_WORKSPACE_PROBLEMS) {
-    const problem = catalogByCode.get(code);
-    assert.ok(problem, `candidate problem catalog must contain ${code}`);
+    const example = exampleValues.get(exampleName);
+    assert.ok(example, `admin example ${exampleName} must exist`);
+    assert.equal(example.code, code, `admin example ${exampleName} code must be ${code}`);
+    assert.equal(example.status, status, `admin example ${exampleName} status must be ${status}`);
     assert.equal(
-      problem.status,
-      status,
-      `candidate problem catalog ${code} status must be ${status}`,
+      PROBLEM_CODES.get(example.code),
+      example.status,
+      `admin example ${exampleName} status must match its frozen code mapping`,
     );
-    assert.deepEqual(
-      exampleValues.get(exampleName),
-      problem,
-      `candidate OpenAPI example ${exampleName} must match the problem catalog ${code} response`,
-    );
+    assertSanitizedCandidateProblem(example, `admin example ${exampleName}`);
+    assert.ok(catalogByCode.has(code), `problem catalog must contain the ${code} failure class`);
   }
-  assert.deepEqual(
-    noMatchFixture.response,
-    catalogByCode.get("not_found"),
-    "candidate lookup no-match response must equal the catalog not_found response",
-  );
 
   for (const expected of CANDIDATE_ADMIN_WORKSPACE_OPERATIONS) {
     const operation = candidate.paths?.[expected.path]?.[expected.method];
@@ -2346,9 +2371,9 @@ export function verifyCommerceAdminWorkspaceCandidate({ root } = {}) {
 
   return {
     operations: candidateOperations.length,
-    schemas: Object.keys(schemas).length,
-    examples: Object.keys(candidateExamples).length,
-    fixtures: candidateFixtureFiles.length,
-    errors: problemsFixture.examples.length,
+    schemas: CANDIDATE_ADMIN_WORKSPACE_SCHEMAS.length,
+    examples: Object.keys(CANDIDATE_ADMIN_WORKSPACE_EXAMPLE_SCHEMAS).length,
+    fixtures: ADMIN_WORKSPACE_FIXTURES.length,
+    errors: CANDIDATE_ADMIN_WORKSPACE_PROBLEMS.length,
   };
 }

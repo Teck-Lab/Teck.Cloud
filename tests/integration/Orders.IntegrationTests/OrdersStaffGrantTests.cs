@@ -24,7 +24,7 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
     public async Task GrantAndRevokeProceduresAuditEnforceCapAndValidateInput()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var harness = await OrdersHarness.StartAsync(keycloak, ct, databases).ConfigureAwait(true);
+        await using var harness = await OrdersHarness.StartAsync(keycloak, ct, databases, backgroundWorkers: false).ConfigureAwait(true);
         var connection = harness.Postgres.Orders.ConnectionString;
         var issuer = CommerceStaffGrants.Issuer(keycloak);
         var tenantOne = keycloak.TenantOneId.ToString("D");
@@ -147,7 +147,7 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
     public async Task LegacyStaffRoutesEnforceRoleUmaGrantAndAuthenticatedAuditWithOrderedWitnesses()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var harness = await OrdersHarness.StartAsync(keycloak, ct, databases).ConfigureAwait(true);
+        await using var harness = await OrdersHarness.StartAsync(keycloak, ct, databases, backgroundWorkers: false).ConfigureAwait(true);
         using var http = harness.Http();
         var checkout = await CreatePaidOrderAsync(keycloak, harness, http, ct).ConfigureAwait(true);
         var tenant = keycloak.TenantOneId;
@@ -217,9 +217,7 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
         roleWork.Commands.ShouldBeEmpty();
         (await SnapshotAsync(harness, checkout.OrderId, ct).ConfigureAwait(true)).ShouldBe(snapshot);
 
-        var staffBearer = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
-        var staffToken = await staffBearer.IssueAsync(ct).ConfigureAwait(true);
-        var staff = new HttpBearer(_ => Task.FromResult(staffToken));
+        var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
         var (detailResponse, detailWork) = await harness.Store.ObserveHttpAsync(http, staff, detail, body: null, ct).ConfigureAwait(true);
         detailResponse.Status.ShouldBe(HttpStatusCode.OK, detailResponse.Body);
         AssertAllowedWork(detailWork, issuer, keycloak.StaffFull.SubjectId, CommerceAuth.OrdersReadPermission, honestTenantCount: 2, expectedOrdersWork: true);
@@ -263,7 +261,7 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
     public async Task GrantChangesTakeEffectOnSameTokenAndFailurePathsFailClosed()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var harness = await OrdersHarness.StartAsync(keycloak, ct, databases).ConfigureAwait(true);
+        await using var harness = await OrdersHarness.StartAsync(keycloak, ct, databases, backgroundWorkers: false).ConfigureAwait(true);
         using var http = harness.Http();
         var checkout = await CreatePaidOrderAsync(keycloak, harness, http, ct).ConfigureAwait(true);
         var connection = harness.Postgres.Orders.ConnectionString;
@@ -271,9 +269,7 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
         var tenantOne = keycloak.TenantOneId;
         var detail = OrdersFlow.AdminPath(tenantOne, checkout.OrderId);
 
-        var staffBearer = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
-        var staffToken = await staffBearer.IssueAsync(ct).ConfigureAwait(true);
-        var staff = new HttpBearer(_ => Task.FromResult(staffToken));
+        var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
         var snapshot = await SnapshotAsync(harness, checkout.OrderId, ct).ConfigureAwait(true);
 
         harness.Store.FailGrantReads = true;
@@ -327,8 +323,13 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
             harness.Store.OrganizationDirectoryFailure = null;
         }
 
+        var issuedStaff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
+        var issuedToken = await issuedStaff.IssueAsync(ct).ConfigureAwait(true);
+        var sameToken = new HttpBearer(_ => Task.FromResult(issuedToken));
+        var (issuedAllowed, _) = await harness.Store.ObserveHttpAsync(http, sameToken, detail, body: null, ct).ConfigureAwait(true);
+        issuedAllowed.Status.ShouldBe(HttpStatusCode.OK, issuedAllowed.Body);
         _ = await CommerceStaffGrants.RevokeAsync(connection, issuer, keycloak.StaffFull.SubjectId, tenantOne, CommerceAuth.OrdersReadPermission, ct).ConfigureAwait(true);
-        var (revokedOne, revokedWork) = await harness.Store.ObserveHttpAsync(http, staff, detail, body: null, ct).ConfigureAwait(true);
+        var (revokedOne, revokedWork) = await harness.Store.ObserveHttpAsync(http, sameToken, detail, body: null, ct).ConfigureAwait(true);
         revokedOne.Status.ShouldBe(HttpStatusCode.Forbidden, revokedOne.Body);
         revokedOne.Code().ShouldBe(CommerceErrorCodes.Forbidden);
         revokedWork.Grants.ShouldHaveSingleItem().TenantCount.ShouldBe(1);
@@ -344,6 +345,7 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
         removed.ShouldBe(5);
         var (revokedAll, allWork) = await harness.Store.ObserveHttpAsync(http, staff, detail, body: null, ct).ConfigureAwait(true);
         revokedAll.Status.ShouldBe(HttpStatusCode.Forbidden, revokedAll.Body);
+        revokedAll.Code().ShouldBe(CommerceErrorCodes.Forbidden, revokedAll.Body);
         allWork.Grants.ShouldHaveSingleItem().TenantCount.ShouldBe(0);
         allWork.DirectoryCalls.ShouldBe(0);
         allWork.Commands.ShouldBeEmpty();
@@ -366,7 +368,7 @@ public sealed class OrdersStaffGrantTests(CommerceKeycloakFixture keycloak, Orde
     public async Task PreGrantMigrationUpgradePreservesOrdersAndCreatesNoImplicitGrants()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var harness = await OrdersHarness.StartAsync(keycloak, ct, databases).ConfigureAwait(true);
+        await using var harness = await OrdersHarness.StartAsync(keycloak, ct, databases, backgroundWorkers: false).ConfigureAwait(true);
         using var http = harness.Http();
         var checkout = await OrdersFlow.CreatePayableOrderAsync(
             harness,

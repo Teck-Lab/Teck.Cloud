@@ -5,13 +5,10 @@ import path from "node:path";
 import test from "node:test";
 import { parse, stringify } from "yaml";
 
-import {
-  CANDIDATE_ADMIN_WORKSPACE_FILE,
-  verifyCommerceAdminWorkspaceCandidate,
-} from "./admin-workspace-candidate.mjs";
+import { ADMIN_OPENAPI_FILE, verifyCommerceAdminWorkspace } from "./admin-workspace.mjs";
 
 const contractRoot = path.resolve(import.meta.dirname, "..");
-const CANDIDATE_ADMIN_FILE = CANDIDATE_ADMIN_WORKSPACE_FILE;
+const ADMIN_FILE = ADMIN_OPENAPI_FILE;
 const HTTP_METHOD_NAMES = ["get", "put", "post", "delete", "patch", "head", "options", "trace"];
 
 function copyContract() {
@@ -35,16 +32,16 @@ function expectCandidateRejected(mutate, label, expectedDiagnostic) {
     mutate(contract.root);
     let failure;
     try {
-      verifyCommerceAdminWorkspaceCandidate({ root: contract.root });
+      verifyCommerceAdminWorkspace({ root: contract.root });
     } catch (error) {
       failure = error;
     }
-    assert.ok(failure, `${label} candidate verifier rejects the mutation`);
+    assert.ok(failure, `${label} Admin workspace verifier rejects the mutation`);
     assert.ok(
       failure instanceof assert.AssertionError,
       `${label} reports a contract assertion, not ${failure?.constructor?.name}`,
     );
-    assert.match(failure.message, expectedDiagnostic, `${label} reports its candidate diagnostic`);
+    assert.match(failure.message, expectedDiagnostic, `${label} reports its workspace diagnostic`);
   } finally {
     contract.cleanup();
   }
@@ -91,14 +88,26 @@ function mutateOpenApiExample(directory, file, exampleName, mutate) {
   });
 }
 
-test("candidate Admin workspace contract validates and preserves the published HTTP boundary", () => {
-  assert.deepEqual(verifyCommerceAdminWorkspaceCandidate({ root: contractRoot }), {
+test("live Admin workspace contract validates and preserves the published HTTP boundary", () => {
+  assert.deepEqual(verifyCommerceAdminWorkspace({ root: contractRoot }), {
     operations: 4,
     schemas: 11,
     examples: 12,
-    fixtures: 9,
+    fixtures: 8,
     errors: 5,
   });
+  assert.equal(
+    fs.existsSync(path.join(contractRoot, "http/v1/admin-workspace.candidate.openapi.yaml")),
+    false,
+    "stage-1 candidate OpenAPI is removed",
+  );
+  assert.deepEqual(
+    fs
+      .readdirSync(path.join(contractRoot, "examples/v1"))
+      .filter((file) => file.startsWith("candidate-")),
+    [],
+    "stage-1 candidate fixtures are removed",
+  );
 
   const admin = parse(
     fs.readFileSync(path.join(contractRoot, "http/v1/admin.openapi.yaml"), "utf8"),
@@ -106,6 +115,7 @@ test("candidate Admin workspace contract validates and preserves the published H
   const customer = parse(
     fs.readFileSync(path.join(contractRoot, "http/v1/customer.openapi.yaml"), "utf8"),
   );
+  assert.equal(admin.info.version, "1.0.0", "live admin keeps the released version");
 
   const liveAdminOperations = candidateOperationEntries(admin);
   assert.deepEqual(
@@ -142,8 +152,32 @@ test("candidate Admin workspace contract validates and preserves the published H
         "recordAdminPlacementEvidence",
         "CommercePlacementRecord",
       ],
+      [
+        "GET",
+        "/v1/admin/commerce/organizations",
+        "searchAdminCommerceOrganizations",
+        "CommerceOrdersRead",
+      ],
+      [
+        "GET",
+        "/v1/admin/commerce/order-lookup/{orderId}",
+        "resolveAdminCommerceOrder",
+        "CommerceOrdersRead",
+      ],
+      [
+        "GET",
+        "/v1/admin/commerce/tenants/{tenantId}/workspace",
+        "getAdminCommerceWorkspace",
+        "CommerceOrdersRead",
+      ],
+      [
+        "GET",
+        "/v1/admin/commerce/order-work-queue",
+        "listAdminCommerceOrderWorkQueue",
+        "CommerceOrdersRead",
+      ],
     ].sort(),
-    "live admin exposes exactly the four frozen staff operations",
+    "live admin exposes exactly the four existing and four workspace operations",
   );
   const liveAdminShapes = [
     [
@@ -169,6 +203,30 @@ test("candidate Admin workspace contract validates and preserves the published H
       "post",
       ["200", "400", "401", "403", "404", "409", "503"],
       "AdminOrder",
+    ],
+    [
+      "/v1/admin/commerce/organizations",
+      "get",
+      ["200", "400", "401", "403", "503"],
+      "OrganizationPage",
+    ],
+    [
+      "/v1/admin/commerce/order-lookup/{orderId}",
+      "get",
+      ["200", "400", "401", "403", "404", "503"],
+      "Organization",
+    ],
+    [
+      "/v1/admin/commerce/tenants/{tenantId}/workspace",
+      "get",
+      ["200", "400", "401", "403", "503"],
+      "Workspace",
+    ],
+    [
+      "/v1/admin/commerce/order-work-queue",
+      "get",
+      ["200", "400", "401", "403", "503"],
+      "QueuePage",
     ],
   ];
   for (const [route, method, statuses, successSchema] of liveAdminShapes) {
@@ -196,6 +254,18 @@ test("candidate Admin workspace contract validates and preserves the published H
     "#/components/schemas/PlacementEvidenceRequest",
     "live admin placement-evidence body stays frozen",
   );
+  for (const route of [
+    "/v1/admin/commerce/organizations",
+    "/v1/admin/commerce/order-lookup/{orderId}",
+    "/v1/admin/commerce/tenants/{tenantId}/workspace",
+    "/v1/admin/commerce/order-work-queue",
+  ]) {
+    assert.equal(
+      Object.hasOwn(admin.paths[route].get, "requestBody"),
+      false,
+      `live admin ${route} remains a read-only GET without a request body`,
+    );
+  }
 
   assert.deepEqual(
     candidateOperationEntries(customer)
@@ -232,44 +302,19 @@ test("candidate Admin workspace contract validates and preserves the published H
       "admin GET /v1/admin/commerce/tenants/{tenantId}/orders/{orderId} getAdminCommerceOrder",
       "admin POST /v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision decideAdminCommerceOrder",
       "admin POST /v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence recordAdminPlacementEvidence",
+      "admin GET /v1/admin/commerce/organizations searchAdminCommerceOrganizations",
+      "admin GET /v1/admin/commerce/order-lookup/{orderId} resolveAdminCommerceOrder",
+      "admin GET /v1/admin/commerce/tenants/{tenantId}/workspace getAdminCommerceWorkspace",
+      "admin GET /v1/admin/commerce/order-work-queue listAdminCommerceOrderWorkQueue",
     ].sort(),
-    "live edge topology exposes exactly the ten frozen routes",
-  );
-
-  const candidateRoutes = [
-    "/v1/admin/commerce/organizations",
-    "/v1/admin/commerce/order-lookup/{orderId}",
-    "/v1/admin/commerce/tenants/{tenantId}/workspace",
-    "/v1/admin/commerce/order-work-queue",
-  ];
-  const candidateOperationIds = [
-    "searchAdminCommerceOrganizations",
-    "resolveAdminCommerceOrder",
-    "getAdminCommerceWorkspace",
-    "listAdminCommerceOrderWorkQueue",
-  ];
-  for (const route of candidateRoutes) {
-    assert.equal(Object.hasOwn(admin.paths, route), false, `live admin omits candidate ${route}`);
-    assert.equal(
-      Object.hasOwn(customer.paths, route),
-      false,
-      `live customer omits candidate ${route}`,
-    );
-  }
-  assert.equal(
-    topology.routes.some(
-      (route) =>
-        candidateRoutes.includes(route.path) || candidateOperationIds.includes(route.operationId),
-    ),
-    false,
-    "live edge topology omits every candidate route and operationId",
+    "live edge topology exposes exactly the fourteen frozen routes",
   );
 });
 
-test("candidate verifier rejects invalid scope and path declarations", () => {
+test("Admin workspace verifier rejects invalid scope and path declarations", () => {
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ paths }) => {
+      mutateOpenApi(directory, ADMIN_FILE, ({ paths }) => {
         paths["/v1/commerce/leak"] = {
           get: {
             operationId: "leakLiveRoute",
@@ -277,12 +322,12 @@ test("candidate verifier rejects invalid scope and path declarations", () => {
           },
         };
       }),
-    "candidate path outside /v1/admin/commerce",
-    /candidate path \/v1\/commerce\/leak is outside the \/v1\/admin\/commerce scope/u,
+    "admin path outside approved scope",
+    /admin path GET \/v1\/commerce\/leak is outside the approved eight-operation Admin v1 scope/u,
   );
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ paths }) => {
+      mutateOpenApi(directory, ADMIN_FILE, ({ paths }) => {
         paths["/v1/admin/commerce/tenants/{tenantId}/organizations"] = {
           get: {
             operationId: "searchTenantOrganizations",
@@ -290,12 +335,12 @@ test("candidate verifier rejects invalid scope and path declarations", () => {
           },
         };
       }),
-    "candidate path outside approved four-GET scope",
-    /outside the approved four-GET Admin v1 candidate scope/u,
+    "admin path outside approved eight-operation scope",
+    /outside the approved eight-operation Admin v1 scope/u,
   );
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ paths }) => {
+      mutateOpenApi(directory, ADMIN_FILE, ({ paths }) => {
         paths["/v1/admin/commerce/organizations"].get.parameters.push({
           $ref: "#/components/parameters/TenantId",
         });
@@ -305,7 +350,7 @@ test("candidate verifier rejects invalid scope and path declarations", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ paths }) => {
+      mutateOpenApi(directory, ADMIN_FILE, ({ paths }) => {
         paths["/v1/admin/commerce/organizations"].parameters = [
           {
             name: "tenantId",
@@ -320,7 +365,7 @@ test("candidate verifier rejects invalid scope and path declarations", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ paths }) => {
+      mutateOpenApi(directory, ADMIN_FILE, ({ paths }) => {
         const queue = paths["/v1/admin/commerce/order-work-queue"];
         queue.post = queue.get;
         delete queue.get;
@@ -330,7 +375,7 @@ test("candidate verifier rejects invalid scope and path declarations", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ paths }) => {
+      mutateOpenApi(directory, ADMIN_FILE, ({ paths }) => {
         paths["/v1/admin/commerce/organizations"].get["x-required-permission"] =
           "CommerceOrdersDecide";
       }),
@@ -339,7 +384,7 @@ test("candidate verifier rejects invalid scope and path declarations", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ paths }) => {
+      mutateOpenApi(directory, ADMIN_FILE, ({ paths }) => {
         delete paths["/v1/admin/commerce/order-lookup/{orderId}"].get.responses["404"];
       }),
     "candidate missing lookup 404",
@@ -347,7 +392,7 @@ test("candidate verifier rejects invalid scope and path declarations", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ paths }) => {
+      mutateOpenApi(directory, ADMIN_FILE, ({ paths }) => {
         paths["/v1/admin/commerce/organizations"].get.responses["404"] = {
           $ref: "#/components/responses/NotFound",
         };
@@ -357,10 +402,10 @@ test("candidate verifier rejects invalid scope and path declarations", () => {
   );
 });
 
-test("candidate verifier rejects invalid schema and example bounds", () => {
+test("Admin workspace verifier rejects invalid schema and example bounds", () => {
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ components }) => {
+      mutateOpenApi(directory, ADMIN_FILE, ({ components }) => {
         components.parameters.OrganizationName.schema.maxLength = 101;
       }),
     "candidate name maxLength bound",
@@ -368,7 +413,7 @@ test("candidate verifier rejects invalid schema and example bounds", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ components }) => {
+      mutateOpenApi(directory, ADMIN_FILE, ({ components }) => {
         components.parameters.Limit.schema.maximum = 101;
       }),
     "candidate limit maximum bound",
@@ -376,7 +421,7 @@ test("candidate verifier rejects invalid schema and example bounds", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ components }) => {
+      mutateOpenApi(directory, ADMIN_FILE, ({ components }) => {
         components.parameters.MinAgeHours.schema.maximum = 8761;
       }),
     "candidate minAgeHours maximum bound",
@@ -384,7 +429,7 @@ test("candidate verifier rejects invalid schema and example bounds", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ components }) => {
+      mutateOpenApi(directory, ADMIN_FILE, ({ components }) => {
         components.schemas.Workspace.properties.recentOrders.maxItems = 11;
       }),
     "candidate recentOrders maxItems bound",
@@ -392,7 +437,7 @@ test("candidate verifier rejects invalid schema and example bounds", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateJson(directory, "candidate-admin-organization-search.json", ({ request }) => {
+      mutateJson(directory, "example-admin-organization-search.json", ({ request }) => {
         request.name = "a";
       }),
     "candidate search name fixture bound",
@@ -400,7 +445,7 @@ test("candidate verifier rejects invalid schema and example bounds", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateJson(directory, "candidate-admin-work-queue-first.json", ({ request }) => {
+      mutateJson(directory, "example-admin-work-queue-first.json", ({ request }) => {
         request.limit = 101;
       }),
     "candidate queue limit fixture bound",
@@ -408,7 +453,7 @@ test("candidate verifier rejects invalid schema and example bounds", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateJson(directory, "candidate-admin-work-queue-first.json", ({ page }) => {
+      mutateJson(directory, "example-admin-work-queue-first.json", ({ page }) => {
         page.items[0].order.createdAt = "2026-11-25T19:00:00Z";
       }),
     "candidate queue age bound",
@@ -474,7 +519,7 @@ test("candidate verifier rejects invalid schema and example bounds", () => {
   ]) {
     expectCandidateRejected(
       (directory) =>
-        mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ components }) => {
+        mutateOpenApi(directory, ADMIN_FILE, ({ components }) => {
           mutateParameter(components.parameters);
         }),
       label,
@@ -483,7 +528,7 @@ test("candidate verifier rejects invalid schema and example bounds", () => {
   }
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ components }) => {
+      mutateOpenApi(directory, ADMIN_FILE, ({ components }) => {
         components.parameters.OrganizationName.schema.pattern = "\\S";
       }),
     "candidate OrganizationName trimmed pattern",
@@ -491,7 +536,7 @@ test("candidate verifier rejects invalid schema and example bounds", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateJson(directory, "candidate-admin-work-queue-first.json", ({ request }) => {
+      mutateJson(directory, "example-admin-work-queue-first.json", ({ request }) => {
         request.minAgeHours = 25;
         request.maxAgeHours = 24;
       }),
@@ -500,7 +545,7 @@ test("candidate verifier rejects invalid schema and example bounds", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ paths }) => {
+      mutateOpenApi(directory, ADMIN_FILE, ({ paths }) => {
         const operation = paths["/v1/admin/commerce/order-work-queue"].get;
         operation.description = operation.description.replace(
           "minAgeHours > maxAgeHours returns 400 invalid_request.",
@@ -512,7 +557,7 @@ test("candidate verifier rejects invalid schema and example bounds", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ components }) => {
+      mutateOpenApi(directory, ADMIN_FILE, ({ components }) => {
         delete components.schemas.OrderSummary.properties.createdAt.pattern;
       }),
     "candidate createdAt UTC Z pattern",
@@ -520,7 +565,7 @@ test("candidate verifier rejects invalid schema and example bounds", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateJson(directory, "candidate-admin-work-queue-first.json", ({ page }) => {
+      mutateJson(directory, "example-admin-work-queue-first.json", ({ page }) => {
         page.items[0].order.createdAt = "2026-11-23T20:15:00+01:00";
       }),
     "candidate queue offset createdAt rejected",
@@ -528,7 +573,7 @@ test("candidate verifier rejects invalid schema and example bounds", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ paths }) => {
+      mutateOpenApi(directory, ADMIN_FILE, ({ paths }) => {
         const operation = paths["/v1/admin/commerce/order-work-queue"].get;
         operation.description = operation.description.replace(
           "trusted admin issuer, immutable staff subject, ",
@@ -540,10 +585,10 @@ test("candidate verifier rejects invalid schema and example bounds", () => {
   );
 });
 
-test("candidate verifier rejects invalid status and failure examples", () => {
+test("Admin workspace verifier rejects invalid status and failure examples", () => {
   expectCandidateRejected(
     (directory) =>
-      mutateJson(directory, "candidate-admin-work-queue-outcomes.json", ({ page }) => {
+      mutateJson(directory, "example-admin-work-queue-outcomes.json", ({ page }) => {
         page.items[0].queueStatus = "paid_not_ready";
       }),
     "candidate pendingApproval misclassified",
@@ -551,7 +596,7 @@ test("candidate verifier rejects invalid status and failure examples", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateJson(directory, "candidate-admin-work-queue-outcomes.json", ({ page }) => {
+      mutateJson(directory, "example-admin-work-queue-outcomes.json", ({ page }) => {
         page.items[3].order.fulfillmentStatus = "verifying";
       }),
     "candidate terminal failure misclassified",
@@ -559,7 +604,7 @@ test("candidate verifier rejects invalid status and failure examples", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateJson(directory, "candidate-admin-work-queue-outcomes.json", ({ page }) => {
+      mutateJson(directory, "example-admin-work-queue-outcomes.json", ({ page }) => {
         page.items[0].order.status = "active";
       }),
     "candidate active order in queue",
@@ -567,7 +612,7 @@ test("candidate verifier rejects invalid status and failure examples", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateJson(directory, "candidate-admin-workspace-empty.json", ({ response }) => {
+      mutateJson(directory, "example-admin-workspace-empty.json", ({ response }) => {
         response.recentOrders.push({
           orderId: "c3d4e5f6-a7b8-4c9d-8e0f-2a3b4c5d6e7f",
           subscriptionId: null,
@@ -581,24 +626,19 @@ test("candidate verifier rejects invalid status and failure examples", () => {
   );
   expectCandidateRejected(
     (directory) => {
-      mutateJson(directory, "candidate-admin-organization-search.json", ({ page }) => {
+      mutateJson(directory, "example-admin-organization-search.json", ({ page }) => {
         page.items[1].displayName = "Example North";
       });
-      mutateOpenApiExample(
-        directory,
-        CANDIDATE_ADMIN_FILE,
-        "OrganizationSearchMixedCase",
-        ({ items }) => {
-          items[1].displayName = "Example North";
-        },
-      );
+      mutateOpenApiExample(directory, ADMIN_FILE, "OrganizationSearchMixedCase", ({ items }) => {
+        items[1].displayName = "Example North";
+      });
     },
     "candidate mixed-case search missing distinct names",
     /candidate search example must identify both Example North and Example South/u,
   );
   expectCandidateRejected(
     (directory) =>
-      mutateJson(directory, "candidate-admin-order-lookup-no-match.json", ({ response }) => {
+      mutateJson(directory, "example-admin-order-lookup-no-match.json", ({ response }) => {
         response.detail = "The order does not exist.\nException: internal details";
       }),
     "candidate unsanitized not_found detail",
@@ -606,7 +646,7 @@ test("candidate verifier rejects invalid status and failure examples", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateJson(directory, "candidate-admin-order-lookup-no-match.json", ({ response }) => {
+      mutateJson(directory, "example-admin-order-lookup-no-match.json", ({ response }) => {
         response.detail =
           "The order c3d4e5f6-a7b8-4c9d-8e0f-2a3b4c5d6e7f is not visible to this principal.";
       }),
@@ -615,7 +655,7 @@ test("candidate verifier rejects invalid status and failure examples", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApiExample(directory, CANDIDATE_ADMIN_FILE, "NotFoundProblem", (problem) => {
+      mutateOpenApiExample(directory, ADMIN_FILE, "NotFoundProblem", (problem) => {
         problem.orderId = "c3d4e5f6-a7b8-4c9d-8e0f-2a3b4c5d6e7f";
       }),
     "candidate Problem example extension field",
@@ -623,7 +663,7 @@ test("candidate verifier rejects invalid status and failure examples", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApiExample(directory, CANDIDATE_ADMIN_FILE, "NotFoundProblem", (problem) => {
+      mutateOpenApiExample(directory, ADMIN_FILE, "NotFoundProblem", (problem) => {
         problem.type = "https://orders.internal.teck.cloud/problems/not-found";
       }),
     "candidate Problem example internal diagnostic type URL",
@@ -631,7 +671,7 @@ test("candidate verifier rejects invalid status and failure examples", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApiExample(directory, CANDIDATE_ADMIN_FILE, "InvalidRequestProblem", (problem) => {
+      mutateOpenApiExample(directory, ADMIN_FILE, "InvalidRequestProblem", (problem) => {
         problem.instance = "https://orders.internal.teck.cloud/v1/admin/commerce/organizations";
       }),
     "candidate Problem example internal diagnostic instance URL",
@@ -639,15 +679,15 @@ test("candidate verifier rejects invalid status and failure examples", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateJson(directory, "candidate-admin-problems.json", ({ examples }) => {
+      mutateJson(directory, "example-problems.json", ({ examples }) => {
         examples[3].tenantId = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
       }),
-    "candidate problem catalog extension field",
-    /candidate problem catalog not_found must not include unexpected Problem extension field "tenantId"/u,
+    "problem catalog extension field",
+    /problem catalog not_found must not include unexpected Problem extension field "tenantId"/u,
   );
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ components }) => {
+      mutateOpenApi(directory, ADMIN_FILE, ({ components }) => {
         components.examples.InvalidRequestProblem.value.status = 403;
       }),
     "candidate mounted Problem status mismatch",
@@ -655,18 +695,18 @@ test("candidate verifier rejects invalid status and failure examples", () => {
   );
   expectCandidateRejected(
     (directory) =>
-      mutateOpenApi(directory, CANDIDATE_ADMIN_FILE, ({ components }) => {
+      mutateOpenApi(directory, ADMIN_FILE, ({ components }) => {
         components.schemas.Problem.additionalProperties = false;
       }),
-    "candidate Problem schema drift",
-    /candidate Problem must match live admin Problem schema exactly/u,
+    "Problem schema drift",
+    /admin Problem schema must retain additionalProperties true/u,
   );
 });
 
-test("candidate verifier rejects invalid continuation and ordering examples", () => {
+test("Admin workspace verifier rejects invalid continuation and ordering examples", () => {
   expectCandidateRejected(
     (directory) =>
-      mutateJson(directory, "candidate-admin-work-queue-next.json", ({ request }) => {
+      mutateJson(directory, "example-admin-work-queue-next.json", ({ request }) => {
         request.cursor = "cursor_wrong";
       }),
     "candidate continuation cursor mismatch",
@@ -674,7 +714,7 @@ test("candidate verifier rejects invalid continuation and ordering examples", ()
   );
   expectCandidateRejected(
     (directory) =>
-      mutateJson(directory, "candidate-admin-work-queue-next.json", (fixture) => {
+      mutateJson(directory, "example-admin-work-queue-next.json", (fixture) => {
         fixture.pageClock = "2026-11-25T20:31:00Z";
       }),
     "candidate continuation clock change",
@@ -682,7 +722,7 @@ test("candidate verifier rejects invalid continuation and ordering examples", ()
   );
   expectCandidateRejected(
     (directory) =>
-      mutateJson(directory, "candidate-admin-work-queue-outcomes.json", ({ page }) => {
+      mutateJson(directory, "example-admin-work-queue-outcomes.json", ({ page }) => {
         const [first, second] = page.items;
         page.items[0] = second;
         page.items[1] = first;
@@ -703,10 +743,10 @@ test("candidate verifier rejects invalid continuation and ordering examples", ()
         older.order.createdAt = "2026-11-23T19:15:00.000000001Z";
         newer.order.createdAt = "2026-11-23T19:15:00.000000002Z";
       };
-      mutateJson(directory, "candidate-admin-work-queue-outcomes.json", ({ page }) =>
+      mutateJson(directory, "example-admin-work-queue-outcomes.json", ({ page }) =>
         applySubMillisecondTimestamps(page.items),
       );
-      mutateOpenApiExample(directory, CANDIDATE_ADMIN_FILE, "AdminWorkQueueOutcomes", ({ items }) =>
+      mutateOpenApiExample(directory, ADMIN_FILE, "AdminWorkQueueOutcomes", ({ items }) =>
         applySubMillisecondTimestamps(items),
       );
     },
@@ -748,56 +788,51 @@ test("candidate verifier rejects invalid continuation and ordering examples", ()
       };
       mutateJson(
         subMillisecondContract.root,
-        "candidate-admin-work-queue-outcomes.json",
+        "example-admin-work-queue-outcomes.json",
         ({ page }) => arrangeOutcomesByTimestamp(page.items),
       );
       mutateOpenApiExample(
         subMillisecondContract.root,
-        CANDIDATE_ADMIN_FILE,
+        ADMIN_FILE,
         "AdminWorkQueueOutcomes",
         ({ items }) => arrangeOutcomesByTimestamp(items),
       );
-      mutateJson(
-        subMillisecondContract.root,
-        "candidate-admin-work-queue-first.json",
-        ({ page }) => {
-          page.items[0].order = { ...newerOrder };
-        },
-      );
+      mutateJson(subMillisecondContract.root, "example-admin-work-queue-first.json", ({ page }) => {
+        page.items[0].order = { ...newerOrder };
+      });
       mutateOpenApiExample(
         subMillisecondContract.root,
-        CANDIDATE_ADMIN_FILE,
+        ADMIN_FILE,
         "AdminWorkQueueFirstPage",
         ({ items }) => {
           items[0].order = { ...newerOrder };
         },
       );
-      mutateJson(
-        subMillisecondContract.root,
-        "candidate-admin-work-queue-next.json",
-        ({ page }) => {
-          page.items[0].order = { ...olderOrder };
-        },
-      );
+      mutateJson(subMillisecondContract.root, "example-admin-work-queue-next.json", ({ page }) => {
+        page.items[0].order = { ...olderOrder };
+      });
       mutateOpenApiExample(
         subMillisecondContract.root,
-        CANDIDATE_ADMIN_FILE,
+        ADMIN_FILE,
         "AdminWorkQueueNextPage",
         ({ items }) => {
           items[0].order = { ...olderOrder };
         },
       );
-      assert.deepEqual(
-        verifyCommerceAdminWorkspaceCandidate({ root: subMillisecondContract.root }),
-        { operations: 4, schemas: 11, examples: 12, fixtures: 9, errors: 5 },
-      );
+      assert.deepEqual(verifyCommerceAdminWorkspace({ root: subMillisecondContract.root }), {
+        operations: 4,
+        schemas: 11,
+        examples: 12,
+        fixtures: 8,
+        errors: 5,
+      });
     } finally {
       subMillisecondContract.cleanup();
     }
   }
   expectCandidateRejected(
     (directory) =>
-      mutateJson(directory, "candidate-admin-order-lookup-no-match.json", ({ cases }) => {
+      mutateJson(directory, "example-admin-order-lookup-no-match.json", ({ cases }) => {
         const unknown = cases.find(({ condition }) => condition === "unknown");
         unknown.orderId = "c3d4e5f6-a7b8-4c9d-8e0f-2a3b4c5d6e7f";
       }),
@@ -806,7 +841,7 @@ test("candidate verifier rejects invalid continuation and ordering examples", ()
   );
   expectCandidateRejected(
     (directory) =>
-      mutateJson(directory, "candidate-admin-order-lookup-no-match.json", ({ cases }) => {
+      mutateJson(directory, "example-admin-order-lookup-no-match.json", ({ cases }) => {
         const scoped = cases.find(({ condition }) => condition === "out_of_scope");
         scoped.orderId = "f7a8b9c0-d1e2-4f3a-8b4c-5d6e7f8091a2";
       }),
@@ -815,7 +850,7 @@ test("candidate verifier rejects invalid continuation and ordering examples", ()
   );
   expectCandidateRejected(
     (directory) =>
-      mutateJson(directory, "candidate-admin-order-lookup-no-match.json", ({ cases }) => {
+      mutateJson(directory, "example-admin-order-lookup-no-match.json", ({ cases }) => {
         const scoped = cases.find(({ condition }) => condition === "out_of_scope");
         scoped.authorizedTenantIds.push("a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d");
       }),
@@ -824,8 +859,8 @@ test("candidate verifier rejects invalid continuation and ordering examples", ()
   );
   expectCandidateRejected(
     (directory) =>
-      fs.rmSync(path.join(directory, "examples/v1/candidate-admin-workspace-empty.json")),
+      fs.rmSync(path.join(directory, "examples/v1/example-admin-workspace-empty.json")),
     "candidate missing fixture",
-    /missing \["candidate-admin-workspace-empty\.json"\]/u,
+    /missing \["example-admin-workspace-empty\.json"\]/u,
   );
 });

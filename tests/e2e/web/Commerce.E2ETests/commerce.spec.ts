@@ -391,8 +391,9 @@ for (const tier of ["shared", "dedicated"] as const) {
         await expect(viewer.getByText(order)).toHaveCount(0);
         await viewer.goto(`${run.admin}/orders/${run.tenants[other]}/${order}`);
         await expect(
-          viewer.getByText("This order is not available for the selected tenant."),
+          viewer.getByText("You do not have permission to view this commerce data."),
         ).toBeVisible();
+        await expect(viewer.getByText(order)).toHaveCount(0);
         await expect(button(viewer, "Approve")).toHaveCount(0);
         await viewer.goto(`${run.admin}/orders`);
         await viewer.getByLabel("Organization name").fill(other);

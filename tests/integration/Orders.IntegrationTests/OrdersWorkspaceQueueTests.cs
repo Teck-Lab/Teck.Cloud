@@ -22,7 +22,7 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
     {
         var ct = TestContext.Current.CancellationToken;
         var clock = new MutableClock(DateTimeOffset.UtcNow.AddMinutes(2));
-        await using var harness = await OrdersHarness.StartWithClockAsync(keycloak, clock, ct, databases).ConfigureAwait(true);
+        await using var harness = await OrdersHarness.StartWithClockAsync(keycloak, clock, ct, databases, backgroundWorkers: false).ConfigureAwait(true);
         using var http = harness.Http();
         var template = await CreateOrderAsync(harness, http, ct).ConfigureAwait(true);
         var templateCreatedAt = DateTimeOffset.Parse(
@@ -40,7 +40,7 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
             recentIds.Add(await CloneOrderAsync(harness, template.OrderId, keycloak.TenantOneId, id: null, templateCreatedAt.AddMinutes(-index), ct).ConfigureAwait(true));
         }
 
-        var staff = await FixedBearerAsync(harness, keycloak.StaffFull, ct).ConfigureAwait(true);
+        var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
         var (search, searchWork) = await harness.Store.ObserveHttpAsync(http, staff, "/v1/admin/commerce/organizations?name=CoMmErCe%20TeNaNt", body: null, ct).ConfigureAwait(true);
         search.Status.ShouldBe(HttpStatusCode.OK, search.Body);
         var searchItems = search.Json()["items"]!.AsArray();
@@ -105,7 +105,7 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         lookupTwo.Json()["tenantId"]!.GetValue<string>().ShouldBe(tenantTwo);
 
         _ = await CommerceStaffGrants.RevokeAsync(connection, issuer, keycloak.StaffFull.SubjectId, keycloak.TenantTwoId, CommerceAuth.OrdersReadPermission, ct).ConfigureAwait(true);
-        var oneTenant = await FixedBearerAsync(harness, keycloak.StaffFull, ct).ConfigureAwait(true);
+        var oneTenant = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
         var singleSearch = await http.GetAsync("/v1/admin/commerce/organizations?name=Commerce", oneTenant, ct).ConfigureAwait(true);
         singleSearch.Status.ShouldBe(HttpStatusCode.OK, singleSearch.Body);
         singleSearch.Json()["items"]!.AsArray().Select(item => item!["tenantId"]!.GetValue<string>()).ShouldBe([tenantOne]);
@@ -129,7 +129,7 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         {
             _ = await CommerceStaffGrants.GrantAsync(connection, issuer, keycloak.StaffFull.SubjectId, disabled, CommerceAuth.OrdersReadPermission, ct).ConfigureAwait(true);
             _ = await CommerceStaffGrants.GrantAsync(connection, issuer, keycloak.StaffFull.SubjectId, keycloak.TenantTwoId, CommerceAuth.OrdersReadPermission, ct).ConfigureAwait(true);
-            var afterDisabled = await FixedBearerAsync(harness, keycloak.StaffFull, ct).ConfigureAwait(true);
+            var afterDisabled = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
             var disabledSearch = await http.GetAsync("/v1/admin/commerce/organizations?name=Disabled", afterDisabled, ct).ConfigureAwait(true);
             disabledSearch.Status.ShouldBe(HttpStatusCode.OK, disabledSearch.Body);
             disabledSearch.Json()["items"]!.AsArray().ShouldBeEmpty();
@@ -150,7 +150,7 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
     {
         var ct = TestContext.Current.CancellationToken;
         var clock = new MutableClock(DateTimeOffset.UtcNow.AddMinutes(2));
-        await using var harness = await OrdersHarness.StartWithClockAsync(keycloak, clock, ct, databases).ConfigureAwait(true);
+        await using var harness = await OrdersHarness.StartWithClockAsync(keycloak, clock, ct, databases, backgroundWorkers: false).ConfigureAwait(true);
         using var http = harness.Http();
         var template = await CreateOrderAsync(harness, http, ct).ConfigureAwait(true);
         var connection = harness.Postgres.Orders.ConnectionString;
@@ -189,7 +189,7 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         _ = await Db.ExecuteAsync(connection, """UPDATE orders."Orders" SET "PaymentStatus" = 1, "PaidThrough" = NULL WHERE "Id" = $1""", ct, unpaid).ConfigureAwait(true);
         _ = await Db.ExecuteAsync(connection, """UPDATE orders."Orders" SET "ApprovalStatus" = 2 WHERE "Id" IN ($1, $2)""", ct, tieThree, tieFour).ConfigureAwait(true);
 
-        var staff = await FixedBearerAsync(harness, keycloak.StaffFull, ct).ConfigureAwait(true);
+        var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
         var activeDetail = await http.GetAsync(OrdersFlow.AdminPath(keycloak.TenantOneId, active), staff, ct).ConfigureAwait(true);
         activeDetail.Status.ShouldBe(HttpStatusCode.OK, activeDetail.Body);
         activeDetail.Json()["status"]!.GetValue<string>().ShouldBe("active", activeDetail.Body);
@@ -302,7 +302,7 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
             badCursor.Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
         }
 
-        var readOnly = await FixedBearerAsync(harness, keycloak.StaffReadOnly, ct).ConfigureAwait(true);
+        var readOnly = await harness.AdminTokenAsync(keycloak.StaffReadOnly, ct).ConfigureAwait(true);
         var crossSubject = await http.GetAsync("/v1/admin/commerce/organizations?name=Commerce&limit=1&cursor=" + Uri.EscapeDataString(searchCursor), readOnly, ct).ConfigureAwait(true);
         crossSubject.Status.ShouldBe(HttpStatusCode.BadRequest, crossSubject.Body);
         crossSubject.Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
@@ -334,7 +334,7 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
     {
         var ct = TestContext.Current.CancellationToken;
         var clock = new MutableClock(DateTimeOffset.UtcNow.AddMinutes(2));
-        await using var harness = await OrdersHarness.StartWithClockAsync(keycloak, clock, ct, databases).ConfigureAwait(true);
+        await using var harness = await OrdersHarness.StartWithClockAsync(keycloak, clock, ct, databases, backgroundWorkers: false).ConfigureAwait(true);
         using var http = harness.Http();
         var template = await CreateOrderAsync(harness, http, ct).ConfigureAwait(true);
         var primary = harness.Postgres.Orders;
@@ -347,7 +347,7 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
             CommandTimeout = 1,
         }.ConnectionString;
         await harness.RestartOrdersWithReadConnectionAsync(broken, ct).ConfigureAwait(true);
-        var staff = await FixedBearerAsync(harness, keycloak.StaffFull, ct).ConfigureAwait(true);
+        var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
         var tenantOne = keycloak.TenantOneId.ToString("D");
         var tenantTwo = keycloak.TenantTwoId.ToString("D");
 
@@ -393,13 +393,6 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
     {
         var customer = await harness.CustomerTokenAsync(harness.Keycloak.CustomerA, ct).ConfigureAwait(true);
         return await OrdersFlow.CreatePayableOrderAsync(harness, http, customer, CommerceTestConfiguration.SharedOfferId, [], ct).ConfigureAwait(true);
-    }
-
-    private static async Task<HttpBearer> FixedBearerAsync(OrdersHarness harness, StaffAccount account, CancellationToken ct)
-    {
-        var bearer = await harness.AdminTokenAsync(account, ct).ConfigureAwait(true);
-        var token = await bearer.IssueAsync(ct).ConfigureAwait(true);
-        return new HttpBearer(_ => Task.FromResult(token));
     }
 
     private static async Task<Guid> CloneOrderAsync(

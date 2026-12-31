@@ -7,7 +7,8 @@ info:
     tenant-scoped operation targets exactly one tenant named in the route and
     requires its own staff permission. The three bounded discovery operations
     (/organizations, /order-lookup/{orderId} and /order-work-queue) are the
-    documented exception: they accept no tenant hint and resolve only active
+    bounded discovery exception to the one-tenant route rule: they accept no
+    tenant hint and resolve only active
     customer organizations explicitly assigned to the authenticated staff
     principal. Every staff route requires an explicit Orders-owned primary staff
     grant keyed by exact trusted admin issuer, immutable staff subject, canonical
@@ -24,6 +25,27 @@ info:
     deletion, payment override or readiness override operation; fulfillment
     readiness is derived from internal verification of recorded placement
     evidence.
+
+    Search and queue limits default to 25 and allow 1-100; nextCursor is null
+    at the end. Continuations are opaque, expiring, and bound to the exact
+    operation, trusted admin issuer, immutable staff subject, effective grant
+    scope, normalized query or filters and page size, plus the name sort
+    position for search and the order position and first-page reference clock
+    for the queue; an altered, expired, cross-operation, cross-issuer,
+    cross-subject or cross-scope cursor returns 400 invalid_request. Queue and
+    recent orders sort by immutable UTC createdAt descending, then orderId
+    ascending; timestamps are RFC 3339 UTC ending in Z. Queue age is elapsed
+    whole hours from UTC createdAt at first-page time; optional integer bounds
+    are inclusive from 0 to 8760, and minAgeHours <= maxAgeHours is required
+    (minAgeHours > maxAgeHours returns 400 invalid_request). Null means
+    unavailable and is not guessed. There is no audit, license payload,
+    provider or evidence identifier, or actor data in summary rows; workspace
+    and queue rows link to the existing order detail for decisions. Failures use
+    the existing Problem Details codes 400 invalid_request, 401 unauthenticated,
+    403 forbidden, 404 not_found for exact lookup, and 503
+    dependency_unavailable, with bounded sanitized details. These GET
+    operations add no approval controls, payment overrides, forced readiness,
+    impersonation or write semantics.
 
     The bearer credential is a commerce-admin-realm access token issued to the
     admin web client. The admin edge validates the configured issuer, signature,

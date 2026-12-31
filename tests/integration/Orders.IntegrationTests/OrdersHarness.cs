@@ -12,8 +12,14 @@ namespace Orders.IntegrationTests;
 /// <param name="keycloak">The shared disposable identity provider.</param>
 /// <param name="suite">Optional servers for private per-test databases, cache and queues.</param>
 /// <param name="clock">Optional fixed application clock for deterministic discovery assertions.</param>
-internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, OrdersDatabaseFixture? suite, TimeProvider? clock) : IAsyncDisposable
+/// <param name="backgroundWorkers">Whether the placement probe worker scans on its normal short interval.</param>
+internal sealed class OrdersHarness(
+    CommerceKeycloakFixture keycloak,
+    OrdersDatabaseFixture? suite,
+    TimeProvider? clock,
+    bool backgroundWorkers = true) : IAsyncDisposable
 {
+    private readonly bool _backgroundWorkers = backgroundWorkers;
     private readonly TimeProvider? _clock = clock;
     private OwnedLoopbackListener? _grpc;
     private OwnedLoopbackListener? _http;
@@ -66,15 +72,17 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, OrdersData
     internal static Task<OrdersHarness> StartAsync(
         CommerceKeycloakFixture keycloak,
         CancellationToken cancellationToken,
-        OrdersDatabaseFixture? suite = null) =>
-        StartCoreAsync(keycloak, suite, clock: null, cancellationToken);
+        OrdersDatabaseFixture? suite = null,
+        bool backgroundWorkers = true) =>
+        StartCoreAsync(keycloak, suite, clock: null, backgroundWorkers, cancellationToken);
 
     internal static Task<OrdersHarness> StartWithClockAsync(
         CommerceKeycloakFixture keycloak,
         TimeProvider clock,
         CancellationToken cancellationToken,
-        OrdersDatabaseFixture? suite = null) =>
-        StartCoreAsync(keycloak, suite, clock, cancellationToken);
+        OrdersDatabaseFixture? suite = null,
+        bool backgroundWorkers = true) =>
+        StartCoreAsync(keycloak, suite, clock, backgroundWorkers, cancellationToken);
 
     internal static Task MigrateAsync(CommercePostgresFixture postgres, CancellationToken cancellationToken) => OrdersHostApi.MigrateAsync(
         [
@@ -90,7 +98,9 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, OrdersData
     [
         .. CommerceTestConfiguration.Orders(
             Keycloak, Postgres, Rabbit, Redis, Stripe, OrdersAddress, OrdersHttpAddress, LicensingAddress, ordersReadConnection),
-        "--CommerceOrders:Probe:ScanIntervalSeconds=1",
+        CommerceTestConfiguration.Argument(
+            "CommerceOrders:Probe:ScanIntervalSeconds",
+            (_backgroundWorkers ? 1 : 3600).ToString(CultureInfo.InvariantCulture)),
     ];
 
     internal CommerceHttp Http() => new(OrdersHttpAddress);
@@ -144,9 +154,10 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, OrdersData
         CommerceKeycloakFixture keycloak,
         OrdersDatabaseFixture? suite,
         TimeProvider? clock,
+        bool backgroundWorkers,
         CancellationToken cancellationToken)
     {
-        var harness = new OrdersHarness(keycloak, suite, clock);
+        var harness = new OrdersHarness(keycloak, suite, clock, backgroundWorkers);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();

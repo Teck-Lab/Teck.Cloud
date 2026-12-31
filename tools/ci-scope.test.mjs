@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import test from "node:test";
 import kind from "../tests/e2e/kubernetes/Kind.E2ETests/project.json" with { type: "json" };
 import { affectedTests, selectLanes, uncertainDeletion } from "./ci-scope.mjs";
@@ -274,23 +273,6 @@ test("preview scripts, tooling tests and prose do not start backend or identity 
     assert.equal(plan.toolingOnly, false);
     assert.equal(plan.backend, false);
   }
-});
-
-test("candidate contracts select their transport without selecting backend consumers", () => {
-  const files = [
-    "contracts/commerce/http/v1/admin-workspace.candidate.openapi.yaml",
-    "contracts/commerce/examples/v1/candidate-admin-workspace-empty.json",
-  ];
-  const projects = JSON.parse(
-    execFileSync(
-      "bun",
-      ["run", "nx", "show", "projects", "--affected", "--json", `--files=${files.join(",")}`],
-      { encoding: "utf8" },
-    ),
-  );
-  assert.deepEqual(projects.filter((name) => name !== "teck-cloud").sort(), [
-    "commerce-contracts-http",
-  ]);
 });
 
 const unit = "tests/unit/Core/Core.csproj";

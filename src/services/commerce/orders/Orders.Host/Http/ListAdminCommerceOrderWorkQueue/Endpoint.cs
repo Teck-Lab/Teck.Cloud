@@ -49,6 +49,6 @@ public sealed class ListAdminCommerceOrderWorkQueueEndpoint(ListAdminOrderWorkQu
             return;
         }
 
-        _ = await Send.OkAsync(StaffWorkspaceMapper.ToResponse(result.Value), ct).ConfigureAwait(false);
+        _ = await Send.OkAsync(StaffWorkspaceResponseProjection.ToResponse(result.Value), ct).ConfigureAwait(false);
     }
 }

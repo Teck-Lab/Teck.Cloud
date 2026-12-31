@@ -3,7 +3,7 @@ using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 namespace Teck.Cloud.Commerce.Orders.Host.Http.Common;
 
 /// <summary>Projects bounded staff workspace contracts into generated HTTP response models.</summary>
-internal static class StaffWorkspaceMapper
+internal static class StaffWorkspaceResponseProjection
 {
     internal static OrganizationResponse ToResponse(OrganizationDto organization)
     {
