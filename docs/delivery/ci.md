@@ -58,17 +58,24 @@ target. The queue applies only to `main`.
 
 ### Integration branches
 
-For child and prerequisite PRs into `integration/*`, the authorized publisher
-may request **squash auto-merge** while required CI is pending. Verify the
-target, independent approval on the exact head, acceptance and absence of
-holds first. Require live rules enforcing both required checks, at least
-one approval and dismissal of stale approvals. If any protection is missing,
-wait for green CI and use the reviewed squash procedure instead.
+For child and prerequisite PRs into `integration/*`, the assigned publisher
+may request **squash auto-merge** while required CI is pending only with
+explicit authorization for that PR. Verify the target, independent approval
+on the exact head, acceptance and absence of holds. Require live rules
+enforcing both required checks, at least one approval and dismissal of
+stale approvals.
 
 Supply the approved head SHA with the request. This guards submission only.
-Cancel pending auto-merge before changing the branch, retargeting or placing
-a hold. Renew review and checks after any head or target change. If checks
-are already green and no request is active, squash the approved head directly.
+GitHub dismisses stale approvals based on the diff and cannot enforce an
+external hold. Use early auto-merge only when everyone routes every head
+update (even with an identical diff), retarget and new hold through the
+publisher. The publisher must cancel the request and confirm the PR remains
+open with auto-merge off before the change takes effect. Renew review and
+checks after any head or target change.
+
+If any safeguard or this coordination is unavailable, wait for green CI.
+Once CI passes, verify the live target, approval, acceptance and holds again.
+If no request is active, squash using the approved SHA as the expected head.
 
 ### Queue for main
 
