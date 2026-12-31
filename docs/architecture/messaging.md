@@ -164,7 +164,15 @@ workflows must define retries, outcomes and compensation explicitly.
 
 Tenant scope must survive local translation, outbox/inbox persistence, retries and
 background handling. Validate it before resolving tenant-sensitive persistence;
-follow [multi-tenancy](multi-tenancy.md).
+follow [multi-tenancy](multi-tenancy.md). Tenant-bound consumer middleware also
+runs before Application validation and handler work: missing, inactive or
+mismatched scope is a permanent failure, never an ordinary InvalidOperationException
+to be retried. Validate deterministic event grammar in the consuming Application
+feature; permanent validation and scope failures dead-letter immediately while
+only typed transient dependency failures use a finite retry policy. Select durable
+Wolverine dead-letter storage explicitly for the listener and prove failed
+attempts leave committed state and success events unchanged. See
+[validation boundaries](../development/validation.md#broker-consumers).
 
 ## Synchronous gRPC contracts
 

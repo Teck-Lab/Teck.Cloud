@@ -15,7 +15,7 @@ Before designing tests, read the relevant tests guidance below.
 | Service slices, endpoints and domain models | [services](src/services/AGENTS.md) and [layout](docs/architecture/service-structure.md#layout) |
 | YARP routes and gateway operations          | [gateways](src/services/gateway/AGENTS.md)                                                     |
 | Database schema changes                     | [Generate EF migrations and provision Wolverine](docs/development/database-migrations.md)      |
-| Validation and public errors                | [HTTP and message validation](docs/development/validation.md)                                  |
+| Validation and public problems              | [Validation boundaries and failure translation](docs/development/validation.md)                |
 | Versioned API, RPC and event contracts      | [contracts](contracts/AGENTS.md)                                                               |
 | Shared .NET contracts and adapters          | [shared](src/shared/AGENTS.md), then the project's AGENTS.md                                   |
 | Web/mobile applications                     | [apps](src/apps/AGENTS.md)                                                                     |
@@ -90,7 +90,8 @@ Before designing tests, read the relevant tests guidance below.
   Use Multica managed Git only for an assigned child branch targeting the
   recorded integration branch when branch rules permit. Use GitHub App MCP for
   PRs, parent and standalone publication, and approved child squash merges at
-  the reviewed SHA. For Product delivery in this repository, only assigned
+  the reviewed SHA. Follow the [integration branch rules](docs/delivery/ci.md#integration-branches)
+  for squash auto-merge while CI runs. For Product delivery, only assigned
   Coordination may enqueue an accepted final or standalone PR to `main`
   through GitHub App MCP. Require independent approval on the exact head,
   passing required checks and no outstanding hold. Within approved scope
