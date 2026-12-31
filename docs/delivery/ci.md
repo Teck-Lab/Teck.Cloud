@@ -54,7 +54,23 @@ enter the merge queue where applicable.
 
 The `main` ruleset requires GitHub's merge queue, configured for one PR at a
 time with squash and all checks green. Check the live rules on the actual
-target. Child PRs into `integration/*` keep their reviewed squash flow.
+target. The queue applies only to `main`.
+
+### Integration branches
+
+For child and prerequisite PRs into `integration/*`, the authorized publisher
+may request **squash auto-merge** while required CI is pending. Verify the
+target, independent approval on the exact head, acceptance and absence of
+holds first. Require live rules enforcing both required checks, at least
+one approval and dismissal of stale approvals. If any protection is missing,
+wait for green CI and use the reviewed squash procedure instead.
+
+Supply the approved head SHA with the request. This guards submission only.
+Cancel pending auto-merge before changing the branch, retargeting or placing
+a hold. Renew review and checks after any head or target change. If checks
+are already green and no request is active, squash the approved head directly.
+
+### Queue for main
 
 Bind approval to the repository, PR number, target branch and full PR head SHA.
 If only the tip of `main` advances, keep working. Let the queue combine the
