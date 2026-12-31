@@ -66,7 +66,10 @@ Before designing tests, read the relevant tests guidance below.
 - Locally and on remote workers, run only affected unit, service integration
   and frontend unit/component tests. Select [focused Nx targets](tests/AGENTS.md)
   against the actual target branch. Keep required builds, lint, formatting,
-  security, contract and OpenSpec checks and Git hooks.
+  security and Git hooks. Run local contract and OpenSpec checks when their
+  inputs or tooling change or when explicitly required. CI retains its own
+  selection. For a compatible manifest and lockfile fix follow
+  [dependency repairs](docs/delivery/ci.md#dependency-repairs).
 - Start RED/GREEN at the [smallest real boundary](docs/testing/strategy.md).
   Add or update tests for behavior that requires assembled or deployed proof.
   Leave other suites to [CI](docs/delivery/ci.md), including architecture,
@@ -82,6 +85,8 @@ Before designing tests, read the relevant tests guidance below.
 
 - **Multica agents** use `teck-agent[bot]` on both local and remote runtimes.
   Never use personal credentials or fall back to a developer's GitHub login.
+  The [assigned child writer](docs/delivery/ci.md#integration-pr-ownership)
+  handles preview, requests independent review and fixes CI failures.
   Use Multica managed Git only for an assigned child branch targeting the
   recorded integration branch when branch rules permit. Use GitHub App MCP for
   PRs, parent and standalone publication, and approved child squash merges at
