@@ -43,14 +43,15 @@ dotnet test --project tests/architecture/Commerce.ArchitectureTests
 The [architecture checks](../../tests/architecture/Commerce.ArchitectureTests/MigrationTests.cs)
 run in affected CI. They require a snapshot pointing to the latest ID, model metadata for every migration,
 no pending model changes and no Wolverine tables in EF target models.
+They reject raw SQL operations in both directions of every migration.
 The compiled migration IDs must match the migration and designer files in
 `Database/Migrations` even if a change touches files outside that directory.
 
 For migration changes the fast CI job compares the checkout to the target branch.
-Existing migrations and designers are immutable, including legacy data repairs.
+When adopting the clean baseline, CI verifies every source against EF.
+Subsequent changes must leave existing migrations and designers untouched.
 The [source check](../../tests/architecture/Commerce.ArchitectureTests/MigrationSourceTests.cs)
-rejects custom SQL operations in either direction and uses the EF provider
-to regenerate new operations, designers and the snapshot
+uses the EF provider to regenerate new operations, designers and the snapshot
 offline and compares the C# source after normalizing line endings. Register each
 new service write context in that check. Include upgrade and repeat-run
 coverage for changed persistence behavior.
@@ -75,7 +76,9 @@ default privileges as that owner in the business and messaging schemas so the
 runtime can read and write future tables and use their sequences. Keep schema
 creation, table ownership and EF history writes out of runtime privileges.
 PostgreSQL enforces access. The Host does not maintain a list of migration IDs
-for authorization. Keep each complete connection string scoped to its service.
+for authorization or infer ownership from other schemas. Keep each complete
+connection string scoped to its service. Keep the configured messaging schema
+stable. Changing it can strand existing messages in the previous schema.
 
 | Service   | Primary configuration               | Messaging schema                                                            |
 | --------- | ----------------------------------- | --------------------------------------------------------------------------- |
@@ -99,15 +102,13 @@ for this deployment step. It covers only the business schema.
 
 ## Existing databases and recovery
 
-The transition from the hand-written migrations preserves their business IDs
-and checkout data repairs. Earlier messaging compatibility entries may remain
-in history. No new messaging entry is written. The generated Orders migration
-`AlignOrdersWriteModel` renames existing indexes, adds the audit foreign-key
-index and applies the configured string limits to legacy text columns. Review
-the generated SQL and check existing values against those limits before rollout.
-Allow for PostgreSQL table locks. If a value is too long, the migration fails
-and rolls back. Resolve the data with its owner before retrying. Never silently
-truncate data, drop the database or rewrite migration history.
+Orders and Licensing each start from a single EF-generated initial migration.
+Databases created with the earlier pre-production history cannot upgrade in
+place. For local development, create fresh Orders and Licensing databases with
+the same scoped roles and run each service's migration job. Retire old disposable
+databases only after confirming their contents are no longer needed. Never clear
+EF history on a populated database. The reset does not affect Keycloak or web
+authentication databases.
 
 EF and Wolverine commit separately. If either fails, stop rollout, inspect
 the failure and rerun the migration job after correction. Verify history,

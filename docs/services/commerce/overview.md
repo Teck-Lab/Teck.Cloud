@@ -46,9 +46,10 @@ currency, display name, current catalog or Stripe.
 
 Rollout gates:
 
-1. Run the ordinary Orders migrator on the owning primary. The additive nullable
-   column has no default and keeps prior writers compatible during the expand
-   window.
+1. Run the ordinary Orders migrator on the owning primary. The initial Orders
+   schema includes the nullable family column without a default. See the
+   [database reset instructions](../../development/database-migrations.md#existing-databases-and-recovery)
+   for databases created before this baseline.
 2. Let the independent Orders read replica replay the schema before serving the
    new read-model projection.
 3. Applying the column is not the start of guaranteed capture. Before declaring
@@ -64,9 +65,9 @@ Rollback gates:
 
 - Revert UI and edge exposure first, then mark capture inactive before
   re-admitting an old checkout writer.
-- Retain the additive column, saved families and the current compatible migrator.
-  Do not run an old migrator against expanded history (the messaging migration
-  rejects unknown migration IDs), roll back live DDL, or rewrite transactions.
+- Retain the family column, saved families and the current compatible migrator.
+  Wolverine manages message storage independently of EF history. Preserve
+  both stores and avoid rolling back live DDL or rewriting transactions.
 - If migration fails, roll forward and repeat the writer-drain gate on redeploy.
   Old-writer orders made before activation or during rollback remain legacy null
   rows and follow the same provenance rule.

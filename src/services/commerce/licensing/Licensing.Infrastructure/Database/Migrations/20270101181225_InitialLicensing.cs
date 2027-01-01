@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Teck.Cloud.Commerce.Licensing.Infrastructure.Database.Migrations;
 
 /// <inheritdoc />
-public partial class _20261127120000_InitialLicensing : Migration
+public partial class _20270101181225_InitialLicensing : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

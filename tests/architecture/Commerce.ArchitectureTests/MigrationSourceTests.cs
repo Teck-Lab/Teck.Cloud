@@ -5,7 +5,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Design;
-using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.Extensions.DependencyInjection;
 using Teck.Cloud.Commerce.Licensing.Infrastructure.Database;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
@@ -77,9 +76,6 @@ public sealed class MigrationSourceTests
             var current = target.GetRelationalModel();
             var up = differ.GetDifferences(previous, current);
             var down = differ.GetDifferences(current, previous);
-            var migration = assembly.CreateMigration(type, context.Database.ProviderName!);
-            Assert.DoesNotContain(migration.UpOperations, operation => operation is SqlOperation);
-            Assert.DoesNotContain(migration.DownOperations, operation => operation is SqlOperation);
             var name = "_" + id;
             Check(id + ".cs", "A", generator.GenerateMigration(type.Namespace, name, up, down));
             Check(id + ".Designer.cs", "A", generator.GenerateMetadata(type.Namespace, context.GetType(), name, id, target));

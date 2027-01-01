@@ -12,8 +12,8 @@ using Teck.Cloud.Commerce.Licensing.Infrastructure.Database;
 namespace Teck.Cloud.Commerce.Licensing.Infrastructure.Database.Migrations;
 
 [DbContext(typeof(LicensingWriteDbContext))]
-[Migration("20261127120000_InitialLicensing")]
-partial class _20261127120000_InitialLicensing
+[Migration("20270101181225_InitialLicensing")]
+partial class _20270101181225_InitialLicensing
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)

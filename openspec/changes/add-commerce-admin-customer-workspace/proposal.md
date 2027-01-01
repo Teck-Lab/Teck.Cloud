@@ -23,4 +23,4 @@ None.
 
 ## Impact
 
-Teck.Cloud only: Commerce Admin v1 contracts, Admin Gateway, Orders read and staff authorization paths, Admin UI, and their tests. Keycloak remains the organization authority; Orders owns order facts and the company does not need a data backfill or a new identity registry. The contract, implementation, and assembled verification are staged in [tasks.md](tasks.md). Product outcome: [Teck-Lab/Teck.Cloud#154](https://github.com/Teck-Lab/Teck.Cloud/issues/154).
+Teck.Cloud only: Commerce Admin v1 contracts, Admin Gateway, Orders read and staff authorization paths, Admin UI, and their tests. Keycloak remains the organization authority; Orders owns order facts and the company does not need a data backfill or a new identity registry. The owner approved fresh EF baselines for both Orders and Licensing before production. Existing development databases with the old migration history must be recreated. Wolverine provisions its own messaging tables separately. The contract, implementation, and assembled verification are staged in [tasks.md](tasks.md). Product outcome: [Teck-Lab/Teck.Cloud#154](https://github.com/Teck-Lab/Teck.Cloud/issues/154).
