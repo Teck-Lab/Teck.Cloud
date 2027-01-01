@@ -23,7 +23,7 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
 
     internal string BrowserPayment => preview?.Origin("store") ?? Payment;
 
-    internal bool RequireMfa => !interactive || requireMfa || preview is { IsManagedWarp: false };
+    internal bool RequireMfa => !interactive || requireMfa;
 
     internal string Ca => Path.Combine(directory, "ca.crt");
 
@@ -350,7 +350,7 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
             }
         }
 
-        if (preview is { IsManagedWarp: true } && string.Equals(name, "admin", StringComparison.Ordinal))
+        if (preview is not null && string.Equals(name, "admin", StringComparison.Ordinal))
         {
             edge["Commerce__Identity__IsolatedPreview"] = "true";
         }

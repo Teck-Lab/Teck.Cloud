@@ -179,7 +179,7 @@ The first environment started for a checkout fixes the staff sign-in mode for th
 
 ## Remote Commerce preview in Multica
 
-Use a trusted checkout on the full WARP-enabled worker. Check `multica env list` and reuse running environments. Start the desired UI from the sidebar or run `multica env start admin` or `multica env start storefront`. The worker restores locked dependencies and builds the theme. Start `backend` separately to open the dashboard for the same run. Dashboard links for stopped pairs need their environment started first.
+Use a trusted checkout on the full WARP-enabled worker. Check `multica env list` and reuse running environments. Start the desired UI from the sidebar or run `multica env start admin` or `multica env start storefront`. The worker restores locked dependencies and builds the theme. Start `backend` separately to open the dashboard for the same run. Dashboard links for stopped pairs need their environment started first. Only dynamically generated WARP run IDs are supported; numbered preview slots and legacy `tecklab.dk` routes are rejected.
 
 Enroll the reviewing device with GitHub in Cloudflare One Client and use Traffic
 and DNS mode. Open the private HTTPS sidebar link in a browser using the system
