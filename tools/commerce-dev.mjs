@@ -35,16 +35,8 @@ export function destination(name, id) {
   return `https://${host(name === "admin" ? "admin" : "store")}/`;
 }
 
-export async function prepareEntrySocket(path) {
-  let stats;
-  try {
-    stats = lstatSync(path);
-  } catch (error) {
-    if (error.code === "ENOENT") return;
-    throw error;
-  }
-  if (!stats.isSocket()) throw new Error("Preview entry path is not a socket.");
-  const active = await new Promise((resolve) => {
+async function probeEntrySocket(path) {
+  return new Promise((resolve) => {
     const socket = connectNet(path);
     let settled = false;
     let timer;
@@ -55,11 +47,35 @@ export async function prepareEntrySocket(path) {
       socket.destroy();
       resolve(value);
     };
-    timer = setTimeout(() => finish(true), 1000);
-    socket.once("connect", () => finish(true));
-    socket.once("error", (error) => finish(!["ECONNREFUSED", "ENOENT"].includes(error.code)));
+    timer = setTimeout(() => finish("active"), 1000);
+    socket.once("connect", () => finish("active"));
+    socket.once("error", (error) =>
+      finish(error.code === "ECONNREFUSED" ? "stale" : error.code === "ENOENT" ? "gone" : "active"),
+    );
   });
-  if (active) throw new Error("Preview entry socket is already in use.");
+}
+
+export async function prepareEntrySocket(path, probe = probeEntrySocket) {
+  let original;
+  try {
+    original = lstatSync(path, { bigint: true });
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+  if (!original.isSocket()) throw new Error("Preview entry path is not a socket.");
+  const state = await probe(path);
+  if (state === "gone") return;
+  if (state !== "stale") throw new Error("Preview entry socket is already in use.");
+  let current;
+  try {
+    current = lstatSync(path, { bigint: true });
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+  if (!current.isSocket() || current.dev !== original.dev || current.ino !== original.ino)
+    throw new Error("Preview entry path changed during verification.");
   try {
     unlinkSync(path);
   } catch (error) {

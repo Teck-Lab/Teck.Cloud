@@ -14,6 +14,27 @@ const socketPath = (suffix) => {
   return process.platform === "win32" ? `\\\\.\\pipe\\${name}` : `\0${name}`;
 };
 
+async function createStaleSocket(path) {
+  const child = spawn(
+    process.execPath,
+    [
+      "-e",
+      "const net=require('node:net');const s=net.createServer();s.listen(process.argv[1],()=>console.log('READY'));",
+      path,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  try {
+    const [output] = await once(child.stdout, "data");
+    assert.match(output.toString(), /READY/);
+  } finally {
+    if (child.exitCode === null) {
+      child.kill("SIGKILL");
+      await once(child, "exit");
+    }
+  }
+}
+
 test("the sidebar redirects only to declared surfaces of this run", () => {
   const id = "0123456789abcdef";
   assert.equal(destination("admin", id), `https://admin-${id}.dev.tecklab.dk/`);
@@ -134,22 +155,8 @@ test("preview entry sockets are replaced only after proving an old listener is g
   timeout: 8000,
 }, async () => {
   const path = join(tmpdir(), `commerce-entry-${process.pid}-${Date.now()}.sock`);
-  let child;
   try {
-    child = spawn(
-      process.execPath,
-      [
-        "-e",
-        "const net=require('node:net');const s=net.createServer();s.listen(process.argv[1],()=>console.log('READY'));",
-        path,
-      ],
-      { stdio: ["ignore", "pipe", "inherit"] },
-    );
-    const [output] = await once(child.stdout, "data");
-    assert.match(output.toString(), /READY/);
-    child.kill("SIGKILL");
-    await once(child, "exit");
-    child = undefined;
+    await createStaleSocket(path);
     assert.equal(lstatSync(path).isSocket(), true);
 
     await prepareEntrySocket(path);
@@ -172,7 +179,30 @@ test("preview entry sockets are replaced only after proving an old listener is g
     await assert.rejects(prepareEntrySocket(path), /not a socket/);
     assert.equal(readFileSync(path, "utf8"), "not a socket");
   } finally {
-    if (child && child.exitCode === null) child.kill("SIGKILL");
+    rmSync(path, { force: true });
+  }
+});
+
+test("preview entry sockets are not unlinked if the path changes during probing", {
+  skip: process.platform === "win32",
+  timeout: 8000,
+}, async () => {
+  const path = join(tmpdir(), `commerce-entry-race-${process.pid}-${Date.now()}.sock`);
+  try {
+    await createStaleSocket(path);
+    await prepareEntrySocket(path, async () => "gone");
+    assert.equal(lstatSync(path).isSocket(), true);
+
+    await assert.rejects(
+      prepareEntrySocket(path, async () => {
+        rmSync(path);
+        writeFileSync(path, "replacement");
+        return "stale";
+      }),
+      /changed during verification/,
+    );
+    assert.equal(readFileSync(path, "utf8"), "replacement");
+  } finally {
     rmSync(path, { force: true });
   }
 });
