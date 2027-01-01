@@ -37,6 +37,25 @@ public sealed class AdminEdgeAuthenticationTests
         exception.Message.ShouldContain("Password-only staff login");
     }
 
+    /// <summary>An explicitly isolated private preview may use password-only staff login outside loopback.</summary>
+    [Fact]
+    public void PasswordLoginAllowsExplicitIsolatedPreview()
+    {
+        var options = new CommerceAuthOptions
+        {
+            Realm = "commerce-admin",
+            ServerUrl = new Uri("https://auth-0123456789abcdef.dev.tecklab.dk"),
+            Transport = IdentityTransport.IsolatedDevelopment,
+            LocalPasswordSignIn = true,
+            IsolatedPreview = true,
+            TokenEndpoint = new Uri("https://auth-0123456789abcdef.dev.tecklab.dk/realms/commerce-admin/protocol/openid-connect/token"),
+            ClientId = CommerceAuth.AdminEdgeClientId,
+            ClientSecret = "preview-secret",
+        };
+        var services = new ServiceCollection();
+        _ = Should.NotThrow(() => services.AddCommerceAdminGatewayAuth(options, "Development"));
+    }
+
     /// <summary>Both ingress and exchanged credentials must bear the configured realm signature.</summary>
     /// <returns>The authentication and token-exchange assertions.</returns>
     [Fact]

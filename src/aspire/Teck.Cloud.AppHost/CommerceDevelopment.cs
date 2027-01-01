@@ -81,7 +81,7 @@ internal static class CommerceDevelopment
     {
         using var sandbox = StripeSandbox.FromConfiguration(builder.Configuration);
         var preview = Preview.FromEnvironment();
-        var settings = new RunSettings(directory, string.Empty, omitTrust: false, interactive: true, requireMfa: preview is not null || builder.Configuration.GetValue<bool>("Commerce:RequireMfa"), preview: preview);
+        var settings = new RunSettings(directory, string.Empty, omitTrust: false, interactive: true, requireMfa: builder.Configuration.GetValue<bool>("Commerce:RequireMfa"), preview: preview);
         using var development = DevelopmentCertificate();
         using var paymentCertificate = RunCertificates.Create(directory, development, preview);
         ConfigureResources(builder, directory, settings, preview);

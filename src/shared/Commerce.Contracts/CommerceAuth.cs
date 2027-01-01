@@ -184,6 +184,7 @@ public static class CommerceAuth
         {
             ServerUrl = serverUrl,
             LocalPasswordSignIn = section.GetValue<bool>(nameof(CommerceAuthOptions.LocalPasswordSignIn)),
+            IsolatedPreview = section.GetValue<bool>(nameof(CommerceAuthOptions.IsolatedPreview)),
             EnableScalarClient = configuration.GetValue<bool>("Commerce:ApiCatalog:Enabled") && configuration["Commerce:ApiCatalog:ListenUrl"] is null,
             Realm = realm,
             PublicIssuer = publicIssuer,
@@ -249,11 +250,12 @@ public static class CommerceAuth
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(options);
+        var loopback = options.AdminBoundary.Issuer.IsLoopback && options.AdminBoundary.ServerUrl.IsLoopback && options.ServerUrl.IsLoopback;
         if (options.LocalPasswordSignIn && (!string.Equals(environmentName, "Development", StringComparison.OrdinalIgnoreCase)
             || options.Transport != IdentityTransport.IsolatedDevelopment
-            || !options.AdminBoundary.Issuer.IsLoopback || !options.AdminBoundary.ServerUrl.IsLoopback || !options.ServerUrl.IsLoopback))
+            || !(loopback || options.IsolatedPreview)))
         {
-            throw new InvalidOperationException("Password-only staff login requires the isolated Development loopback realm.");
+            throw new InvalidOperationException("Password-only staff login requires the isolated Development loopback realm or an explicitly isolated preview.");
         }
 
         services.TryAddScoped<OperationContext>();
@@ -267,8 +269,8 @@ public static class CommerceAuth
         // The Admin BFF boundary requires native ACR 2 and the original authentication age on every
         // administrative route policy. The disposable Keycloak fixture mints real direct-grant staff
         // tokens, which are browser-less grants: they carry ACR 1 and no auth_time. The Testing profile
-        // is therefore the only environment that keeps the fixture's otherwise-real staff principals
-        // usable; every other environment fails closed on assurance.
+        // and an explicitly isolated password-only preview/local realm keep those principals usable;
+        // every other environment fails closed on assurance.
         AddStaffPolicies(
             services.AddAuthorizationBuilder(),
             CommerceAdminGatewayAudience,

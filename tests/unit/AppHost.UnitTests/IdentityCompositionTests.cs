@@ -87,6 +87,32 @@ public sealed class IdentityCompositionTests
         }
     }
 
+    /// <summary>Preview defaults to password-only staff login unless MFA is explicitly requested.</summary>
+    [Fact]
+    public void PreviewDefaultsToPasswordOnlyStaffLogin()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var preview = Preview.ForSlot("0123456789abcdef", directory.FullName);
+            var run = new RunSettings(directory.FullName, string.Empty, omitTrust: false, interactive: true, requireMfa: false, preview);
+            run.RequireMfa.ShouldBeFalse();
+            Realms.Write(directory.FullName, run);
+            using var realm = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory.FullName, "realms", "commerce-admin-realm.json")));
+            var clients = realm.RootElement.GetProperty("clients").EnumerateArray().ToDictionary(
+                client => client.GetProperty("clientId").GetString()!, StringComparer.Ordinal);
+            clients.ContainsKey("admin-enrollment").ShouldBeFalse();
+            clients["admin"].TryGetProperty("authenticationFlowBindingOverrides", out _).ShouldBeFalse();
+            var staff = realm.RootElement.GetProperty("users").EnumerateArray()
+                .Single(user => string.Equals(user.GetProperty("username").GetString(), "shared-staff", StringComparison.Ordinal));
+            staff.GetProperty("requiredActions").GetArrayLength().ShouldBe(0);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     /// <summary>Aspire uses the exact integration-test image and secret parameter references.</summary>
     [Fact]
     public void SharedPinAndGeneratedGatewayCredentialsAreUsed()

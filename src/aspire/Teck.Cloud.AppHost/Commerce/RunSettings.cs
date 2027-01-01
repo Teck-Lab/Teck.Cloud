@@ -350,6 +350,11 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
             }
         }
 
+        if (preview is not null && string.Equals(name, "admin", StringComparison.Ordinal))
+        {
+            edge["Commerce__Identity__IsolatedPreview"] = "true";
+        }
+
         edge["ASPNETCORE_URLS"] = Origin(gateway, "https");
         if (!interactive)
         {

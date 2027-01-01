@@ -7,7 +7,7 @@ The system SHALL open a running checkout's Aspire dashboard through an authentic
 #### Scenario: Authorized review
 
 - **WHEN** a reviewer opens the dashboard in their browser on an authorized WARP device with both UIs active
-- **THEN** the dashboard links reach the checkout's storefront, admin, identity and API documentation using HTTPS, with staff assurance and tenant checks intact
+- **THEN** the dashboard links reach the checkout's storefront, admin, identity and API documentation using HTTPS, with tenant checks intact and preview staff assurance opt-in through `Commerce__RequireMfa=true` (password-only staff sign-in by default)
 
 #### Scenario: Anonymous request
 
