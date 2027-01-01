@@ -26,7 +26,7 @@ export function preview(port, domain, id) {
 function hasUnsafeCertificateCharacter(value) {
   return [...value].some((character) => {
     const code = character.codePointAt(0);
-    return character === "`" || code < 0x20 || code === 0x7f;
+    return ["`", "{", "}"].includes(character) || code < 0x20 || code === 0x7f;
   });
 }
 

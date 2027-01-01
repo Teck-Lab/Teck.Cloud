@@ -7,12 +7,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { connect, destination, prepareEntrySocket, supervise } from "./commerce-dev.mjs";
+import { connect, destination, openEntrySocket, supervise } from "./commerce-dev.mjs";
 
 const socketPath = (suffix) => {
   const name = `commerce-${suffix}-${process.pid}`;
   return process.platform === "win32" ? `\\\\.\\pipe\\${name}` : `\0${name}`;
 };
+
+async function closeServer(server) {
+  if (!server.listening) return;
+  await new Promise((resolve) => server.close(resolve));
+}
 
 async function createStaleSocket(path) {
   const child = spawn(
@@ -155,30 +160,28 @@ test("preview entry sockets are replaced only after proving an old listener is g
   timeout: 8000,
 }, async () => {
   const path = join(tmpdir(), `commerce-entry-${process.pid}-${Date.now()}.sock`);
+  const entry = createServer((socket) => socket.end());
+  const active = createServer((socket) => socket.end());
   try {
     await createStaleSocket(path);
     assert.equal(lstatSync(path).isSocket(), true);
 
-    await prepareEntrySocket(path);
-    assert.equal(existsSync(path), false);
+    await openEntrySocket(path, entry);
+    assert.equal(entry.listening, true);
+    assert.equal(lstatSync(path).isSocket(), true);
 
-    const active = createServer((socket) => socket.end());
-    await new Promise((resolve, reject) => {
-      active.once("error", reject);
-      active.listen(path, resolve);
-    });
-    try {
-      await assert.rejects(prepareEntrySocket(path), /already in use/);
-      assert.equal(lstatSync(path).isSocket(), true);
-    } finally {
-      await new Promise((resolve) => active.close(resolve));
-      rmSync(path, { force: true });
-    }
+    await assert.rejects(openEntrySocket(path, active), /already in use/);
+    assert.equal(active.listening, false);
+    assert.equal(lstatSync(path).isSocket(), true);
 
+    await closeServer(entry);
+    rmSync(path, { force: true });
     writeFileSync(path, "not a socket");
-    await assert.rejects(prepareEntrySocket(path), /not a socket/);
+    await assert.rejects(openEntrySocket(path, createServer()), /not a socket/);
     assert.equal(readFileSync(path, "utf8"), "not a socket");
   } finally {
+    await closeServer(entry);
+    await closeServer(active);
     rmSync(path, { force: true });
   }
 });
@@ -188,21 +191,97 @@ test("preview entry sockets are not unlinked if the path changes during probing"
   timeout: 8000,
 }, async () => {
   const path = join(tmpdir(), `commerce-entry-race-${process.pid}-${Date.now()}.sock`);
+  const gone = createServer((socket) => socket.end());
+  const replaced = createServer((socket) => socket.end());
   try {
     await createStaleSocket(path);
-    await prepareEntrySocket(path, async () => "gone");
+    await assert.rejects(openEntrySocket(path, gone, { probe: async () => "gone" }), /EADDRINUSE/);
     assert.equal(lstatSync(path).isSocket(), true);
 
     await assert.rejects(
-      prepareEntrySocket(path, async () => {
-        rmSync(path);
-        writeFileSync(path, "replacement");
-        return "stale";
+      openEntrySocket(path, replaced, {
+        probe: async () => {
+          rmSync(path);
+          writeFileSync(path, "replacement");
+          return "stale";
+        },
       }),
       /changed during verification/,
     );
     assert.equal(readFileSync(path, "utf8"), "replacement");
   } finally {
+    await closeServer(gone);
+    await closeServer(replaced);
+    rmSync(path, { force: true });
+  }
+});
+
+test("competing preview entry owners serialize cleanup and binding", {
+  skip: process.platform === "win32",
+  timeout: 8000,
+}, async () => {
+  const path = join(tmpdir(), `commerce-entry-lock-${process.pid}-${Date.now()}.sock`);
+  const first = createServer((socket) => socket.end());
+  const second = createServer((socket) => socket.end());
+  let releaseFirst;
+  const hold = new Promise((resolve) => {
+    releaseFirst = resolve;
+  });
+  let markEntered;
+  const entered = new Promise((resolve) => {
+    markEntered = resolve;
+  });
+  let firstTask;
+  try {
+    await createStaleSocket(path);
+    firstTask = openEntrySocket(path, first, {
+      probe: async () => {
+        markEntered();
+        await hold;
+        return "stale";
+      },
+    });
+    await entered;
+    let secondProbed = false;
+    let secondSettled = false;
+    const secondTask = openEntrySocket(path, second, {
+      probe: async () => {
+        secondProbed = true;
+        return "active";
+      },
+    });
+    secondTask.then(
+      () => {
+        secondSettled = true;
+      },
+      () => {
+        secondSettled = true;
+      },
+    );
+    await delay(80);
+    assert.equal(secondProbed, false);
+    assert.equal(secondSettled, false);
+    assert.equal(first.listening, false);
+
+    releaseFirst();
+    await firstTask;
+    firstTask = undefined;
+    assert.equal(first.listening, true);
+    const bound = lstatSync(path, { bigint: true });
+    assert.ok(bound.isSocket());
+
+    await assert.rejects(secondTask, /already in use/);
+    assert.equal(secondProbed, true);
+    assert.equal(secondSettled, true);
+    assert.equal(second.listening, false);
+    const current = lstatSync(path, { bigint: true });
+    assert.ok(current.isSocket());
+    assert.equal(current.ino, bound.ino);
+  } finally {
+    releaseFirst?.();
+    if (firstTask) await firstTask.catch(() => {});
+    await closeServer(first);
+    await closeServer(second);
     rmSync(path, { force: true });
   }
 });

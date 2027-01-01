@@ -13,9 +13,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer, get } from "node:http";
-import { connect as connectNet } from "node:net";
+import { connect as connectNet, createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { launch, preview } from "./aspire-preview.mjs";
@@ -55,7 +55,7 @@ async function probeEntrySocket(path) {
   });
 }
 
-export async function prepareEntrySocket(path, probe = probeEntrySocket) {
+async function prepareEntrySocket(path, probe) {
   let original;
   try {
     original = lstatSync(path, { bigint: true });
@@ -80,6 +80,53 @@ export async function prepareEntrySocket(path, probe = probeEntrySocket) {
     unlinkSync(path);
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
+  }
+}
+
+function listenEntryOwnership(address) {
+  return new Promise((resolve, reject) => {
+    const lock = createNetServer();
+    const fail = (error) => {
+      lock.removeListener("listening", ready);
+      reject(error);
+    };
+    const ready = () => {
+      lock.removeListener("error", fail);
+      resolve(lock);
+    };
+    lock.once("error", fail);
+    lock.once("listening", ready);
+    lock.listen(address);
+  });
+}
+
+async function acquireEntryOwnership(path, timeout = 5000) {
+  const address = `\0teck-preview-entry-${basename(path)}`;
+  const deadline = Date.now() + timeout;
+  while (true) {
+    try {
+      const lock = await listenEntryOwnership(address);
+      return () => new Promise((resolve) => lock.close(() => resolve()));
+    } catch (error) {
+      if (error.code !== "EADDRINUSE") throw error;
+      if (Date.now() >= deadline) throw new Error("Preview entry socket is already in use.");
+      await delay(25);
+    }
+  }
+}
+
+export async function openEntrySocket(
+  path,
+  server,
+  { probe = probeEntrySocket, timeout = 5000 } = {},
+) {
+  const release = await acquireEntryOwnership(path, timeout);
+  try {
+    await prepareEntrySocket(path, probe);
+    server.listen(path);
+    await once(server, "listening");
+  } finally {
+    await release();
   }
 }
 
@@ -282,7 +329,6 @@ async function client(name, requireMfa = false) {
         continue;
       }
       const path = `/run/teck-preview/open-${port}.sock`;
-      await prepareEntrySocket(path);
       entry.on("request", (request, reply) => {
         if (
           request.headers.host !== `open-${port}.dev.tecklab.dk` ||
@@ -292,8 +338,7 @@ async function client(name, requireMfa = false) {
           return reply.writeHead(404).end();
         reply.writeHead(302, { Location: location, "Cache-Control": "no-store" }).end();
       });
-      entry.listen(path);
-      await once(entry, "listening");
+      await openEntrySocket(path, entry);
       chmodSync(path, 0o660);
       health.listen(Number(port), "127.0.0.1");
       await once(health, "listening");

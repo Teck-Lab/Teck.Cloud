@@ -37,6 +37,8 @@ test("preview certificate paths stay direct children of the temporary root", () 
     [join(root, "teck-commerce-../escape"), root],
     [join("/tmp/other", "teck-commerce-test"), root],
     [join("/tmp/commerce`root", "teck-commerce-test"), "/tmp/commerce`root"],
+    [join("/tmp/commerce{$ROOT}", "teck-commerce-test"), "/tmp/commerce{$ROOT}"],
+    [join("/tmp/commerce{root}", "teck-commerce-test"), "/tmp/commerce{root}"],
   ]) {
     assert.throws(
       () => previewCertificateDirectory(invalid, testRoot),
@@ -129,6 +131,7 @@ test("rejects foreign, insecure or malformed upstream data", () => {
     { staff: "https://example.com:4821" },
     { auth: "http://localhost:4822" },
     { certificates: "/tmp/teck-commerce-test\ninclude /tmp/untrusted" },
+    { certificates: "/tmp/commerce{$ROOT}/teck-commerce-test" },
     { store: "http://user@localhost:3800" },
   ])
     assert.throws(() => render(options, { ...routes, ...change }, dashboard));
