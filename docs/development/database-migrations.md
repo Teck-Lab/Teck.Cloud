@@ -43,11 +43,14 @@ dotnet test --project tests/architecture/Commerce.ArchitectureTests
 The [architecture checks](../../tests/architecture/Commerce.ArchitectureTests/MigrationTests.cs)
 run in affected CI. They require a snapshot pointing to the latest ID, model metadata for every migration,
 no pending model changes and no Wolverine tables in EF target models.
+The compiled migration IDs must match the migration and designer files in
+`Database/Migrations` even if a change touches files outside that directory.
 
 For migration changes the fast CI job compares the checkout to the target branch.
 Existing migrations and designers are immutable, including legacy data repairs.
 The [source check](../../tests/architecture/Commerce.ArchitectureTests/MigrationSourceTests.cs)
-uses the EF provider to regenerate new operations, designers and the snapshot
+rejects custom SQL operations in either direction and uses the EF provider
+to regenerate new operations, designers and the snapshot
 offline and compares the C# source after normalizing line endings. Register each
 new service write context in that check. Include upgrade and repeat-run
 coverage for changed persistence behavior.

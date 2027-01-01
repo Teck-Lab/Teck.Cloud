@@ -16,18 +16,30 @@ namespace Commerce.ArchitectureTests;
 /// <summary>Compare new migration sources with the pinned provider's own C# generator.</summary>
 public sealed class MigrationSourceTests
 {
-    /// <summary>Gets a value indicating whether CI supplied a migration diff.</summary>
-    public static bool HasDiff => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TECK_MIGRATION_DIFF"));
-
-    /// <summary>Only generated additions and their regenerated snapshots may change.</summary>
-    [Fact(Skip = "No migration diff supplied.", SkipUnless = nameof(HasDiff))]
+    /// <summary>EF must load only tracked migration pairs. Reproduce new pairs from the model.</summary>
+    [Fact]
     public void MigrationChangesMatchEfOutput()
     {
-        var manifest = Environment.GetEnvironmentVariable("TECK_MIGRATION_DIFF")!;
-        var changes = File.ReadAllLines(manifest).Select(line => line.Split('\t'))
-            .ToDictionary(parts => parts[1], parts => parts[0], StringComparer.Ordinal);
-        Assert.NotEmpty(changes);
-        var root = Environment.GetEnvironmentVariable("GITHUB_WORKSPACE") ?? Directory.GetCurrentDirectory();
+        var repository = new DirectoryInfo(AppContext.BaseDirectory);
+        while (repository is not null && !File.Exists(Path.Combine(repository.FullName, "Teck.Cloud.slnx")))
+        {
+            repository = repository.Parent;
+        }
+
+        Assert.NotNull(repository);
+        var root = repository.FullName;
+        var changes = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (Environment.GetEnvironmentVariable("TECK_MIGRATION_DIFF") is { } manifest)
+        {
+            foreach (var line in File.ReadLines(manifest))
+            {
+                var parts = line.Split('\t');
+                changes.Add(parts[1], parts[0]);
+            }
+
+            Assert.NotEmpty(changes);
+        }
+
         using var orders = new OrdersWriteDbContextFactory().CreateDbContext([]);
         using var licensing = new LicensingWriteDbContextFactory().CreateDbContext([]);
         Verify(orders, root, "src/services/commerce/orders/Orders.Infrastructure/Database/Migrations/", changes);
@@ -39,6 +51,14 @@ public sealed class MigrationSourceTests
     {
         var assembly = context.GetService<IMigrationsAssembly>();
         var entries = assembly.Migrations.ToArray();
+
+        // EF can load classes outside the directory watched by the CI diff.
+        var snapshot = assembly.ModelSnapshot!.GetType();
+        var expectedFiles = entries.SelectMany(entry => new[] { entry.Key + ".cs", entry.Key + ".Designer.cs" })
+            .Append(snapshot.Name + ".cs");
+        var sources = Directory.EnumerateFiles(Path.Combine(root, directory), "*.cs").Select(Path.GetFileName);
+        Assert.Equal(expectedFiles.Order(StringComparer.Ordinal), sources.Order(StringComparer.Ordinal));
+
         var first = Array.FindIndex(entries, entry => changes.ContainsKey(directory + entry.Key + ".cs"));
         if (first < 0)
         {
@@ -49,7 +69,6 @@ public sealed class MigrationSourceTests
         var generator = services.GetRequiredService<IMigrationsCodeGeneratorSelector>().Select("C#");
         var differ = context.GetService<IMigrationsModelDiffer>();
         var model = context.GetService<IDesignTimeModel>().Model;
-        var snapshot = assembly.ModelSnapshot!.GetType();
         var previous = first == 0 ? null : Target(first - 1).GetRelationalModel();
         for (var index = first; index < entries.Length; index++)
         {
@@ -58,8 +77,9 @@ public sealed class MigrationSourceTests
             var current = target.GetRelationalModel();
             var up = differ.GetDifferences(previous, current);
             var down = differ.GetDifferences(current, previous);
-            Assert.DoesNotContain(up, operation => operation is SqlOperation);
-            Assert.DoesNotContain(down, operation => operation is SqlOperation);
+            var migration = assembly.CreateMigration(type, context.Database.ProviderName!);
+            Assert.DoesNotContain(migration.UpOperations, operation => operation is SqlOperation);
+            Assert.DoesNotContain(migration.DownOperations, operation => operation is SqlOperation);
             var name = "_" + id;
             Check(id + ".cs", "A", generator.GenerateMigration(type.Namespace, name, up, down));
             Check(id + ".Designer.cs", "A", generator.GenerateMetadata(type.Namespace, context.GetType(), name, id, target));
