@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { launchEnvironment, preview, previewCertDirs, render } from "./aspire-preview.mjs";
+import {
+  launchEnvironment,
+  preview,
+  previewCertDirs,
+  previewCertificateDirectory,
+  render,
+} from "./aspire-preview.mjs";
 
 test("Linux preview children trust .NET development certificates alongside existing roots", () => {
   const home = "/home/agent";
@@ -12,6 +18,31 @@ test("Linux preview children trust .NET development certificates alongside exist
   const custom = `${trust}:/custom/roots:/etc/ssl/certs`;
   assert.equal(previewCertDirs(home, "/custom/roots:/etc/ssl/certs"), custom);
   assert.equal(previewCertDirs(home, custom), custom);
+});
+
+test("preview certificate paths stay direct children of the temporary root", () => {
+  const root = "/tmp/commerce-root";
+  const valid = join(root, "teck-commerce-test");
+  assert.equal(previewCertificateDirectory(valid, root), valid);
+  assert.equal(
+    previewCertificateDirectory(
+      join("/tmp/commerce root", "teck-commerce-test"),
+      "/tmp/commerce root",
+    ),
+    "/tmp/commerce root/teck-commerce-test",
+  );
+  for (const [invalid, testRoot] of [
+    [`${valid}\ninclude /tmp/untrusted`, root],
+    [join(root, "sub", "teck-commerce-test"), root],
+    [join(root, "teck-commerce-../escape"), root],
+    [join("/tmp/other", "teck-commerce-test"), root],
+    [join("/tmp/commerce`root", "teck-commerce-test"), "/tmp/commerce`root"],
+  ]) {
+    assert.throws(
+      () => previewCertificateDirectory(invalid, testRoot),
+      /Invalid preview certificate path/,
+    );
+  }
 });
 
 test("managed launch uses only the supervisor's staff MFA mode", () => {
@@ -55,6 +86,25 @@ const routes = {
 };
 const dashboard = "https://localhost:17000/login?t=fixture";
 const id = "0123456789abcdef";
+
+test("preview certificate paths with spaces render as one literal Caddy argument", () => {
+  const original = process.env.TMPDIR;
+  process.env.TMPDIR = "/tmp/commerce root with space";
+  try {
+    const config = render(
+      preview("41000", "dev.tecklab.dk", id),
+      { ...routes, certificates: join(process.env.TMPDIR, "teck-commerce-test") },
+      dashboard,
+    );
+    assert.match(
+      config,
+      /tls_trust_pool file `\/tmp\/commerce root with space\/teck-commerce-test\/ca\.crt`/,
+    );
+  } finally {
+    if (original === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = original;
+  }
+});
 
 test("the private WARP router keeps the dashboard token private without legacy listeners", () => {
   const config = render(preview("41000", "dev.tecklab.dk", id), routes, dashboard);

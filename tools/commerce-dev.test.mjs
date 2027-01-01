@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { connect, destination, supervise } from "./commerce-dev.mjs";
+import { connect, destination, prepareEntrySocket, supervise } from "./commerce-dev.mjs";
 
 const socketPath = (suffix) => {
   const name = `commerce-${suffix}-${process.pid}`;
@@ -123,5 +126,53 @@ test("a password-only run rejects MFA opt-in and does not restart", {
     backend?.destroy();
     admin?.destroy();
     await task;
+  }
+});
+
+test("preview entry sockets are replaced only after proving an old listener is gone", {
+  skip: process.platform === "win32",
+  timeout: 8000,
+}, async () => {
+  const path = join(tmpdir(), `commerce-entry-${process.pid}-${Date.now()}.sock`);
+  let child;
+  try {
+    child = spawn(
+      process.execPath,
+      [
+        "-e",
+        "const net=require('node:net');const s=net.createServer();s.listen(process.argv[1],()=>console.log('READY'));",
+        path,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    const [output] = await once(child.stdout, "data");
+    assert.match(output.toString(), /READY/);
+    child.kill("SIGKILL");
+    await once(child, "exit");
+    child = undefined;
+    assert.equal(lstatSync(path).isSocket(), true);
+
+    await prepareEntrySocket(path);
+    assert.equal(existsSync(path), false);
+
+    const active = createServer((socket) => socket.end());
+    await new Promise((resolve, reject) => {
+      active.once("error", reject);
+      active.listen(path, resolve);
+    });
+    try {
+      await assert.rejects(prepareEntrySocket(path), /already in use/);
+      assert.equal(lstatSync(path).isSocket(), true);
+    } finally {
+      await new Promise((resolve) => active.close(resolve));
+      rmSync(path, { force: true });
+    }
+
+    writeFileSync(path, "not a socket");
+    await assert.rejects(prepareEntrySocket(path), /not a socket/);
+    assert.equal(readFileSync(path, "utf8"), "not a socket");
+  } finally {
+    if (child && child.exitCode === null) child.kill("SIGKILL");
+    rmSync(path, { force: true });
   }
 });

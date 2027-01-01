@@ -4,13 +4,16 @@ import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, get } from "node:http";
+import { connect as connectNet } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -30,6 +33,38 @@ export function destination(name, id) {
   if (!surfaces.includes(name)) throw new Error("Unknown Commerce environment.");
   if (name === "backend") return `https://${host("aspire")}/__preview/login`;
   return `https://${host(name === "admin" ? "admin" : "store")}/`;
+}
+
+export async function prepareEntrySocket(path) {
+  let stats;
+  try {
+    stats = lstatSync(path);
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+  if (!stats.isSocket()) throw new Error("Preview entry path is not a socket.");
+  const active = await new Promise((resolve) => {
+    const socket = connectNet(path);
+    let settled = false;
+    let timer;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(value);
+    };
+    timer = setTimeout(() => finish(true), 1000);
+    socket.once("connect", () => finish(true));
+    socket.once("error", (error) => finish(!["ECONNREFUSED", "ENOENT"].includes(error.code)));
+  });
+  if (active) throw new Error("Preview entry socket is already in use.");
+  try {
+    unlinkSync(path);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
 }
 
 // Every foreground command holds one connection. Closing the last connection
@@ -231,6 +266,7 @@ async function client(name, requireMfa = false) {
         continue;
       }
       const path = `/run/teck-preview/open-${port}.sock`;
+      await prepareEntrySocket(path);
       entry.on("request", (request, reply) => {
         if (
           request.headers.host !== `open-${port}.dev.tecklab.dk` ||

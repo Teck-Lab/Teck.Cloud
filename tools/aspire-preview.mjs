@@ -23,6 +23,31 @@ export function preview(port, domain, id) {
   return { id, port, host: (name) => `${name}-${id}.${domain}` };
 }
 
+function hasUnsafeCertificateCharacter(value) {
+  return [...value].some((character) => {
+    const code = character.codePointAt(0);
+    return character === "`" || code < 0x20 || code === 0x7f;
+  });
+}
+
+export function previewCertificateDirectory(directory, root = tmpdir()) {
+  if (
+    typeof directory !== "string" ||
+    hasUnsafeCertificateCharacter(directory) ||
+    resolve(directory) !== directory ||
+    dirname(directory) !== resolve(root) ||
+    !/^teck-commerce-[a-zA-Z0-9_-]+$/.test(basename(directory))
+  ) {
+    throw new Error("Invalid preview certificate path.");
+  }
+  return directory;
+}
+
+function caddyLiteral(value) {
+  if (hasUnsafeCertificateCharacter(value)) throw new Error("Invalid preview certificate path.");
+  return `\`${value}\``;
+}
+
 function upstream(value, secure = true) {
   const url = new URL(value);
   if (
@@ -44,14 +69,8 @@ export function render({ id, host }, routes, dashboard) {
   const token = url.searchParams.get("t");
   if (url.pathname !== "/login" || !token || !/^[-a-zA-Z0-9._~+/=]+$/.test(token))
     throw new Error("Missing Aspire login URL.");
-  const dir = routes.certificates;
-  if (
-    typeof dir !== "string" ||
-    resolve(dir) !== dir ||
-    dirname(dir) !== resolve(tmpdir()) ||
-    !/^teck-commerce-[a-zA-Z0-9_-]+$/.test(basename(dir))
-  )
-    throw new Error("Invalid preview certificate path.");
+  const dir = previewCertificateDirectory(routes.certificates);
+  const ca = caddyLiteral(`${dir}/ca.crt`);
   const proxy = (target, secure = true) => `reverse_proxy ${secure ? "https://" : ""}${target} {
    header_up -X-Forwarded-Prefix
    header_up X-Forwarded-Port 443
@@ -61,7 +80,7 @@ export function render({ id, host }, routes, dashboard) {
      secure
        ? `header_up Host ${target}
    transport http {
-     tls_trust_pool file ${dir}/ca.crt
+     tls_trust_pool file ${ca}
    }`
        : ""
    }
