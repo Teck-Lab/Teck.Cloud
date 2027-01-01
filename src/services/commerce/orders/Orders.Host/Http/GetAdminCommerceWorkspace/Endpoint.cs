@@ -29,7 +29,6 @@ public sealed class GetAdminCommerceWorkspaceEndpoint(GetAdminWorkspaceService w
             .RequireProtectedResource("admin-orders", "read")
             .WithName("getAdminCommerceWorkspace")
             .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.OrdersReadPolicy))
-            .WithMetadata(new StaffGrantRequirement(CommerceAuth.OrdersReadPermission, "tenantId", Operation: null))
             .WithMetadata(PublicOperationMetadata.Instance));
     }
 

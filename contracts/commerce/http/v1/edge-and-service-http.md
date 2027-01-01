@@ -612,24 +612,20 @@ For an admin route, Orders must:
 
 1. require the `CommerceAdminHttp` scheme and the route's named role and UMA
    protected-resource admission;
-2. only after that role and UMA policy succeeds, enforce the Orders-owned
-   primary staff grant for the authenticated staff issuer, immutable subject,
-   permission and effective tenant scope before resolving or reading any tenant;
-   missing grants are `403 forbidden`, oversized grant sets fail closed and
-   unavailable grant authority is `503 dependency_unavailable`;
-3. for tenant-scoped routes, resolve the URL `tenantId` through
+2. for tenant-scoped routes, resolve the URL `tenantId` through
    `OperationScope.AdministrativeTenant("tenantId", policy)`, where the policy is
    the same route role policy, require the canonical UUID (`400
    invalid_request` otherwise), resolve it through `ITenantDirectory` and reject
    an unknown, disabled or inactive tenant with `403 forbidden`;
-4. establish the administrative tenant scope and perform only the bounded
+3. establish the administrative tenant scope and perform only the bounded
    per-tenant operation in the OpenAPI contract.
 
 The three discovery routes (`/organizations`, `/order-lookup/{orderId}` and
 `/order-work-queue`) are the only documented exception to the one-tenant route
-shape. They accept no tenant hint, authorize and resolve only the active
-organizations explicitly granted to the staff principal, and never enumerate
-unbounded organizations or return partial data. Exact order lookup returns the
+shape. They accept no tenant hint, require the Keycloak read role and protected-resource
+permission, and read the active customer organizations in pages. There is
+no per-staff assignment list or cap. Limit concurrent tenant queries and
+never return partial data on a failed directory page. Exact order lookup returns the
 same sanitized `404 not_found` response for unknown and out-of-scope orders.
 
 Staff need no organization membership in the target tenant. The staff realm

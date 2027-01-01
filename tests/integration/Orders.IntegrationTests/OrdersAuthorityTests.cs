@@ -229,7 +229,6 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         var (umaDenied, umaWork) = await harness.Store.ObserveHttpAsync(http, wrongResource, detail, body: null, ct).ConfigureAwait(true);
         umaDenied.Status.ShouldBe(HttpStatusCode.Forbidden, umaDenied.Body);
         umaDenied.Code().ShouldBe(CommerceErrorCodes.Forbidden);
-        umaWork.Grants.ShouldBeEmpty();
         umaWork.DirectoryCalls.ShouldBe(0);
         umaWork.Commands.ShouldBeEmpty();
         var catalogPath = AdminCatalogPath(keycloak.TenantOneId);
@@ -455,7 +454,11 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         var list = detail[..detail.LastIndexOf('/', StringComparison.Ordinal)];
         (HttpMethod Method, string Path)[] operations = [(HttpMethod.Get, list), (HttpMethod.Get, detail),
             (HttpMethod.Post, detail + "/decision"), (HttpMethod.Post, detail + "/placement-evidence"),
-            (HttpMethod.Get, AdminCatalogPath(keycloak.TenantOneId)),];
+            (HttpMethod.Get, AdminCatalogPath(keycloak.TenantOneId)),
+            (HttpMethod.Get, "/v1/admin/commerce/organizations?name=Commerce"),
+            (HttpMethod.Get, "/v1/admin/commerce/order-lookup/" + orderId.ToString("D")),
+            (HttpMethod.Get, "/v1/admin/commerce/order-work-queue"),
+            (HttpMethod.Get, "/v1/admin/commerce/tenants/" + keycloak.TenantOneId.ToString("D") + "/workspace"),];
         foreach (var (method, path) in operations)
         {
             var denied = await http.SendAsync(method, path, token, new JsonObject(), ct).ConfigureAwait(false);

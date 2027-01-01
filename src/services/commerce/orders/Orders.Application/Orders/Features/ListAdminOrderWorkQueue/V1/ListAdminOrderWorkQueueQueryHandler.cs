@@ -12,10 +12,10 @@ namespace Teck.Cloud.Commerce.Orders.Application.Orders.Features.ListAdminOrderW
 [NonTransactional]
 public static class ListAdminOrderWorkQueueQueryHandler
 {
-    /// <summary>Runs the queue over the already-resolved staff grant scope.</summary>
+    /// <summary>Runs the queue over the authenticated cursor identity.</summary>
     /// <param name="query">The validated work-queue query.</param>
     /// <param name="orders">An unused read dependency retained by the query-handler contract.</param>
-    /// <param name="directory">The assigned-UUID organization directory.</param>
+    /// <param name="directory">The Keycloak organization directory.</param>
     /// <param name="bus">The application message bus.</param>
     /// <param name="cursors">The scope-bound discovery cursor codec.</param>
     /// <param name="clock">The application clock.</param>

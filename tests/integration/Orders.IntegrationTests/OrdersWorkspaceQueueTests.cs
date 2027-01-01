@@ -11,15 +11,48 @@ using Xunit;
 
 namespace Orders.IntegrationTests;
 
-/// <summary>Exercises grant-scoped organization discovery, workspaces, lookup and the effective work queue.</summary>
+/// <summary>Exercises Keycloak-authorized organization discovery, workspaces, lookup and the effective work queue.</summary>
 /// <param name="keycloak">The shared disposable identity provider.</param>
 /// <param name="databases">Suite servers with private per-test databases, cache and queues.</param>
 public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, OrdersDatabaseFixture databases) : IClassFixture<OrdersDatabaseFixture>
 {
-    /// <summary>Search, workspace and exact lookup honor granted active organizations, stable paging and exact scope.</summary>
+    /// <summary>Keycloak readers can discover organizations beyond the first directory page without assignment.</summary>
+    /// <returns>The organization pagination assertion task.</returns>
+    [Fact]
+    public async Task DiscoveryReadsEveryKeycloakPage()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await OrdersHarness.StartAsync(keycloak, ct, databases).ConfigureAwait(true);
+        using var http = harness.Http();
+        var prefix = "directory-" + Guid.NewGuid().ToString("N");
+        var ids = new List<Guid>();
+        try
+        {
+            for (var index = 0; index < 51; index++)
+            {
+                var name = prefix + "-" + index.ToString("D2", CultureInfo.InvariantCulture);
+                ids.Add(await keycloak.CreateDisposableOrganizationAsync(name, name, enabled: true, ct).ConfigureAwait(true));
+            }
+
+            var reader = await harness.AdminTokenAsync(keycloak.StaffReadOnly, ct).ConfigureAwait(true);
+            var result = await http.GetAsync("/v1/admin/commerce/organizations?limit=100&name=" + prefix, reader, ct).ConfigureAwait(true);
+            result.Status.ShouldBe(HttpStatusCode.OK, result.Body);
+            result.Json()["items"]!.AsArray().Select(item => item!["tenantId"]!.GetValue<Guid>()).ShouldBe(ids);
+        }
+        finally
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            foreach (var id in ids)
+            {
+                await keycloak.DeleteDisposableOrganizationAsync(id, cleanup.Token).ConfigureAwait(true);
+            }
+        }
+    }
+
+    /// <summary>Search, workspace and exact lookup honor active organizations, stable paging and exact scope.</summary>
     /// <returns>The discovery matrix assertion task.</returns>
     [Fact]
-    public async Task DiscoverySearchWorkspaceAndLookupRespectGrantsAndDirectLinks()
+    public async Task DiscoverySearchWorkspaceAndLookupRespectTenantBoundaries()
     {
         var ct = TestContext.Current.CancellationToken;
         var clock = new MutableClock(DateTimeOffset.UtcNow.AddMinutes(2));
@@ -30,8 +63,6 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
             template.Order["createdAt"]!.GetValue<string>(),
             CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
-        var connection = harness.Postgres.Orders.ConnectionString;
-        var issuer = CommerceStaffGrants.Issuer(keycloak);
         var tenantOne = keycloak.TenantOneId.ToString("D");
         var tenantTwo = keycloak.TenantTwoId.ToString("D");
         var now = clock.GetUtcNow();
@@ -50,8 +81,6 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         searchItems[0]!["displayName"]!.GetValue<string>().ShouldBe("Commerce tenant one");
         searchItems[1]!["tenantId"]!.GetValue<string>().ShouldBe(tenantTwo);
         searchItems[1]!["displayName"]!.GetValue<string>().ShouldBe("Commerce tenant two");
-        searchWork.Grants.ShouldHaveSingleItem().TenantCount.ShouldBe(2);
-        searchWork.DirectoryCalls.ShouldBeGreaterThan(0);
         searchWork.Commands.ShouldBeEmpty();
 
         var (trimmed, _) = await harness.Store.ObserveHttpAsync(http, staff, "/v1/admin/commerce/organizations?name=%20CoMmErCe%20TeNaNt%20", body: null, ct).ConfigureAwait(true);
@@ -122,31 +151,15 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         lookupTwo.Status.ShouldBe(HttpStatusCode.OK, lookupTwo.Body);
         lookupTwo.Json()["tenantId"]!.GetValue<string>().ShouldBe(tenantTwo);
 
-        _ = await CommerceStaffGrants.RevokeAsync(connection, issuer, keycloak.StaffFull.SubjectId, keycloak.TenantTwoId, CommerceAuth.OrdersReadPermission, ct).ConfigureAwait(true);
-        var oneTenant = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
-        var singleSearch = await http.GetAsync("/v1/admin/commerce/organizations?name=Commerce", oneTenant, ct).ConfigureAwait(true);
-        singleSearch.Status.ShouldBe(HttpStatusCode.OK, singleSearch.Body);
-        singleSearch.Json()["items"]!.AsArray().Select(item => item!["tenantId"]!.GetValue<string>()).ShouldBe([tenantOne]);
-        var outOfScope = await http.GetAsync("/v1/admin/commerce/order-lookup/" + tenantTwoOrder.ToString("D"), oneTenant, ct).ConfigureAwait(true);
-        var unknown = await http.GetAsync("/v1/admin/commerce/order-lookup/" + Guid.NewGuid().ToString("D"), oneTenant, ct).ConfigureAwait(true);
-        outOfScope.Status.ShouldBe(HttpStatusCode.NotFound, outOfScope.Body);
+        var unknown = await http.GetAsync("/v1/admin/commerce/order-lookup/" + Guid.NewGuid().ToString("D"), staff, ct).ConfigureAwait(true);
         unknown.Status.ShouldBe(HttpStatusCode.NotFound, unknown.Body);
-        outOfScope.Code().ShouldBe(CommerceErrorCodes.NotFound);
         unknown.Code().ShouldBe(CommerceErrorCodes.NotFound);
-        var outOfScopeBody = outOfScope.Json().AsObject();
-        var unknownBody = unknown.Json().AsObject();
-        _ = outOfScopeBody.Remove("traceId");
-        _ = unknownBody.Remove("traceId");
-        outOfScopeBody.ToJsonString().ShouldBe(unknownBody.ToJsonString());
-        (await http.GetAsync("/v1/admin/commerce/tenants/" + tenantTwo + "/workspace", oneTenant, ct).ConfigureAwait(true)).Status.ShouldBe(HttpStatusCode.Forbidden);
 
         var disabledAlias = "disabled-" + Guid.NewGuid().ToString("N");
         var disabledName = "Disabled " + disabledAlias;
         var disabled = await keycloak.CreateDisposableOrganizationAsync(disabledAlias, disabledName, enabled: false, ct).ConfigureAwait(true);
         try
         {
-            _ = await CommerceStaffGrants.GrantAsync(connection, issuer, keycloak.StaffFull.SubjectId, disabled, CommerceAuth.OrdersReadPermission, ct).ConfigureAwait(true);
-            _ = await CommerceStaffGrants.GrantAsync(connection, issuer, keycloak.StaffFull.SubjectId, keycloak.TenantTwoId, CommerceAuth.OrdersReadPermission, ct).ConfigureAwait(true);
             var afterDisabled = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
             var disabledSearch = await http.GetAsync("/v1/admin/commerce/organizations?name=Disabled", afterDisabled, ct).ConfigureAwait(true);
             disabledSearch.Status.ShouldBe(HttpStatusCode.OK, disabledSearch.Body);
@@ -172,7 +185,6 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         using var http = harness.Http();
         var template = await CreateOrderAsync(harness, http, ct).ConfigureAwait(true);
         var connection = harness.Postgres.Orders.ConnectionString;
-        var issuer = CommerceStaffGrants.Issuer(keycloak);
         var now = clock.GetUtcNow();
         var sharedPlacement = CommerceTestConfiguration.SharedPlacementId.ToString("D");
 
@@ -260,11 +272,6 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         orderReads.ShouldAllBe(command => command.CommandText.Contains("\"CreatedAt\"", StringComparison.Ordinal)
             && command.CommandText.Contains("ORDER BY", StringComparison.OrdinalIgnoreCase)
             && (command.CommandText.Contains("LIMIT 101", StringComparison.OrdinalIgnoreCase) || command.ParameterValues.Contains("101", StringComparer.Ordinal)));
-        var grant = allWork.Grants.ToArray().ShouldHaveSingleItem();
-        grant.Permission.ShouldBe(CommerceAuth.OrdersReadPermission);
-        grant.TenantCount.ShouldBe(2);
-        allWork.DirectorySequences.Min().ShouldBeGreaterThan(grant.StartSequence);
-        orderReads.Min(command => command.Sequence).ShouldBeGreaterThan(allWork.DirectorySequences.Min());
 
         var exact24 = await http.GetAsync("/v1/admin/commerce/order-work-queue?status=awaiting_approval&minAgeHours=24&maxAgeHours=24&limit=100", staff, ct).ConfigureAwait(true);
         exact24.Status.ShouldBe(HttpStatusCode.OK, exact24.Body);
@@ -331,14 +338,9 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         var readOnlySearch = await http.GetAsync("/v1/admin/commerce/organizations?name=Commerce&limit=1", readOnly, ct).ConfigureAwait(true);
         readOnlySearch.Status.ShouldBe(HttpStatusCode.OK, readOnlySearch.Body);
         var readOnlyCursor = readOnlySearch.Json()["nextCursor"]!.GetValue<string>();
-        _ = await CommerceStaffGrants.RevokeAsync(connection, issuer, keycloak.StaffReadOnly.SubjectId, keycloak.TenantTwoId, CommerceAuth.OrdersReadPermission, ct).ConfigureAwait(true);
-        var revokedScope = await http.GetAsync("/v1/admin/commerce/organizations?name=Commerce&limit=1&cursor=" + Uri.EscapeDataString(readOnlyCursor), readOnly, ct).ConfigureAwait(true);
-        revokedScope.Status.ShouldBe(HttpStatusCode.BadRequest, revokedScope.Body);
-        revokedScope.Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
-        _ = await CommerceStaffGrants.RevokeSubjectAsync(connection, issuer, keycloak.StaffReadOnly.SubjectId, ct).ConfigureAwait(true);
-        var revokedSubject = await http.GetAsync("/v1/admin/commerce/organizations?name=Commerce", readOnly, ct).ConfigureAwait(true);
-        revokedSubject.Status.ShouldBe(HttpStatusCode.Forbidden, revokedSubject.Body);
-        revokedSubject.Code().ShouldBe(CommerceErrorCodes.Forbidden);
+        var nextPage = await http.GetAsync("/v1/admin/commerce/organizations?name=Commerce&limit=1&cursor=" + Uri.EscapeDataString(readOnlyCursor), readOnly, ct).ConfigureAwait(true);
+        nextPage.Status.ShouldBe(HttpStatusCode.OK, nextPage.Body);
+        nextPage.Json()["items"]!.AsArray().ShouldHaveSingleItem()!["tenantId"]!.GetValue<string>().ShouldBe(keycloak.TenantTwoId.ToString("D"));
 
         var freshSearch = await http.GetAsync("/v1/admin/commerce/organizations?name=Commerce&limit=1", staff, ct).ConfigureAwait(true);
         freshSearch.Status.ShouldBe(HttpStatusCode.OK, freshSearch.Body);
@@ -377,7 +379,6 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         search.Status.ShouldBe(HttpStatusCode.OK, search.Body);
         search.Json()["items"]!.AsArray().Count.ShouldBe(2);
         searchWork.Commands.ShouldBeEmpty();
-        searchWork.DirectoryCalls.ShouldBeGreaterThan(0);
 
         var (workspace, workspaceWork) = await harness.Store.ObserveHttpAsync(http, staff, "/v1/admin/commerce/tenants/" + tenantOne + "/workspace", body: null, ct).ConfigureAwait(true);
         AssertReadUnavailable(workspace, tenantOne, tenantTwo, "Commerce tenant", template.OrderId.ToString("D"));

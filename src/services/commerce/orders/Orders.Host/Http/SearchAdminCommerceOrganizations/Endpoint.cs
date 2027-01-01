@@ -6,13 +6,14 @@ using SharedKernel.Infrastructure.Http;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.SearchAdminOrganizations.V1;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Teck.Cloud.Commerce.Orders.Host.Http.Common;
 using Wolverine;
 
 namespace Teck.Cloud.Commerce.Orders.Host.Http.SearchAdminCommerceOrganizations;
 
-/// <summary>Searches active customer organizations explicitly assigned to the staff principal.</summary>
+/// <summary>Searches active customer organizations.</summary>
 /// <param name="bus">The application message bus.</param>
 public sealed class SearchAdminCommerceOrganizationsEndpoint(IMessageBus bus)
     : Endpoint<SearchOrganizationsRequest, OrganizationPageResponse>
@@ -32,14 +33,21 @@ public sealed class SearchAdminCommerceOrganizationsEndpoint(IMessageBus bus)
             .RequireProtectedResource("admin-orders", "read")
             .WithName("searchAdminCommerceOrganizations")
             .WithMetadata(OperationScope.Global)
-            .WithMetadata(PublicOperationMetadata.Instance)
-            .WithMetadata(new StaffGrantRequirement(CommerceAuth.OrdersReadPermission, RouteTenantParameter: null, Operation: "searchAdminCommerceOrganizations")));
+            .WithMetadata(PublicOperationMetadata.Instance));
     }
 
     /// <inheritdoc/>
     public override async Task HandleAsync(SearchOrganizationsRequest req, CancellationToken ct)
     {
-        var scope = StaffGrantRequestContext.Require(HttpContext);
+        var issuer = User.FindFirst("iss")?.Value;
+        var subject = User.FindFirst("sub")?.Value;
+        if (string.IsNullOrWhiteSpace(issuer) || string.IsNullOrWhiteSpace(subject))
+        {
+            _ = await Send.ForbiddenAsync(ct).ConfigureAwait(false);
+            return;
+        }
+
+        var scope = new StaffCursorIdentity(issuer, subject);
         var result = await bus.InvokeAsync<ErrorOr<OrganizationPageDto>>(
             new SearchAdminOrganizationsQuery(scope, req.Name, req.Limit, req.Cursor),
             ct).ConfigureAwait(false);

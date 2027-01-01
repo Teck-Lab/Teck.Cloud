@@ -8,15 +8,10 @@ info:
     requires its own staff permission. The three bounded discovery operations
     (/organizations, /order-lookup/{orderId} and /order-work-queue) are the
     bounded discovery exception to the one-tenant route rule: they accept no
-    tenant hint and resolve only active
-    customer organizations explicitly assigned to the authenticated staff
-    principal. Every staff route requires an explicit Orders-owned primary staff
-    grant keyed by exact trusted admin issuer, immutable staff subject, canonical
-    customer organization UUID and operation permission; grant enforcement runs
-    after route role and UMA admission and before tenant resolution or tenant
-    reads. No wildcard, implicit global access, role inference, customer
-    membership or second organization registry grants access; an oversized grant
-    set fails closed, and disabled or absent organizations are excluded from
+    tenant hint and use the paged Keycloak customer directory. Each endpoint
+    requires its Keycloak role and UMA protected-resource permission. Staff
+    authorized to read orders can discover all active customer organizations.
+    Disabled or absent organizations are excluded from
     discovery and denied on direct access. Known authorized scope with no matches
     returns an empty page, not an outage. Exact order lookup returns the same
     sanitized 404 not_found response for unknown and out-of-scope orders. The
@@ -29,11 +24,10 @@ info:
 
     Search and queue limits default to 25 and allow 1-100; nextCursor is null
     at the end. Continuations are opaque, expiring, and bound to the exact
-    operation, trusted admin issuer, immutable staff subject, effective grant
-    scope, normalized query or filters and page size, plus the name sort
+    operation, trusted admin issuer, immutable staff subject, normalized query or filters and page size, plus the name sort
     position for search and the order position and first-page reference clock
     for the queue; an altered, expired, cross-operation, cross-issuer,
-    cross-subject or cross-scope cursor returns 400 invalid_request. Queue and
+    cross-subject cursor returns 400 invalid_request. Queue and
     recent orders sort by immutable UTC createdAt descending, then orderId
     ascending; timestamps are RFC 3339 UTC ending in Z. Queue age is elapsed
     whole hours from UTC createdAt at first-page time; optional integer bounds
@@ -274,19 +268,17 @@ paths:
       tags: [Admin customer workspace]
       summary: Search authorized customer organizations by display name
       description: >-
-        Searches active customer organizations assigned to the authenticated
-        staff principal by a display-name substring trimmed to 2-100 characters
+        Searches active customer organizations by a display-name substring trimmed to 2-100 characters
         (raw length 2-100 with at least two non-whitespace characters after
         trimming) and matched case-insensitively. Results are distinct by
         canonical tenant UUID and ordered by normalized displayName ascending
         (case-insensitive), then tenantId ascending. Limit defaults to 25 and
         allows 1-100. Cursors are opaque, expiring, and bound to the exact
-        operation, trusted admin issuer, immutable staff subject, effective
-        grant scope, normalized trimmed query, page size and name sort
+        operation, trusted admin issuer, immutable staff subject, normalized trimmed query, page size and name sort
         position; an altered, expired, cross-operation, cross-issuer,
-        cross-subject or cross-scope cursor returns 400 invalid_request. No
+        cross-subject cursor returns 400 invalid_request. No
         match within authorized scope returns an empty page. Requires
-        CommerceOrdersRead and a primary read grant; no tenant hint is
+        CommerceOrdersRead and the protected admin-orders read scope; no tenant hint is
         accepted.
       x-required-permission: CommerceOrdersRead
       parameters:
@@ -318,12 +310,12 @@ paths:
       summary: Resolve the owning organization for an exact order ID
       description: >-
         Resolves the owning active customer organization for an exact order
-        UUID without a tenant hint. Searches order primary keys only inside the
-        principal's authorized active tenants and returns only the organization
+        UUID without a tenant hint. Searches order primary keys only inside
+        active tenant scopes and returns only the organization
         tenantId and displayName, never order, customer, subscription, license
-        or audit data. An unknown order and an order outside the principal's
-        grants return the identical sanitized 404 not_found response. Requires
-        CommerceOrdersRead and a primary read grant.
+        or audit data. An unknown order and an order outside the active
+        directory return the identical sanitized 404 not_found response. Requires
+        CommerceOrdersRead and the protected admin-orders read scope.
       x-required-permission: CommerceOrdersRead
       parameters:
         - $ref: "#/components/parameters/OrderId"
@@ -398,8 +390,8 @@ paths:
         createdAt first with orderId ascending as tie-breaker. An empty
         recentOrders array is a successful workspace. Null subscriptionId or
         fulfillmentStatus means unavailable and is not guessed. The route
-        requires CommerceOrdersRead and a primary grant matching the route
-        tenant after role and UMA admission; an unauthorized, disabled or
+        requires CommerceOrdersRead and the protected admin-orders read scope.
+        An unauthorized, disabled or
         absent organization is 403 forbidden.
       x-required-permission: CommerceOrdersRead
       parameters:
@@ -430,8 +422,8 @@ paths:
       tags: [Admin customer workspace]
       summary: List the bounded scoped order work queue
       description: >-
-        Lists a bounded, paginated work queue over the principal's active
-        authorized organizations. Optional status selects awaiting_approval
+        Lists a bounded, paginated work queue over active customer
+        organizations. Optional status selects awaiting_approval
         (effective pendingApproval), paid_not_ready (effective pendingReadiness,
         including retryable verification or grant-pending cases and never
         terminal failure), or activation_failed (effective failed with current
@@ -443,13 +435,13 @@ paths:
         25 and allows 1-100. Rows sort by createdAt descending then orderId
         ascending. Filters and authorization apply before paging. Cursors are
         opaque, expiring, and bound to the exact operation, trusted admin
-        issuer, immutable staff subject, effective grant scope, normalized
+        issuer, immutable staff subject, normalized
         filters, page size, first-page reference clock and order position; an
         altered, expired, cross-operation, cross-issuer, cross-subject,
-        cross-scope or context-changed cursor returns 400 invalid_request. The
+        or context-changed cursor returns 400 invalid_request. The
         continuation rechecks current tenant access and keeps the first-page
         clock. PendingPayment, Rejected and Active orders are never listed.
-        Requires CommerceOrdersRead and a primary read grant; no tenant hint is
+        Requires CommerceOrdersRead and the protected admin-orders read scope; no tenant hint is
         accepted.
       x-required-permission: CommerceOrdersRead
       parameters:

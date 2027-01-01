@@ -92,7 +92,6 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
 
     private readonly string _password = RandomNumberGenerator.GetHexString(48);
     private readonly string _replicationPassword = RandomNumberGenerator.GetHexString(48);
-    private readonly string _ordersUserPassword = RandomNumberGenerator.GetHexString(48);
     private readonly string _tenantOnePassword = RandomNumberGenerator.GetHexString(48);
     private readonly string _tenantTwoPassword = RandomNumberGenerator.GetHexString(48);
     private readonly string _tlsDirectory = Path.Combine(Path.GetTempPath(), "commerce-tls-" + RandomNumberGenerator.GetHexString(12));
@@ -131,7 +130,6 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
     {
         _ordersOnly = true;
         _password = template._password;
-        _ordersUserPassword = template._ordersUserPassword;
         _tenantOnePassword = template._tenantOnePassword;
         _tenantTwoPassword = template._tenantTwoPassword;
         _ordersCopy = new PostgresTestDatabase(template.Orders.ConnectionString);
@@ -174,9 +172,6 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
 
     /// <summary>Gets the tenant-two fixture role connection string for the shared target.</summary>
     public string TenantTwoReadConnection => Connection(SharedTarget, "fixture_tenant_two", _tenantTwoPassword);
-
-    /// <summary>Gets the restricted Orders runtime login created before Orders migrations.</summary>
-    internal string OrdersRuntimeConnection => Connection(Orders, "orders_user", _ordersUserPassword);
 
     /// <summary>Gets a value indicating whether the dedicated placement standby is provisioned.</summary>
     internal bool HasDedicatedStandby => _dedicatedStandby is not null;
@@ -257,7 +252,6 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
             _shared.StartAsync(deadline.Token),
             _dedicated.StartAsync(deadline.Token)).ConfigureAwait(false);
         Orders = Endpoint(_orders, "orders");
-        await CreateOrdersRuntimeRoleAsync(deadline.Token).ConfigureAwait(false);
         if (!_ordersOnly)
         {
             Licensing = Endpoint(_licensing, "licensing");
@@ -528,14 +522,6 @@ public sealed class CommercePostgresFixture : IAsyncLifetime
             Password = _password,
         };
         return new PostgresEndpoint(builder.ConnectionString, admin.ConnectionString, host, port, database);
-    }
-
-    private async Task CreateOrdersRuntimeRoleAsync(CancellationToken cancellationToken)
-    {
-        var connection = new NpgsqlConnection(Orders.AdminConnectionString);
-        await using var connectionLifetime = connection.ConfigureAwait(false);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await CreateLoginRoleAsync(connection, "orders_user", _ordersUserPassword, cancellationToken).ConfigureAwait(false);
     }
 
     private void CreateTlsFiles()

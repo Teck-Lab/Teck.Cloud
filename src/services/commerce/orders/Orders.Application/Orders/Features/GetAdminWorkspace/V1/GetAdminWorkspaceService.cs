@@ -8,7 +8,7 @@ using Wolverine;
 namespace Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetAdminWorkspace.V1;
 
 /// <summary>Resolves one authorized organization identity and dispatches its tenant-scoped workspace read.</summary>
-/// <param name="directory">The assigned-UUID organization directory.</param>
+/// <param name="directory">The Keycloak organization directory.</param>
 /// <param name="bus">The application message bus.</param>
 public sealed class GetAdminWorkspaceService(IStaffOrganizationDirectory directory, IMessageBus bus)
 {

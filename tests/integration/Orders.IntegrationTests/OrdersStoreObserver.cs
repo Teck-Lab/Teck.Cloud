@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Globalization;
 using System.Text.Json.Nodes;
-using ErrorOr;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -15,10 +14,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.MultiTenancy;
-using Teck.Cloud.Commerce.Contracts;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
-using Teck.Cloud.Commerce.Orders.Infrastructure.Security;
 
 namespace Orders.IntegrationTests;
 
@@ -35,13 +31,8 @@ internal sealed class OrdersStoreObserver
     private readonly ConcurrentDictionary<string, RequestWork> _pending = new(StringComparer.Ordinal);
     private readonly AsyncLocal<RequestWork?> _current = new();
     private readonly ConcurrentQueue<StoreRead> _reads = new();
-    private readonly ConcurrentQueue<GrantQuery> _grants = new();
     private long _sequence;
     private long _httpDirectoryCalls;
-
-    internal bool FailGrantReads { get; set; }
-
-    internal Func<string, bool>? OrganizationDirectoryFailure { get; set; }
 
     /// <summary>Gets the latest recorded sequence; capture it to open an observation window.</summary>
     internal long Sequence => Interlocked.Read(ref _sequence);
@@ -57,16 +48,6 @@ internal sealed class OrdersStoreObserver
         _ = services.RemoveAll<ITenantDirectory>();
         _ = services.AddScoped<ITenantDirectory>(provider => new DirectoryObserver(
             provider.GetRequiredService<KeycloakTenantStore>(), provider.GetRequiredService<IHttpContextAccessor>(), this));
-        _ = services.RemoveAll<IStaffOrganizationDirectory>();
-        _ = services.AddScoped<IStaffOrganizationDirectory>(provider => new OrganizationDirectoryObserver(
-            new KeycloakStaffOrganizationDirectory(
-                provider.GetRequiredService<ITenantDirectory>(),
-                provider.GetRequiredService<KeycloakTenantStore>()),
-            provider.GetRequiredService<IHttpContextAccessor>(),
-            this));
-        _ = services.RemoveAll<IStaffGrantReader>();
-        _ = services.AddScoped<IStaffGrantReader>(provider => new GrantObserver(
-            new StaffGrantReader(provider.GetRequiredService<NpgsqlDataSource>()), this));
     }
 
     internal Task<(ApiResponse Response, RequestWork Work)> ObserveHttpAsync(
@@ -116,12 +97,6 @@ internal sealed class OrdersStoreObserver
     internal IReadOnlyList<StoreRead> ReadsAfter(long afterSequence, string? table = null) =>
         [.. _reads.Where(read => read.Sequence > afterSequence && (table is null || read.CommandText.Contains(table, StringComparison.OrdinalIgnoreCase))).OrderBy(static read => read.Sequence)];
 
-    /// <summary>Returns the primary grant reads recorded after a window opened.</summary>
-    /// <param name="afterSequence">The sequence captured immediately before the request.</param>
-    /// <returns>The recorded grant queries in start order.</returns>
-    internal IReadOnlyList<GrantQuery> GrantsAfter(long afterSequence) =>
-        [.. _grants.Where(grant => grant.StartSequence > afterSequence).OrderBy(static grant => grant.StartSequence)];
-
     private static void Attach<TContext>(IServiceCollection services, OrdersStoreObserver observer)
         where TContext : DbContext =>
         services.AddSingleton<IDbContextOptionsConfiguration<TContext>>(
@@ -151,15 +126,8 @@ internal sealed class OrdersStoreObserver
 
     private void RecordDirectory()
     {
-        var sequence = Interlocked.Increment(ref _sequence);
         _ = Interlocked.Increment(ref _httpDirectoryCalls);
-        _current.Value?.RecordDirectory(sequence);
-    }
-
-    private void RecordGrant(GrantQuery grant)
-    {
-        _grants.Enqueue(grant);
-        _current.Value?.Grants.Enqueue(grant);
+        _current.Value?.RecordDirectory();
     }
 
     internal sealed class RequestWork
@@ -168,19 +136,11 @@ internal sealed class OrdersStoreObserver
 
         internal ConcurrentQueue<StoreRead> Commands { get; } = new();
 
-        internal ConcurrentQueue<GrantQuery> Grants { get; } = new();
-
-        internal ConcurrentQueue<long> DirectorySequences { get; } = new();
-
         internal int DirectoryCalls => Volatile.Read(ref _directoryCalls);
 
         internal TaskCompletionSource Completed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        internal void RecordDirectory(long sequence)
-        {
-            _ = Interlocked.Increment(ref _directoryCalls);
-            DirectorySequences.Enqueue(sequence);
-        }
+        internal void RecordDirectory() => Interlocked.Increment(ref _directoryCalls);
     }
 
     private sealed class RequestFilter(OrdersStoreObserver observer) : IStartupFilter
@@ -228,56 +188,6 @@ internal sealed class OrdersStoreObserver
             }
 
             return inner.IsActiveAsync(tenantId, cancellationToken);
-        }
-    }
-
-    private sealed class OrganizationDirectoryObserver(
-        IStaffOrganizationDirectory inner,
-        IHttpContextAccessor http,
-        OrdersStoreObserver observer) : IStaffOrganizationDirectory
-    {
-        public Task<ErrorOr<StaffOrganization?>> FindAsync(string tenantId, CancellationToken cancellationToken)
-        {
-            if (http.HttpContext is not null)
-            {
-                observer.RecordDirectory();
-            }
-
-            return observer.OrganizationDirectoryFailure?.Invoke(tenantId) == true
-                ? Task.FromResult<ErrorOr<StaffOrganization?>>(Error.Failure(
-                    CommerceErrorCodes.DependencyUnavailable,
-                    "Injected organization directory failure."))
-                : inner.FindAsync(tenantId, cancellationToken);
-        }
-    }
-
-    private sealed class GrantObserver(IStaffGrantReader inner, OrdersStoreObserver observer) : IStaffGrantReader
-    {
-        public async Task<ErrorOr<IReadOnlyList<string>>> GetTenantIdsAsync(
-            string issuer,
-            string subject,
-            string permission,
-            CancellationToken cancellationToken)
-        {
-            var start = Interlocked.Increment(ref observer._sequence);
-            var call = new GrantQuery(start, issuer, subject, permission);
-            if (observer.FailGrantReads)
-            {
-                observer.RecordGrant(call with { Failed = true });
-                return Error.Failure(CommerceErrorCodes.DependencyUnavailable, "Injected staff grant failure.");
-            }
-
-            try
-            {
-                var result = await inner.GetTenantIdsAsync(issuer, subject, permission, cancellationToken).ConfigureAwait(false);
-                observer.RecordGrant(call with { Failed = result.IsError, TenantCount = result.IsSuccess ? result.Value.Count : 0 });
-                return result;
-            }
-            catch
-            {
-                observer.RecordGrant(call with { Failed = true });
-                throw;
-            }
         }
     }
 
@@ -354,21 +264,6 @@ internal sealed class OrdersStoreObserver
             return ValueTask.FromResult(result);
         }
     }
-
-    /// <summary>One recorded primary staff-grant read, ordered by its start sequence.</summary>
-    /// <param name="StartSequence">The stable process-local sequence captured before the query began.</param>
-    /// <param name="Issuer">The trusted admin issuer bound in the query.</param>
-    /// <param name="Subject">The authenticated staff subject bound in the query.</param>
-    /// <param name="Permission">The required operation permission bound in the query.</param>
-    /// <param name="Failed">Whether the query failed closed.</param>
-    /// <param name="TenantCount">The number of assigned organizations returned.</param>
-    internal sealed record GrantQuery(
-        long StartSequence,
-        string Issuer,
-        string Subject,
-        string Permission,
-        bool Failed = false,
-        int TenantCount = 0);
 
     /// <summary>One recorded relational command.</summary>
     /// <param name="Sequence">The stable process-local recording order.</param>

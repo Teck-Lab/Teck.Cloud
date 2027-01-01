@@ -17,16 +17,7 @@ internal sealed class CommerceRuntimeStore
         "EXECUTE format('GRANT USAGE ON SCHEMA %I TO commerce_runtime', target); " +
         "EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA %I TO commerce_runtime', target); " +
         "EXECUTE format('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA %I TO commerce_runtime', target); " +
-        "END LOOP; " +
-        "IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'orders_authorization') THEN " +
-        "GRANT USAGE ON SCHEMA orders_authorization TO commerce_runtime; " +
-        "GRANT SELECT ON orders_authorization.\"StaffGrants\" TO commerce_runtime; " +
-        "REVOKE ALL ON orders_authorization.\"StaffGrantAudit\" FROM commerce_runtime; " +
-        "REVOKE EXECUTE ON FUNCTION orders_authorization.grant_staff_permission(text, text, text, text, text, text) FROM commerce_runtime; " +
-        "REVOKE EXECUTE ON FUNCTION orders_authorization.revoke_staff_permission(text, text, text, text, text, text) FROM commerce_runtime; " +
-        "REVOKE EXECUTE ON FUNCTION orders_authorization.revoke_staff_subject(text, text, text, text) FROM commerce_runtime; " +
-        "END IF; " +
-        "END $grant$;";
+        "END LOOP; END $grant$;";
 
     private const string DdlPrivileges = "SELECT count(*) FROM pg_namespace WHERE has_schema_privilege(oid, 'CREATE') " +
         "OR has_database_privilege(current_database(), 'CREATE, TEMP') " +

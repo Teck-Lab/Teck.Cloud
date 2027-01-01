@@ -184,8 +184,6 @@ internal sealed class OrdersHarness(
                 await harness.MigrateOrdersAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            await CommerceStaffGrants.SeedStandardAsync(keycloak, harness.Postgres.Orders.ConnectionString, cancellationToken).ConfigureAwait(false);
-
             harness._grpc = await OwnedLoopbackListener.AllocateAsync(cancellationToken).ConfigureAwait(false);
             harness._http = await OwnedLoopbackListener.AllocateAsync(cancellationToken).ConfigureAwait(false);
             harness._licensing = await OrdersLicensingServer.StartAsync(harness.Licenses, cancellationToken).ConfigureAwait(false);

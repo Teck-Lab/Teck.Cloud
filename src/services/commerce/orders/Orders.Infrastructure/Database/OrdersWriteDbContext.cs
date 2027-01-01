@@ -8,7 +8,6 @@ using Teck.Cloud.Commerce.Orders.Domain.Aggregates.Orders;
 using Teck.Cloud.Commerce.Orders.Domain.Aggregates.PlacementProbe;
 using Teck.Cloud.Commerce.Orders.Domain.Aggregates.ProviderEvent;
 using Teck.Cloud.Commerce.Orders.Domain.Aggregates.Reconciliation;
-using Teck.Cloud.Commerce.Orders.Infrastructure.Database.Models;
 using Wolverine;
 using Wolverine.EntityFrameworkCore;
 
@@ -49,12 +48,6 @@ public sealed class OrdersWriteDbContext(
     /// <summary>Gets the reconciliation job set.</summary>
     public DbSet<ReconciliationJob> ReconciliationJobs => Set<ReconciliationJob>();
 
-    /// <summary>Gets the explicit staff grant assignments.</summary>
-    public DbSet<StaffGrant> StaffGrants => Set<StaffGrant>();
-
-    /// <summary>Gets the append-only staff grant audit rows.</summary>
-    public DbSet<StaffGrantAuditEntry> StaffGrantAudit => Set<StaffGrantAuditEntry>();
-
     /// <inheritdoc/>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -71,8 +64,6 @@ public sealed class OrdersWriteDbContext(
         _ = modelBuilder.Entity<PlacementProbeWork>().Property(entity => entity.CreatedAt);
         _ = modelBuilder.Entity<ProviderEventReceipt>().Property(entity => entity.CreatedAt);
         _ = modelBuilder.Entity<ReconciliationJob>().Property(entity => entity.CreatedAt);
-        _ = modelBuilder.Entity<StaffGrant>().Property(entity => entity.GrantedAt);
-        _ = modelBuilder.Entity<StaffGrantAuditEntry>().Property(entity => entity.OccurredAt);
 
         base.OnModelCreating(modelBuilder);
     }

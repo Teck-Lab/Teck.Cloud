@@ -8,8 +8,8 @@ the PostgreSQL inbox, outbox, dead letters and coordination tables.
 ## Scaffold a business schema change
 
 1. Change the domain model and its Infrastructure write mappings. Update any
-   affected read mappings separately. Use the `efcore-patterns` skill when
-   available. These repository rules apply even if the skill is unavailable.
+   affected read mappings separately. These rules take precedence over generic
+   skill advice, including `efcore-patterns`, plans and past examples.
 2. Restore the pinned tool and scaffold with the service Infrastructure project
    as both the migrations and startup project. The design-time factories build
    the model without database credentials, a broker or a running AppHost.
@@ -24,10 +24,13 @@ dotnet ef migrations add AddLicenseReference --project src/services/commerce/lic
 3. Review the generated operations and SQL. Check index names, constraints,
    defaults, lengths, conversions, tenant keys and any possible loss of data.
    Commit the timestamped migration, its matching `.Designer.cs` and the
-   updated `*WriteDbContextModelSnapshot.cs`. Never hand-author a schema
-   migration, designer or snapshot. For a required data repair scaffold the
-   migration first, then add only the reviewed data changes in `Up` and
-   document the rollback limits in `Down`. Do not edit applied migrations.
+   updated `*WriteDbContextModelSnapshot.cs` exactly as generated. Never edit
+   any of these files by hand, including `Up` and `Down`, format them, add
+   custom SQL or resolve conflicts in the generated code. For an unapplied,
+   unpublished migration, use `dotnet ef migrations remove` with the same project
+   and context, correct the model and scaffold again. Preserve existing history.
+   If EF cannot express a change, stop and raise the requirement for redesign.
+   Data repairs, grants and database functions do not belong in EF migrations.
 4. Verify the snapshot and test the upgrade on disposable PostgreSQL. For example,
    run these checks for Orders, or substitute the Licensing project and context.
 
@@ -39,10 +42,15 @@ dotnet test --project tests/architecture/Commerce.ArchitectureTests
 
 The [architecture checks](../../tests/architecture/Commerce.ArchitectureTests/MigrationTests.cs)
 run in affected CI. They require a snapshot pointing to the latest ID, model metadata for every migration,
-no pending model changes and no Wolverine tables in EF target models. They do
-not compare a deployed database to the snapshot. Include upgrade and repeat-run
-coverage for changed persistence behavior. Register equivalent checks for each
-new write context.
+no pending model changes and no Wolverine tables in EF target models.
+
+For migration changes the fast CI job compares the checkout to the target branch.
+Existing migrations and designers are immutable, including legacy data repairs.
+The [source check](../../tests/architecture/Commerce.ArchitectureTests/MigrationSourceTests.cs)
+uses the EF provider to regenerate new operations, designers and the snapshot
+offline and compares the C# source after normalizing line endings. Register each
+new service write context in that check. Include upgrade and repeat-run
+coverage for changed persistence behavior.
 
 ## Apply with the same service image
 

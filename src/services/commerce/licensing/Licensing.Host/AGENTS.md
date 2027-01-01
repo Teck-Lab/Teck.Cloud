@@ -43,5 +43,5 @@ Follow the [service layout](../../../../../docs/architecture/service-structure.m
   `tests/integration/Commerce.IntegrationTests` for cross-service acceptance.
 
 Follow [database migrations](../../../../../docs/development/database-migrations.md).
-Scaffold EF changes from the write context. Let Wolverine provision its own
-storage during `--migrate`. Keep DDL out of normal startup.
+Scaffold from the write context. Never edit EF output or add custom SQL.
+Wolverine provisions its storage during `--migrate`. Keep DDL out of normal startup.

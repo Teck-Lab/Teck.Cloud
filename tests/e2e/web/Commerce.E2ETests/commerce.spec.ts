@@ -451,25 +451,14 @@ for (const tier of ["shared", "dedicated"] as const) {
         await expect(admin.getByRole("heading", { name: order })).toBeVisible();
         await pending(admin, "Approval pending");
       });
-      await test.step("limited staff negative navigation", async () => {
+      await test.step("read access does not cross tenant boundaries", async () => {
         const other = tier === "shared" ? "dedicated" : "shared";
-        await viewer.goto(`${run.admin}/orders/${run.tenants[other]}`);
-        await expect(
-          viewer.getByText("This tenant is not available to your staff account."),
-        ).toBeVisible();
-        await expect(viewer.getByText(order)).toHaveCount(0);
         await viewer.goto(`${run.admin}/orders/${run.tenants[other]}/${order}`);
         await expect(
-          viewer.getByText("You do not have permission to view this commerce data."),
+          viewer.getByText("This order is not available for the selected tenant."),
         ).toBeVisible();
         await expect(viewer.getByText(order)).toHaveCount(0);
         await expect(button(viewer, "Approve")).toHaveCount(0);
-        await viewer.goto(`${run.admin}/orders`);
-        await viewer.getByLabel("Organization name").fill(other);
-        await button(viewer, "Search organizations").click();
-        await expect(
-          viewer.getByText("No authorized organizations match this name."),
-        ).toBeVisible();
         await viewer.goto(path);
         await expect(viewer.getByRole("heading", { name: order })).toBeVisible();
         await pending(viewer, "Approval pending");

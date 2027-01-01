@@ -11,10 +11,10 @@ namespace Teck.Cloud.Commerce.Orders.Application.Orders.Features.SearchAdminOrga
 [NonTransactional]
 public static class SearchAdminOrganizationsQueryHandler
 {
-    /// <summary>Runs the search over the already-resolved staff grant scope.</summary>
+    /// <summary>Runs the search over the authenticated cursor identity.</summary>
     /// <param name="query">The validated search query.</param>
     /// <param name="orders">An unused read dependency retained by the query-handler contract.</param>
-    /// <param name="directory">The assigned-UUID organization directory.</param>
+    /// <param name="directory">The Keycloak organization directory.</param>
     /// <param name="cursors">The scope-bound discovery cursor codec.</param>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>A bounded page of matching active organizations, or a stable error.</returns>

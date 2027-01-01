@@ -35,7 +35,6 @@ public sealed class RecordAdminPlacementEvidenceEndpoint(IMessageBus bus, Operat
             .RequireProtectedResource("placement-evidence", "record")
             .WithName("recordAdminPlacementEvidence")
             .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.PlacementRecordPolicy))
-            .WithMetadata(new StaffGrantRequirement(CommerceAuth.PlacementRecordPermission, "tenantId", Operation: null))
             .WithMetadata(PublicOperationMetadata.Instance));
     }
 

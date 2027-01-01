@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Let Commerce staff find customers and triage their orders without disclosing data outside the operator's assigned organizations.
+Let Commerce staff find customers and triage their orders without disclosing data across tenant boundaries in order detail.
 
 ## ADDED Requirements
 
@@ -34,34 +34,29 @@ Commerce Admin SHALL show a bounded, paginated queue scoped to the operator's au
 - **WHEN** staff page with fixed status and age filters over unchanged matching orders, including equal creation timestamps
 - **THEN** every page respects both filters and the size limit, uses a deterministic order, and neither repeats nor omits a match. Changing filters starts a new page sequence.
 
-### Requirement: Staff cannot discover or act on unauthorized tenants
+### Requirement: Keycloak authorizes staff operations
 
-The system SHALL require explicit staff authorization, apply organization access before matching and paging, and recheck tenant access on workspace and order-detail requests. Existing actions SHALL also retain their operation-specific permissions and authenticated audit attribution.
+Commerce SHALL use the existing Keycloak endpoint role and protected-resource permission for each operation. Staff with read access SHALL be able to discover all active customer organizations without an additional assignment or organization cap. Orders and Licensing SHALL remain isolated from each other's databases.
 
-#### Scenario: Limited access and indistinguishable no-match results
+#### Scenario: Discovery spans multiple pages of organizations
 
-- **WHEN** an authenticated operator assigned only to organization A looks up the name or exact order ID of organization B or pages the queue
-- **THEN** results and pagination reveal no B data, and an exact-ID lookup of an out-of-scope order has the same response as a nonexistent order.
+- **WHEN** a reader searches in a realm with more than 32 active customer organizations
+- **THEN** all matches are reachable through pagination and disabled organizations are excluded
 
-#### Scenario: Revoked staff grants do not survive in an existing session
+#### Scenario: Direct links and decisions
 
-- **WHEN** a still-authenticated operator loses an organization assignment and sends a new direct detail, decision or placement-evidence request for that organization
-- **THEN** Commerce denies access before directory lookup, protected reads, or dispatch.
+- **WHEN** a caller lacks the required role or protected resource permission
+- **THEN** the endpoint denies the request before business work, even for an existing order or direct link
 
-#### Scenario: A guessed link or stale result does not confer access
+#### Scenario: Tenant isolation
 
-- **WHEN** the operator opens a link for B directly or reuses a workspace, order-detail or continuation link after losing its tenant grant
-- **THEN** Commerce denies access without returning protected data, and cannot use a cursor to widen the current scope.
+- **WHEN** a reader supplies a disabled tenant or another tenant's order identifier
+- **THEN** the service returns no order data and performs no mutation
 
-#### Scenario: Staff catalog requires the same tenant read assignment
+#### Scenario: Directory unavailable
 
-- **WHEN** a staff reader has the catalog role and resource authorization but lacks or loses the tenant read assignment and requests that tenant’s catalog through Admin Gateway or direct Orders
-- **THEN** Commerce denies access before directory lookup or catalog dispatch, even with a still-valid session. An authorized active tenant continues to receive its existing advertised catalog.
-
-#### Scenario: Missing authorization authority fails closed
-
-- **WHEN** the server cannot determine a trustworthy grant set or verify the applicable organization authority due to service failure
-- **THEN** Commerce returns temporary unavailability and does not substitute broader, partial, cached-stale or empty-success results for the failed check.
+- **WHEN** the directory cannot supply a required page
+- **THEN** discovery returns a sanitized dependency error without partial results
 
 ### Requirement: Queue decisions stay in order detail
 

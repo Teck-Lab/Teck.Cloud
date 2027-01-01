@@ -53,7 +53,8 @@ Do not create empty projects just to host instructions.
   and their interfaces in `Application/<Capability>/Ports/`. Configure listeners
   from deployment settings. Keep the read and write mappings separate and run
   migrations only through the write context. Follow [database migrations](../../docs/development/database-migrations.md)
-  for EF scaffolding, Wolverine storage and the deployment job.
+  for EF scaffolding, Wolverine storage and the deployment job. Keep generated
+  files untouched. Reject manual edits and custom migration SQL in review.
 - For events/transports read [messaging](../../docs/architecture/messaging.md): local domain
   events, explicit RabbitMQ integration routes, gRPC synchronous service calls.
 - For tenant-owned features read [multi-tenancy](../../docs/architecture/multi-tenancy.md).

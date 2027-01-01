@@ -8,7 +8,9 @@ context: |
 
   For database changes follow docs/development/database-migrations.md. Scaffold
   EF migrations from the Infrastructure write DbContext with dotnet ef. Commit
-  the generated migration, designer and snapshot together. Wolverine owns its
+  the migration, designer and snapshot together exactly as generated. Reject
+  manual edits and custom SQL at planning, implementation and review, including
+  repairs. If EF cannot generate the change, revisit the design. Wolverine owns its
   PostgreSQL storage and provisions it in the same Host --migrate process.
 
   In planning, review, handoffs and execution, limit initial checks to tools the next
@@ -30,6 +32,10 @@ context: |
   Use the generators in docs/development/service-templates.md when introducing a
   stateful service, HTTP slice, command or query that fits those templates.
   Specify real behavior, permissions, tenant boundaries and evidence beyond generation.
+  During intake, planning and review, trace new access restrictions and business
+  limits to explicit product requirements. If an issue adds restrictions absent
+  from the original request, resolve the difference with the owner before
+  adopting them. Keep paging and concurrency limits separate from entitlements.
   For .NET services, follow docs/architecture/service-structure.md for layout and transport,
   docs/development/dotnet-quality.md and Directory.Packages.props for dependencies, and
   docs/development/validation.md and docs/identity/keycloak-authservices.md for request boundaries.

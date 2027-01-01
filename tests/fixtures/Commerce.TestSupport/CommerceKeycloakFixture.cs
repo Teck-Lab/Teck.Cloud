@@ -228,19 +228,20 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     /// <param name="enabled">Whether the organization is active.</param>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The immutable organization identifier.</returns>
+    /// <exception cref="InvalidOperationException">Keycloak omitted the created organization location.</exception>
     public async Task<Guid> CreateDisposableOrganizationAsync(
         string alias,
         string name,
         bool enabled = true,
         CancellationToken cancellationToken = default)
     {
-        using var created = await PostAsync("organizations", new JsonObject { ["name"] = name, ["alias"] = alias, ["enabled"] = enabled }, cancellationToken).ConfigureAwait(false);
-        _ = created;
-        using var organizations = await GetAsync("organizations", cancellationToken).ConfigureAwait(false);
-        var id = organizations.RootElement.EnumerateArray()
-            .Single(item => string.Equals(item.GetProperty("alias").GetString(), alias, StringComparison.Ordinal))
-            .GetProperty("id").GetString();
-        return Guid.Parse(id!);
+        await EnsureAdminTokenAsync(cancellationToken).ConfigureAwait(false);
+        var body = new JsonObject { ["name"] = name, ["alias"] = alias, ["enabled"] = enabled };
+        using var content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        using var response = await _http.PostAsync(AdminUri("organizations"), content, cancellationToken).ConfigureAwait(false);
+        _ = response.EnsureSuccessStatusCode();
+        var location = response.Headers.Location ?? throw new InvalidOperationException("Keycloak did not return the organization location.");
+        return Guid.Parse(new Uri(AdminUri("organizations"), location).Segments[^1]);
     }
 
     /// <summary>Deletes one disposable organization created for an isolated test.</summary>

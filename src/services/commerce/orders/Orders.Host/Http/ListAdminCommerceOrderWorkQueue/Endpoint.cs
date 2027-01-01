@@ -6,6 +6,7 @@ using SharedKernel.Infrastructure.Http;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.ListAdminOrderWorkQueue.V1;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 using Teck.Cloud.Commerce.Orders.Host.Http.Common;
 using Wolverine;
@@ -32,14 +33,21 @@ public sealed class ListAdminCommerceOrderWorkQueueEndpoint(IMessageBus bus)
             .RequireProtectedResource("admin-orders", "read")
             .WithName("listAdminCommerceOrderWorkQueue")
             .WithMetadata(OperationScope.Global)
-            .WithMetadata(PublicOperationMetadata.Instance)
-            .WithMetadata(new StaffGrantRequirement(CommerceAuth.OrdersReadPermission, RouteTenantParameter: null, Operation: "listAdminCommerceOrderWorkQueue")));
+            .WithMetadata(PublicOperationMetadata.Instance));
     }
 
     /// <inheritdoc/>
     public override async Task HandleAsync(WorkQueuePageRequest req, CancellationToken ct)
     {
-        var scope = StaffGrantRequestContext.Require(HttpContext);
+        var issuer = User.FindFirst("iss")?.Value;
+        var subject = User.FindFirst("sub")?.Value;
+        if (string.IsNullOrWhiteSpace(issuer) || string.IsNullOrWhiteSpace(subject))
+        {
+            _ = await Send.ForbiddenAsync(ct).ConfigureAwait(false);
+            return;
+        }
+
+        var scope = new StaffCursorIdentity(issuer, subject);
         var result = await bus.InvokeAsync<ErrorOr<QueuePageDto>>(
             new ListAdminOrderWorkQueueQuery(
                 scope,

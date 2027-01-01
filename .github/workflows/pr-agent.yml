@@ -71,6 +71,7 @@ jobs:
           PR_REVIEWER.EXTRA_INSTRUCTIONS: >-
             Focus on concrete defects introduced by this diff, including tenant isolation,
             authorization, API compatibility, migrations, performance and missing regression tests.
+            Flag manual changes to EF migration, designer or snapshot output and custom SQL in migrations.
             Explain the failure scenario and suggest the smallest correction. Skip speculative
             redesigns, unrelated issues and style preferences.
 

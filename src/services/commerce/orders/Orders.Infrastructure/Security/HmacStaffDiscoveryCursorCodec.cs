@@ -33,7 +33,7 @@ public sealed class HmacStaffDiscoveryCursorCodec(IOptions<OrderCursorOptions> o
             : throw new InvalidOperationException("CommerceOrders:Cursor:SigningKey with at least 32 characters is required."));
 
     /// <inheritdoc/>
-    public string EncodeSearch(StaffGrantScope scope, string normalizedQuery, uint limit, StaffSearchCursorPosition position)
+    public string EncodeSearch(StaffCursorIdentity scope, string normalizedQuery, uint limit, StaffSearchCursorPosition position)
     {
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentException.ThrowIfNullOrWhiteSpace(normalizedQuery);
@@ -60,7 +60,7 @@ public sealed class HmacStaffDiscoveryCursorCodec(IOptions<OrderCursorOptions> o
     }
 
     /// <inheritdoc/>
-    public ErrorOr<StaffSearchCursorPosition> DecodeSearch(StaffGrantScope scope, string normalizedQuery, uint limit, string cursor)
+    public ErrorOr<StaffSearchCursorPosition> DecodeSearch(StaffCursorIdentity scope, string normalizedQuery, uint limit, string cursor)
     {
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentException.ThrowIfNullOrWhiteSpace(normalizedQuery);
@@ -84,7 +84,7 @@ public sealed class HmacStaffDiscoveryCursorCodec(IOptions<OrderCursorOptions> o
 
     /// <inheritdoc/>
     public string EncodeQueue(
-        StaffGrantScope scope,
+        StaffCursorIdentity scope,
         StaffQueueFilter filter,
         uint limit,
         DateTimeOffset referenceTime,
@@ -116,7 +116,7 @@ public sealed class HmacStaffDiscoveryCursorCodec(IOptions<OrderCursorOptions> o
 
     /// <inheritdoc/>
     public ErrorOr<(DateTimeOffset ReferenceTime, StaffQueueCursorPosition Position)> DecodeQueue(
-        StaffGrantScope scope,
+        StaffCursorIdentity scope,
         StaffQueueFilter filter,
         uint limit,
         string cursor)
@@ -154,10 +154,9 @@ public sealed class HmacStaffDiscoveryCursorCodec(IOptions<OrderCursorOptions> o
             ? new StaffQueueCursorPosition(createdAt, payload.SortKey, orderId)
             : null;
 
-    private static string HashScope(StaffGrantScope scope)
+    private static string HashScope(StaffCursorIdentity scope)
     {
-        var tenants = string.Join(',', scope.TenantIds.Order(StringComparer.Ordinal));
-        var canonical = string.Join('\n', scope.Issuer, scope.Subject, scope.Permission, tenants);
+        var canonical = string.Join('\n', scope.Issuer, scope.Subject);
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
     }
 

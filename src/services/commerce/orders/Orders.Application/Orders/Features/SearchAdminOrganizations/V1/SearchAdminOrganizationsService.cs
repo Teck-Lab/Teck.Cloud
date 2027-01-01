@@ -1,24 +1,23 @@
 using ErrorOr;
-using Teck.Cloud.Commerce.Orders.Application.Orders.Discovery;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 
 namespace Teck.Cloud.Commerce.Orders.Application.Orders.Features.SearchAdminOrganizations.V1;
 
-/// <summary>Searches only the active customer organizations explicitly assigned to the staff principal.</summary>
-/// <param name="directory">The assigned-UUID organization directory.</param>
+/// <summary>Searches only the active customer organizations.</summary>
+/// <param name="directory">The Keycloak organization directory.</param>
 /// <param name="cursors">The scope-bound discovery cursor codec.</param>
 public sealed class SearchAdminOrganizationsService(IStaffOrganizationDirectory directory, IStaffDiscoveryCursorCodec cursors)
 {
-    /// <summary>Matches display names within the assigned active organization set and pages by stable name order.</summary>
-    /// <param name="scope">The resolved staff grant scope.</param>
+    /// <summary>Matches display names within the active organization set and pages by stable name order.</summary>
+    /// <param name="scope">The authenticated cursor identity.</param>
     /// <param name="name">The required display-name substring.</param>
     /// <param name="limit">The page size from 1 through 100.</param>
     /// <param name="cursor">The optional opaque continuation cursor.</param>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>A bounded page of matching organizations, or a stable error.</returns>
     public Task<ErrorOr<OrganizationPageDto>> ExecuteAsync(
-        StaffGrantScope scope,
+        StaffCursorIdentity scope,
         string name,
         uint limit,
         string? cursor,
@@ -36,7 +35,7 @@ public sealed class SearchAdminOrganizationsService(IStaffOrganizationDirectory 
     }
 
     private async Task<ErrorOr<OrganizationPageDto>> ExecuteCoreAsync(
-        StaffGrantScope scope,
+        StaffCursorIdentity scope,
         string name,
         uint limit,
         string? cursor,
@@ -56,10 +55,7 @@ public sealed class SearchAdminOrganizationsService(IStaffOrganizationDirectory 
             after = decoded.Value;
         }
 
-        var organizations = await StaffDiscoveryRunner.ResolveActiveOrganizationsAsync(
-            directory,
-            scope.TenantIds,
-            cancellationToken).ConfigureAwait(false);
+        var organizations = await directory.ListActiveAsync(cancellationToken).ConfigureAwait(false);
         if (organizations.IsError)
         {
             return organizations.FirstError;

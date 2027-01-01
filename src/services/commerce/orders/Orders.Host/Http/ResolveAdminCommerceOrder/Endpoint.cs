@@ -33,16 +33,14 @@ public sealed class ResolveAdminCommerceOrderEndpoint(IMessageBus bus)
             .RequireProtectedResource("admin-orders", "read")
             .WithName("resolveAdminCommerceOrder")
             .WithMetadata(OperationScope.Global)
-            .WithMetadata(PublicOperationMetadata.Instance)
-            .WithMetadata(new StaffGrantRequirement(CommerceAuth.OrdersReadPermission, RouteTenantParameter: null, Operation: "resolveAdminCommerceOrder")));
+            .WithMetadata(PublicOperationMetadata.Instance));
     }
 
     /// <inheritdoc/>
     public override async Task HandleAsync(OrderLookupRequest req, CancellationToken ct)
     {
-        var scope = StaffGrantRequestContext.Require(HttpContext);
         var result = await bus.InvokeAsync<ErrorOr<OrganizationDto>>(
-            new ResolveAdminCommerceOrderQuery(scope, req.OrderId),
+            new ResolveAdminCommerceOrderQuery(req.OrderId),
             ct).ConfigureAwait(false);
         if (result.IsError)
         {

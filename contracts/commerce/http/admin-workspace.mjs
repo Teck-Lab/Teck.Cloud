@@ -684,7 +684,6 @@ function assertPagedCursorBindingDescription(
     [/\bexact operation\b/iu, "the exact operation"],
     [/\btrusted admin issuer\b/iu, "the trusted admin issuer"],
     [/\bimmutable staff subject\b/iu, "the immutable staff subject"],
-    [/\beffective grant scope\b/iu, "the effective grant scope"],
     [filterPattern, "the normalized query or filters"],
     [/\bpage size\b/iu, "the page size"],
     ...positionPatterns.map((pattern) => [pattern, `the sort position pattern ${pattern}`]),
@@ -797,8 +796,8 @@ export function verifyCommerceAdminWorkspace({ root } = {}) {
   );
   assert.match(
     adminDescription,
-    /primary staff grant/u,
-    "admin info.description must document the primary staff grant behavior",
+    /Keycloak role and UMA protected-resource permission/u,
+    "admin info.description must document Keycloak authorization",
   );
   assert.match(
     adminDescription,
@@ -808,7 +807,7 @@ export function verifyCommerceAdminWorkspace({ root } = {}) {
   assert.match(
     adminDescription,
     /five existing staff routes/u,
-    "admin info.description must document the tenant-grant behavior for the five existing routes",
+    "admin info.description must document the endpoint authorization for the five existing routes",
   );
   assertPagedCursorBindingDescription(adminDescription, "admin info.description", {
     filterPattern: /\bnormalized query or filters\b/iu,

@@ -56,12 +56,19 @@ public static partial class DependencyInjection
         _ = services.AddReadRepository<OrderReadModel, Guid, OrdersReadDbContext>();
         _ = services.AddReadRepository<OrderAuditReadModel, Guid, OrdersReadDbContext>();
         _ = services.AddReadRepository<BasketReadModel, Guid, OrdersReadDbContext>();
-        _ = services.AddSingleton<IStaffDiscoveryCursorCodec, HmacStaffDiscoveryCursorCodec>();
-        _ = services.AddScoped<IStaffGrantReader, StaffGrantReader>();
-        _ = services.AddScoped<IStaffOrganizationDirectory, KeycloakStaffOrganizationDirectory>();
         return services.AddGeneratedOrdersInfrastructureServices();
     }
 
+    [GenerateServiceRegistrations(
+        FromAssemblyOf = typeof(HmacStaffDiscoveryCursorCodec),
+        AssignableTo = typeof(IStaffDiscoveryCursorCodec),
+        Lifetime = ServiceLifetime.Singleton,
+        AsImplementedInterfaces = true)]
+    [GenerateServiceRegistrations(
+        FromAssemblyOf = typeof(KeycloakStaffOrganizationDirectory),
+        AssignableTo = typeof(IStaffOrganizationDirectory),
+        Lifetime = ServiceLifetime.Scoped,
+        AsImplementedInterfaces = true)]
     [GenerateServiceRegistrations(
         FromAssemblyOf = typeof(HmacOrderCursorCodec),
         AssignableTo = typeof(IOrderCursorCodec),

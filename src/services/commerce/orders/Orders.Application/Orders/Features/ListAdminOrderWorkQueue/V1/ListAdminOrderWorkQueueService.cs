@@ -9,7 +9,7 @@ using Wolverine;
 namespace Teck.Cloud.Commerce.Orders.Application.Orders.Features.ListAdminOrderWorkQueue.V1;
 
 /// <summary>Merges bounded tenant-scoped work-queue pages into one deterministic authorized page.</summary>
-/// <param name="directory">The assigned-UUID organization directory.</param>
+/// <param name="directory">The Keycloak organization directory.</param>
 /// <param name="bus">The application message bus.</param>
 /// <param name="cursors">The scope-bound discovery cursor codec.</param>
 /// <param name="clock">The application clock.</param>
@@ -20,7 +20,7 @@ public sealed class ListAdminOrderWorkQueueService(
     TimeProvider clock)
 {
     /// <summary>Lists one bounded, filtered, stable page over the effective active authorized organizations.</summary>
-    /// <param name="scope">The resolved staff grant scope.</param>
+    /// <param name="scope">The authenticated cursor identity.</param>
     /// <param name="status">The optional canonical queue status filter.</param>
     /// <param name="minAgeHours">The optional inclusive minimum elapsed whole hours.</param>
     /// <param name="maxAgeHours">The optional inclusive maximum elapsed whole hours.</param>
@@ -29,7 +29,7 @@ public sealed class ListAdminOrderWorkQueueService(
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The merged queue page, or a stable error.</returns>
     public Task<ErrorOr<QueuePageDto>> ExecuteAsync(
-        StaffGrantScope scope,
+        StaffCursorIdentity scope,
         string? status,
         int? minAgeHours,
         int? maxAgeHours,
@@ -65,17 +65,14 @@ public sealed class ListAdminOrderWorkQueueService(
             out timestamp);
 
     private async Task<ErrorOr<QueuePageDto>> ExecuteCoreAsync(
-        StaffGrantScope scope,
+        StaffCursorIdentity scope,
         StaffQueueFilter filter,
         DateTimeOffset referenceTime,
         StaffQueueCursorPosition? after,
         uint pageLimit,
         CancellationToken cancellationToken)
     {
-        var organizations = await StaffDiscoveryRunner.ResolveActiveOrganizationsAsync(
-            directory,
-            scope.TenantIds,
-            cancellationToken).ConfigureAwait(false);
+        var organizations = await directory.ListActiveAsync(cancellationToken).ConfigureAwait(false);
         if (organizations.IsError)
         {
             return organizations.FirstError;
@@ -106,7 +103,7 @@ public sealed class ListAdminOrderWorkQueueService(
     }
 
     private ErrorOr<QueuePageDto> BuildPage(
-        StaffGrantScope scope,
+        StaffCursorIdentity scope,
         StaffQueueFilter filter,
         DateTimeOffset referenceTime,
         uint pageLimit,
@@ -143,7 +140,7 @@ public sealed class ListAdminOrderWorkQueueService(
     }
 
     private string EncodeNext(
-        StaffGrantScope scope,
+        StaffCursorIdentity scope,
         StaffQueueFilter filter,
         uint pageLimit,
         DateTimeOffset referenceTime,

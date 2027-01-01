@@ -15,7 +15,7 @@ public static class ResolveAdminCommerceOrderQueryHandler
     /// <summary>Resolves the owning organization after canonical order-id validation.</summary>
     /// <param name="query">The validated lookup query.</param>
     /// <param name="orders">An unused read dependency retained by the query-handler contract.</param>
-    /// <param name="directory">The assigned-UUID organization directory.</param>
+    /// <param name="directory">The Keycloak organization directory.</param>
     /// <param name="bus">The application message bus.</param>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The owning organization, or the sanitized not-found error.</returns>
@@ -32,6 +32,6 @@ public static class ResolveAdminCommerceOrderQueryHandler
         ArgumentNullException.ThrowIfNull(bus);
         _ = orders;
         return new ResolveAdminOrderService(directory, bus)
-            .ExecuteAsync(query.Scope, Guid.ParseExact(query.OrderId, "D"), cancellationToken);
+            .ExecuteAsync(Guid.ParseExact(query.OrderId, "D"), cancellationToken);
     }
 }

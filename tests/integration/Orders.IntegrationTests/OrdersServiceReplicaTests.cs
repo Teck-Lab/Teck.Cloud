@@ -3,7 +3,6 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
 using Shouldly;
-using Teck.Cloud.Commerce.Contracts;
 using Xunit;
 
 #pragma warning disable MA0051 // The replica journey keeps one standby lifecycle and its authorization proof together.
@@ -46,14 +45,12 @@ public sealed class OrdersServiceReplicaTests(CommerceKeycloakFixture keycloak, 
         await second.WaitForAsync(other, ct).ConfigureAwait(true);
 
         var paidOrderId = await CreatePaidOrderAsync(harness, http, keycloak.CustomerB, ct).ConfigureAwait(true);
-        var issuer = CommerceStaffGrants.Issuer(keycloak);
         var readOnly = await harness.AdminTokenAsync(keycloak.StaffReadOnly, ct).ConfigureAwait(true);
         var full = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
         _ = await WaitForQueueStatusAsync(http, readOnly, paidOrderId, "awaiting_approval", ct).ConfigureAwait(true);
         var detail = await OrdersFlow.AdminOrderAsync(http, full, keycloak.TenantOneId, paidOrderId, ct).ConfigureAwait(true);
 
         BasketState updated;
-        var revokedTenantOne = false;
         try
         {
             await PauseReplayAsync(standby, ct).ConfigureAwait(true);
@@ -85,54 +82,13 @@ public sealed class OrdersServiceReplicaTests(CommerceKeycloakFixture keycloak, 
             var staleRow = FindQueueRow(staleResponse, paidOrderId);
             _ = staleRow.ShouldNotBeNull();
             staleRow["queueStatus"]!.GetValue<string>().ShouldBe("awaiting_approval");
-            staleWork.Grants.ShouldHaveSingleItem().TenantCount.ShouldBe(2);
             staleWork.Commands.Where(command => command.ReadContext && command.CommandText.Contains(OrdersStoreObserver.OrdersTable, StringComparison.Ordinal))
                 .ShouldAllBe(command => command.Port == standby.Port);
-
-            _ = await CommerceStaffGrants.RevokeAsync(
-                primary.ConnectionString,
-                issuer,
-                keycloak.StaffReadOnly.SubjectId,
-                keycloak.TenantOneId,
-                CommerceAuth.OrdersReadPermission,
-                ct).ConfigureAwait(true);
-            revokedTenantOne = true;
-            var (revokedQueue, revokedWork) = await harness.Store.ObserveHttpAsync(
-                http,
-                readOnly,
-                "/v1/admin/commerce/order-work-queue?limit=100",
-                body: null,
-                ct).ConfigureAwait(true);
-            revokedQueue.Status.ShouldBe(HttpStatusCode.OK, revokedQueue.Body);
-            FindQueueRow(revokedQueue, paidOrderId).ShouldBeNull();
-            revokedQueue.Body.ShouldNotContain(keycloak.TenantOneId.ToString("D"), Case.Insensitive);
-            revokedWork.Grants.ShouldHaveSingleItem().TenantCount.ShouldBe(1);
-
-            var (deniedWorkspace, deniedWork) = await harness.Store.ObserveHttpAsync(
-                http,
-                readOnly,
-                "/v1/admin/commerce/tenants/" + keycloak.TenantOneId.ToString("D") + "/workspace",
-                body: null,
-                ct).ConfigureAwait(true);
-            deniedWorkspace.Status.ShouldBe(HttpStatusCode.Forbidden, deniedWorkspace.Body);
-            deniedWorkspace.Code().ShouldBe(CommerceErrorCodes.Forbidden);
-            deniedWork.DirectoryCalls.ShouldBe(0);
-            deniedWork.Commands.ShouldBeEmpty();
         }
         finally
         {
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             _ = await Db.ExecuteAsync(standby.AdminConnectionString, "SELECT pg_wal_replay_resume()", cleanup.Token).ConfigureAwait(true);
-            if (revokedTenantOne)
-            {
-                _ = await CommerceStaffGrants.GrantAsync(
-                    primary.ConnectionString,
-                    issuer,
-                    keycloak.StaffReadOnly.SubjectId,
-                    keycloak.TenantOneId,
-                    CommerceAuth.OrdersReadPermission,
-                    cleanup.Token).ConfigureAwait(true);
-            }
         }
 
         await first.WaitForAsync(updated, ct).ConfigureAwait(true);
