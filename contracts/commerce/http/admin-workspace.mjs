@@ -444,12 +444,6 @@ function collectPropertyNames(schemas) {
   return names;
 }
 
-function parseTopologyJson(text) {
-  const json = JSON.parse(text);
-  parse(text, { uniqueKeys: true });
-  return json;
-}
-
 export const ADMIN_OPENAPI_FILE = "admin.openapi.yaml";
 const CANDIDATE_ADMIN_WORKSPACE_OPERATIONS = [
   {
@@ -770,9 +764,6 @@ export function verifyCommerceAdminWorkspace({ root } = {}) {
   const examples = path.join(root, "examples/v1");
   const admin = parse(fs.readFileSync(path.join(http, ADMIN_OPENAPI_FILE), "utf8"));
   const customer = parse(fs.readFileSync(path.join(http, "customer.openapi.yaml"), "utf8"));
-  const topology = parseTopologyJson(
-    fs.readFileSync(path.join(http, "edge-topology.json"), "utf8"),
-  );
   const candidate = admin;
   const liveAdmin = admin;
 
@@ -867,11 +858,6 @@ export function verifyCommerceAdminWorkspace({ root } = {}) {
     6,
     `customer must expose exactly six frozen operations; found ${customerOperations.length}`,
   );
-  assert.equal(
-    topology.routes.length,
-    15,
-    `edge topology must expose exactly fifteen routes; found ${topology.routes.length}`,
-  );
   for (const [method, route, operationId] of legacyAdminOperations) {
     const match = adminOperations.find(({ operation }) => operation.operationId === operationId);
     assert.ok(match, `admin must retain the existing operation ${operationId}`);
@@ -881,17 +867,6 @@ export function verifyCommerceAdminWorkspace({ root } = {}) {
       `${operationId} must remain ${method.toUpperCase()} ${route}`,
     );
     assert.equal(match.route, route, `${operationId} must keep its live path ${route}`);
-    assert.ok(
-      topology.routes.some(
-        (entry) =>
-          entry.edge === "admin" &&
-          entry.method === method.toUpperCase() &&
-          entry.path === route &&
-          entry.operationId === operationId &&
-          entry.clusterId === "orders-v1",
-      ),
-      `existing operation ${operationId} must remain in edge-topology.json`,
-    );
   }
   for (const { method, route, operation } of adminOperations) {
     const expected = CANDIDATE_ADMIN_WORKSPACE_OPERATIONS.find(
@@ -908,17 +883,6 @@ export function verifyCommerceAdminWorkspace({ root } = {}) {
         route,
         expected.path,
         `${operationLabel} must keep the approved path ${expected.path}`,
-      );
-      assert.ok(
-        topology.routes.some(
-          (liveRoute) =>
-            liveRoute.edge === "admin" &&
-            liveRoute.method === "GET" &&
-            liveRoute.path === route &&
-            liveRoute.operationId === operation.operationId &&
-            liveRoute.clusterId === "orders-v1",
-        ),
-        `admin operation ${operation.operationId} must appear in edge-topology.json`,
       );
       continue;
     }

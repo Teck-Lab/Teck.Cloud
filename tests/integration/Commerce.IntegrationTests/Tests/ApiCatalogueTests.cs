@@ -31,7 +31,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
-        var orderOperations = await ReadTopologyOperationIdsAsync("orders-v1", cancellationToken).ConfigureAwait(true);
+        var orderOperations = CommerceOpenApi.OperationIds();
         using var certificate = CreateCertificate();
         var documents = new CatalogueDocument[]
         {
@@ -219,19 +219,6 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         }
     }
 
-    private static async Task<string[]> ReadTopologyOperationIdsAsync(string clusterId, CancellationToken cancellationToken)
-    {
-        var path = Path.Combine(AppContext.BaseDirectory, "Contracts", "edge-topology.json");
-        var topology = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(true);
-        using var document = JsonDocument.Parse(topology);
-        return
-        [
-            .. document.RootElement.GetProperty("routes").EnumerateArray()
-                .Where(route => string.Equals(route.GetProperty("clusterId").GetString(), clusterId, StringComparison.Ordinal))
-                .Select(route => route.GetProperty("operationId").GetString()!),
-        ];
-    }
-
     private static void AssertOperationInventory(JsonElement paths, string[] expectedOperations)
     {
         var published = paths.EnumerateObject()
@@ -242,7 +229,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             .ToArray();
         published.Length.ShouldBe(expectedOperations.Length);
         published.Order(StringComparer.Ordinal).SequenceEqual(expectedOperations.Order(StringComparer.Ordinal), StringComparer.Ordinal)
-            .ShouldBeTrue("the published document must match the checked-in topology operation inventory");
+            .ShouldBeTrue("the published document must match the published OpenAPI operation inventory");
     }
 
     private static void AssertAdminCatalogDocument(JsonElement paths)

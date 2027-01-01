@@ -293,35 +293,6 @@ test("live Admin workspace contract validates and preserves the published HTTP b
     ].sort(),
     "live customer exposes exactly the six frozen operations",
   );
-
-  const topology = JSON.parse(
-    fs.readFileSync(path.join(contractRoot, "http/v1/edge-topology.json"), "utf8"),
-  );
-  assert.deepEqual(
-    topology.routes
-      .map(({ edge, method, path: route, operationId }) =>
-        [edge, method, route, operationId].join(" "),
-      )
-      .sort(),
-    [
-      "customer GET /v1/commerce/catalog getCommerceCatalog",
-      "customer GET /v1/commerce/basket getCommerceBasket",
-      "customer PUT /v1/commerce/basket putCommerceBasket",
-      "customer GET /v1/commerce/orders listCommerceOrders",
-      "customer POST /v1/commerce/orders createCommerceOrder",
-      "customer GET /v1/commerce/orders/{orderId} getCommerceOrder",
-      "admin GET /v1/admin/commerce/tenants/{tenantId}/catalog getAdminCommerceCatalog",
-      "admin GET /v1/admin/commerce/tenants/{tenantId}/orders listAdminCommerceOrders",
-      "admin GET /v1/admin/commerce/tenants/{tenantId}/orders/{orderId} getAdminCommerceOrder",
-      "admin POST /v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision decideAdminCommerceOrder",
-      "admin POST /v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence recordAdminPlacementEvidence",
-      "admin GET /v1/admin/commerce/organizations searchAdminCommerceOrganizations",
-      "admin GET /v1/admin/commerce/order-lookup/{orderId} resolveAdminCommerceOrder",
-      "admin GET /v1/admin/commerce/tenants/{tenantId}/workspace getAdminCommerceWorkspace",
-      "admin GET /v1/admin/commerce/order-work-queue listAdminCommerceOrderWorkQueue",
-    ].sort(),
-    "live edge topology exposes exactly the fifteen frozen routes",
-  );
 });
 
 test("Admin workspace verifier rejects invalid scope and path declarations", () => {

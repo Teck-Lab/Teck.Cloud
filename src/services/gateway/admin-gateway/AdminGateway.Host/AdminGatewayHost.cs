@@ -1,7 +1,6 @@
 using SharedKernel.Infrastructure.Hosting;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Gateway.Composition;
-using Teck.Cloud.Commerce.Gateway.Errors;
 using Teck.Cloud.Commerce.Gateway.Http;
 using Teck.Cloud.Commerce.Gateway.Proxy;
 using Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
@@ -37,33 +36,10 @@ public static class AdminGatewayHost
         _ = app.UseCommerceProblemStatusPages();
         _ = app.UseAuthentication();
         _ = app.UseAuthorization();
-        _ = app.Use(ValidateAdminIdentifierPathsAsync);
         app.MapCommerceApiCatalogue();
         _ = app.UseCommerceEdgeProxy();
         _ = app.MapReverseProxy();
         _ = app.MapCommerceEdgeHealth();
         return app;
-    }
-
-    private static async Task ValidateAdminIdentifierPathsAsync(HttpContext context, RequestDelegate next)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        ArgumentNullException.ThrowIfNull(next);
-        var invalidTenant =
-            context.Request.Path.StartsWithSegments("/v1/admin/commerce/tenants", StringComparison.Ordinal)
-            && context.Request.RouteValues.TryGetValue("tenantId", out var tenantValue)
-            && !CommerceRequestValidation.TryUuid(tenantValue as string, out _);
-        var invalidOrder =
-            context.Request.Path.StartsWithSegments("/v1/admin/commerce/order-lookup", StringComparison.Ordinal)
-            && context.Request.RouteValues.TryGetValue("orderId", out var orderValue)
-            && !CommerceRequestValidation.TryUuid(orderValue as string, out _);
-        if (invalidTenant || invalidOrder)
-        {
-            await CommerceHttpResults.WriteProblemAsync(context, CommerceProblemFactory.FromCode(CommerceErrorCodes.InvalidRequest))
-                .ConfigureAwait(false);
-            return;
-        }
-
-        await next(context).ConfigureAwait(false);
     }
 }

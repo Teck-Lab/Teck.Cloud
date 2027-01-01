@@ -28,7 +28,8 @@ public sealed class ListCommerceOrdersEndpoint(
     {
         RequestBinder(new RequestBinder<OrderPageRequest>(BindingSource.QueryParams));
         _ = Version(ServiceApi.V1);
-        Get("/{version}/commerce/orders");
+        Get("/orders");
+        Group<CustomerCommerceGroup>();
         Policies(CommerceAuth.CustomerPolicy);
         Options(builder => builder
             .ProducesProblem(400)

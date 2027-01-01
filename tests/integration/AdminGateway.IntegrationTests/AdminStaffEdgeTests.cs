@@ -17,7 +17,7 @@ namespace AdminGateway.IntegrationTests;
 
 /// <summary>Exercises the nine Admin operations with real Keycloak staff credentials and controlled Orders HTTP.</summary>
 /// <param name="keycloak">The shared disposable Keycloak realms.</param>
-public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak)
+public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak) : IClassFixture<CommerceKeycloakFixture>
 {
     private const string CorrelationHeader = "X-Correlation-ID";
     private const string UpstreamMarker = "fixture-upstream-detail";
@@ -209,43 +209,23 @@ public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak
         edge.TokenExchanges.ShouldBe(9);
     }
 
-    /// <summary>A valid customer cannot call any admin operation; staff policy runs before tenant syntax validation.</summary>
+    /// <summary>Customer credentials cannot reach any admin operation.</summary>
     /// <returns>The issuer and policy precedence assertions.</returns>
     [Fact]
-    public async Task AdminOperationsDenyCustomerIngressAndPolicyPrecedesTenantValidation()
+    public async Task AdminOperationsDenyCustomerIngress()
     {
         var ct = TestContext.Current.CancellationToken;
         var customer = (await keycloak.CustomerTokenAsync(keycloak.CustomerA, ct)).AccessToken;
-        var readOnly = await keycloak.StaffTokenAsync(keycloak.StaffReadOnly, ct);
-        var full = await keycloak.StaffTokenAsync(keycloak.StaffFull, ct);
         await using var edge = await AdminEdgeHarness.StartAsync(keycloak, ct);
         await AssertAllRoutesDeniedAsync(edge, customer, HttpStatusCode.Unauthorized, ct);
-
-        foreach (var route in AdminStaffRoutes.All.Where(static route =>
-            route.Template.Contains("{tenantId}", StringComparison.Ordinal)
-            || route.Template.Contains("{orderId}", StringComparison.Ordinal)))
-        {
-            var invalid = route.InvalidSyntaxTarget();
-            foreach (var (staff, mayCall) in new[] { (readOnly, route.Method == HttpMethod.Get), (full, true) })
-            {
-                using var request = AdminEdgeHarness.Request(route.Method, invalid, staff, route.Body);
-                using var response = await edge.Client.SendAsync(request, ct);
-                await AdminStaffRoutes.AssertProblemAsync(
-                    response,
-                    mayCall ? HttpStatusCode.BadRequest : HttpStatusCode.Forbidden,
-                    mayCall ? CommerceErrorCodes.InvalidRequest : CommerceErrorCodes.Forbidden,
-                    ct);
-            }
-        }
-
         edge.Requests.ShouldBeEmpty();
         edge.TokenExchanges.ShouldBe(0);
     }
 
-    /// <summary>Each route requires its precise Admin gateway role, not just any staff role.</summary>
-    /// <returns>The positive and negative role matrix assertions.</returns>
+    /// <summary>Every staff role reaches Orders, which owns operation authorization.</summary>
+    /// <returns>The ingress role matrix assertions.</returns>
     [Fact]
-    public async Task SameRealmStaffOperationRolesAreEnforcedPerOperation_AdminGateway()
+    public async Task SameRealmStaffDelegatesOperationAuthorizationToOrders()
     {
         var ct = TestContext.Current.CancellationToken;
         var staff = new[]
@@ -265,15 +245,8 @@ public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak
             {
                 using var request = AdminEdgeHarness.Request(route.Method, route.Path(keycloak.TenantOneId, order), token, route.Body);
                 using var response = await edge.Client.SendAsync(request, ct);
-                if (string.Equals(route.Permission, role, StringComparison.Ordinal))
-                {
-                    response.StatusCode.ShouldBe(HttpStatusCode.OK, route.Id);
-                    calls++;
-                }
-                else
-                {
-                    await AdminStaffRoutes.AssertProblemAsync(response, HttpStatusCode.Forbidden, CommerceErrorCodes.Forbidden, ct);
-                }
+                response.StatusCode.ShouldBe(HttpStatusCode.OK, route.Id);
+                calls++;
 
                 edge.Requests.Count.ShouldBe(calls, route.Id);
                 edge.TokenExchanges.ShouldBe(calls, route.Id);
@@ -365,30 +338,23 @@ public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak
     {
         var ct = TestContext.Current.CancellationToken;
         var contracts = Path.Combine(AppContext.BaseDirectory, "Contracts");
-        using var topology = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(contracts, "edge-topology.json"), ct));
-        topology.RootElement.GetProperty("schemaVersion").GetInt32().ShouldBe(1);
-        var documented = topology.RootElement.GetProperty("routes").EnumerateArray().ToArray();
         var token = await keycloak.StaffTokenAsync(keycloak.StaffFull, ct);
         await using var edge = await AdminEdgeHarness.StartAsync(keycloak, ct);
         var yaml = await File.ReadAllTextAsync(Path.Combine(contracts, "admin.openapi.yaml"), ct);
-        AssertInventory(edge, documented, ReadPermissions(yaml));
+        AssertInventory(edge, ReadPermissions(yaml));
         foreach (var forbidden in new[] { "/provision", "/delete", "mark-paid", "force-ready", "readiness-override", "markPaid", "forceReady" })
         {
             yaml.ShouldNotContain(forbidden, Case.Insensitive);
         }
 
-        var order = Guid.NewGuid();
-        var detail = AdminStaffRoutes.Expand(AdminStaffRoutes.DetailTemplate, keycloak.TenantOneId, order);
-        foreach (var customerRoute in documented.Where(static route => IsEdge(route, "customer")))
+        foreach (var route in CommerceOpenApi.Operations("customer"))
         {
-            var path = AdminStaffRoutes.Expand(customerRoute.GetProperty("path").GetString()!, keycloak.TenantOneId, order);
-            await AssertUnmappedAsync(new HttpMethod(customerRoute.GetProperty("method").GetString()!), path);
+            var path = AdminStaffRoutes.Expand(route.Path, keycloak.TenantOneId, Guid.NewGuid());
+            await AssertUnmappedAsync(new HttpMethod(route.Method), path);
         }
 
-        await AssertUnmappedAsync(HttpMethod.Delete, detail);
-        await AssertUnmappedAsync(HttpMethod.Post, detail + "/force-ready");
-        await AssertUnmappedAsync(HttpMethod.Post, detail + "/readiness-override");
-        await AssertUnmappedAsync(HttpMethod.Post, detail + "/provision");
+        await AssertUnmappedAsync(HttpMethod.Post, "/internal/billing/v1/webhook");
+        await AssertUnmappedAsync(HttpMethod.Get, "/v3/commerce/orders");
         await AssertUnmappedAsync(HttpMethod.Post, "/teck.cloud.commerce.orders.v2.Orders/CheckCurrentEntitlement");
         await AssertUnmappedAsync(HttpMethod.Post, "/teck.cloud.commerce.licensing.v2.Licensing/GetCurrentLicense");
         await AssertUnmappedAsync(HttpMethod.Post, "/teck.cloud.commerce.licensing.v2.Licensing/VerifyLicense");
@@ -407,28 +373,19 @@ public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak
         }
     }
 
-    private static void AssertInventory(AdminEdgeHarness edge, JsonElement[] documented, Dictionary<string, string> permissions)
+    private static void AssertInventory(AdminEdgeHarness edge, Dictionary<string, string> permissions)
     {
         var proxy = edge.Services.GetRequiredService<IProxyConfigProvider>().GetConfig();
-        var contract = documented.Where(static route => IsEdge(route, "admin")).ToArray();
-        contract.Length.ShouldBe(9);
-        permissions.Count.ShouldBe(9);
-        proxy.Routes.Count.ShouldBe(9);
-        var cluster = proxy.Clusters.Single();
-        cluster.ClusterId.ShouldBe("orders-v1");
+        var route = proxy.Routes.ShouldHaveSingleItem();
+        route.Match.Path.ShouldBe("/v{version:int:min(1)}/admin/commerce/{**remainder}");
+        route.AuthorizationPolicy.ShouldBe(CommerceAuth.StaffGatewayPolicy);
+        var cluster = proxy.Clusters.ShouldHaveSingleItem();
+        cluster.ClusterId.ShouldBe("orders");
         cluster.Destinations.ShouldNotBeNull().Values.Single().Address.ShouldBe(edge.OrdersAddress.AbsoluteUri);
-        foreach (var route in contract)
+        permissions.Keys.ShouldBe(AdminStaffRoutes.All.Select(expected => expected.Id), ignoreOrder: true);
+        foreach (var expected in AdminStaffRoutes.All)
         {
-            var id = route.GetProperty("operationId").GetString().ShouldNotBeNull();
-            var match = proxy.Routes.Single(candidate => string.Equals(candidate.RouteId, id, StringComparison.Ordinal));
-            var expected = AdminStaffRoutes.All.Single(candidate => string.Equals(candidate.Id, id, StringComparison.Ordinal));
-            match.Match.Path.ShouldBe(route.GetProperty("path").GetString());
-            match.Match.Methods.ShouldNotBeNull().Single().ShouldBe(route.GetProperty("method").GetString());
-            match.ClusterId.ShouldBe(route.GetProperty("clusterId").GetString());
-            match.AuthorizationPolicy.ShouldBe(expected.Policy);
-            permissions[id].ShouldBe(expected.Permission);
-            match.Match.Path.ShouldBe(expected.Template);
-            match.Match.Methods.ShouldNotBeNull().Single().ShouldBe(expected.Method.Method);
+            permissions[expected.Id].ShouldBe(expected.Permission);
         }
     }
 
@@ -455,9 +412,6 @@ public sealed partial class AdminStaffEdgeTests(CommerceKeycloakFixture keycloak
 
         return permissions;
     }
-
-    private static bool IsEdge(JsonElement route, string edge) =>
-        string.Equals(route.GetProperty("edge").GetString(), edge, StringComparison.Ordinal);
 
     private static void AddCallerHeaders(HttpRequestMessage request)
     {

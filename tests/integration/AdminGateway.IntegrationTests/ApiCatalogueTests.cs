@@ -145,6 +145,44 @@ public sealed class ApiCatalogueTests
 
     private static readonly TimeSpan StaleWindow = TimeSpan.FromMinutes(10);
 
+    /// <summary>Scalar tracks index changes while business authentication stays independent of discovery.</summary>
+    /// <returns>The live gateway refresh assertion.</returns>
+    [Fact]
+    public async Task GatewayRefreshesItsIndexAndRejectsRetiredDocuments()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
+        await using var stub = await CatalogueStub.StartAsync(ct);
+        var arguments = BaseArguments("Testing", stub.Address);
+        arguments.Add("--Commerce:ApiCatalog:Enabled=true");
+        await using var app = AdminGatewayHostApi.Build([.. arguments], builder =>
+        {
+            CommerceEdgeTls.Configure(builder);
+            _ = builder.Services.AddSingleton<TimeProvider>(clock);
+        });
+        await app.StartAsync(ct);
+        using var handler = CommerceEdgeTls.CreateHandler();
+        using var client = new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri(app.Urls.Single()) };
+        var scalar = new Uri("/scalar/", UriKind.Relative);
+        const string Index = """[{"name":"orders-admin-v1","title":"Orders v1","audience":"admin"}]""";
+        stub.Serve("index", Index);
+        (await client.GetStringAsync(scalar, ct)).ShouldContain("orders-admin-v1");
+        stub.Serve("index", Index.Replace("v1", "v3", StringComparison.Ordinal));
+        (await client.GetStringAsync(scalar, ct)).ShouldContain("orders-admin-v1");
+        clock.Advance(TimeSpan.FromMinutes(2));
+        var refreshed = await client.GetStringAsync(scalar, ct);
+        refreshed.ShouldContain("orders-admin-v3");
+        refreshed.ShouldNotContain("orders-admin-v1");
+        using var retired = await client.GetAsync(new Uri("/openapi/orders-admin-v1.json", UriKind.Relative), ct);
+        retired.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        stub.Fail("index");
+        clock.Advance(TimeSpan.FromMinutes(2));
+        using var unavailable = await client.GetAsync(scalar, ct);
+        unavailable.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        using var protectedRoute = await client.GetAsync(new Uri("/v3/admin/commerce/future", UriKind.Relative), ct);
+        protectedRoute.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
     /// <summary>Only the allowlisted documents, Scalar without a login prompt are reachable.</summary>
     /// <returns>The verification task.</returns>
     [Fact]
@@ -1744,6 +1782,7 @@ public sealed class ApiCatalogueTests
         arguments.Add(prefix + ":Service=" + document.Service);
         arguments.Add(prefix + ":MajorVersion=" + document.MajorVersion.ToString(CultureInfo.InvariantCulture));
         arguments.Add(prefix + ":ClusterId=" + document.ClusterId);
+        arguments.Add(prefix + ":OperationLocations:getCommerceCatalog=GET /v1/commerce/catalog");
         for (var operationIndex = 0; operationIndex < document.OperationIds.Count; operationIndex++)
         {
             arguments.Add(

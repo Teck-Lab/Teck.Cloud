@@ -17,6 +17,12 @@ internal sealed record ApiCatalogueDocumentBinding(
     ApiCatalogueTrustPolicy Trust,
     IReadOnlySet<string> OperationIds)
 {
+    internal IReadOnlyDictionary<string, string> OperationLocations { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    internal string? Prefix { get; init; }
+
+    internal string Title { get; init; } = Id;
+
     /// <summary>Gets the fixed publication path for the document.</summary>
     internal string DocumentPath => "/openapi/" + Id + ".json";
 
@@ -32,6 +38,8 @@ internal sealed record ApiCatalogueDocumentBinding(
         && string.Equals(ClusterId, other.ClusterId, StringComparison.Ordinal)
         && Equals(ClusterOrigin, other.ClusterOrigin)
         && string.Equals(Trust.TrustFingerprint, other.Trust.TrustFingerprint, StringComparison.Ordinal)
+        && string.Equals(Prefix, other.Prefix, StringComparison.Ordinal)
+        && string.Equals(Title, other.Title, StringComparison.Ordinal)
         && OperationIds.SetEquals(other.OperationIds);
 
     /// <inheritdoc/>

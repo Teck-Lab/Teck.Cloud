@@ -23,7 +23,8 @@ public sealed class ListAdminCommerceOrderWorkQueueEndpoint(IMessageBus bus)
     {
         RequestBinder(new RequestBinder<WorkQueuePageRequest>(BindingSource.QueryParams));
         _ = Version(ServiceApi.V1);
-        Get("/{version}/admin/commerce/order-work-queue");
+        Get("/order-work-queue");
+        Group<AdminCommerceGroup>();
         Policies(CommerceAuth.OrdersReadPolicy);
         Options(builder => builder
             .ProducesProblem(400)

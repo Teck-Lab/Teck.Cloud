@@ -1,8 +1,15 @@
+using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using SharedKernel.Core.MultiTenancy;
+using SharedKernel.Infrastructure.Hosting;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
+using Teck.Cloud.Commerce.Orders.Host.Http.GetAdminCommerceCatalog;
+using Teck.Cloud.Commerce.Orders.Host.Http.GetCommerceCatalog;
+using Wolverine;
 using Xunit;
 using Yarp.ReverseProxy.Configuration;
 using AdminGatewayHostApi = Teck.Cloud.Commerce.AdminGateway.Host.AdminGatewayHost;
@@ -10,136 +17,100 @@ using CustomerGatewayHostApi = Teck.Cloud.Commerce.CustomerGateway.Host.Customer
 
 namespace Commerce.IntegrationTests.Tests;
 
-/// <summary>
-/// Asserts the assembled YARP route inventory of both public edges against the authoritative
-/// <c lang="text">edge-topology.json</c> route table and the frozen OpenAPI authorization permissions.
-/// </summary>
+/// <summary>Verifies the installed YARP boundaries independently of service operations.</summary>
 public sealed class CommerceTopologyInventoryTests
 {
-    private const string ContractDirectory = "Contracts";
-    private const string TopologyFile = "edge-topology.json";
-    private const string OrdersCluster = "orders-v1";
-
-    private static readonly Dictionary<string, string> ExpectedPolicies = new(StringComparer.Ordinal)
-    {
-        ["getCommerceCatalog"] = CommerceAuth.CustomerPolicy,
-        ["getCommerceBasket"] = CommerceAuth.CustomerPolicy,
-        ["putCommerceBasket"] = CommerceAuth.CustomerPolicy,
-        ["listCommerceOrders"] = CommerceAuth.CustomerPolicy,
-        ["createCommerceOrder"] = CommerceAuth.CustomerPolicy,
-        ["getCommerceOrder"] = CommerceAuth.CustomerPolicy,
-        ["listAdminCommerceOrders"] = CommerceAuth.OrdersReadPolicy,
-        ["getAdminCommerceOrder"] = CommerceAuth.OrdersReadPolicy,
-        ["decideAdminCommerceOrder"] = CommerceAuth.OrdersDecidePolicy,
-        ["recordAdminPlacementEvidence"] = CommerceAuth.PlacementRecordPolicy,
-        ["getAdminCommerceCatalog"] = CommerceAuth.OrdersReadPolicy,
-        ["searchAdminCommerceOrganizations"] = CommerceAuth.OrdersReadPolicy,
-        ["resolveAdminCommerceOrder"] = CommerceAuth.OrdersReadPolicy,
-        ["getAdminCommerceWorkspace"] = CommerceAuth.OrdersReadPolicy,
-        ["listAdminCommerceOrderWorkQueue"] = CommerceAuth.OrdersReadPolicy,
-    };
-
-    /// <summary>Each edge exposes exactly its documented routes with the exact id, verb, path, cluster and policy.</summary>
+    /// <summary>Each edge admits its own versioned namespace on the configured Orders destination.</summary>
     /// <returns>The inventory assertion task.</returns>
     [Fact]
-    public async Task AssembledEdgesExposeExactlyTheDocumentedRoutes()
+    public async Task EdgesUseAudiencePrefixes()
     {
-        var topology = ReadTopology();
-        var policies = ReadOpenApiPolicies();
-        var customerHttp = new Uri("http://127.0.0.1:14081");
-        var adminHttp = new Uri("http://127.0.0.1:14082");
-
-        var customer = BuildEdge(CustomerGatewayHostApi.Build, "commerce-customer-gateway", customerHttp);
-        var admin = BuildEdge(AdminGatewayHostApi.Build, "commerce-admin-gateway", adminHttp);
-
-        try
-        {
-            var customerRoutes = Routes(customer);
-            var adminRoutes = Routes(admin);
-
-            customerRoutes.Length.ShouldBe(6, "the customer edge owns exactly the six customer operations");
-            adminRoutes.Length.ShouldBe(9, "the admin edge owns exactly the nine admin operations");
-            (customerRoutes.Length + adminRoutes.Length).ShouldBe(15);
-
-            AssertEdge(customerRoutes, topology, policies, "customer", customer, customerHttp);
-            AssertEdge(adminRoutes, topology, policies, "admin", admin, adminHttp);
-            customerRoutes.Select(route => route.RouteId).Intersect(adminRoutes.Select(route => route.RouteId), StringComparer.Ordinal).ShouldBeEmpty();
-
-            AssertTopologyConsistency(topology, policies);
-        }
-        finally
-        {
-            await customer.DisposeAsync().ConfigureAwait(true);
-            await admin.DisposeAsync().ConfigureAwait(true);
-        }
+        var address = new Uri("http://127.0.0.1:14081");
+        await using var customer = BuildEdge(CustomerGatewayHostApi.Build, "commerce-customer-gateway", address);
+        await using var admin = BuildEdge(AdminGatewayHostApi.Build, "commerce-admin-gateway", address);
+        AssertEdge(customer, address, "/v{version:int:min(1)}/commerce/{**remainder}", CommerceAuth.CustomerPolicy);
+        AssertEdge(admin, address, "/v{version:int:min(1)}/admin/commerce/{**remainder}", "commerce.staff");
     }
 
-    private static void AssertEdge(
-        RouteConfig[] routes,
-        IReadOnlyList<TopologyRoute> topology,
-        Dictionary<string, string> policies,
-        string edge,
-        WebApplication application,
-        Uri destination)
+    /// <summary>An RPC-only release has no audience documents.</summary>
+    /// <returns>The live index assertion.</returns>
+    [Fact]
+    public async Task PrivateReleaseIsAbsentFromGatewayDiscovery()
     {
-        var expected = topology
-            .Where(route => string.Equals(route.Edge, edge, StringComparison.Ordinal))
-            .Order(Comparer<TopologyRoute>.Create(static (left, right) => string.CompareOrdinal(left.RouteId, right.RouteId)))
-            .ToArray();
-        expected.Length.ShouldBeGreaterThan(0);
-        routes.Length.ShouldBe(expected.Length);
-        routes.Select(route => route.RouteId).Order(StringComparer.Ordinal).ShouldBe(expected.Select(route => route.RouteId).Order(StringComparer.Ordinal));
-
-        var cluster = application.Services.GetRequiredService<IProxyConfigProvider>().GetConfig().Clusters
-            .Single(item => string.Equals(item.ClusterId, OrdersCluster, StringComparison.Ordinal));
-        var destinations = cluster.Destinations.ShouldNotBeNull();
-        destinations.Values.Single().Address.ShouldBe(destination.AbsoluteUri);
-
-        foreach (var route in routes)
-        {
-            var contract = expected.Single(item => string.Equals(item.RouteId, route.RouteId, StringComparison.Ordinal));
-            route.ClusterId.ShouldBe(OrdersCluster, route.RouteId + " must use the Orders HTTP cluster");
-            var match = route.Match.ShouldNotBeNull();
-            var methods = match.Methods.ShouldNotBeNull();
-            methods.Count.ShouldBe(1, route.RouteId + " is a single-verb route");
-            methods[0].ShouldBe(contract.Method);
-            route.Match.Path.ShouldBe(contract.Path);
-            route.AuthorizationPolicy.ShouldBe(contract.Policy);
-            policies[route.RouteId].ShouldBe(contract.Policy, route.RouteId + " policy must equal its OpenAPI x-required-permission");
-        }
+        var ct = TestContext.Current.CancellationToken;
+        var builder = WebApplication.CreateBuilder();
+        _ = builder.WebHost.UseUrls("http://127.0.0.1:0");
+        _ = builder.Services.AddAuthorization();
+        builder.Services.AddServiceApi("licensing", "Licensing", [1]);
+        await using var service = builder.Build();
+        service.UseServiceApi();
+        await service.StartAsync(ct).ConfigureAwait(true);
+        using var client = new HttpClient { BaseAddress = new Uri(service.Urls.Single()) };
+        var body = await client.GetStringAsync(new Uri("/openapi/index.json", UriKind.Relative), ct).ConfigureAwait(true);
+        using var index = JsonDocument.Parse(body);
+        index.RootElement.EnumerateArray().ShouldBeEmpty();
     }
 
-    private static void AssertTopologyConsistency(IReadOnlyList<TopologyRoute> topology, Dictionary<string, string> policies)
+    /// <summary>Real grouped endpoints are discovered separately by both gateway hosts.</summary>
+    /// <param name="admin">Whether to run the staff gateway.</param>
+    /// <returns>The live discovery check.</returns>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GatewayDiscoversAudienceReleases(bool admin)
     {
-        string[] allowedMethods = ["GET", "PUT", "POST", "DELETE", "PATCH"];
-        topology.Count.ShouldBe(15);
-        topology.Select(route => route.RouteId).Distinct(StringComparer.Ordinal).Count().ShouldBe(15);
-        topology.Count(route => string.Equals(route.Edge, "customer", StringComparison.Ordinal)).ShouldBe(6);
-        topology.Count(route => string.Equals(route.Edge, "admin", StringComparison.Ordinal)).ShouldBe(9);
-        foreach (var route in topology)
-        {
-            allowedMethods.Contains(route.Method, StringComparer.Ordinal).ShouldBeTrue();
-            route.Method.ShouldBe(route.Method.ToUpperInvariant());
-            route.ClusterId.ShouldBe(OrdersCluster);
-            route.Path.ShouldStartWith("/v1/");
-            route.Policy.ShouldBe(policies[route.RouteId]);
-            route.Policy.ShouldBe(ExpectedPolicies[route.RouteId]);
-        }
-
-        topology.Select(route => route.RouteId).Order(StringComparer.Ordinal).ShouldBe(policies.Keys.Order(StringComparer.Ordinal));
-        ExpectedPolicies.Count.ShouldBe(15);
-        ExpectedPolicies.Keys.Order(StringComparer.Ordinal).ShouldBe(policies.Keys.Order(StringComparer.Ordinal));
+        var ct = TestContext.Current.CancellationToken;
+        var builder = WebApplication.CreateBuilder();
+        _ = builder.WebHost.UseUrls("http://127.0.0.1:0");
+        _ = builder.Services.AddAuthorization();
+        _ = builder.Services.AddScoped<OperationContext>();
+        _ = builder.Services.AddWolverine(options => options.Discovery.DisableConventionalDiscovery());
+        List<Type> endpoints = [typeof(GetAdminCommerceCatalogEndpoint), typeof(GetCommerceCatalogEndpoint)];
+        builder.Services.AddServiceApi("orders", "Orders", [1, 2], endpoints);
+        await using var service = builder.Build();
+        service.UseServiceApi();
+        await service.StartAsync(ct).ConfigureAwait(true);
+        var origin = new Uri(service.Urls.Single());
+        var audience = admin ? "admin" : "customer";
+        var opposite = admin ? "customer" : "admin";
+        await using var edge = BuildEdge(
+            admin ? AdminGatewayHostApi.Build : CustomerGatewayHostApi.Build, "commerce-" + audience + "-gateway", origin);
+        await edge.StartAsync(ct).ConfigureAwait(true);
+        using var handler = CommerceEdgeTls.CreateHandler();
+        using var client = new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri(edge.Urls.Single()) };
+        var html = await client.GetStringAsync(new Uri("/scalar/", UriKind.Relative), ct).ConfigureAwait(true);
+        html.ShouldContain("orders-" + audience + "-v1");
+        html.ShouldContain("orders-" + audience + "-v2");
+        html.ShouldNotContain("orders-" + opposite);
+        var json = await client.GetStringAsync(new Uri("/openapi/orders-" + audience + "-v1.json", UriKind.Relative), ct).ConfigureAwait(true);
+        using var document = JsonDocument.Parse(json);
+        var path = document.RootElement.GetProperty("paths").EnumerateObject().ShouldHaveSingleItem();
+        path.Name.ShouldBe(admin ? "/v1/admin/commerce/tenants/{tenantId}/catalog" : "/v1/commerce/catalog");
+        using var denied = await client.GetAsync(new Uri("/openapi/orders-" + opposite + "-v1.json", UriKind.Relative), ct).ConfigureAwait(true);
+        denied.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
-    private static RouteConfig[] Routes(WebApplication application) =>
-        [.. application.Services.GetRequiredService<IProxyConfigProvider>().GetConfig().Routes];
+    private static void AssertEdge(WebApplication application, Uri destination, string pattern, string policy)
+    {
+        var proxy = application.Services.GetRequiredService<IProxyConfigProvider>().GetConfig();
+        var route = proxy.Routes.ShouldHaveSingleItem();
+        route.Match.Path.ShouldBe(pattern);
+        route.Match.Methods.ShouldBeNull();
+        route.AuthorizationPolicy.ShouldBe(policy);
+        var cluster = proxy.Clusters.ShouldHaveSingleItem();
+        cluster.ClusterId.ShouldBe("orders");
+        route.ClusterId.ShouldBe(cluster.ClusterId);
+        cluster.Destinations.ShouldNotBeNull().Values.ShouldHaveSingleItem().Address.ShouldBe(destination.AbsoluteUri);
+    }
 
-    private static WebApplication BuildEdge(Func<string[], WebApplication> build, string clientId, Uri destination) =>
+    private static WebApplication BuildEdge(Func<string[], Action<WebApplicationBuilder>, WebApplication> build, string clientId, Uri destination) =>
         build(
         [
             "--environment=Testing",
             "--urls=https://127.0.0.1:0",
             "--Commerce:Transport=IsolatedDevelopment",
+            "--Commerce:ApiCatalog:Enabled=true",
+            "--Commerce:ApiCatalog:Trust:Fingerprint=fixture",
             "--Commerce:Orders:HttpAddress=" + destination,
             "--Commerce:Identity:ServerUrl=http://127.0.0.1:1",
             "--Commerce:Identity:Realm=teck-local",
@@ -148,59 +119,6 @@ public sealed class CommerceTopologyInventoryTests
             "--Commerce:Identity:TokenEndpoint=http://127.0.0.1:1/realms/teck-local/protocol/openid-connect/token",
             "--Commerce:Identity:ClientId=" + clientId,
             "--Commerce:Identity:ClientSecret=fixture-edge-client-secret",
-        ]);
-
-    private static IReadOnlyList<TopologyRoute> ReadTopology()
-    {
-        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, ContractDirectory, TopologyFile)));
-        var root = document.RootElement;
-        root.GetProperty("schemaVersion").GetInt32().ShouldBe(1);
-        var policies = ReadOpenApiPolicies();
-        return
-        [
-            .. root.GetProperty("routes").EnumerateArray().Select(route =>
-            {
-                var operationId = route.GetProperty("operationId").GetString()!;
-                policies.ContainsKey(operationId).ShouldBeTrue(operationId + " must exist in the frozen OpenAPI documents");
-                return new TopologyRoute(
-                    route.GetProperty("edge").GetString()!,
-                    operationId,
-                    route.GetProperty("method").GetString()!,
-                    route.GetProperty("path").GetString()!,
-                    route.GetProperty("clusterId").GetString()!,
-                    ExpectedPolicies[operationId]);
-            }),
-        ];
-    }
-
-    /// <summary>Reads each OpenAPI operation's <c lang="text">x-required-permission</c> in document order.</summary>
-    /// <returns>The operation identifier to required permission map.</returns>
-    private static Dictionary<string, string> ReadOpenApiPolicies()
-    {
-        var policies = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var file in new[] { "customer.openapi.yaml", "admin.openapi.yaml" })
-        {
-            var path = Path.Combine(AppContext.BaseDirectory, ContractDirectory, file);
-            var operationId = string.Empty;
-            foreach (var line in File.ReadLines(path))
-            {
-                var trimmed = line.Trim();
-                if (trimmed.StartsWith("operationId:", StringComparison.Ordinal))
-                {
-                    operationId = trimmed["operationId:".Length..].Trim();
-                    continue;
-                }
-
-                if (trimmed.StartsWith("x-required-permission:", StringComparison.Ordinal))
-                {
-                    operationId.ShouldNotBeNullOrWhiteSpace(file + " has a permission before its operationId");
-                    policies.Add(operationId, trimmed["x-required-permission:".Length..].Trim());
-                }
-            }
-        }
-
-        return policies;
-    }
-
-    private sealed record TopologyRoute(string Edge, string RouteId, string Method, string Path, string ClusterId, string Policy);
+        ],
+        CommerceEdgeTls.Configure);
 }

@@ -22,7 +22,8 @@ public sealed class GetCommerceCatalogEndpoint(IMessageBus bus, OperationContext
     public override void Configure()
     {
         _ = Version(ServiceApi.V1);
-        Get("/{version}/commerce/catalog");
+        Get("/catalog");
+        Group<CustomerCommerceGroup>();
         Policies(CommerceAuth.CustomerPolicy);
         Options(builder => builder
             .ProducesProblem(401)

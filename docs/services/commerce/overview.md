@@ -6,7 +6,7 @@ reads the service databases.
 
 ## Follow a request
 
-1. Find the public operation and its service route in the [edge topology](../../../contracts/commerce/http/v1/edge-topology.json).
+1. Find the operation in the [published API contracts](../../../contracts/commerce/README.md) and its audience prefix in the [edge topology](../../../contracts/commerce/http/v1/edge-topology.json).
 2. Follow the YARP route to the [Orders FastEndpoints handler](../../../src/services/commerce/orders/Orders.Host/Http/).
    The proxy forwards the response, including Problem Details.
 3. Check the endpoint's [Keycloak resource and scope](../../identity/keycloak-authservices.md),

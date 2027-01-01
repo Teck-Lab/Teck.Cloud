@@ -34,3 +34,8 @@ Parent: [Teck-Lab/Teck.Cloud#154](https://github.com/Teck-Lab/Teck.Cloud/issues/
 - Coordination owns the existing `integration/teccl-70-commerce-admin-workspace` and final PR to `main`. #197 completed the sync as a separate prerequisite; recheck the integration tip on resumption. Barbara imports this reviewed plan delta through her own `Refs #154` PR linked only to TECCL-75; the final PR alone uses `Fixes #154`. Only a reviewed and authorized squash updates integration; the queue applies only to main. Preserve required CI, exact-head approval and visual acceptance; verified prior results apply only to unchanged inputs.
 - Keep exact-head independent review, required Affected checks and Security and quality gate on each child and the final PR, and required merge-group checks on `main`. Keep in-scope branch maintenance runnable unless a specific repair needs a prerequisite. #153 is not a start, test, publication or merge blocker.
 - After assembled verification, sync and archive the completed change in the final PR and run `bun run verify:openspec`. Do not archive incomplete work.
+
+## Audience discovery and forwarding
+
+- [x] Replace operation tables with audience prefixes, prove forwarding, isolation, credential handling and downstream denial.
+- [x] Generate filtered FastEndpoints documents and discover them from trusted clusters. Verify versions, empty groups, refresh, Scalar and private diagnostics.

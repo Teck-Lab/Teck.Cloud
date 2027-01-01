@@ -23,7 +23,8 @@ public sealed class SearchAdminCommerceOrganizationsEndpoint(IMessageBus bus)
     {
         RequestBinder(new RequestBinder<SearchOrganizationsRequest>(BindingSource.QueryParams));
         _ = Version(ServiceApi.V1);
-        Get("/{version}/admin/commerce/organizations");
+        Get("/organizations");
+        Group<AdminCommerceGroup>();
         Policies(CommerceAuth.OrdersReadPolicy);
         Options(builder => builder
             .ProducesProblem(400)

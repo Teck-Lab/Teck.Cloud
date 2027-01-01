@@ -21,7 +21,8 @@ public sealed class ListAdminCommerceOrdersEndpoint(IMessageBus bus) : Endpoint<
     {
         RequestBinder(new RequestBinder<OrderPageRequest>(BindingSource.QueryParams));
         _ = Version(ServiceApi.V1);
-        Get("/{version}/admin/commerce/tenants/{tenantId}/orders");
+        Get("/tenants/{tenantId}/orders");
+        Group<AdminCommerceGroup>();
         Policies(CommerceAuth.OrdersReadPolicy);
         Options(builder => builder
             .ProducesProblem(400)

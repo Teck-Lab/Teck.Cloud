@@ -68,6 +68,22 @@ internal sealed class ApiCatalogueOptionsProvider : IDisposable
     internal bool TryGetDocument(string documentId, out ApiCatalogueDocumentBinding binding) =>
         Capture().TryGetDocument(documentId, out binding);
 
+    internal void Publish(ApiCatalogueOptionsSnapshot source, IReadOnlyList<ApiCatalogueDocumentBinding> documents)
+    {
+        lock (_reloadGate)
+        {
+            if (!IsCurrent(source) || source.Options.Documents.SequenceEqual(documents))
+            {
+                return;
+            }
+
+            var options = source.Options with { Documents = documents };
+            Volatile.Write(ref _current, new ApiCatalogueOptionsSnapshot(source.Generation + 1, options));
+        }
+
+        Reloaded?.Invoke(this, EventArgs.Empty);
+    }
+
     private void Reload()
     {
         lock (_reloadGate)

@@ -302,7 +302,12 @@ Register the supported release groups once per service, for example
 Each group generates a separate document, such as `/openapi/inventory-v3.json`.
 FastEndpoints selects the latest version of each route up to the group's major
 version. Keep older endpoint classes for releases that still need them.
-Register only the intended documents in the [gateway catalogue](../../contracts/commerce/http/v1/edge-and-service-http.md#9-api-catalogue).
+For Orders, use `Group<AdminCommerceGroup>()` or `Group<CustomerCommerceGroup>()`
+with a relative route. The group supplies the versioned prefix and FastEndpoints
+audience tag. Keep endpoint authorization explicit. The private document index
+lists nonempty releases by audience. Each [gateway catalogue](../../contracts/commerce/http/v1/edge-and-service-http.md#9-api-catalogue)
+discovers those releases from its trusted clusters. Adding an operation or a
+release needs no gateway changes.
 Licensing generates a document with empty paths because it has no business HTTP
 routes. Keep the checked-in [v1 client contracts](../../contracts/commerce/README.md)
 as compatibility and client-generation inputs. Never serve them as runtime documents.

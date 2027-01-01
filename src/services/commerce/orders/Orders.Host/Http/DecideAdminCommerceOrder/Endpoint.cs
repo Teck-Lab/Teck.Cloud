@@ -24,7 +24,8 @@ public sealed class DecideAdminCommerceOrderEndpoint(IMessageBus bus, OperationC
     {
         RequestBinder(new RequestBinder<DecideAdminCommerceOrderRequest>(BindingSource.JsonBody));
         _ = Version(ServiceApi.V1);
-        Post("/{version}/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}/decision");
+        Post("/tenants/{tenantId}/orders/{orderId:guid}/decision");
+        Group<AdminCommerceGroup>();
         Policies(CommerceAuth.OrdersDecidePolicy);
         Options(builder => builder
             .ProducesProblem(400)

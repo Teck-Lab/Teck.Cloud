@@ -34,6 +34,23 @@ Commerce Admin SHALL show a bounded, paginated queue scoped to the operator's au
 - **WHEN** staff page with fixed status and age filters over unchanged matching orders, including equal creation timestamps
 - **THEN** every page respects both filters and the size limit, uses a deterministic order, and neither repeats nor omits a match. Changing filters starts a new page sequence.
 
+### Requirement: Gateways discover documents by audience
+
+Each gateway SHALL proxy its own versioned Commerce namespace to Orders and
+list only the matching nonempty releases from the private service index.
+Business routing SHALL remain independent of discovery. Orders SHALL enforce
+the operation permission after delegation.
+
+#### Scenario: An additional release is published
+
+- **WHEN** Orders publishes a new admin release without customer operations
+- **THEN** Admin Scalar lists it after refresh, Customer Scalar omits it and neither gateway needs a route or version entry
+
+#### Scenario: Discovery is unavailable
+
+- **WHEN** the service index cannot be fetched
+- **THEN** business routes and authorization remain unchanged and neither gateway publishes a combined document
+
 ### Requirement: Keycloak authorizes staff operations
 
 Commerce SHALL use the existing Keycloak endpoint role and protected-resource permission for each operation. Staff with read access SHALL be able to discover all active customer organizations without an additional assignment or organization cap. Orders and Licensing SHALL remain isolated from each other's databases.

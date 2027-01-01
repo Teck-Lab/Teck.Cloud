@@ -1,5 +1,9 @@
 # Design
 
+## Audience discovery and forwarding
+
+Each gateway proxies its versioned Commerce namespace to the trusted Orders cluster. The gateway authenticates the audience, applies staff assurance, exchanges credentials and filters headers. Orders enforces operation permissions and input rules. FastEndpoints groups own the namespace and documentation audience. Only nonempty audience documents enter the private discovery index. Gateway Scalar uses its own audience and configured destinations, with no route changes on discovery or dependency on documentation availability. Keep private diagnostics isolated.
+
 ## Context
 
 The planning baseline is integration commit `85443997b30e4f15b1d5332a1a7a1117335d4467` (tree `6d652d47ee107b2e138605ca6cf3910a4dac819d`), landed by reviewed squash #197 from main input `6c1c22a0e51f75b63de1e399177e4ba9fd2634e3`. The merged #155 candidate and checked contract tasks remain complete. This revision reapplies the relevant decisions from the previously approved `e9b325e00aa8a19400c2e4c8e2a1bb3cebd13d23` planning delta to the landed files and reconciles #186, #191, #196, and the post-#173 contract tooling. #197 is prerequisite evidence, not implementation acceptance.

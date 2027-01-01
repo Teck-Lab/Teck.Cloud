@@ -19,7 +19,8 @@ public sealed class GetAdminCommerceWorkspaceEndpoint(GetAdminWorkspaceService w
     public override void Configure()
     {
         _ = Version(ServiceApi.V1);
-        Get("/{version}/admin/commerce/tenants/{tenantId}/workspace");
+        Get("/tenants/{tenantId}/workspace");
+        Group<AdminCommerceGroup>();
         Policies(CommerceAuth.OrdersReadPolicy);
         Options(builder => builder
             .ProducesProblem(400)

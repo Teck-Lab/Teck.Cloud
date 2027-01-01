@@ -22,7 +22,8 @@ public sealed class ResolveAdminCommerceOrderEndpoint(IMessageBus bus)
     {
         RequestBinder(new RequestBinder<OrderLookupRequest>(BindingSource.RouteValues));
         _ = Version(ServiceApi.V1);
-        Get("/{version}/admin/commerce/order-lookup/{orderId}");
+        Get("/order-lookup/{orderId}");
+        Group<AdminCommerceGroup>();
         Policies(CommerceAuth.OrdersReadPolicy);
         Options(builder => builder
             .ProducesProblem(400)

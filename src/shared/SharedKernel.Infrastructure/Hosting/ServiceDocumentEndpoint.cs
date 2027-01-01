@@ -19,6 +19,22 @@ internal sealed class ServiceDocumentEndpoint(ServiceApi.Documents documents, IO
     public override async Task HandleAsync(CancellationToken ct)
     {
         var id = Route<string>("documentName");
+        if (string.Equals(id, "index", StringComparison.Ordinal))
+        {
+            var entries = new List<ApiDocument>();
+            foreach (var entry in documents.Publications)
+            {
+                var published = await generator.GenerateAsync(entry.Name).ConfigureAwait(false);
+                if (published.Paths.Count != 0)
+                {
+                    entries.Add(entry);
+                }
+            }
+
+            _ = await Send.ResultAsync(Results.Json(entries)).ConfigureAwait(false);
+            return;
+        }
+
         if (id is null || !documents.Ids.Contains(id))
         {
             _ = await Send.NotFoundAsync(ct).ConfigureAwait(false);
