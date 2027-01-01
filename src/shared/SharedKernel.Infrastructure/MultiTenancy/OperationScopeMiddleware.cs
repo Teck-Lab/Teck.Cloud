@@ -36,7 +36,7 @@ public sealed class OperationScopeMiddleware(RequestDelegate next)
             var tenantId = await ResolveTenantAsync(http, metadata).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(tenantId))
             {
-                http.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await WriteForbiddenAsync(http).ConfigureAwait(false);
                 return;
             }
 
@@ -55,7 +55,7 @@ public sealed class OperationScopeMiddleware(RequestDelegate next)
                 ?? throw new InvalidOperationException("Tenant endpoints require a registered ITenantDirectory.");
             if (!await directory.IsActiveAsync(tenantId, http.RequestAborted).ConfigureAwait(false))
             {
-                http.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await WriteForbiddenAsync(http).ConfigureAwait(false);
                 return;
             }
 
@@ -84,6 +84,13 @@ public sealed class OperationScopeMiddleware(RequestDelegate next)
 
         return SingleOrganizationId(http.User);
     }
+
+    private static Task WriteForbiddenAsync(HttpContext http) =>
+        TypedResults.Problem(
+            statusCode: StatusCodes.Status403Forbidden,
+            title: "Forbidden",
+            extensions: new Dictionary<string, object?>(StringComparer.Ordinal) { ["code"] = "forbidden" })
+            .ExecuteAsync(http);
 
     private static string? SingleOrganizationId(ClaimsPrincipal principal)
     {

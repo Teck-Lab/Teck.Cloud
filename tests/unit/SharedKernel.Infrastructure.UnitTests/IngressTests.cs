@@ -22,6 +22,7 @@ public sealed partial class IngressTests
     public async Task TenantIngressRejectsHeaderOnlyAndInactiveIdentities()
     {
         var services = new ServiceCollection();
+        _ = services.AddLogging();
         const string ActiveTenant = "11111111-1111-1111-1111-111111111111";
         const string InactiveTenant = "22222222-2222-2222-2222-222222222222";
         var directory = Substitute.For<ITenantDirectory>();
