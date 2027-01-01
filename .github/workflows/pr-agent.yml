@@ -72,6 +72,8 @@ jobs:
             Focus on concrete defects introduced by this diff, including tenant isolation,
             authorization, API compatibility, migrations, performance and missing regression tests.
             Flag manual changes to EF migration, designer or snapshot output and custom SQL in migrations.
+            Flag new handwritten application SQL, custom functions, procedures, views or triggers
+            without evidence of an EF Core limitation and explicit human owner approval.
             Explain the failure scenario and suggest the smallest correction. Skip speculative
             redesigns, unrelated issues and style preferences.
 

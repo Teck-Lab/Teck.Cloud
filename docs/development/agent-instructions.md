@@ -151,7 +151,9 @@ local commands. It should not repeat the parent service policy.
 - State the service-owned write/read contexts, EF configurations, migration target and provider-specific adapters.
 - Keep handlers behind Application ports; infrastructure implements those ports and depends inward on Application/Domain.
 - Link [migration guidance](database-migrations.md), persistence, tenancy and integration tests.
-  Require unmodified EF output. Reject custom SQL and manual migration edits.
+  Require unmodified EF output. Reject custom migration SQL and manual edits.
+  Link the [database logic exception policy](database-migrations.md#database-logic-exceptions)
+  for evidence of EF limitations and explicit human owner approval.
 
 ### Host/AGENTS.md
 

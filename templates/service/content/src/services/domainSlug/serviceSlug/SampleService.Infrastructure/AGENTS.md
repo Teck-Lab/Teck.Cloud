@@ -5,3 +5,6 @@ Conventional stores are registered through `DependencyInjection.cs` using Servic
 Follow `docs/development/database-migrations.md`. Scaffold migrations with the write
 context. Never edit generated files or add custom migration SQL. Let Wolverine
 provision its own storage during `--migrate`.
+
+Use C# and EF Core first. Database logic exceptions require evidence of the EF
+limitation and explicit human owner approval before implementation.

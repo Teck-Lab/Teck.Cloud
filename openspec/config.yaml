@@ -9,8 +9,12 @@ context: |
   For database changes follow docs/development/database-migrations.md. Scaffold
   EF migrations from the Infrastructure write DbContext with dotnet ef. Commit
   the migration, designer and snapshot together exactly as generated. Reject
-  manual edits and custom SQL at planning, implementation and review, including
-  repairs. If EF cannot generate the change, revisit the design. Wolverine owns its
+  manual edits and custom migration SQL, including repairs. If EF cannot
+  generate the change, revisit the design. Keep logic in C# and use EF Core.
+  Before implementing handwritten application SQL, custom database functions,
+  procedures, views or triggers, show reproducible evidence of the EF limitation
+  in the plan and obtain explicit human owner approval for that exception.
+  Require both in review. Never put exceptions in EF migrations. Wolverine owns its
   PostgreSQL storage and provisions it in the same Host --migrate process.
 
   In planning, review, handoffs and execution, limit initial checks to tools the next

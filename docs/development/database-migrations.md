@@ -5,6 +5,30 @@ A service owns its business tables through one write DbContext. The read
 context can point to a replica and never owns migrations. Wolverine manages
 the PostgreSQL inbox, outbox, dead letters and coordination tables.
 
+## Database logic exceptions
+
+Keep business logic in C# and use EF Core mappings, LINQ and provider
+translations for data access. Prefer reusable projections for read models.
+EF-generated SQL and calls to built-in provider functions are ordinary EF use.
+
+Before implementing a custom function, stored procedure, view (including a
+materialized view), trigger or handwritten application SQL:
+
+1. Record the requirement and the EF Core approach tried in the plan. Show
+   the specific limitation with a reproducible example. For a performance
+   claim, include measurements against the agreed target.
+2. Get explicit approval from the human repository owner for that specific
+   exception. Link the evidence and approval in the PR. An agent's plan
+   approval or an EF mapping to a custom function does not authorize it.
+   Reviewers must block the change if either is missing.
+3. For an approved object, version its definition with the owning service in
+   Git. Document application order, compatibility and rollback, and test
+   installation and upgrades. Keep it separate from generated EF migrations.
+   Approval never permits editing EF output or adding SQL to a migration.
+
+This policy covers application data access. Wolverine still manages its own
+storage, and database provisioning remains separate from business migrations.
+
 ## Scaffold a business schema change
 
 1. Change the domain model and its Infrastructure write mappings. Update any

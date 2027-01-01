@@ -55,6 +55,8 @@ Do not create empty projects just to host instructions.
   migrations only through the write context. Follow [database migrations](../../docs/development/database-migrations.md)
   for EF scaffolding, Wolverine storage and the deployment job. Keep generated
   files untouched. Reject manual edits and custom migration SQL in review.
+  Use C# and EF Core first. For database logic exceptions, require evidence of
+  the EF limitation and explicit human owner approval before implementation.
 - For events/transports read [messaging](../../docs/architecture/messaging.md): local domain
   events, explicit RabbitMQ integration routes, gRPC synchronous service calls.
 - For tenant-owned features read [multi-tenancy](../../docs/architecture/multi-tenancy.md).
