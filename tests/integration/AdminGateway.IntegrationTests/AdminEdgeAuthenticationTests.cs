@@ -17,19 +17,24 @@ public sealed class AdminEdgeAuthenticationTests
     private const string ProviderMarker = "fixture-provider-detail";
     private static readonly string OrdersPath = AdminStaffRoutes.Expand(AdminStaffRoutes.OrdersTemplate, Guid.NewGuid(), Guid.NewGuid());
 
-    /// <summary>Local password login cannot be enabled on a deployed or non-loopback realm.</summary>
+    /// <summary>Password login requires isolated Development and either loopback or an explicit preview.</summary>
     /// <param name="environment">The host environment.</param>
     /// <param name="host">The configured realm host.</param>
+    /// <param name="preview">Whether this realm is marked as a preview.</param>
+    /// <param name="transport">The configured identity transport.</param>
     [Theory]
-    [InlineData("Production", "127.0.0.1")]
-    [InlineData("Development", "identity.example")]
-    public void PasswordLoginFailsClosed(string environment, string host)
+    [InlineData("Production", "127.0.0.1", false, IdentityTransport.IsolatedDevelopment)]
+    [InlineData("Production", "identity.example", true, IdentityTransport.IsolatedDevelopment)]
+    [InlineData("Development", "identity.example", false, IdentityTransport.IsolatedDevelopment)]
+    [InlineData("Development", "identity.example", true, IdentityTransport.Https)]
+    public void PasswordLoginFailsClosed(string environment, string host, bool preview, IdentityTransport transport)
     {
         var options = new CommerceAuthOptions
         {
             Realm = "commerce-admin",
             ServerUrl = new Uri("https://" + host),
-            Transport = IdentityTransport.IsolatedDevelopment,
+            Transport = transport,
+            IsolatedPreview = preview,
             LocalPasswordSignIn = true,
         };
         var services = new ServiceCollection();
@@ -135,7 +140,32 @@ public sealed class AdminEdgeAuthenticationTests
         identity.Exchanges.Count.ShouldBe(2);
     }
 
-    /// <summary>All operations outside Testing require fresh ACR 2; only Testing permits direct-grant assurance.</summary>
+    /// <summary>Preview accepts password-only staff but still checks authentication and the Orders read permission.</summary>
+    /// <returns>The preview authorization assertions.</returns>
+    [Fact]
+    public async Task PasswordPreviewRequiresStaffPermission()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var identity = await AdminIdentityStub.StartAsync(ct);
+        await using var edge = await AdminEdgeHarness.StartAsync(identity, ct, environment: "Development", passwordPreview: true);
+        using var anonymous = await GetOrdersAsync(edge, token: null, ct);
+        anonymous.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        var unprivileged = identity.StaffToken(claims =>
+        {
+            claims["acr"] = "1";
+            _ = claims.Remove("resource_access");
+        });
+        using var denied = await GetOrdersAsync(edge, unprivileged, ct);
+        denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        identity.Exchanges.ShouldBeEmpty();
+        edge.Requests.ShouldBeEmpty();
+
+        using var staff = await GetOrdersAsync(edge, identity.StaffToken(claims => claims["acr"] = "1"), ct);
+        staff.StatusCode.ShouldBe(HttpStatusCode.OK);
+        edge.Requests.Count.ShouldBe(1);
+    }
+
+    /// <summary>Default gateways require fresh ACR 2 while the Testing fixture accepts direct-grant assurance.</summary>
     /// <returns>The production-path assurance assertions.</returns>
     [Fact]
     public async Task AdminStaffPoliciesRequireFreshMfaAssuranceOutsideFixtureProfile()

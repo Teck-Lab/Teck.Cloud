@@ -70,9 +70,16 @@ internal sealed class AdminEdgeHarness : IAsyncDisposable
         AdminIdentityStub identity,
         CancellationToken cancellationToken,
         string environment = "Testing",
-        bool namedListener = false) =>
+        bool namedListener = false,
+        bool passwordPreview = false) =>
         StartAsync(
-            address => HostArguments(environment, "IsolatedDevelopment", address.AbsoluteUri, identity.Origin, AdminIdentityStub.Realm, identity.ClientSecret),
+            address =>
+            {
+                var args = HostArguments(environment, "IsolatedDevelopment", address.AbsoluteUri, identity.Origin, AdminIdentityStub.Realm, identity.ClientSecret);
+                return passwordPreview
+                    ? [.. args, "--Commerce:Identity:IsolatedPreview=true", "--Commerce:Identity:LocalPasswordSignIn=true"]
+                    : args;
+            },
             cancellationToken,
             namedListener);
 

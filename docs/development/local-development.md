@@ -178,7 +178,23 @@ The first command launches an isolated AppHost. Later commands in that checkout 
 
 Use a trusted checkout on the full WARP-enabled worker. Check `multica env list` and reuse running environments. Start the desired UI from the sidebar or run `multica env start admin` or `multica env start storefront`. The worker restores locked dependencies and builds the theme. Start `backend` separately to open the dashboard for the same run. Dashboard links for stopped pairs need their environment started first.
 
-Enroll the reviewing device with GitHub in Cloudflare One Client and use Traffic and DNS mode. Open the private HTTPS sidebar link in a browser using the system resolver. Worker localhost links are internal. The preview profile defaults to password-only staff sign-in with the seeded accounts above. To test MFA in a preview, explicitly set `Commerce__RequireMfa=true`, then use **Enroll staff MFA** before staff sign-in. Attach verified UI screenshots to Deliverables. Keep credentials, enrollment codes, dashboard tokens and generated configuration out of screenshots and comments.
+Enroll the reviewing device with GitHub in Cloudflare One Client and use Traffic
+and DNS mode. Open the private HTTPS sidebar link in a browser using the system
+resolver. Worker localhost links are internal.
+
+For the Admin dashboard, open **backend** in the sidebar and reveal the Aspire
+secret parameter `commerce-password`. Then open **admin** and sign in through
+Keycloak as `shared-staff` or `dedicated-staff`. A fresh preview uses password-only
+staff sign-in by default. Staff permissions still apply.
+
+The first environment started for a checkout sets the sign-in mode for the
+shared run. To test MFA, set `Commerce__RequireMfa=true` before starting it and
+use **Enroll staff MFA** before signing in. To return to password-only access,
+unset the option and start a fresh run after stopping all environments sharing
+that checkout. Restarting Admin alone reuses a running backend and its realm.
+
+Attach verified UI screenshots to Deliverables. Keep credentials, enrollment
+codes, dashboard tokens and generated configuration out of screenshots and comments.
 
 Each environment expires after four hours. Stop only your own environments. Capacity depends on worker resources. Each run has fresh hostnames and a shared issuer. Reopen from the sidebar after a restart. Never publish a public fallback when private DNS or Access fails.
 

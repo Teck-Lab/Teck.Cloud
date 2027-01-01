@@ -24,7 +24,11 @@ factor. Codes, credential secrets, assertions and tokens must never enter logs.
 
 ## Approved BFF and downstream enforcement boundary
 
-The admin BFF enforces native ACR 2 and original `auth_time` freshness on every
+The [interactive Commerce profile](../development/local-development.md#remote-commerce-preview-in-multica)
+allows password-only staff login in isolated local and private preview realms.
+This exception does not apply to deployed environments or browser test runs.
+
+By default the admin BFF enforces native ACR 2 and original `auth_time` freshness on every
 administrative API request and before delegation. Hosts register
 `AddKeycloakAssurance()` and use
 `RequireKeycloakAssurance("2", TimeSpan.FromMinutes(5))` alongside the platform-role

@@ -468,13 +468,13 @@ not authentication.
 
 ### 4.7 Administrative MFA assurance
 
-The interactive Commerce AppHost can opt into password-only staff access for
-an isolated Development realm on loopback. This is the default for local
-development. Set `Commerce__RequireMfa=true` to exercise the assurance
-requirement below. Non-interactive Commerce browser tests retain MFA.
-The local option does not change role, realm, audience or delegation checks.
+The interactive Commerce AppHost defaults to password-only staff access on
+loopback and in explicitly isolated private previews. This requires Development
+and the isolated development transport. Set `Commerce__RequireMfa=true` to
+exercise MFA. Role, realm, audience and delegation checks still apply.
 
-Administrative API requests are admitted only through the assurance boundary
+Outside this development exception, including non-interactive Commerce browser
+tests, administrative API requests must meet the assurance boundary
 fixed by [Identity MFA and session assurance](../../../../docs/identity/mfa.md). The
 Admin BFF enforces native ACR 2 and original `auth_time` freshness on every
 administrative API request and before delegation. The Admin edge/BFF registers

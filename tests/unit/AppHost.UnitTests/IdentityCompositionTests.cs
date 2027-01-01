@@ -87,25 +87,55 @@ public sealed class IdentityCompositionTests
         }
     }
 
-    /// <summary>Preview defaults to password-only staff login unless MFA is explicitly requested.</summary>
-    [Fact]
-    public void PreviewDefaultsToPasswordOnlyStaffLogin()
+    /// <summary>The preview realm and Admin gateway agree on password login and optional MFA.</summary>
+    /// <param name="setting">The interactive Commerce MFA setting, absent by default.</param>
+    /// <param name="mfa">Whether Keycloak and the gateway must both require MFA.</param>
+    /// <returns>The preview configuration assertions.</returns>
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("true", true)]
+    public async Task PreviewStaffLogin(string? setting, bool mfa)
     {
         var directory = Directory.CreateTempSubdirectory();
         try
         {
+            var builder = DistributedApplication.CreateBuilder(new DistributedApplicationOptions
+            {
+                ProjectDirectory = Path.Combine(FindRepository(), "src", "aspire", "Teck.Cloud.AppHost"),
+                DisableDashboard = true,
+            });
+            builder.Configuration["Commerce:RequireMfa"] = setting;
             var preview = Preview.ForSlot("0123456789abcdef", directory.FullName);
-            var run = new RunSettings(directory.FullName, string.Empty, omitTrust: false, interactive: true, requireMfa: false, preview);
-            run.RequireMfa.ShouldBeFalse();
-            Realms.Write(directory.FullName, run);
-            using var realm = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory.FullName, "realms", "commerce-admin-realm.json")));
+            _ = directory.CreateSubdirectory("keycloak");
+            _ = directory.CreateSubdirectory("postgres");
+            var run = CommerceDevelopment.ConfigureResources(builder, directory.FullName, preview);
+            run.Resolve((_, _) => 12345);
+            run.Tenants.Add("shared", Guid.NewGuid());
+            run.Tenants.Add("dedicated", Guid.NewGuid());
+            run.Configure();
+
+            var ct = TestContext.Current.CancellationToken;
+            var file = Path.Combine(directory.FullName, "realms", "commerce-admin-realm.json");
+            using var realm = JsonDocument.Parse(await File.ReadAllTextAsync(file, ct).ConfigureAwait(true));
             var clients = realm.RootElement.GetProperty("clients").EnumerateArray().ToDictionary(
                 client => client.GetProperty("clientId").GetString()!, StringComparer.Ordinal);
-            clients.ContainsKey("admin-enrollment").ShouldBeFalse();
-            clients["admin"].TryGetProperty("authenticationFlowBindingOverrides", out _).ShouldBeFalse();
-            var staff = realm.RootElement.GetProperty("users").EnumerateArray()
-                .Single(user => string.Equals(user.GetProperty("username").GetString(), "shared-staff", StringComparison.Ordinal));
-            staff.GetProperty("requiredActions").GetArrayLength().ShouldBe(0);
+            clients.ContainsKey("admin-enrollment").ShouldBe(mfa);
+            clients["admin"].TryGetProperty("authenticationFlowBindingOverrides", out _).ShouldBe(mfa);
+            clients["admin"].GetProperty("attributes").TryGetProperty("minimum.acr.value", out _).ShouldBe(mfa);
+            var users = realm.RootElement.GetProperty("users").EnumerateArray().ToDictionary(
+                user => user.GetProperty("username").GetString()!, StringComparer.Ordinal);
+            foreach (var user in new[] { "shared-staff", "dedicated-staff", "shared-reader", "dedicated-reader" })
+            {
+                users[user].GetProperty("requiredActions").GetArrayLength().ShouldBe(mfa ? 1 : 0);
+            }
+
+            var admin = await GatewayEnvironmentAsync(builder, "admin-gateway").ConfigureAwait(true);
+            admin["Commerce__Identity__ServerUrl"].ShouldBe(preview.Identity);
+            admin["Commerce__Identity__IsolatedPreview"].ShouldBe("true");
+            admin.GetValueOrDefault("Commerce__Identity__LocalPasswordSignIn").ShouldBe(mfa ? null : "true");
+            var customer = await GatewayEnvironmentAsync(builder, "customer-gateway").ConfigureAwait(true);
+            customer.ContainsKey("Commerce__Identity__LocalPasswordSignIn").ShouldBeFalse();
+            customer.ContainsKey("Commerce__Identity__IsolatedPreview").ShouldBeFalse();
         }
         finally
         {
@@ -231,6 +261,20 @@ public sealed class IdentityCompositionTests
 
         names.ShouldNotContain("storefront-repeat", StringComparer.Ordinal);
         names.ShouldNotContain("admin-repeat", StringComparer.Ordinal);
+    }
+
+    private static async Task<Dictionary<string, object>> GatewayEnvironmentAsync(IDistributedApplicationBuilder builder, string name)
+    {
+        // Capture the configured values without resolving ports from running containers.
+        var resource = builder.Resources.OfType<IResourceWithEnvironment>().Single(r => string.Equals(r.Name, name, StringComparison.Ordinal));
+        var values = new Dictionary<string, object>(StringComparer.Ordinal);
+        var context = new EnvironmentCallbackContext(builder.ExecutionContext, resource, values, TestContext.Current.CancellationToken);
+        foreach (var annotation in resource.Annotations.OfType<EnvironmentCallbackAnnotation>())
+        {
+            await annotation.Callback(context).ConfigureAwait(true);
+        }
+
+        return values;
     }
 
     private static string FindRepository()
