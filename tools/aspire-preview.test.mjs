@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { launchEnvironment, preview, previewCertDirs, render } from "./aspire-preview.mjs";
 
@@ -43,7 +45,7 @@ test("only dynamic WARP run IDs and real worker ports are accepted", () => {
 });
 
 const routes = {
-  certificates: "/tmp/teck-commerce-test",
+  certificates: join(tmpdir(), "teck-commerce-test"),
   store: "http://127.0.0.1:3800",
   admin: "http://127.0.0.1:3801",
   customer: "https://127.0.0.1:4820",

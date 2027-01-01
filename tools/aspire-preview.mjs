@@ -1,8 +1,8 @@
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
@@ -45,7 +45,12 @@ export function render({ id, host }, routes, dashboard) {
   if (url.pathname !== "/login" || !token || !/^[-a-zA-Z0-9._~+/=]+$/.test(token))
     throw new Error("Missing Aspire login URL.");
   const dir = routes.certificates;
-  if (!/^\/tmp\/teck-commerce-[a-zA-Z0-9_-]+$/.test(dir))
+  if (
+    typeof dir !== "string" ||
+    resolve(dir) !== dir ||
+    dirname(dir) !== resolve(tmpdir()) ||
+    !/^teck-commerce-[a-zA-Z0-9_-]+$/.test(basename(dir))
+  )
     throw new Error("Invalid preview certificate path.");
   const proxy = (target, secure = true) => `reverse_proxy ${secure ? "https://" : ""}${target} {
    header_up -X-Forwarded-Prefix
