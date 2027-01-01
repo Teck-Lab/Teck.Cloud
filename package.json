@@ -51,6 +51,7 @@
     "dev": "bun run nx run keycloak-theme:container:build && dotnet run --project src/aspire/Teck.Cloud.AppHost -- --Profile=commerce",
     "dev:backend": "node tools/commerce-dev.mjs backend",
     "dev:admin": "node tools/commerce-dev.mjs admin",
+    "dev:admin:mfa": "node tools/commerce-dev.mjs admin --mfa",
     "dev:storefront": "node tools/commerce-dev.mjs storefront",
     "dev:stripe": "bun run dev --Commerce:StripeSandbox=true",
     "dev:mfa": "bun run dev --Commerce:RequireMfa=true",

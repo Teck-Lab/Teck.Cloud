@@ -17,6 +17,8 @@ internal sealed class Preview
 
     internal string Slot { get; }
 
+    internal bool IsManagedWarp => Slot.Length == 16;
+
     internal string ImageTag => Environment.GetEnvironmentVariable("TECK_PREVIEW_IMAGE") is { } tag
         ? ForSlot(tag, _directory).Slot
         : Slot;

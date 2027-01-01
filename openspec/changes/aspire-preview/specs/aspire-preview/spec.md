@@ -7,7 +7,7 @@ The system SHALL open a running checkout's Aspire dashboard through an authentic
 #### Scenario: Authorized review
 
 - **WHEN** a reviewer opens the dashboard in their browser on an authorized WARP device with both UIs active
-- **THEN** the dashboard links reach the checkout's storefront, admin, identity and API documentation using HTTPS, with tenant checks intact and preview staff assurance opt-in through `Commerce__RequireMfa=true` (password-only staff sign-in by default)
+- **THEN** the dashboard links reach the checkout's storefront, admin, identity and API documentation using HTTPS, with tenant checks intact; fresh managed previews use seeded password-only staff sign-in by default, MFA is an explicit `admin-mfa` environment opt-in, legacy numbered preview slots keep MFA, and the launcher rejects a mismatched MFA attachment instead of reusing a password-only run
 
 #### Scenario: Anonymous request
 

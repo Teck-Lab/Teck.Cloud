@@ -84,7 +84,7 @@ internal static class CommerceDevelopment
             string.Empty,
             omitTrust: false,
             interactive: true,
-            requireMfa: builder.Configuration.GetValue("Commerce:RequireMfa", defaultValue: false),
+            requireMfa: builder.Configuration.GetValue("Commerce:RequireMfa", defaultValue: preview is { IsManagedWarp: false }),
             preview: preview);
         Realms.Write(directory, settings);
         CommerceInfrastructure.AddDependencies(builder, directory, preview?.ImageTag);

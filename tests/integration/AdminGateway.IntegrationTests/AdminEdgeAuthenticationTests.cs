@@ -165,6 +165,24 @@ public sealed class AdminEdgeAuthenticationTests
         edge.Requests.Count.ShouldBe(1);
     }
 
+    /// <summary>A managed MFA opt-in keeps the isolated preview marker but requires fresh ACR 2.</summary>
+    /// <returns>The opted-in preview assurance assertions.</returns>
+    [Fact]
+    public async Task IsolatedPreviewWithoutPasswordSignInRequiresMfaAssurance()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var identity = await AdminIdentityStub.StartAsync(ct);
+        await using var edge = await AdminEdgeHarness.StartAsync(identity, ct, environment: "Development", isolatedPreview: true);
+        using var denied = await GetOrdersAsync(edge, identity.StaffToken(claims => claims["acr"] = "1"), ct);
+        await AdminStaffRoutes.AssertProblemAsync(denied, HttpStatusCode.Forbidden, CommerceErrorCodes.Forbidden, ct);
+        edge.Requests.ShouldBeEmpty();
+        identity.Exchanges.ShouldBeEmpty();
+
+        using var accepted = await GetOrdersAsync(edge, identity.StaffToken(), ct);
+        accepted.StatusCode.ShouldBe(HttpStatusCode.OK);
+        edge.Requests.Count.ShouldBe(1);
+    }
+
     /// <summary>Default gateways require fresh ACR 2 while the Testing fixture accepts direct-grant assurance.</summary>
     /// <returns>The production-path assurance assertions.</returns>
     [Fact]

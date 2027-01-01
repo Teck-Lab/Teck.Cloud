@@ -88,8 +88,8 @@ session specific.
    Checkout uses the local payment simulator. No real charge is made.
 3. For staff access open **admin**. Use `shared-staff` or `dedicated-staff`,
    or the corresponding `-reader` account for read-only access. The interactive
-   profile defaults to password-only login. To test MFA, start
-   with `bun run dev:mfa` (equivalent to `Commerce__RequireMfa=true`). Use **Enroll staff MFA** on **admin** first, set up an
+   profile defaults to password-only login. To test MFA, start with
+   `bun run dev:mfa` (which passes `--Commerce:RequireMfa=true`). Use **Enroll staff MFA** on **admin** first, set up an
    authenticator, then use the next code to sign in. Enrollment expires with
    this run. Start with `bun run dev` again for password-only login.
    The dashboard opens without a tenant. In **Orders**, choose the tenant by name.
@@ -166,13 +166,16 @@ uses a separate account.
 
 Use the usual Commerce prerequisites, including the Aspire CLI, development certificate, dependencies and container runtime. Run each command in its own terminal from the checkout root.
 
-| Local command            | Multica environment | What starts                                                                      |
-| ------------------------ | ------------------- | -------------------------------------------------------------------------------- |
-| `bun run dev:backend`    | `backend`           | Infrastructure, identity, Orders, Licensing, migrations and the Aspire dashboard |
-| `bun run dev:admin`      | `admin`             | Shared backend, Admin auth migration, Admin Gateway and Admin                    |
-| `bun run dev:storefront` | `storefront`        | Shared backend, customer auth migration, Customer Gateway and Storefront         |
+| Local command            | Multica environment | What starts                                                                          |
+| ------------------------ | ------------------- | ------------------------------------------------------------------------------------ |
+| `bun run dev:backend`    | `backend`           | Infrastructure, identity, Orders, Licensing, migrations and the Aspire dashboard     |
+| `bun run dev:admin`      | `admin`             | Shared backend, Admin auth migration, Admin Gateway and Admin                        |
+| `bun run dev:admin:mfa`  | `admin-mfa`         | Shared backend, Admin auth migration, Admin Gateway and Admin with staff MFA enabled |
+| `bun run dev:storefront` | `storefront`        | Shared backend, customer auth migration, Customer Gateway and Storefront             |
 
 The first command launches an isolated AppHost. Later commands in that checkout share the same data and credentials. Stop a command to release its application pair. The last command shuts the stack down. Keep Backend running to preserve the same session while switching UIs. Use `aspire ps` locally for the dashboard. The existing `bun run dev` still launches everything. Stop it before using the independent commands in the same checkout.
+
+The first environment started for a checkout fixes the staff sign-in mode for the shared run. Start `admin-mfa` before `backend` or `storefront` to opt in to staff MFA. An MFA attachment to a password-only run is rejected instead of silently reusing it; stop every environment sharing the checkout before switching modes.
 
 ## Remote Commerce preview in Multica
 
@@ -187,11 +190,14 @@ secret parameter `commerce-password`. Then open **admin** and sign in through
 Keycloak as `shared-staff` or `dedicated-staff`. A fresh preview uses password-only
 staff sign-in by default. Staff permissions still apply.
 
-The first environment started for a checkout sets the sign-in mode for the
-shared run. To test MFA, set `Commerce__RequireMfa=true` before starting it and
-use **Enroll staff MFA** before signing in. To return to password-only access,
-unset the option and start a fresh run after stopping all environments sharing
-that checkout. Restarting Admin alone reuses a running backend and its realm.
+The first environment started for a checkout fixes the sign-in mode for the
+shared run. To test MFA, start **Admin (MFA)** (`admin-mfa` in the sidebar or
+`multica env start admin-mfa`) before any other environment in that checkout,
+then attach `backend` and the other UI. Use **Enroll staff MFA** before signing
+in. The launcher rejects an MFA Admin attachment to a password-only run instead
+of silently reusing it. To return to password-only access, stop all environments
+sharing that checkout and start **Admin** (`admin`) fresh. Restarting Admin
+alone reuses a running backend and its realm.
 
 Attach verified UI screenshots to Deliverables. Keep credentials, enrollment
 codes, dashboard tokens and generated configuration out of screenshots and comments.

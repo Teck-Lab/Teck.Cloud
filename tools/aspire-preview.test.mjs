@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { preview, previewCertDirs, render, reserve } from "./aspire-preview.mjs";
+import { launchEnvironment, preview, previewCertDirs, render, reserve } from "./aspire-preview.mjs";
 
 test("Linux preview children trust .NET development certificates alongside existing roots", () => {
   const home = "/home/agent";
@@ -10,6 +10,15 @@ test("Linux preview children trust .NET development certificates alongside exist
   const custom = `${trust}:/custom/roots:/etc/ssl/certs`;
   assert.equal(previewCertDirs(home, "/custom/roots:/etc/ssl/certs"), custom);
   assert.equal(previewCertDirs(home, custom), custom);
+});
+
+test("managed launch uses only the supervisor's staff MFA mode", () => {
+  const inherited = { PATH: "/bin", Commerce__RequireMfa: "true" };
+  const passwordOnly = launchEnvironment({ requireMfa: false }, inherited);
+  assert.equal(passwordOnly.PATH, "/bin");
+  assert.ok(!("Commerce__RequireMfa" in passwordOnly));
+  assert.equal(launchEnvironment({ requireMfa: true }, inherited).Commerce__RequireMfa, "true");
+  assert.equal(launchEnvironment(undefined, inherited).Commerce__RequireMfa, "true");
 });
 
 test("each launch has an exclusive slot until release", async () => {

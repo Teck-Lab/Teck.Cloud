@@ -25,8 +25,11 @@ factor. Codes, credential secrets, assertions and tokens must never enter logs.
 ## Approved BFF and downstream enforcement boundary
 
 The [interactive Commerce profile](../development/local-development.md#remote-commerce-preview-in-multica)
-allows password-only staff login in isolated local and private preview realms.
-This exception does not apply to deployed environments or browser test runs.
+allows password-only staff login in the local interactive runtime and fresh
+managed WARP previews. Legacy numbered preview slots keep the MFA requirement,
+as do deployed environments and browser test runs. Managed previews opt in to
+MFA explicitly with the `admin-mfa` environment; the launcher rejects a
+mismatched attachment instead of silently reusing a password-only run.
 
 By default the admin BFF enforces native ACR 2 and original `auth_time` freshness on every
 administrative API request and before delegation. Hosts register

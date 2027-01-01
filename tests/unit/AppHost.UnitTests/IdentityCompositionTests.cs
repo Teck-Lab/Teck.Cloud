@@ -19,6 +19,9 @@ public sealed class IdentityCompositionTests
         preview.Identity.ShouldBe("https://auth-0123456789abcdef.dev.tecklab.dk");
         preview.Origin("admin-gateway").ShouldBe("https://admin-api-0123456789abcdef.dev.tecklab.dk");
         preview.Origin("storefront").ShouldBe("https://store-0123456789abcdef.dev.tecklab.dk");
+        preview.IsManagedWarp.ShouldBeTrue();
+        Preview.ForSlot("1", Path.GetTempPath()).IsManagedWarp.ShouldBeFalse();
+        Preview.ForSlot("2", Path.GetTempPath()).IsManagedWarp.ShouldBeFalse();
         _ = Should.Throw<InvalidOperationException>(() => Preview.ForSlot("0123456789abc.de", Path.GetTempPath()));
         _ = Should.Throw<InvalidOperationException>(() => Preview.ForSlot("3", Path.GetTempPath()));
     }
@@ -87,14 +90,21 @@ public sealed class IdentityCompositionTests
         }
     }
 
-    /// <summary>The preview realm and Admin gateway agree on password login and optional MFA.</summary>
+    /// <summary>Managed WARP previews default to password-only and opt in explicitly; legacy slots always require MFA.</summary>
+    /// <param name="slot">The preview slot, or null for the local interactive profile.</param>
     /// <param name="setting">The interactive Commerce MFA setting, absent by default.</param>
     /// <param name="mfa">Whether Keycloak and the gateway must both require MFA.</param>
     /// <returns>The preview configuration assertions.</returns>
     [Theory]
-    [InlineData(null, false)]
-    [InlineData("true", true)]
-    public async Task PreviewStaffLogin(string? setting, bool mfa)
+    [InlineData("0123456789abcdef", null, false)]
+    [InlineData("0123456789abcdef", "true", true)]
+    [InlineData("0123456789abcdef", "false", false)]
+    [InlineData("1", null, true)]
+    [InlineData("1", "false", true)]
+    [InlineData("2", null, true)]
+    [InlineData(null, null, false)]
+    [InlineData(null, "true", true)]
+    public async Task PreviewStaffLogin(string? slot, string? setting, bool mfa)
     {
         var directory = Directory.CreateTempSubdirectory();
         try
@@ -105,10 +115,12 @@ public sealed class IdentityCompositionTests
                 DisableDashboard = true,
             });
             builder.Configuration["Commerce:RequireMfa"] = setting;
-            var preview = Preview.ForSlot("0123456789abcdef", directory.FullName);
+            var preview = slot is null ? null : Preview.ForSlot(slot, directory.FullName);
+            var managed = preview is { IsManagedWarp: true };
             _ = directory.CreateSubdirectory("keycloak");
             _ = directory.CreateSubdirectory("postgres");
             var run = CommerceDevelopment.ConfigureResources(builder, directory.FullName, preview);
+            run.RequireMfa.ShouldBe(mfa);
             run.Resolve((_, _) => 12345);
             run.Tenants.Add("shared", Guid.NewGuid());
             run.Tenants.Add("dedicated", Guid.NewGuid());
@@ -130,8 +142,16 @@ public sealed class IdentityCompositionTests
             }
 
             var admin = await GatewayEnvironmentAsync(builder, "admin-gateway").ConfigureAwait(true);
-            admin["Commerce__Identity__ServerUrl"].ShouldBe(preview.Identity);
-            admin["Commerce__Identity__IsolatedPreview"].ShouldBe("true");
+            admin["Commerce__Identity__ServerUrl"].ShouldBe(preview?.Identity ?? run.Keycloak);
+            if (managed)
+            {
+                admin["Commerce__Identity__IsolatedPreview"].ShouldBe("true");
+            }
+            else
+            {
+                admin.ContainsKey("Commerce__Identity__IsolatedPreview").ShouldBeFalse();
+            }
+
             admin.GetValueOrDefault("Commerce__Identity__LocalPasswordSignIn").ShouldBe(mfa ? null : "true");
             var customer = await GatewayEnvironmentAsync(builder, "customer-gateway").ConfigureAwait(true);
             customer.ContainsKey("Commerce__Identity__LocalPasswordSignIn").ShouldBeFalse();

@@ -6,6 +6,8 @@ The Commerce AppHost binds temporary loopback endpoints. Multica expands only th
 
 Each foreground command holds a connection to a checkout-specific local supervisor. The last disconnect shuts down its isolated AppHost. Each UI has an independent start request and readiness marker. Aspire starts its gateway and migration, waits for gateway health and verifies the sign-in page. Reopening the UI reuses the migrated database. Ordinary Commerce runs still start everything.
 
+The supervisor fixes the staff sign-in mode when it starts the AppHost. Fresh managed WARP previews default to password-only; the declared `admin-mfa` environment opts in explicitly and must start first in that checkout. The supervisor rejects a mismatched Admin attachment rather than silently reusing a run with the other mode. Legacy numbered preview slots retain MFA and cannot opt out.
+
 The Multica port identifies a temporary entry link. Its only response is a redirect to a fixed surface of a randomly named run. One private TLS listener routes validated hostnames to worker Unix sockets. Keycloak clients use the same issuer via worker DNS. Keep dashboard credentials on the internal hop. The browser uses the enrolled device's Gateway DNS override and private /32 route. No worker task receives DNS credentials.
 
 ## Risks and rollback

@@ -176,6 +176,16 @@ export function previewCertDirs(home, existing) {
   return [...new Set([trust, ...(existing || "/etc/ssl/certs").split(":")])].join(":");
 }
 
+// The supervisor fixes the staff sign-in mode; inherited shell values cannot override it.
+export function launchEnvironment(control, source = process.env) {
+  const env = { ...source };
+  if (control) {
+    delete env.Commerce__RequireMfa;
+    if (control.requireMfa) env.Commerce__RequireMfa = "true";
+  }
+  return env;
+}
+
 // Keep raw logs and dashboard credentials out of Multica.
 export async function launch(control) {
   const { MULTICA_PORT: port, TECK_PREVIEW_DOMAIN: domain } = process.env;
@@ -186,7 +196,7 @@ export async function launch(control) {
     throw new Error("Run this environment on the full remote worker.");
   const slot = control ?? (await reserve());
   const dir = control?.dir ?? mkdtempSync("/tmp/teck-preview-");
-  const env = { ...process.env };
+  const env = launchEnvironment(control);
   if (control) env.TECK_COMMERCE_CONTROL = dir;
   if (remote) {
     env.SSL_CERT_DIR = previewCertDirs(homedir(), process.env.SSL_CERT_DIR);
