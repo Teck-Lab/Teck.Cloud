@@ -1,4 +1,6 @@
 using ErrorOr;
+using Teck.Cloud.Commerce.Contracts;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Discovery;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
 
@@ -25,7 +27,9 @@ public sealed class SearchAdminOrganizationsService(IStaffOrganizationDirectory 
     {
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(name);
-        return ExecuteCoreAsync(scope, name, limit, cursor, cancellationToken);
+        return StaffDiscoveryRunner.RunAsync(
+            token => ExecuteCoreAsync(scope, name, limit, cursor, token),
+            cancellationToken);
     }
 
     private static int Compare(string leftName, string leftTenant, string rightName, string rightTenant)
@@ -61,9 +65,20 @@ public sealed class SearchAdminOrganizationsService(IStaffOrganizationDirectory 
             return organizations.FirstError;
         }
 
+        StaffOrganization? anchor = null;
+        if (after is not null)
+        {
+            anchor = organizations.Value.FirstOrDefault(
+                organization => string.Equals(organization.TenantId, after.TenantId, StringComparison.Ordinal));
+            if (anchor is null)
+            {
+                return Error.Validation(CommerceErrorCodes.InvalidRequest, "The cursor is invalid for this operation.");
+            }
+        }
+
         var sorted = organizations.Value
             .Where(organization => organization.DisplayName.Contains(trimmed, StringComparison.OrdinalIgnoreCase)
-                && (after is null || Compare(organization.DisplayName, organization.TenantId, after.DisplayName, after.TenantId) > 0))
+                && (anchor is null || Compare(organization.DisplayName, organization.TenantId, anchor.DisplayName, anchor.TenantId) > 0))
             .OrderBy(static organization => organization.DisplayName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(static organization => organization.TenantId, StringComparer.Ordinal)
             .ToArray();
@@ -76,7 +91,7 @@ public sealed class SearchAdminOrganizationsService(IStaffOrganizationDirectory 
                 scope,
                 normalizedQuery,
                 limit,
-                new StaffSearchCursorPosition(page[^1].DisplayName, page[^1].TenantId))
+                new StaffSearchCursorPosition(page[^1].TenantId))
             : null;
         return new OrganizationPageDto(page, next);
     }

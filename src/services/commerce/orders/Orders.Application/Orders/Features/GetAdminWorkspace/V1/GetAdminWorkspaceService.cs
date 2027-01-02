@@ -19,7 +19,7 @@ public sealed class GetAdminWorkspaceService(IStaffOrganizationDirectory directo
     public Task<ErrorOr<WorkspaceDto>> ExecuteAsync(string tenantId, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
-        return ExecuteCoreAsync(tenantId, cancellationToken);
+        return StaffDiscoveryRunner.RunAsync(token => ExecuteCoreAsync(tenantId, token), cancellationToken);
     }
 
     private async Task<ErrorOr<WorkspaceDto>> ExecuteCoreAsync(string tenantId, CancellationToken cancellationToken)

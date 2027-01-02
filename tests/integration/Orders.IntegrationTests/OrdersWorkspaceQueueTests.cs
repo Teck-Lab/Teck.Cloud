@@ -49,6 +49,62 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         }
     }
 
+    /// <summary>Long matching names keep continuations inside the public cursor limit without losing a page.</summary>
+    /// <returns>The continuation bound assertion task.</returns>
+    [Fact]
+    public async Task DiscoverySearchKeepsLongNameContinuationWithinContract()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await OrdersHarness.StartAsync(keycloak, ct, databases).ConfigureAwait(true);
+        using var http = harness.Http();
+        var query = "Long" + new string('Q', 96);
+        var firstName = query + " A" + new string('a', 98);
+        var secondName = query + " B" + new string('b', 98);
+        var firstId = Guid.Empty;
+        var secondId = Guid.Empty;
+        try
+        {
+            firstId = await keycloak.CreateDisposableOrganizationAsync(
+                "long-one-" + Guid.NewGuid().ToString("N"), firstName, enabled: true, ct).ConfigureAwait(true);
+            secondId = await keycloak.CreateDisposableOrganizationAsync(
+                "long-two-" + Guid.NewGuid().ToString("N"), secondName, enabled: true, ct).ConfigureAwait(true);
+            var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
+            var first = await http.GetAsync(
+                "/v1/admin/commerce/organizations?limit=1&name=" + Uri.EscapeDataString(query),
+                staff,
+                ct).ConfigureAwait(true);
+            first.Status.ShouldBe(HttpStatusCode.OK, first.Body);
+            var firstItem = first.Json()["items"]!.AsArray().ShouldHaveSingleItem();
+            firstItem!["tenantId"]!.GetValue<string>().ShouldBe(firstId.ToString("D"));
+            firstItem["displayName"]!.GetValue<string>().ShouldBe(firstName);
+            var cursor = first.Json()["nextCursor"]!.GetValue<string>();
+            cursor.Length.ShouldBeLessThanOrEqualTo(512);
+
+            var second = await http.GetAsync(
+                "/v1/admin/commerce/organizations?limit=1&name=" + Uri.EscapeDataString(query) + "&cursor=" + Uri.EscapeDataString(cursor),
+                staff,
+                ct).ConfigureAwait(true);
+            second.Status.ShouldBe(HttpStatusCode.OK, second.Body);
+            second.Json()["nextCursor"].ShouldBeNull();
+            var secondItem = second.Json()["items"]!.AsArray().ShouldHaveSingleItem();
+            secondItem!["tenantId"]!.GetValue<string>().ShouldBe(secondId.ToString("D"));
+            secondItem["displayName"]!.GetValue<string>().ShouldBe(secondName);
+        }
+        finally
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            if (firstId != Guid.Empty)
+            {
+                await keycloak.DeleteDisposableOrganizationAsync(firstId, cleanup.Token).ConfigureAwait(true);
+            }
+
+            if (secondId != Guid.Empty)
+            {
+                await keycloak.DeleteDisposableOrganizationAsync(secondId, cleanup.Token).ConfigureAwait(true);
+            }
+        }
+    }
+
     /// <summary>Search, workspace and exact lookup honor active organizations, stable paging and exact scope.</summary>
     /// <returns>The discovery matrix assertion task.</returns>
     [Fact]
@@ -150,6 +206,33 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         var lookupTwo = await http.GetAsync("/v1/admin/commerce/order-lookup/" + tenantTwoOrder.ToString("D"), staff, ct).ConfigureAwait(true);
         lookupTwo.Status.ShouldBe(HttpStatusCode.OK, lookupTwo.Body);
         lookupTwo.Json()["tenantId"]!.GetValue<string>().ShouldBe(tenantTwo);
+
+        var uppercaseTenant = tenantOne.ToUpperInvariant();
+        foreach (var path in new[]
+        {
+            "/v1/admin/commerce/tenants/" + uppercaseTenant + "/workspace",
+            "/v1/admin/commerce/tenants/" + uppercaseTenant + "/catalog",
+            "/v1/admin/commerce/tenants/" + uppercaseTenant + "/orders",
+            "/v1/admin/commerce/tenants/" + uppercaseTenant + "/orders/" + template.OrderId.ToString("D"),
+        })
+        {
+            var (rejected, work) = await harness.Store.ObserveHttpAsync(http, staff, path, body: null, ct).ConfigureAwait(true);
+            rejected.Status.ShouldBe(HttpStatusCode.BadRequest, path + ": " + rejected.Body);
+            rejected.Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
+            work.DirectoryCalls.ShouldBe(0, path);
+            work.Commands.ShouldBeEmpty(path);
+        }
+
+        var (rejectedDecision, decisionWork) = await harness.Store.ObserveHttpAsync(
+            http,
+            staff,
+            "/v1/admin/commerce/tenants/" + uppercaseTenant + "/orders/" + template.OrderId.ToString("D") + "/decision",
+            new JsonObject { ["decision"] = "approve", ["reason"] = "uppercase-route", ["expectedRevision"] = 1 },
+            ct).ConfigureAwait(true);
+        rejectedDecision.Status.ShouldBe(HttpStatusCode.BadRequest, rejectedDecision.Body);
+        rejectedDecision.Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
+        decisionWork.DirectoryCalls.ShouldBe(0);
+        decisionWork.Commands.ShouldBeEmpty();
 
         var unknown = await http.GetAsync("/v1/admin/commerce/order-lookup/" + Guid.NewGuid().ToString("D"), staff, ct).ConfigureAwait(true);
         unknown.Status.ShouldBe(HttpStatusCode.NotFound, unknown.Body);

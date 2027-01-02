@@ -40,13 +40,11 @@ public sealed class OperationScopeMiddleware(RequestDelegate next)
                 return;
             }
 
-            if (!Guid.TryParseExact(tenantId, "D", out var id))
+            if (!Guid.TryParseExact(tenantId, "D", out var id)
+                || (metadata.RouteParameter is not null
+                    && !string.Equals(tenantId, id.ToString("D"), StringComparison.Ordinal)))
             {
-                await TypedResults.Problem(
-                    statusCode: StatusCodes.Status400BadRequest,
-                    title: "Invalid request",
-                    extensions: new Dictionary<string, object?>(StringComparer.Ordinal) { ["code"] = "invalid_request" })
-                    .ExecuteAsync(http).ConfigureAwait(false);
+                await WriteInvalidRequestAsync(http).ConfigureAwait(false);
                 return;
             }
 
@@ -90,6 +88,13 @@ public sealed class OperationScopeMiddleware(RequestDelegate next)
             statusCode: StatusCodes.Status403Forbidden,
             title: "Forbidden",
             extensions: new Dictionary<string, object?>(StringComparer.Ordinal) { ["code"] = "forbidden" })
+            .ExecuteAsync(http);
+
+    private static Task WriteInvalidRequestAsync(HttpContext http) =>
+        TypedResults.Problem(
+            statusCode: StatusCodes.Status400BadRequest,
+            title: "Invalid request",
+            extensions: new Dictionary<string, object?>(StringComparer.Ordinal) { ["code"] = "invalid_request" })
             .ExecuteAsync(http);
 
     private static string? SingleOrganizationId(ClaimsPrincipal principal)

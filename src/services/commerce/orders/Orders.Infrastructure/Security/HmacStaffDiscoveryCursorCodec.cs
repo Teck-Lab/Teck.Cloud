@@ -16,8 +16,7 @@ namespace Teck.Cloud.Commerce.Orders.Infrastructure.Security;
 public sealed class HmacStaffDiscoveryCursorCodec(IOptions<OrderCursorOptions> options, TimeProvider clock) : IStaffDiscoveryCursorCodec
 {
     private const int MaximumCursorLength = 512;
-    private const int MaximumDisplayNameLength = 255;
-    private const int CurrentVersion = 1;
+    private const int CurrentVersion = 2;
     private const string SearchOperation = "search";
     private const string QueueOperation = "queue";
 
@@ -43,7 +42,7 @@ public sealed class HmacStaffDiscoveryCursorCodec(IOptions<OrderCursorOptions> o
             Version: CurrentVersion,
             Operation: SearchOperation,
             ScopeHash: HashScope(scope),
-            Query: normalizedQuery,
+            QueryHash: HashQuery(normalizedQuery),
             Status: null,
             MinAgeHours: null,
             MaxAgeHours: null,
@@ -52,7 +51,6 @@ public sealed class HmacStaffDiscoveryCursorCodec(IOptions<OrderCursorOptions> o
             CreatedAt: null,
             SortKey: null,
             OrderId: null,
-            DisplayName: position.DisplayName,
             TenantId: position.TenantId,
             IssuedAt: now,
             ExpiresAt: now + Lifetime.Ticks);
@@ -73,12 +71,10 @@ public sealed class HmacStaffDiscoveryCursorCodec(IOptions<OrderCursorOptions> o
         var payload = decoded.Value;
         return string.Equals(payload.Operation, SearchOperation, StringComparison.Ordinal)
             && string.Equals(payload.ScopeHash, HashScope(scope), StringComparison.Ordinal)
-            && string.Equals(payload.Query, normalizedQuery, StringComparison.Ordinal)
+            && string.Equals(payload.QueryHash, HashQuery(normalizedQuery), StringComparison.Ordinal)
             && payload.Limit == limit
-            && !string.IsNullOrWhiteSpace(payload.DisplayName)
-            && payload.DisplayName.Length <= MaximumDisplayNameLength
             && IsCanonicalTenant(payload.TenantId)
-            ? new StaffSearchCursorPosition(payload.DisplayName, payload.TenantId!)
+            ? new StaffSearchCursorPosition(payload.TenantId!)
             : Invalid();
     }
 
@@ -98,7 +94,7 @@ public sealed class HmacStaffDiscoveryCursorCodec(IOptions<OrderCursorOptions> o
             Version: CurrentVersion,
             Operation: QueueOperation,
             ScopeHash: HashScope(scope),
-            Query: null,
+            QueryHash: null,
             Status: filter.Status,
             MinAgeHours: filter.MinAgeHours,
             MaxAgeHours: filter.MaxAgeHours,
@@ -107,7 +103,6 @@ public sealed class HmacStaffDiscoveryCursorCodec(IOptions<OrderCursorOptions> o
             CreatedAt: position.CreatedAt.UtcTicks,
             SortKey: position.SortKey,
             OrderId: position.OrderId,
-            DisplayName: null,
             TenantId: null,
             IssuedAt: now,
             ExpiresAt: now + Lifetime.Ticks);
@@ -154,11 +149,13 @@ public sealed class HmacStaffDiscoveryCursorCodec(IOptions<OrderCursorOptions> o
             ? new StaffQueueCursorPosition(createdAt, payload.SortKey, orderId)
             : null;
 
-    private static string HashScope(StaffCursorIdentity scope)
-    {
-        var canonical = string.Join('\n', scope.Issuer, scope.Subject);
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
-    }
+    private static string HashScope(StaffCursorIdentity scope) =>
+        HashText(string.Join('\n', scope.Issuer, scope.Subject));
+
+    private static string HashQuery(string normalizedQuery) => HashText(normalizedQuery);
+
+    private static string HashText(string value) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
 
     private static bool IsCanonicalTenant(string? value) =>
         Guid.TryParseExact(value, "D", out var parsed)
@@ -237,7 +234,7 @@ public sealed class HmacStaffDiscoveryCursorCodec(IOptions<OrderCursorOptions> o
         [property: JsonPropertyName("v")] int Version,
         [property: JsonPropertyName("o")] string Operation,
         [property: JsonPropertyName("h")] string ScopeHash,
-        [property: JsonPropertyName("q")] string? Query,
+        [property: JsonPropertyName("q")] string? QueryHash,
         [property: JsonPropertyName("s")] string? Status,
         [property: JsonPropertyName("n")] int? MinAgeHours,
         [property: JsonPropertyName("x")] int? MaxAgeHours,
@@ -246,7 +243,6 @@ public sealed class HmacStaffDiscoveryCursorCodec(IOptions<OrderCursorOptions> o
         [property: JsonPropertyName("c")] long? CreatedAt,
         [property: JsonPropertyName("k")] string? SortKey,
         [property: JsonPropertyName("i")] Guid? OrderId,
-        [property: JsonPropertyName("d")] string? DisplayName,
         [property: JsonPropertyName("t")] string? TenantId,
         [property: JsonPropertyName("a")] long IssuedAt,
         [property: JsonPropertyName("e")] long ExpiresAt);

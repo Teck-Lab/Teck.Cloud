@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using FastEndpoints;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -65,12 +66,14 @@ public sealed class CommerceTopologyInventoryTests
         _ = builder.Services.AddAuthorization();
         _ = builder.Services.AddScoped<OperationContext>();
         _ = builder.Services.AddWolverine(options => options.Discovery.DisableConventionalDiscovery());
-        List<Type> endpoints = [typeof(GetAdminCommerceCatalogEndpoint), typeof(GetCommerceCatalogEndpoint)];
+        List<Type> endpoints = [typeof(GetAdminCommerceCatalogEndpoint), typeof(GetCommerceCatalogEndpoint), typeof(AdminFutureEndpoint)];
         builder.Services.AddServiceApi("orders", "Orders", [1, 2], endpoints);
         await using var service = builder.Build();
         service.UseServiceApi();
         await service.StartAsync(ct).ConfigureAwait(true);
         var origin = new Uri(service.Urls.Single());
+        await AssertReleaseIndexAsync(origin, ct).ConfigureAwait(true);
+
         var audience = admin ? "admin" : "customer";
         var opposite = admin ? "customer" : "admin";
         await using var edge = BuildEdge(
@@ -80,14 +83,45 @@ public sealed class CommerceTopologyInventoryTests
         using var client = new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri(edge.Urls.Single()) };
         var html = await client.GetStringAsync(new Uri("/scalar/", UriKind.Relative), ct).ConfigureAwait(true);
         html.ShouldContain("orders-" + audience + "-v1");
-        html.ShouldContain("orders-" + audience + "-v2");
         html.ShouldNotContain("orders-" + opposite);
+        html.ShouldNotContain("orders-customer-v2");
+        if (admin)
+        {
+            html.ShouldContain("orders-admin-v2");
+        }
+
         var json = await client.GetStringAsync(new Uri("/openapi/orders-" + audience + "-v1.json", UriKind.Relative), ct).ConfigureAwait(true);
         using var document = JsonDocument.Parse(json);
         var path = document.RootElement.GetProperty("paths").EnumerateObject().ShouldHaveSingleItem();
         path.Name.ShouldBe(admin ? "/v1/admin/commerce/tenants/{tenantId}/catalog" : "/v1/commerce/catalog");
         using var denied = await client.GetAsync(new Uri("/openapi/orders-" + opposite + "-v1.json", UriKind.Relative), ct).ConfigureAwait(true);
         denied.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        using var deniedCustomerV2 = await client.GetAsync(new Uri("/openapi/orders-customer-v2.json", UriKind.Relative), ct).ConfigureAwait(true);
+        deniedCustomerV2.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        if (admin)
+        {
+            var v2Json = await client.GetStringAsync(new Uri("/openapi/orders-admin-v2.json", UriKind.Relative), ct).ConfigureAwait(true);
+            using var v2 = JsonDocument.Parse(v2Json);
+            v2.RootElement.GetProperty("paths").TryGetProperty("/v2/admin/commerce/future", out var future).ShouldBeTrue();
+            future.GetProperty("get").GetProperty("operationId").GetString().ShouldBe("adminFuture");
+        }
+        else
+        {
+            using var deniedAdminV2 = await client.GetAsync(new Uri("/openapi/orders-admin-v2.json", UriKind.Relative), ct).ConfigureAwait(true);
+            deniedAdminV2.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        }
+    }
+
+    private static async Task AssertReleaseIndexAsync(Uri origin, CancellationToken cancellationToken)
+    {
+        using var direct = new HttpClient { BaseAddress = origin };
+        var indexBody = await direct.GetStringAsync(
+            new Uri("/openapi/index.json", UriKind.Relative), cancellationToken).ConfigureAwait(true);
+        using var index = JsonDocument.Parse(indexBody);
+        var names = index.RootElement.EnumerateArray()
+            .Select(static entry => entry.GetProperty("name").GetString() ?? string.Empty)
+            .ToHashSet(StringComparer.Ordinal);
+        names.SetEquals(["orders-admin-v1", "orders-customer-v1", "orders-admin-v2"]).ShouldBeTrue();
     }
 
     private static void AssertEdge(WebApplication application, Uri destination, string pattern, string policy)
@@ -121,4 +155,27 @@ public sealed class CommerceTopologyInventoryTests
             "--Commerce:Identity:ClientSecret=fixture-edge-client-secret",
         ],
         CommerceEdgeTls.Configure);
+
+    internal sealed class AdminFutureGroup : Group
+    {
+        public AdminFutureGroup()
+        {
+            Configure("{version}" + CommercePaths.Admin, static endpoint => endpoint.Tags(ApiAudience.Admin));
+        }
+    }
+
+    internal sealed class AdminFutureEndpoint : EndpointWithoutRequest
+    {
+        /// <inheritdoc/>
+        public override void Configure()
+        {
+            _ = Version(2);
+            Get("/future");
+            Group<AdminFutureGroup>();
+            Options(route => route.WithName("adminFuture"));
+        }
+
+        /// <inheritdoc/>
+        public override Task HandleAsync(CancellationToken ct) => Task.CompletedTask;
+    }
 }

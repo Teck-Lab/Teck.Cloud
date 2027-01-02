@@ -38,6 +38,28 @@ public sealed class ListAdminOrderWorkQueueService(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scope);
+        return StaffDiscoveryRunner.RunAsync(
+            token => ExecuteWithCursorAsync(scope, status, minAgeHours, maxAgeHours, limit, cursor, token),
+            cancellationToken);
+    }
+
+    private static bool TryParseTimestamp(string value, out DateTimeOffset timestamp) =>
+        DateTimeOffset.TryParseExact(
+            value,
+            "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'",
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+            out timestamp);
+
+    private Task<ErrorOr<QueuePageDto>> ExecuteWithCursorAsync(
+        StaffCursorIdentity scope,
+        string? status,
+        int? minAgeHours,
+        int? maxAgeHours,
+        uint limit,
+        string? cursor,
+        CancellationToken cancellationToken)
+    {
         var filter = new StaffQueueFilter(status, minAgeHours, maxAgeHours);
         var referenceTime = clock.GetUtcNow();
         StaffQueueCursorPosition? after = null;
@@ -55,14 +77,6 @@ public sealed class ListAdminOrderWorkQueueService(
 
         return ExecuteCoreAsync(scope, filter, referenceTime, after, limit, cancellationToken);
     }
-
-    private static bool TryParseTimestamp(string value, out DateTimeOffset timestamp) =>
-        DateTimeOffset.TryParseExact(
-            value,
-            "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'",
-            CultureInfo.InvariantCulture,
-            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-            out timestamp);
 
     private async Task<ErrorOr<QueuePageDto>> ExecuteCoreAsync(
         StaffCursorIdentity scope,

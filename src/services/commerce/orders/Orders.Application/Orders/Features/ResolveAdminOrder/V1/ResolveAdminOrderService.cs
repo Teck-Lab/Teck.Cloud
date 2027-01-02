@@ -16,7 +16,15 @@ public sealed class ResolveAdminOrderService(IStaffOrganizationDirectory directo
     /// <param name="orderId">The exact order identifier.</param>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The owning organization, or the identical sanitized not-found error.</returns>
-    public async Task<ErrorOr<OrganizationDto>> ExecuteAsync(
+    public Task<ErrorOr<OrganizationDto>> ExecuteAsync(
+        Guid orderId,
+        CancellationToken cancellationToken) =>
+        StaffDiscoveryRunner.RunAsync(token => ExecuteCoreAsync(orderId, token), cancellationToken);
+
+    private static Error NotFound() =>
+        Error.NotFound(CommerceErrorCodes.NotFound, "The order is not available.");
+
+    private async Task<ErrorOr<OrganizationDto>> ExecuteCoreAsync(
         Guid orderId,
         CancellationToken cancellationToken)
     {
@@ -53,7 +61,4 @@ public sealed class ResolveAdminOrderService(IStaffOrganizationDirectory directo
             _ => StaffDiscoveryRunner.DependencyUnavailable(),
         };
     }
-
-    private static Error NotFound() =>
-        Error.NotFound(CommerceErrorCodes.NotFound, "The order is not available.");
 }

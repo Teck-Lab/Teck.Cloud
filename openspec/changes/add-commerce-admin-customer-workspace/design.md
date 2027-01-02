@@ -65,7 +65,9 @@ Follow the existing Admin navigation, server-only gateway client, shared `@teck/
 
 ## Migration plan and rollback
 
-No schema change. Roll out the new endpoints with the existing Keycloak resource permissions and tenant checks. A rollback removes the discovery routes and navigation without changing service database permissions.
+This workspace and queue change introduces no schema change, and the approved EF-generated initial Orders and Licensing baselines remain unchanged. Those baselines still require fresh databases: databases created before the initial baselines cannot upgrade in place (`docs/development/database-migrations.md`). Apply the preproduction reset boundary only to disposable local or preproduction environments that do not hold data to preserve: create fresh Orders and Licensing databases with the scoped roles and run each service's migration job. Do not apply that reset, clear EF history or discard data in a populated environment that needs its data; preserve and migrate populated environments through a tested backup/restore or an explicitly owner-approved migration path.
+
+Roll out the new endpoints with the existing Keycloak resource permissions and tenant checks. A rollback removes the discovery routes and navigation without changing service database permissions; schema rollback remains governed by the approved EF baselines and the environment boundary above.
 
 ## Verification plan
 

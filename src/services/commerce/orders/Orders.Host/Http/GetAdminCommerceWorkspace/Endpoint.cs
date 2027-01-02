@@ -37,7 +37,8 @@ public sealed class GetAdminCommerceWorkspaceEndpoint(GetAdminWorkspaceService w
     public override async Task HandleAsync(EmptyRequest req, CancellationToken ct)
     {
         var raw = Route<string>("tenantId");
-        if (string.IsNullOrWhiteSpace(raw) || !Guid.TryParseExact(raw, "D", out var parsed))
+        if (string.IsNullOrWhiteSpace(raw) || !Guid.TryParseExact(raw, "D", out var parsed)
+            || !string.Equals(parsed.ToString("D"), raw, StringComparison.Ordinal))
         {
             _ = await Send.ResultAsync(OrderProblems.From([
                 Error.Validation("invalid_request", "The tenant id must be a canonical lowercase UUID."),

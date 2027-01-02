@@ -36,7 +36,7 @@ internal sealed class ApiCatalogueOptionsProvider : IDisposable
         _subscription = ChangeToken.OnChange(configuration.GetReloadToken, Reload);
     }
 
-    /// <summary>Raised after every reload; the store retires every binding not current in the new generation.</summary>
+    /// <summary>Raised after every settings publication; the store retires every binding not current in the active snapshot.</summary>
     internal event EventHandler? Reloaded;
 
     /// <summary>Gets the active settings; a failed reload leaves the catalogue fail-closed and disabled.</summary>
@@ -78,7 +78,7 @@ internal sealed class ApiCatalogueOptionsProvider : IDisposable
             }
 
             var options = source.Options with { Documents = documents };
-            Volatile.Write(ref _current, new ApiCatalogueOptionsSnapshot(source.Generation + 1, options));
+            Volatile.Write(ref _current, new ApiCatalogueOptionsSnapshot(source.Generation, options));
         }
 
         Reloaded?.Invoke(this, EventArgs.Empty);
