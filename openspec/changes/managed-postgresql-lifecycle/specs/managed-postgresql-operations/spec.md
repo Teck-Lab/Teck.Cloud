@@ -7,7 +7,7 @@ Expose recoverable provisioning progress and grant access only when the purchase
 ## ADDED Requirements
 
 ### Requirement: Verified readiness and eligibility precede activation
-Orders SHALL preserve purchase terms and authorize a durable intent after payment and approval. Provisioning SHALL persist one operation and placement per intent and freeze its required steps. Access SHALL wait for proof of each required service's current target, identity, migration, compatibility, connectivity and purchased protection, plus confirmed entitlement. Workflow success alone SHALL NOT confer access.
+Orders SHALL preserve purchase terms and authorize a durable intent after payment and approval. Provisioning SHALL keep one allocation per purchase selection and freeze each operation's required steps. Access SHALL wait for evidence of the required services' current target identities, migrations, compatibility, connectivity and protection, plus confirmed entitlement. Workflow success alone SHALL NOT confer access.
 
 #### Scenario: The second database migration fails
 - **WHEN** the first database succeeds, the second fails, and a duplicate intent arrives
@@ -18,9 +18,20 @@ Orders SHALL preserve purchase terms and authorize a durable intent after paymen
 - **WHEN** cancellation, expiry or refund supersedes the authorization before activation
 - **THEN** delayed readiness cannot activate the purchase, and partial resources are retained or reconciled under the approved policy without an infrastructure action issuing a refund.
 
+### Requirement: Cancellation and retirement take precedence
+A cancelled operation SHALL be terminal. A newer Orders authorization MAY start a successor operation using the same allocation only if the purchase remains eligible and retirement has not begun. A retired purchase SHALL NOT reopen. Readiness SHALL match the current authorization, placement generation and applicable operation revision.
+
+#### Scenario: Cancellation wins a race with readiness
+- **WHEN** cancellation is accepted before the guarded activation transition and readiness arrives afterward
+- **THEN** the cancelled operation stays terminal and no grant is issued for the superseded authorization.
+
 #### Scenario: A renewed authorization names the same purchase
-- **WHEN** a renewal or reapproval arrives for an existing purchase and intent versions arrive out of order
-- **THEN** the system uses the original allocation identity and does not apply an older authorization or issue an additional grant.
+- **WHEN** a valid newer authorization arrives for an eligible, non-retiring purchase after a cancelled operation
+- **THEN** a successor can reconcile the same allocation, without reopening the cancelled operation or granting access from an older result.
+
+#### Scenario: Retirement has begun before reauthorization
+- **WHEN** a delayed or newer authorization arrives after the retirement gate closes
+- **THEN** the existing purchase remains fenced and no successor, second allocation or grant is created.
 
 ### Requirement: Interrupted operations reconcile observed state
 The system SHALL persist attempt history, ownership, revision and safe step evidence before presenting a completed operation. Each incompatible change on a placement SHALL be serialized. Retry SHALL reconcile by stable ownership and current revision and reject unrelated resources or stale results. Unknown state SHALL block or quarantine rather than count as success or authorize deletion.
@@ -35,6 +46,10 @@ Authorized users SHALL see authoritative snapshots with state, stage, fixed requ
 #### Scenario: Overlapping updates around reconnect
 - **WHEN** a customer receives stale/duplicate hints, loses the connection and resubscribes
 - **THEN** the display does not regress; it applies the newest authorized snapshot after successful resubscription and uses bounded polling while disconnected.
+
+#### Scenario: A late hint for a previous operation has a larger revision
+- **WHEN** a successor is current and the client receives an older operation's hint with a larger revision number
+- **THEN** the client compares revisions only within an operation and continues to show the authoritative current operation.
 
 #### Scenario: Subject loses order access
 - **WHEN** membership or order visibility is revoked while the connection is open

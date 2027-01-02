@@ -29,9 +29,16 @@ Recovery SHALL authorize a target and backup or UTC time against verified covera
 - **WHEN** one tenant is recovered or moved from that source
 - **THEN** only that tenant's records and dependencies are included, unaffected customers stay available, and no shared physical backup is exposed or installed over live customers.
 
-### Requirement: Retirement preserves audit and commercial history
-The system SHALL distinguish suspension, cancellation, credential revocation, retention holds, retirement and authorized final deletion. It SHALL persist a tombstone or equivalent non-secret evidence that prevents old events or stale bindings from recreating access. Order and license history SHALL survive. No automatically applied purge or live customer deletion is authorized by this change.
+### Requirement: Recovery reconciles external effects outside the restore boundary
+The system SHALL reconcile completed and pending effects with durable non-restored evidence keyed independently of database incarnation. It SHALL suppress known completed effects, preserve eligible pending work, and hold indeterminate outcomes without blind redelivery or silent loss.
 
-#### Scenario: Retirement is interrupted
-- **WHEN** an approved disposable retirement resumes after credentials are revoked but before all scoped resources are retired
-- **THEN** it continues from observed evidence without affecting other purchases, retains approved holds and commercial history, and denies stale activation or recreation requests.
+#### Scenario: The restored outbox disagrees with durable evidence
+- **WHEN** a restore makes a completed effect look pending, still-pending work must resume, and another effect has an indeterminate outcome
+- **THEN** the completed effect is not repeated, eligible pending work completes once, and the indeterminate effect remains held with an operator-visible reason until reconciled.
+
+### Requirement: Retirement preserves audit and commercial history
+Retirement SHALL close write admission and drain admitted writes before cleanup. The system SHALL preserve a terminal fence and tombstone across retries so stale writers and authorization cannot recreate access. Order and license history and retention holds SHALL survive. Automated purge and live deletion are not authorized.
+
+#### Scenario: Retirement is interrupted on a shared database
+- **WHEN** an approved disposable retirement pauses after fencing and a delayed worker still has the shared runtime credential and old revision
+- **THEN** the worker cannot commit, an unaffected purchase can still write, and resumed cleanup retains the terminal fence, holds and history.

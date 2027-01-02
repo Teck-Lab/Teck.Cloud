@@ -39,6 +39,10 @@ The system SHALL separate runtime, reader when required, migrator and bootstrap/
 - **WHEN** a scoped runtime password rotates and a new connection is forced during traffic
 - **THEN** the new password works, the retired password cannot open a new connection, established sessions follow the declared drain/revocation policy, and other targets remain isolated.
 
+#### Scenario: The runtime presents its own principal to the credential authority
+- **WHEN** the principal accesses two same-service purchases and another service directly at the credential boundary
+- **THEN** access matches its explicitly approved scope, never crosses services or roles, and is restricted to the bound purchase if placement delegation is required.
+
 #### Scenario: Credential authority or directory is unavailable
 - **WHEN** a credential or binding can no longer be proved current after its validity expires
 - **THEN** new work fails without leaking secrets, using expired authorization, or falling back to another database.
