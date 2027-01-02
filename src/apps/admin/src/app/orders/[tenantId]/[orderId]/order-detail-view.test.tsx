@@ -279,6 +279,42 @@ describe("OrderDetailView", () => {
     );
   });
 
+  it("uses the same return context labels and destinations on a successful detail", () => {
+    const queueReturn = "/orders/queue?status=paid_not_ready&minAgeHours=24";
+    render(<OrderDetailView result={okResult()} actions={actions} returnHref={queueReturn} />);
+    expect(screen.getByRole("link", { name: "Back to work queue" }).getAttribute("href")).toBe(
+      queueReturn,
+    );
+    cleanup();
+
+    const lookupReturn = `/orders?orderId=${ORDER_ID}`;
+    render(<OrderDetailView result={okResult()} actions={actions} returnHref={lookupReturn} />);
+    expect(screen.getByRole("link", { name: "Back to lookup" }).getAttribute("href")).toBe(
+      lookupReturn,
+    );
+    expect(screen.queryByRole("link", { name: "Back to tenant orders" })).toBeNull();
+    cleanup();
+
+    const searchReturn = "/orders?name=Example&cursor=opaque";
+    render(<OrderDetailView result={okResult()} actions={actions} returnHref={searchReturn} />);
+    expect(screen.getByRole("link", { name: "Back to lookup" }).getAttribute("href")).toBe(
+      searchReturn,
+    );
+    cleanup();
+
+    const workspaceReturn = `/orders/${TENANT_ID}?return=${encodeURIComponent(lookupReturn)}`;
+    render(<OrderDetailView result={okResult()} actions={actions} returnHref={workspaceReturn} />);
+    expect(screen.getByRole("link", { name: "Back to workspace" }).getAttribute("href")).toBe(
+      workspaceReturn,
+    );
+    cleanup();
+
+    render(<OrderDetailView result={okResult()} actions={actions} />);
+    expect(screen.getByRole("link", { name: "Back to tenant orders" }).getAttribute("href")).toBe(
+      `/orders?tenantId=${TENANT_ID}`,
+    );
+  });
+
   it("never renders a license envelope or provider reference in a successful detail", () => {
     render(<OrderDetailView result={okResult()} actions={actions} />);
 

@@ -473,6 +473,15 @@ for (const tier of ["shared", "dedicated"] as const) {
         ).toBeVisible();
         await admin.getByRole("link", { name: "Open order detail" }).click();
         await expect(admin.getByRole("heading", { name: order })).toBeVisible();
+        await expect(admin.getByRole("link", { name: "Back to lookup" })).toBeVisible();
+        await pending(admin, "Approval pending");
+        await admin.getByRole("link", { name: "Back to lookup" }).click();
+        await expect(admin).toHaveURL(`${run.admin}/orders?orderId=${order}`);
+        await expect(
+          admin.getByRole("heading", { name: "Order organization", exact: true }),
+        ).toBeVisible();
+        await admin.getByRole("link", { name: "Open order detail" }).click();
+        await expect(admin.getByRole("heading", { name: order })).toBeVisible();
         await pending(admin, "Approval pending");
       });
       await test.step("read access does not cross tenant boundaries", async () => {

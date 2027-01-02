@@ -22,8 +22,9 @@ request flowing.
 
 ### 1.1 Frozen public v1 wire
 
-Except for the narrow product-family exception in section 1.1.1, this addendum
-changes none of the following:
+Except for the narrow product-family exception in section 1.1.1 and the
+additive Admin customer-workspace discovery exception in section 1.1.2, this
+addendum changes none of the following:
 
 - any public v1 path, verb or `operationId`;
 - any public v1 HTTP status or media type, including `application/json` and
@@ -38,19 +39,21 @@ changes none of the following:
   its exchange, routing, message identity, schema, examples, fixtures or
   baseline JSON wire shape.
 
-Except for the fields, examples and staff catalog operation permitted in section 1.1.1,
-the only permitted edits to the two OpenAPI documents for this addendum are
-documentation prose in `info.description`, in
+Except for the fields, examples and staff catalog operation permitted in
+section 1.1.1 and the four additive Admin discovery operations permitted in
+section 1.1.2, the only permitted edits to the two OpenAPI documents for this
+addendum are documentation prose in `info.description`, in
 `components.securitySchemes.bearerAuth.description`, in the
 `createCommerceOrder`, `getCommerceOrder`, `decideAdminCommerceOrder`,
 `recordAdminPlacementEvidence`, `searchAdminCommerceOrganizations`,
 `resolveAdminCommerceOrder`, `getAdminCommerceWorkspace` and
 `listAdminCommerceOrderWorkQueue` operation `description` fields,
 and in the documentation `description` fields inside the
-`x-commerce-error-wire` extension. Every structural element remains frozen:
-paths, verbs, `operationId`s, `x-required-permission`, parameters, responses,
-media types, schemas, examples and every wire-bearing value of the extension
-(`operation`, `phase`, `when`, `action` and the status/code pairs).
+`x-commerce-error-wire` extension. Outside those approved additions, every
+structural element remains frozen: paths, verbs, `operationId`s,
+`x-required-permission`, parameters, responses, media types, schemas, examples
+and every wire-bearing value of the extension (`operation`, `phase`, `when`,
+`action` and the status/code pairs).
 
 #### 1.1.1 Product-family contract exception (PF-1 and PF-2)
 
@@ -86,6 +89,61 @@ permitted:
 The staff catalog operation is part of the Admin permission and Problem
 inventories, loopback documentation and generated Admin client. The customer
 surface has no `getAdminCommerceCatalog` operation.
+
+#### 1.1.2 Admin customer-workspace discovery exception
+
+The approved Commerce Admin customer-workspace change (Teck.Cloud #154, OpenSpec
+`commerce-admin-customer-workspace`) makes one additive structural exception to
+the freeze above. Only the following four new Admin GET paths, operations,
+request parameters, response shapes, examples and bounded paging rules, as
+published in [admin.openapi.yaml](admin.openapi.yaml), are permitted in addition
+to the existing Admin operations:
+
+- `GET /v1/admin/commerce/organizations`, operation
+  `searchAdminCommerceOrganizations`: required `name` (trimmed 2-100 characters,
+  case-insensitive substring) and optional `limit` and `cursor`; returns
+  `200 OrganizationPage` with `items: Organization[]` (distinct canonical
+  `tenantId` and `displayName`) and `nextCursor: string or null`; errors
+  `400 invalid_request`, `401 unauthenticated`, `403 forbidden` and
+  `503 dependency_unavailable`.
+- `GET /v1/admin/commerce/order-lookup/{orderId}`, operation
+  `resolveAdminCommerceOrder`: exact lowercase order UUID path input with no
+  tenant hint; returns `200 Organization` for the owning active organization
+  without order, customer, subscription, license or audit data; an unknown or
+  out-of-scope order returns the identical sanitized `404 not_found`; errors
+  `400 invalid_request`, `401 unauthenticated`, `403 forbidden`,
+  `404 not_found` and `503 dependency_unavailable`.
+- `GET /v1/admin/commerce/tenants/{tenantId}/workspace`, operation
+  `getAdminCommerceWorkspace`: canonical organization UUID path input; returns
+  `200 Workspace` with `organization: Organization` and `recentOrders:
+  OrderSummary[]` (at most ten, newest `createdAt` first then `orderId`
+  ascending; an empty array is valid); errors `400 invalid_request`,
+  `401 unauthenticated`, `403 forbidden` and `503 dependency_unavailable`.
+- `GET /v1/admin/commerce/order-work-queue`, operation
+  `listAdminCommerceOrderWorkQueue`: optional `status` (`awaiting_approval`,
+  `paid_not_ready` or `activation_failed`), inclusive `minAgeHours` and
+  `maxAgeHours` (0-8760), `limit` and `cursor`; returns `200 QueuePage` with
+  `items: QueueRow[]` and `nextCursor: string or null`; errors
+  `400 invalid_request`, `401 unauthenticated`, `403 forbidden` and
+  `503 dependency_unavailable`.
+
+The additive response shapes are `Organization { tenantId, displayName }`,
+`OrganizationPage { items, nextCursor }`,
+`Workspace { organization, recentOrders }`,
+`OrderSummary { orderId, subscriptionId, status, createdAt, fulfillmentStatus }`,
+`QueueRow { organization, order, queueStatus }` and
+`QueuePage { items, nextCursor }`, where `subscriptionId` and
+`fulfillmentStatus` may be `null`, and `status`/`fulfillmentStatus` use the
+existing Admin order and fulfillment enums. All four operations return
+`application/json` on `200` and `application/problem+json` for errors, require
+`CommerceOrdersRead`, are admitted only by the staff Admin gateway, and have
+Orders enforce the operation role and protected-resource scope before business
+work. Pagination cursors are opaque, expiring and bound to the operation,
+trusted Admin issuer, immutable staff subject and normalized query, filters and
+page size. These four operations are the only structural addition permitted by
+this section; no existing Admin or customer path, field, status, Problem code,
+event or RPC is reopened or changed, and the freeze continues to apply to every
+other path and response shape.
 
 ### 1.2 Normative sources and precedence
 
@@ -1560,7 +1618,8 @@ This addendum does not define, implement or authorize:
 - RabbitMQ exchange, queue, binding or broker configuration;
 - reopening a published v1 contract, schema, example, fixture or Problem table,
   except for the narrow product-family response-field and staff catalog
-  operation exception in section 1.1.1;
+  operation exception in section 1.1.1 and the additive Admin customer-workspace
+  discovery exception in section 1.1.2;
 - a public v2 route, a public v2 event or a replacement for a historical v1
   gRPC package;
 - a public issue, provider/consumer sign-off or rollout approval.
