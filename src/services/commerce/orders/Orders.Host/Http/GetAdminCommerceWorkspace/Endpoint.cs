@@ -5,6 +5,7 @@ using SharedKernel.Infrastructure.Hosting;
 using SharedKernel.Infrastructure.Http;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Discovery;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetAdminWorkspace.V1;
 using Teck.Cloud.Commerce.Orders.Host.Http.Common;
 
@@ -29,7 +30,10 @@ public sealed class GetAdminCommerceWorkspaceEndpoint(GetAdminWorkspaceService w
             .ProducesProblem(503)
             .RequireProtectedResource("admin-orders", "read")
             .WithName("getAdminCommerceWorkspace")
-            .WithMetadata(OperationScope.AdministrativeTenant("tenantId", CommerceAuth.OrdersReadPolicy))
+            .WithMetadata(OperationScope.AdministrativeTenant(
+                "tenantId",
+                CommerceAuth.OrdersReadPolicy,
+                StaffDiscoveryLimits.Deadline))
             .WithMetadata(PublicOperationMetadata.Instance));
     }
 

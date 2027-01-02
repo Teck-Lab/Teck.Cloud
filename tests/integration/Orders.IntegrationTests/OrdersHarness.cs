@@ -15,14 +15,17 @@ namespace Orders.IntegrationTests;
 /// <param name="suite">Optional servers for private per-test databases, cache and queues.</param>
 /// <param name="clock">Optional fixed application clock for deterministic discovery assertions.</param>
 /// <param name="backgroundWorkers">Whether the placement probe worker scans on its normal short interval.</param>
+/// <param name="configureServices">Optional isolated test hook applied after the fixture's foundational service setup.</param>
 internal sealed class OrdersHarness(
     CommerceKeycloakFixture keycloak,
     OrdersDatabaseFixture? suite,
     TimeProvider? clock,
-    bool backgroundWorkers = true) : IAsyncDisposable
+    bool backgroundWorkers = true,
+    Action<IServiceCollection>? configureServices = null) : IAsyncDisposable
 {
     private readonly bool _backgroundWorkers = backgroundWorkers;
     private readonly TimeProvider? _clock = clock;
+    private readonly Action<IServiceCollection>? _configureServices = configureServices;
     private readonly ProviderWorkStartFence _providerWorkFence = new();
     private OwnedLoopbackListener? _grpc;
     private OwnedLoopbackListener? _http;
@@ -76,16 +79,18 @@ internal sealed class OrdersHarness(
         CommerceKeycloakFixture keycloak,
         CancellationToken cancellationToken,
         OrdersDatabaseFixture? suite = null,
-        bool backgroundWorkers = true) =>
-        StartCoreAsync(keycloak, suite, clock: null, backgroundWorkers, cancellationToken);
+        bool backgroundWorkers = true,
+        Action<IServiceCollection>? configureServices = null) =>
+        StartCoreAsync(keycloak, suite, clock: null, backgroundWorkers, configureServices, cancellationToken);
 
     internal static Task<OrdersHarness> StartWithClockAsync(
         CommerceKeycloakFixture keycloak,
         TimeProvider clock,
         CancellationToken cancellationToken,
         OrdersDatabaseFixture? suite = null,
-        bool backgroundWorkers = true) =>
-        StartCoreAsync(keycloak, suite, clock, backgroundWorkers, cancellationToken);
+        bool backgroundWorkers = true,
+        Action<IServiceCollection>? configureServices = null) =>
+        StartCoreAsync(keycloak, suite, clock, backgroundWorkers, configureServices, cancellationToken);
 
     internal static Task MigrateAsync(CommercePostgresFixture postgres, CancellationToken cancellationToken) => OrdersHostApi.MigrateAsync(
         [
@@ -168,9 +173,10 @@ internal sealed class OrdersHarness(
         OrdersDatabaseFixture? suite,
         TimeProvider? clock,
         bool backgroundWorkers,
+        Action<IServiceCollection>? configureServices,
         CancellationToken cancellationToken)
     {
-        var harness = new OrdersHarness(keycloak, suite, clock, backgroundWorkers);
+        var harness = new OrdersHarness(keycloak, suite, clock, backgroundWorkers, configureServices);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -213,6 +219,7 @@ internal sealed class OrdersHarness(
                 .SetMinimumLevel(LogLevel.Information)
                 .AddProvider(OrdersLogs)));
             Store.Attach(services);
+            _configureServices?.Invoke(services);
             if (_clock is not null)
             {
                 _ = services.AddSingleton<TimeProvider>(_clock);

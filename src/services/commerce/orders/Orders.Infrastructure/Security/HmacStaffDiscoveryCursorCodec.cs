@@ -16,7 +16,7 @@ namespace Teck.Cloud.Commerce.Orders.Infrastructure.Security;
 public sealed class HmacStaffDiscoveryCursorCodec(IOptions<OrderCursorOptions> options, TimeProvider clock) : IStaffDiscoveryCursorCodec
 {
     private const int MaximumCursorLength = 512;
-    private const int CurrentVersion = 2;
+    private const int CurrentVersion = 3;
     private const string SearchOperation = "search";
     private const string QueueOperation = "queue";
 
@@ -49,7 +49,7 @@ public sealed class HmacStaffDiscoveryCursorCodec(IOptions<OrderCursorOptions> o
             Limit: limit,
             ReferenceTime: null,
             CreatedAt: null,
-            SortKey: null,
+            SortKey: position.DisplayNameHash,
             OrderId: null,
             TenantId: position.TenantId,
             IssuedAt: now,
@@ -74,7 +74,8 @@ public sealed class HmacStaffDiscoveryCursorCodec(IOptions<OrderCursorOptions> o
             && string.Equals(payload.QueryHash, HashQuery(normalizedQuery), StringComparison.Ordinal)
             && payload.Limit == limit
             && IsCanonicalTenant(payload.TenantId)
-            ? new StaffSearchCursorPosition(payload.TenantId!)
+            && IsDisplayNameHash(payload.SortKey)
+            ? new StaffSearchCursorPosition(payload.TenantId!, payload.SortKey!)
             : Invalid();
     }
 
@@ -160,6 +161,9 @@ public sealed class HmacStaffDiscoveryCursorCodec(IOptions<OrderCursorOptions> o
     private static bool IsCanonicalTenant(string? value) =>
         Guid.TryParseExact(value, "D", out var parsed)
         && string.Equals(parsed.ToString("D"), value, StringComparison.Ordinal);
+
+    private static bool IsDisplayNameHash(string? value) =>
+        value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
 
     private static bool TryTimestamp(long? ticks, out DateTimeOffset value)
     {

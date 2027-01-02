@@ -255,6 +255,27 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         _ = response.EnsureSuccessStatusCode();
     }
 
+    /// <summary>Renames one disposable organization created for an isolated discovery test.</summary>
+    /// <param name="organizationId">The disposable organization identifier.</param>
+    /// <param name="alias">The organization's unchanged unique alias.</param>
+    /// <param name="name">The new canonical display name.</param>
+    /// <param name="enabled">Whether the organization remains active.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>The rename task.</returns>
+    public async Task RenameDisposableOrganizationAsync(
+        Guid organizationId,
+        string alias,
+        string name,
+        bool enabled = true,
+        CancellationToken cancellationToken = default)
+    {
+        await EnsureAdminTokenAsync(cancellationToken).ConfigureAwait(false);
+        var body = new JsonObject { ["name"] = name, ["alias"] = alias, ["enabled"] = enabled };
+        using var content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        using var response = await _http.PutAsync(AdminUri("organizations/" + organizationId.ToString("D")), content, cancellationToken).ConfigureAwait(false);
+        _ = response.EnsureSuccessStatusCode();
+    }
+
     /// <inheritdoc/>
     public async ValueTask InitializeAsync()
     {

@@ -51,13 +51,8 @@ public sealed class OperationScopeMiddleware(RequestDelegate next)
             tenantId = id.ToString("D");
             var directory = http.RequestServices.GetService<ITenantDirectory>()
                 ?? throw new InvalidOperationException("Tenant endpoints require a registered ITenantDirectory.");
-            if (!await directory.IsActiveAsync(tenantId, http.RequestAborted).ConfigureAwait(false))
-            {
-                await WriteForbiddenAsync(http).ConfigureAwait(false);
-                return;
-            }
-
-            operation.Initialize(DataScope.ForTenant(tenantId), http.User.FindFirstValue("sub"));
+            await InvokeTenantAsync(http, operation, metadata, tenantId, directory).ConfigureAwait(false);
+            return;
         }
 
         _ = Activity.Current?.SetTag("tenant.id", operation.Scope.TenantId);
@@ -161,4 +156,47 @@ public sealed class OperationScopeMiddleware(RequestDelegate next)
         Guid.TryParseExact(value, "D", out var id) ? id.ToString("D") : null;
 
     private static bool IsOrganizationId(string value) => NormalizeOrganizationId(value) is not null;
+
+    private async Task InvokeTenantAsync(
+        HttpContext http,
+        OperationContext operation,
+        OperationScope metadata,
+        string tenantId,
+        ITenantDirectory directory)
+    {
+        var originalAborted = http.RequestAborted;
+        CancellationTokenSource? deadline = null;
+        if (metadata.ActiveTenantDeadline is { } budget)
+        {
+            deadline = CancellationTokenSource.CreateLinkedTokenSource(originalAborted);
+            deadline.CancelAfter(budget);
+            http.RequestAborted = deadline.Token;
+        }
+
+        try
+        {
+            if (!await directory.IsActiveAsync(tenantId, http.RequestAborted).ConfigureAwait(false))
+            {
+                await WriteForbiddenAsync(http).ConfigureAwait(false);
+                return;
+            }
+
+            operation.Initialize(DataScope.ForTenant(tenantId), http.User.FindFirstValue("sub"));
+            _ = Activity.Current?.SetTag("tenant.id", operation.Scope.TenantId);
+            await next(http).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException exception) when (deadline?.IsCancellationRequested == true
+            && !originalAborted.IsCancellationRequested)
+        {
+            throw new TenantDirectoryUnavailableException("The tenant directory is unavailable.", exception);
+        }
+        finally
+        {
+            if (deadline is not null)
+            {
+                http.RequestAborted = originalAborted;
+                deadline.Dispose();
+            }
+        }
+    }
 }

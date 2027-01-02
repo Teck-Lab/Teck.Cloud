@@ -7,7 +7,7 @@ namespace Teck.Cloud.Commerce.Orders.Application.Orders.Discovery;
 internal static class StaffDiscoveryRunner
 {
     internal const int MaximumConcurrency = 4;
-    internal static readonly TimeSpan Deadline = TimeSpan.FromSeconds(10);
+    internal static readonly TimeSpan Deadline = StaffDiscoveryLimits.Deadline;
 
     internal static Error DependencyUnavailable() =>
         Error.Failure(CommerceErrorCodes.DependencyUnavailable, "A required discovery dependency is unavailable.");

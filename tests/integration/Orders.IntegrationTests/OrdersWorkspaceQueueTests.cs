@@ -1,7 +1,11 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
+using SharedKernel.Core.MultiTenancy;
 using Shouldly;
 using Teck.Cloud.Commerce.Contracts;
 using Xunit;
@@ -62,10 +66,12 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         var secondName = query + " B" + new string('b', 98);
         var firstId = Guid.Empty;
         var secondId = Guid.Empty;
+        var firstAlias = string.Empty;
         try
         {
+            firstAlias = "long-one-" + Guid.NewGuid().ToString("N");
             firstId = await keycloak.CreateDisposableOrganizationAsync(
-                "long-one-" + Guid.NewGuid().ToString("N"), firstName, enabled: true, ct).ConfigureAwait(true);
+                firstAlias, firstName, enabled: true, ct).ConfigureAwait(true);
             secondId = await keycloak.CreateDisposableOrganizationAsync(
                 "long-two-" + Guid.NewGuid().ToString("N"), secondName, enabled: true, ct).ConfigureAwait(true);
             var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
@@ -89,6 +95,25 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
             var secondItem = second.Json()["items"]!.AsArray().ShouldHaveSingleItem();
             secondItem!["tenantId"]!.GetValue<string>().ShouldBe(secondId.ToString("D"));
             secondItem["displayName"]!.GetValue<string>().ShouldBe(secondName);
+
+            var renamedPage = await http.GetAsync(
+                "/v1/admin/commerce/organizations?limit=1&name=" + Uri.EscapeDataString(query),
+                staff,
+                ct).ConfigureAwait(true);
+            renamedPage.Status.ShouldBe(HttpStatusCode.OK, renamedPage.Body);
+            var renamedCursor = renamedPage.Json()["nextCursor"]!.GetValue<string>();
+            await keycloak.RenameDisposableOrganizationAsync(
+                firstId,
+                firstAlias,
+                query + " Z" + new string('z', 98),
+                enabled: true,
+                ct).ConfigureAwait(true);
+            var rejected = await http.GetAsync(
+                "/v1/admin/commerce/organizations?limit=1&name=" + Uri.EscapeDataString(query) + "&cursor=" + Uri.EscapeDataString(renamedCursor),
+                staff,
+                ct).ConfigureAwait(true);
+            rejected.Status.ShouldBe(HttpStatusCode.BadRequest, rejected.Body);
+            rejected.Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
         }
         finally
         {
@@ -482,6 +507,47 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         (await Db.ScalarAsync(primary.ConnectionString, """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1""", ct, template.OrderId).ConfigureAwait(true)).ShouldBe(1);
     }
 
+    /// <summary>The workspace HTTP deadline covers the middleware tenant check and the endpoint's workspace read under one budget.</summary>
+    /// <returns>The shared HTTP deadline assertion task.</returns>
+    [Fact]
+    public async Task WorkspaceHttpDeadlineCoversInitialTenantCheckAndEndpointRead()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var directory = new DelayedTenantDirectory(TimeSpan.FromSeconds(6));
+        await using var harness = await OrdersHarness.StartAsync(
+            keycloak,
+            ct,
+            databases,
+            backgroundWorkers: false,
+            configureServices: services =>
+            {
+                _ = services.RemoveAll<ITenantDirectory>();
+                _ = services.AddSingleton<ITenantDirectory>(directory);
+            }).ConfigureAwait(true);
+        using var http = harness.Http();
+        var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
+        var tenantOne = keycloak.TenantOneId.ToString("D");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(13));
+        var started = Stopwatch.StartNew();
+        var response = await http.GetAsync(
+            "/v1/admin/commerce/tenants/" + tenantOne + "/workspace",
+            staff,
+            deadline.Token).ConfigureAwait(true);
+        started.Stop();
+
+        response.Status.ShouldBe(HttpStatusCode.ServiceUnavailable, response.Body);
+        response.Code().ShouldBe(CommerceErrorCodes.DependencyUnavailable);
+        response.IsProblem().ShouldBeTrue();
+        response.Body.ShouldNotContain(tenantOne);
+        response.Body.ShouldNotContain("Keycloak", Case.Insensitive);
+        started.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(13));
+        await directory.SecondLookupEntered.Task.WaitAsync(TimeSpan.FromSeconds(2), ct).ConfigureAwait(true);
+        directory.CallCount.ShouldBe(2);
+        directory.FirstLookupToken.IsCancellationRequested.ShouldBeTrue();
+        directory.SecondLookupToken.IsCancellationRequested.ShouldBeTrue();
+    }
+
     private static string[] ProblemFields(ApiResponse response)
     {
         return response.Json()["errors"] is JsonArray errors
@@ -650,6 +716,36 @@ SELECT * FROM jsonb_populate_record(NULL::orders."Orders", (SELECT value FROM so
             placementId,
             clock.GetUtcNow().AddMinutes(-5),
             clock.GetUtcNow().AddDays(1));
+
+    private sealed class DelayedTenantDirectory(TimeSpan firstDelay) : ITenantDirectory
+    {
+        private int _callCount;
+
+        internal TaskCompletionSource SecondLookupEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal int CallCount => Volatile.Read(ref _callCount);
+
+        internal CancellationToken FirstLookupToken { get; private set; }
+
+        internal CancellationToken SecondLookupToken { get; private set; }
+
+        public async Task<bool> IsActiveAsync(string tenantId, CancellationToken cancellationToken)
+        {
+            _ = tenantId;
+            var call = Interlocked.Increment(ref _callCount);
+            if (call == 1)
+            {
+                FirstLookupToken = cancellationToken;
+                await Task.Delay(firstDelay, cancellationToken).ConfigureAwait(false);
+                return true;
+            }
+
+            SecondLookupToken = cancellationToken;
+            _ = SecondLookupEntered.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+            return false;
+        }
+    }
 
     private sealed class MutableClock(DateTimeOffset value) : TimeProvider
     {

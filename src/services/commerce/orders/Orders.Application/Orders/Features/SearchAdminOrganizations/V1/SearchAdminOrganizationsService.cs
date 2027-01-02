@@ -70,7 +70,11 @@ public sealed class SearchAdminOrganizationsService(IStaffOrganizationDirectory 
         {
             anchor = organizations.Value.FirstOrDefault(
                 organization => string.Equals(organization.TenantId, after.TenantId, StringComparison.Ordinal));
-            if (anchor is null)
+            if (anchor is null
+                || !string.Equals(
+                    after.DisplayNameHash,
+                    StaffSearchCursorPosition.HashDisplayName(anchor.DisplayName),
+                    StringComparison.Ordinal))
             {
                 return Error.Validation(CommerceErrorCodes.InvalidRequest, "The cursor is invalid for this operation.");
             }
@@ -91,7 +95,9 @@ public sealed class SearchAdminOrganizationsService(IStaffOrganizationDirectory 
                 scope,
                 normalizedQuery,
                 limit,
-                new StaffSearchCursorPosition(page[^1].TenantId))
+                new StaffSearchCursorPosition(
+                    page[^1].TenantId,
+                    StaffSearchCursorPosition.HashDisplayName(page[^1].DisplayName)))
             : null;
         return new OrganizationPageDto(page, next);
     }
