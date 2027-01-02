@@ -4,6 +4,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Kiota.Abstractions;
 using Npgsql;
 using SharedKernel.Core.MultiTenancy;
 using Shouldly;
@@ -507,6 +508,53 @@ public sealed class OrdersWorkspaceQueueTests(CommerceKeycloakFixture keycloak, 
         (await Db.ScalarAsync(primary.ConnectionString, """SELECT count(*) FROM orders."Orders" WHERE "Id" = $1""", ct, template.OrderId).ConfigureAwait(true)).ShouldBe(1);
     }
 
+    /// <summary>Keycloak credential refusal maps to a sanitized 503 separately from caller denial and an inactive organization.</summary>
+    /// <returns>The separated failure-classification assertion task.</returns>
+    [Fact]
+    public async Task DirectoryCredentialRefusalMapsToSanitized503SeparatelyFromCallerDenialAndInactiveOrganization()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var directory = new ScriptedTenantDirectory();
+        await using var harness = await OrdersHarness.StartWithClockAsync(
+            keycloak,
+            new MutableClock(DateTimeOffset.UtcNow.AddMinutes(2)),
+            ct,
+            databases,
+            backgroundWorkers: false,
+            configureServices: services =>
+            {
+                _ = services.RemoveAll<ITenantDirectory>();
+                _ = services.AddSingleton<ITenantDirectory>(directory);
+            }).ConfigureAwait(true);
+        using var http = harness.Http();
+        var tenantOne = keycloak.TenantOneId.ToString("D");
+        var path = "/v1/admin/commerce/tenants/" + tenantOne + "/workspace";
+        var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
+
+        var anonymous = await http.SendAsync(HttpMethod.Get, path, token: null, body: null, ct).ConfigureAwait(true);
+        anonymous.Status.ShouldBe(HttpStatusCode.Unauthorized, anonymous.Body);
+        anonymous.Code().ShouldBe(CommerceErrorCodes.Unauthenticated);
+        directory.CallCount.ShouldBe(0);
+
+        foreach (var status in new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden })
+        {
+            directory.Refuse(status);
+            var refused = await http.GetAsync(path, staff, ct).ConfigureAwait(true);
+            refused.Status.ShouldBe(HttpStatusCode.ServiceUnavailable, status + ": " + refused.Body);
+            refused.Code().ShouldBe(CommerceErrorCodes.DependencyUnavailable);
+            refused.IsProblem().ShouldBeTrue();
+            refused.Body.ShouldNotContain(tenantOne, Case.Insensitive);
+            refused.Body.ShouldNotContain("fixture-directory-credential-refusal", Case.Insensitive);
+            refused.Body.ShouldNotContain("Keycloak", Case.Insensitive);
+        }
+
+        directory.MarkInactive();
+        var inactive = await http.GetAsync(path, staff, ct).ConfigureAwait(true);
+        inactive.Status.ShouldBe(HttpStatusCode.Forbidden, inactive.Body);
+        inactive.Code().ShouldBe(CommerceErrorCodes.Forbidden);
+        directory.CallCount.ShouldBe(3);
+    }
+
     /// <summary>The workspace HTTP deadline covers the middleware tenant check and the endpoint's workspace read under one budget.</summary>
     /// <returns>The shared HTTP deadline assertion task.</returns>
     [Fact]
@@ -716,6 +764,35 @@ SELECT * FROM jsonb_populate_record(NULL::orders."Orders", (SELECT value FROM so
             placementId,
             clock.GetUtcNow().AddMinutes(-5),
             clock.GetUtcNow().AddDays(1));
+
+    private sealed class ScriptedTenantDirectory : ITenantDirectory
+    {
+        private bool _inactive;
+        private int _statusCode;
+
+        public int CallCount { get; private set; }
+
+        public void Refuse(HttpStatusCode status)
+        {
+            _inactive = false;
+            _statusCode = (int)status;
+        }
+
+        public void MarkInactive() => _inactive = true;
+
+        public Task<bool> IsActiveAsync(string tenantId, CancellationToken cancellationToken)
+        {
+            _ = tenantId;
+            cancellationToken.ThrowIfCancellationRequested();
+            CallCount++;
+            return _inactive
+                ? Task.FromResult(false)
+                : throw new ApiException("fixture-directory-credential-refusal")
+                {
+                    ResponseStatusCode = _statusCode,
+                };
+        }
+    }
 
     private sealed class DelayedTenantDirectory(TimeSpan firstDelay) : ITenantDirectory
     {

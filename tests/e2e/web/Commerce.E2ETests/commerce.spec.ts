@@ -428,6 +428,15 @@ for (const tier of ["shared", "dedicated"] as const) {
           openStaffOrder(viewer, tier, order),
         ]);
       });
+      await test.step("live tenant list keeps product family and tier", async () => {
+        await admin.goto(`${run.admin}/orders?tenantId=${run.tenants[tier]}`);
+        await expect(
+          admin.getByRole("columnheader", { name: "Product family", exact: true }),
+        ).toBeVisible();
+        const listRow = admin.getByRole("row").filter({ hasText: order });
+        await expect(listRow).toContainText("PostgreSQL");
+        await expect(listRow).toContainText(tier === "dedicated" ? "Dedicated" : "Shared");
+      });
       await test.step("work queue drilldown", async () => {
         await admin.goto(`${run.admin}/orders/queue`);
         await expect(
@@ -444,6 +453,21 @@ for (const tier of ["shared", "dedicated"] as const) {
         await admin.goto(`${run.admin}/orders`);
         await admin.getByLabel("Exact order ID").fill(order);
         await button(admin, "Find order organization").click();
+        await expect(
+          admin.getByRole("heading", { name: "Order organization", exact: true }),
+        ).toBeVisible();
+        await admin.getByRole("link", { name: "Open workspace" }).click();
+        await admin.waitForURL(
+          (url) => url.origin === run.admin && url.pathname === `/orders/${run.tenants[tier]}`,
+        );
+        await expect(admin.getByRole("heading", { name: tier, exact: true })).toBeVisible();
+        await admin.getByRole("link", { name: order, exact: true }).click();
+        await expect(admin.getByRole("heading", { name: order })).toBeVisible();
+        await expect(admin.getByRole("link", { name: "Back to workspace" })).toBeVisible();
+        await pending(admin, "Approval pending");
+        await admin.getByRole("link", { name: "Back to workspace" }).click();
+        await expect(admin.getByRole("heading", { name: tier, exact: true })).toBeVisible();
+        await admin.getByRole("link", { name: "Back to lookup" }).click();
         await expect(
           admin.getByRole("heading", { name: "Order organization", exact: true }),
         ).toBeVisible();

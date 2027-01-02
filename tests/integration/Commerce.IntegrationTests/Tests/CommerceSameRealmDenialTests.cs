@@ -344,6 +344,8 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             ("Keycloak connection", failingDirectory.UseConnectionFailure, "fixture-keycloak-connection"),
             ("Keycloak client timeout", failingDirectory.UseClientTimeout, "fixture-keycloak-timeout"),
             ("Keycloak upstream unavailable", failingDirectory.UseUpstreamUnavailable, "fixture-keycloak-upstream"),
+            ("Keycloak credential unauthorized", failingDirectory.UseUnauthorized, "fixture-keycloak-unauthorized"),
+            ("Keycloak credential forbidden", failingDirectory.UseForbidden, "fixture-keycloak-forbidden"),
             ("wrapped database", failingDirectory.UseWrappedDatabaseFailure, "fixture-wrapped-db-failure"),
         })
         {
@@ -385,13 +387,6 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         var unrelated = await orders.GetAsync(path, staffOrdersTokenAfter, cancellationToken).ConfigureAwait(true);
         unrelated.Status.ShouldBe(HttpStatusCode.InternalServerError, unrelated.Body);
         unrelated.Body.ShouldNotContain("fixture-unrelated-cancellation", Case.Insensitive);
-
-        // A non-outage provider authorization failure is not broadened into a dependency 503.
-        failingDirectory.UseUnauthorized();
-        var staffOrdersTokenBeforeUnauthorized = await CommerceFlow.AdminOrdersTokenAsync(keycloak, staffToken, cancellationToken).ConfigureAwait(true);
-        var unauthorized = await orders.GetAsync(path, staffOrdersTokenBeforeUnauthorized, cancellationToken).ConfigureAwait(true);
-        unauthorized.Status.ShouldBe(HttpStatusCode.InternalServerError, unauthorized.Body);
-        unauthorized.Body.ShouldNotContain("fixture-keycloak-unauthorized", Case.Insensitive);
         stack.TenantDirectoryOverride.ShouldBeSameAs(failingDirectory);
     }
 #pragma warning restore MA0051
@@ -444,6 +439,8 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         response.Body.ShouldNotContain("fixture-keycloak-connection", Case.Insensitive);
         response.Body.ShouldNotContain("fixture-keycloak-timeout", Case.Insensitive);
         response.Body.ShouldNotContain("fixture-keycloak-upstream", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-keycloak-unauthorized", Case.Insensitive);
+        response.Body.ShouldNotContain("fixture-keycloak-forbidden", Case.Insensitive);
         response.Body.ShouldNotContain(CommerceTestConfiguration.SharedOfferId, Case.Insensitive);
     }
 
@@ -1620,6 +1617,7 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             Unauthorized = 10,
             WrappedCancellation = 11,
             UnrelatedCancellation = 12,
+            Forbidden = 13,
         }
 
         public void UseWrappedCache() => mode = FailureMode.WrappedCache;
@@ -1643,6 +1641,8 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         public void UseInactive() => mode = FailureMode.Inactive;
 
         public void UseUnauthorized() => mode = FailureMode.Unauthorized;
+
+        public void UseForbidden() => mode = FailureMode.Forbidden;
 
         public void UseWrappedCancellation() => mode = FailureMode.WrappedCancellation;
 
@@ -1679,6 +1679,10 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
                 FailureMode.Unauthorized => throw new ApiException("fixture-keycloak-unauthorized")
                 {
                     ResponseStatusCode = (int)HttpStatusCode.Unauthorized,
+                },
+                FailureMode.Forbidden => throw new ApiException("fixture-keycloak-forbidden")
+                {
+                    ResponseStatusCode = (int)HttpStatusCode.Forbidden,
                 },
                 FailureMode.WrappedCache => throw new InvalidOperationException(
                     "fixture-directory-failure",
