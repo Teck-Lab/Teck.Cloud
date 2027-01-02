@@ -18,6 +18,7 @@ import {
   fingerprintTree,
   imageBuildCommand,
   imageSourceFingerprint,
+  previewImage,
 } from "./image/build.mjs";
 import {
   accountControlLabels,
@@ -77,6 +78,28 @@ test("production bundle omits the uninstalled theme-config SPI request", () => {
   assert.ok(scripts.length > 0);
   for (const name of scripts)
     assert.doesNotMatch(readFileSync(new URL(name, assets), "utf8"), /theme-config/);
+});
+
+test("preview image tags require a dynamic image ID and reject numbered slots", () => {
+  const base = "localhost/teck/keycloak:26.8.4-dhi-theme-local";
+  assert.equal(previewImage(base, {}), base);
+  assert.equal(
+    previewImage(base, { TECK_PREVIEW_RUN: "/tmp/run", TECK_PREVIEW_IMAGE: "0123456789abcdef" }),
+    `${base}-preview-0123456789abcdef`,
+  );
+  for (const numbered of ["1", "2", "3"]) {
+    assert.throws(
+      () => previewImage(base, { TECK_PREVIEW_RUN: "/tmp/run", TECK_PREVIEW_IMAGE: numbered }),
+      /Invalid preview image ID/,
+    );
+  }
+  for (const environment of [
+    { TECK_PREVIEW_RUN: "/tmp/run", TECK_PREVIEW_SLOT: "1" },
+    { TECK_PREVIEW_RUN: "/tmp/run", TECK_PREVIEW_IMAGE: "0123456789ABCDEF" },
+    { TECK_PREVIEW_RUN: "/tmp/run", TECK_PREVIEW_IMAGE: "0123456789abcde" },
+  ]) {
+    assert.throws(() => previewImage(base, environment), /Invalid preview image ID/);
+  }
 });
 
 test("image builder follows Aspire's Docker or Podman runtime", () => {

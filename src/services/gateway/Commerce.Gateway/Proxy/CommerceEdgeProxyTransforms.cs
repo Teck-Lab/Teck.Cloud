@@ -1,4 +1,3 @@
-using System.Collections.Frozen;
 using System.Net.Http.Headers;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Diagnostics;
@@ -8,7 +7,6 @@ using Microsoft.Net.Http.Headers;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Gateway.Errors;
 using Teck.Cloud.Commerce.Gateway.Http;
-using Yarp.ReverseProxy.Model;
 using Yarp.ReverseProxy.Transforms;
 
 namespace Teck.Cloud.Commerce.Gateway.Proxy;
@@ -21,14 +19,6 @@ internal static partial class CommerceEdgeProxyTransforms
 
     private const string IdempotencyHeader = "Idempotency-Key";
 
-    private static readonly FrozenSet<string> BodyOperations = new HashSet<string>(StringComparer.Ordinal)
-    {
-        "putCommerceBasket",
-        "createCommerceOrder",
-        "decideAdminCommerceOrder",
-        "recordAdminPlacementEvidence",
-    }.ToFrozenSet(StringComparer.Ordinal);
-
     private static readonly string[] TraceHeaders = ["traceparent", "tracestate"];
 
     [GeneratedRegex("^[A-Za-z0-9._-]{1,64}$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
@@ -36,23 +26,17 @@ internal static partial class CommerceEdgeProxyTransforms
 
     /// <summary>Sets the delegated bearer, correlation identifier and exact inbound headers.</summary>
     /// <param name="context">The YARP request transform context.</param>
+    /// <param name="forwardIdempotencyKey">Whether the customer header is permitted.</param>
     /// <returns>The transform task.</returns>
-    internal static async ValueTask ApplyRequestAsync(RequestTransformContext context)
+    internal static async ValueTask ApplyRequestAsync(RequestTransformContext context, bool forwardIdempotencyKey)
     {
         ArgumentNullException.ThrowIfNull(context);
         var http = context.HttpContext;
-        var route = CurrentRoute(http);
-        if (route is null)
-        {
-            await CommerceHttpResults.WriteProblemAsync(http, CommerceProblemFactory.FromCode(CommerceErrorCodes.NotFound)).ConfigureAwait(false);
-            return;
-        }
-
         var proxyRequest = context.ProxyRequest;
         proxyRequest.Headers.Clear();
         proxyRequest.Content?.Headers.Clear();
 
-        if (route.RequiresIdempotencyKey)
+        if (forwardIdempotencyKey && http.Request.Headers.ContainsKey(IdempotencyHeader))
         {
             if (!TryIdempotencyKey(http.Request, out var idempotencyKey))
             {
@@ -64,7 +48,7 @@ internal static partial class CommerceEdgeProxyTransforms
         }
 
         _ = proxyRequest.Headers.TryAddWithoutValidation(CorrelationHeader, CorrelationId(http.Request));
-        CopyAllowedRequestHeaders(http.Request, proxyRequest, route);
+        CopyAllowedRequestHeaders(http.Request, proxyRequest);
 
         var exchange = http.RequestServices.GetRequiredService<IOrdersHttpTokenExchange>();
         var result = await exchange.ExchangeAsync(http, context.CancellationToken).ConfigureAwait(false);
@@ -110,17 +94,10 @@ internal static partial class CommerceEdgeProxyTransforms
         http.Response.Headers.CacheControl = "no-store";
     }
 
-    private static CommerceEdgeRoute? CurrentRoute(HttpContext context) =>
-        CommerceEdgeRouteTable.Find(context.GetEndpoint()?.Metadata.GetMetadata<RouteModel>()?.Config.RouteId);
-
-    private static void CopyAllowedRequestHeaders(
-        HttpRequest request,
-        HttpRequestMessage proxyRequest,
-        CommerceEdgeRoute route)
+    private static void CopyAllowedRequestHeaders(HttpRequest request, HttpRequestMessage proxyRequest)
     {
         CopyRequestHeader(request, proxyRequest, HeaderNames.Accept);
-        if (BodyOperations.Contains(route.RouteId)
-            && proxyRequest.Content is not null
+        if (proxyRequest.Content is not null
             && !string.IsNullOrWhiteSpace(request.ContentType))
         {
             _ = proxyRequest.Content.Headers.TryAddWithoutValidation(HeaderNames.ContentType, request.ContentType);

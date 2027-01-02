@@ -6,8 +6,8 @@ Reviewers need direct web access to the Commerce stack on the remote worker with
 
 - Offer separate Backend, Admin and Storefront environments in Multica and matching Bun commands locally.
 - Share one backend per checkout and start each gateway with its own UI.
-- Give each run fresh private HTTPS origins under the development wildcard. Require an enrolled device, GitHub organization membership and the authorized reviewer identity.
-- Preserve full local development, staff MFA in remote review and verified screenshots in Deliverables.
+- Give each run a fresh dynamic WARP ID and private HTTPS origins under the development wildcard, with no numbered-slot or legacy connector fallback. Require an enrolled device, GitHub organization membership and the authorized reviewer identity.
+- Preserve full local development, opt-in staff MFA in remote review and verified screenshots in Deliverables.
 
 ## Capabilities
 

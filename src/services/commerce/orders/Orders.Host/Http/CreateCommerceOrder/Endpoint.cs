@@ -29,7 +29,8 @@ public sealed class CreateCommerceOrderEndpoint(
     {
         RequestBinder(new RequestBinder<CreateCommerceOrderRequest>(BindingSource.JsonBody | BindingSource.Headers));
         _ = Version(ServiceApi.V1);
-        Post("/{version}/commerce/orders");
+        Post("/orders");
+        Group<CustomerCommerceGroup>();
         Policies(CommerceAuth.CustomerPolicy);
         Options(builder => builder
             .ClearDefaultProduces()

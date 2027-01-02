@@ -1,4 +1,5 @@
 import { headers } from "next/headers";
+import { type OrderSearchParams, readReturnHref } from "@/server/commerce/query";
 import { adminCommerce } from "@/server/commerce/runtime";
 import { MESSAGES } from "@/server/commerce/types";
 import { isUuid } from "@/server/commerce/validate";
@@ -8,6 +9,7 @@ import { OrderDetailView } from "./order-detail-view";
 
 type OrderDetailPageProps = {
   params: Promise<{ tenantId: string; orderId: string }>;
+  searchParams: Promise<OrderSearchParams>;
 };
 
 const actions = {
@@ -15,15 +17,17 @@ const actions = {
   recordEvidence: recordPlacementEvidenceAction,
 };
 
-export default async function OrderDetailPage({ params }: OrderDetailPageProps) {
+export default async function OrderDetailPage({ params, searchParams }: OrderDetailPageProps) {
   await requireStaff();
-  const { tenantId, orderId } = await params;
+  const [{ tenantId, orderId }, search] = await Promise.all([params, searchParams]);
+  const returnHref = readReturnHref(search);
 
   if (!isUuid(tenantId) || !isUuid(orderId)) {
     return (
       <OrderDetailView
         result={{ kind: "invalid", message: MESSAGES.invalidOrder }}
         actions={actions}
+        returnHref={returnHref}
       />
     );
   }
@@ -32,5 +36,5 @@ export default async function OrderDetailPage({ params }: OrderDetailPageProps) 
     tenantId,
     orderId,
   });
-  return <OrderDetailView result={result} actions={actions} />;
+  return <OrderDetailView result={result} actions={actions} returnHref={returnHref} />;
 }

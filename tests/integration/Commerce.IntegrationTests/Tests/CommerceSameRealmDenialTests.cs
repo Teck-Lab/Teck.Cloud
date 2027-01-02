@@ -183,17 +183,17 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
             Handler: PlacementHandler);
 
         // A decision-only token cannot read or record evidence; a placement-only token cannot decide.
-        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, decideOnlyToken, listCall, cancellationToken).ConfigureAwait(true);
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, decideOnlyToken, listCall, cancellationToken, delegated: true).ConfigureAwait(true);
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, decideOnlyOrdersToken, listCall, cancellationToken).ConfigureAwait(true);
-        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, decideOnlyToken, detailCall, cancellationToken).ConfigureAwait(true);
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, decideOnlyToken, detailCall, cancellationToken, delegated: true).ConfigureAwait(true);
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, decideOnlyOrdersToken, detailCall, cancellationToken).ConfigureAwait(true);
-        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, decideOnlyToken, catalogCall, cancellationToken).ConfigureAwait(true);
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, decideOnlyToken, catalogCall, cancellationToken, delegated: true).ConfigureAwait(true);
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, decideOnlyOrdersToken, catalogCall, cancellationToken).ConfigureAwait(true);
-        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, placementOnlyToken, catalogCall, cancellationToken).ConfigureAwait(true);
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, placementOnlyToken, catalogCall, cancellationToken, delegated: true).ConfigureAwait(true);
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, placementOnlyOrdersToken, catalogCall, cancellationToken).ConfigureAwait(true);
-        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, placementOnlyToken, decisionCall, cancellationToken).ConfigureAwait(true);
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, placementOnlyToken, decisionCall, cancellationToken, delegated: true).ConfigureAwait(true);
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, placementOnlyOrdersToken, decisionCall, cancellationToken).ConfigureAwait(true);
-        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, decideOnlyToken, evidenceCall, cancellationToken).ConfigureAwait(true);
+        await AssertEdgeOperationRoleDeniedAsync(scenario, observed, decideOnlyToken, evidenceCall, cancellationToken, delegated: true).ConfigureAwait(true);
         await AssertDirectOperationRoleDeniedAsync(scenario, observed, orders, decideOnlyOrdersToken, evidenceCall, cancellationToken).ConfigureAwait(true);
 
         // All three operation roles exist, but under commerce-orders-http rather than the admin
@@ -645,14 +645,14 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         CommerceBoundaryObserver observed,
         string token,
         OperationCall call,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool delegated = false)
     {
         var stack = scenario.Stack;
         var tenant = scenario.Keycloak.TenantOneId;
         var path = call.Path;
 
-        // A bypass at the edge would resolve the directory or reach Orders; invalidating first keeps
-        // that lookup observable instead of serving a warm cache.
+        // Only a token with staff roles may reach Orders. Neither denial may resolve the tenant.
         await InvalidateTenantAsync(stack.Orders, tenant, cancellationToken).ConfigureAwait(true);
         var before = observed.Counts(stack);
         var sideEffects = await CaptureSideEffectsAsync(scenario, observed, cancellationToken).ConfigureAwait(true);
@@ -665,14 +665,16 @@ public sealed class CommerceSameRealmDenialTests(CommerceKeycloakFixture keycloa
         var roots = await observed.WaitForServerRootsAsync(stack.AdminGatewayAddress.Port, path, started, cancellationToken).ConfigureAwait(true);
         var after = observed.Counts(stack);
 
-        (after.TokenExchange - before.TokenExchange).ShouldBe(0, "A wrong-operation staff ingress performed a token exchange: " + path);
-        (observed.ServerCount(stack.OrdersHttpAddress.Port, path) - ordersHttpBefore).ShouldBe(0, "A wrong-operation staff ingress reached the Orders HTTP listener: " + path);
+        var expectedCalls = delegated ? 1 : 0;
+        (after.TokenExchange - before.TokenExchange).ShouldBe(expectedCalls, path);
+        (observed.ServerCount(stack.OrdersHttpAddress.Port, path) - ordersHttpBefore).ShouldBe(expectedCalls, path);
+        sideEffects = sideEffects with { TokenExchangeRequests = sideEffects.TokenExchangeRequests + expectedCalls };
         (after.Directory - before.Directory).ShouldBe(0, "A wrong-operation staff ingress resolved a tenant directory: " + path);
         (after.GrpcOrders - before.GrpcOrders).ShouldBe(0, "A wrong-operation staff ingress made an Orders gRPC call: " + path);
         (after.GrpcLicensing - before.GrpcLicensing).ShouldBe(0, "A wrong-operation staff ingress made a Licensing gRPC call: " + path);
-        observed.HasServiceSideDescendant(roots, IsTokenExchange).ShouldBeFalse("The edge exchanged before rejecting the operation role: " + path);
-        observed.HasServiceSideDescendant(roots, observation => IsHttpTo(observation, stack.OrdersHttpAddress)).ShouldBeFalse("The edge forwarded before rejecting the operation role: " + path);
-        observed.HasServiceSideDescendant(roots, observation => IsServer(observation, stack.OrdersHttpAddress.Port, path)).ShouldBeFalse("The Orders listener accepted a wrong-role request: " + path);
+        observed.HasServiceSideDescendant(roots, IsTokenExchange).ShouldBe(delegated, path);
+        observed.HasServiceSideDescendant(roots, observation => IsHttpTo(observation, stack.OrdersHttpAddress)).ShouldBe(delegated, path);
+        observed.HasServiceSideDescendant(roots, observation => IsServer(observation, stack.OrdersHttpAddress.Port, path)).ShouldBe(delegated, path);
         stack.OrdersStoreReads
             .CorrelatedReads(ordersReadsBefore, scenario.StaffTarget.OrderId)
             .ShouldBeEmpty("A wrong-operation staff ingress read the Orders store: " + path);

@@ -14,6 +14,7 @@ using Teck.Cloud.Commerce.Orders.Domain.Aggregates.PlacementProbe;
 using Teck.Cloud.Commerce.Orders.Domain.Aggregates.ProviderEvent;
 using Teck.Cloud.Commerce.Orders.Domain.Aggregates.Reconciliation;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
+using Teck.Cloud.Commerce.Orders.Infrastructure.Security;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Work;
 
 namespace Teck.Cloud.Commerce.Orders.Infrastructure;
@@ -58,6 +59,16 @@ public static partial class DependencyInjection
         return services.AddGeneratedOrdersInfrastructureServices();
     }
 
+    [GenerateServiceRegistrations(
+        FromAssemblyOf = typeof(HmacStaffDiscoveryCursorCodec),
+        AssignableTo = typeof(IStaffDiscoveryCursorCodec),
+        Lifetime = ServiceLifetime.Singleton,
+        AsImplementedInterfaces = true)]
+    [GenerateServiceRegistrations(
+        FromAssemblyOf = typeof(KeycloakStaffOrganizationDirectory),
+        AssignableTo = typeof(IStaffOrganizationDirectory),
+        Lifetime = ServiceLifetime.Scoped,
+        AsImplementedInterfaces = true)]
     [GenerateServiceRegistrations(
         FromAssemblyOf = typeof(HmacOrderCursorCodec),
         AssignableTo = typeof(IOrderCursorCodec),

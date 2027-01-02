@@ -13,8 +13,19 @@ namespace Orders.IntegrationTests;
 /// <summary>Runs only the real Orders host with disposable dependencies and a typed Licensing boundary.</summary>
 /// <param name="keycloak">The shared disposable identity provider.</param>
 /// <param name="suite">Optional servers for private per-test databases, cache and queues.</param>
-internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, OrdersDatabaseFixture? suite) : IAsyncDisposable
+/// <param name="clock">Optional fixed application clock for deterministic discovery assertions.</param>
+/// <param name="backgroundWorkers">Whether the placement probe worker scans on its normal short interval.</param>
+/// <param name="configureServices">Optional isolated test hook applied after the fixture's foundational service setup.</param>
+internal sealed class OrdersHarness(
+    CommerceKeycloakFixture keycloak,
+    OrdersDatabaseFixture? suite,
+    TimeProvider? clock,
+    bool backgroundWorkers = true,
+    Action<IServiceCollection>? configureServices = null) : IAsyncDisposable
 {
+    private readonly bool _backgroundWorkers = backgroundWorkers;
+    private readonly TimeProvider? _clock = clock;
+    private readonly Action<IServiceCollection>? _configureServices = configureServices;
     private readonly ProviderWorkStartFence _providerWorkFence = new();
     private OwnedLoopbackListener? _grpc;
     private OwnedLoopbackListener? _http;
@@ -64,40 +75,22 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, OrdersData
         return CommerceFixtureCleanup.DisposeAsync(_orders, _licensing, _http, _grpc, Stripe, Redis, Rabbit, Postgres);
     }
 
-    internal static async Task<OrdersHarness> StartAsync(CommerceKeycloakFixture keycloak, CancellationToken cancellationToken, OrdersDatabaseFixture? suite = null)
-    {
-        var harness = new OrdersHarness(keycloak, suite);
-        try
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            await Task.WhenAll(
-                harness.Postgres.InitializeAsync().AsTask(),
-                harness.Redis.InitializeAsync().AsTask(),
-                harness.Rabbit.InitializeAsync().AsTask(),
-                harness.Stripe.InitializeAsync().AsTask()).ConfigureAwait(false);
-            if (suite is null)
-            {
-                await harness.MigrateOrdersAsync(cancellationToken).ConfigureAwait(false);
-            }
+    internal static Task<OrdersHarness> StartAsync(
+        CommerceKeycloakFixture keycloak,
+        CancellationToken cancellationToken,
+        OrdersDatabaseFixture? suite = null,
+        bool backgroundWorkers = true,
+        Action<IServiceCollection>? configureServices = null) =>
+        StartCoreAsync(keycloak, suite, clock: null, backgroundWorkers, configureServices, cancellationToken);
 
-            harness._grpc = await OwnedLoopbackListener.AllocateAsync(cancellationToken).ConfigureAwait(false);
-            harness._http = await OwnedLoopbackListener.AllocateAsync(cancellationToken).ConfigureAwait(false);
-            harness._licensing = await OrdersLicensingServer.StartAsync(harness.Licenses, cancellationToken).ConfigureAwait(false);
-            harness._orders = await CommerceHost.StartAsync(
-                args => harness.Build(args, harness.OrdersBind, harness.HttpBind),
-                harness.Arguments(),
-                harness.OrdersHttpAddress,
-                harness.OrdersAddress,
-                cancellationToken).ConfigureAwait(false);
-            await OrdersLicenseDelivery.BindAsync(harness, cancellationToken).ConfigureAwait(false);
-            return harness;
-        }
-        catch (Exception failure)
-        {
-            await CommerceFixtureCleanup.AfterFailureAsync(failure, harness).ConfigureAwait(false);
-            throw;
-        }
-    }
+    internal static Task<OrdersHarness> StartWithClockAsync(
+        CommerceKeycloakFixture keycloak,
+        TimeProvider clock,
+        CancellationToken cancellationToken,
+        OrdersDatabaseFixture? suite = null,
+        bool backgroundWorkers = true,
+        Action<IServiceCollection>? configureServices = null) =>
+        StartCoreAsync(keycloak, suite, clock, backgroundWorkers, configureServices, cancellationToken);
 
     internal static Task MigrateAsync(CommercePostgresFixture postgres, CancellationToken cancellationToken) => OrdersHostApi.MigrateAsync(
         [
@@ -113,7 +106,9 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, OrdersData
     [
         .. CommerceTestConfiguration.Orders(
             Keycloak, Postgres, Rabbit, Redis, Stripe, OrdersAddress, OrdersHttpAddress, LicensingAddress, ordersReadConnection),
-        "--CommerceOrders:Probe:ScanIntervalSeconds=1",
+        CommerceTestConfiguration.Argument(
+            "CommerceOrders:Probe:ScanIntervalSeconds",
+            (_backgroundWorkers ? 1 : 3600).ToString(CultureInfo.InvariantCulture)),
     ];
 
     internal CommerceHttp Http() => new(OrdersHttpAddress);
@@ -173,6 +168,47 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, OrdersData
         ],
         cancellationToken);
 
+    private static async Task<OrdersHarness> StartCoreAsync(
+        CommerceKeycloakFixture keycloak,
+        OrdersDatabaseFixture? suite,
+        TimeProvider? clock,
+        bool backgroundWorkers,
+        Action<IServiceCollection>? configureServices,
+        CancellationToken cancellationToken)
+    {
+        var harness = new OrdersHarness(keycloak, suite, clock, backgroundWorkers, configureServices);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await Task.WhenAll(
+                harness.Postgres.InitializeAsync().AsTask(),
+                harness.Redis.InitializeAsync().AsTask(),
+                harness.Rabbit.InitializeAsync().AsTask(),
+                harness.Stripe.InitializeAsync().AsTask()).ConfigureAwait(false);
+            if (suite is null)
+            {
+                await harness.MigrateOrdersAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            harness._grpc = await OwnedLoopbackListener.AllocateAsync(cancellationToken).ConfigureAwait(false);
+            harness._http = await OwnedLoopbackListener.AllocateAsync(cancellationToken).ConfigureAwait(false);
+            harness._licensing = await OrdersLicensingServer.StartAsync(harness.Licenses, cancellationToken).ConfigureAwait(false);
+            harness._orders = await CommerceHost.StartAsync(
+                args => harness.Build(args, harness.OrdersBind, harness.HttpBind),
+                harness.Arguments(),
+                harness.OrdersHttpAddress,
+                harness.OrdersAddress,
+                cancellationToken).ConfigureAwait(false);
+            await OrdersLicenseDelivery.BindAsync(harness, cancellationToken).ConfigureAwait(false);
+            return harness;
+        }
+        catch (Exception failure)
+        {
+            await CommerceFixtureCleanup.AfterFailureAsync(failure, harness).ConfigureAwait(false);
+            throw;
+        }
+    }
+
     private WebApplication Build(string[] args, OwnedLoopbackListener grpc, OwnedLoopbackListener http)
     {
         _ = OrdersLogs.BeginStart();
@@ -183,6 +219,12 @@ internal sealed class OrdersHarness(CommerceKeycloakFixture keycloak, OrdersData
                 .SetMinimumLevel(LogLevel.Information)
                 .AddProvider(OrdersLogs)));
             Store.Attach(services);
+            _configureServices?.Invoke(services);
+            if (_clock is not null)
+            {
+                _ = services.AddSingleton<TimeProvider>(_clock);
+            }
+
             if (_providerWorkFence.IsHeld)
             {
                 var registered = services.SingleOrDefault(descriptor =>

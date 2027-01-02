@@ -16,6 +16,12 @@ external event consumer code; Host validators retain only transport shape and
 map failures through the Orders public problem contract. Keep tenant authority
 in middleware and Domain invariants in Domain aggregates.
 
+For Commerce Admin, Keycloak authorizes each operation at the endpoint.
+Read access covers active customer organizations. Do not introduce staff
+assignment tables, local permission checks or organization caps. Keep
+customer membership checks, tenant-scoped persistence and action audits.
+Orders and Licensing must never read or write each other's databases.
+
 Check CI for `tests/architecture/Commerce.ArchitectureTests` on service boundaries.
 Run `tests/integration/Orders.IntegrationTests` for the Orders host. Use
 `tests/integration/Commerce.IntegrationTests` for cross-service behavior.

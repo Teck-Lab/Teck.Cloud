@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Teck.Cloud.Commerce.Licensing.Infrastructure.Database;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
 using Xunit;
@@ -39,7 +40,10 @@ public sealed class MigrationTests
         // A hand-written Migration with no generated designer has an empty target model.
         foreach (var migration in assembly.Migrations.Values)
         {
-            var target = assembly.CreateMigration(migration, context.Database.ProviderName!).TargetModel;
+            var instance = assembly.CreateMigration(migration, context.Database.ProviderName!);
+            Assert.DoesNotContain(instance.UpOperations, operation => operation is SqlOperation);
+            Assert.DoesNotContain(instance.DownOperations, operation => operation is SqlOperation);
+            var target = instance.TargetModel;
             Assert.NotEmpty(target.GetEntityTypes());
             Assert.DoesNotContain(target.GetEntityTypes(), entity =>
                 entity.GetTableName()?.StartsWith("wolverine_", StringComparison.OrdinalIgnoreCase) == true);

@@ -1,100 +1,10 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "routes": [
-    {
-      "edge": "customer",
-      "operationId": "getCommerceCatalog",
-      "method": "GET",
-      "path": "/v1/commerce/catalog",
-      "clusterId": "orders-v1"
-    },
-    {
-      "edge": "customer",
-      "operationId": "getCommerceBasket",
-      "method": "GET",
-      "path": "/v1/commerce/basket",
-      "clusterId": "orders-v1"
-    },
-    {
-      "edge": "customer",
-      "operationId": "putCommerceBasket",
-      "method": "PUT",
-      "path": "/v1/commerce/basket",
-      "clusterId": "orders-v1"
-    },
-    {
-      "edge": "customer",
-      "operationId": "listCommerceOrders",
-      "method": "GET",
-      "path": "/v1/commerce/orders",
-      "clusterId": "orders-v1"
-    },
-    {
-      "edge": "customer",
-      "operationId": "createCommerceOrder",
-      "method": "POST",
-      "path": "/v1/commerce/orders",
-      "clusterId": "orders-v1"
-    },
-    {
-      "edge": "customer",
-      "operationId": "getCommerceOrder",
-      "method": "GET",
-      "path": "/v1/commerce/orders/{orderId}",
-      "clusterId": "orders-v1"
-    },
-    {
-      "edge": "admin",
-      "operationId": "listAdminCommerceOrders",
-      "method": "GET",
-      "path": "/v1/admin/commerce/tenants/{tenantId}/orders",
-      "clusterId": "orders-v1"
-    },
-    {
-      "edge": "admin",
-      "operationId": "getAdminCommerceOrder",
-      "method": "GET",
-      "path": "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}",
-      "clusterId": "orders-v1"
-    },
-    {
-      "edge": "admin",
-      "operationId": "decideAdminCommerceOrder",
-      "method": "POST",
-      "path": "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision",
-      "clusterId": "orders-v1"
-    },
-    {
-      "edge": "admin",
-      "operationId": "recordAdminPlacementEvidence",
-      "method": "POST",
-      "path": "/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence",
-      "clusterId": "orders-v1"
-    },
-    {
-      "edge": "admin",
-      "operationId": "getAdminCommerceCatalog",
-      "method": "GET",
-      "path": "/v1/admin/commerce/tenants/{tenantId}/catalog",
-      "clusterId": "orders-v1"
-    }
+    { "edge": "customer", "prefix": "/commerce", "clusterId": "orders" },
+    { "edge": "admin", "prefix": "/admin/commerce", "clusterId": "orders" }
   ],
-  "documents": [
-    {
-      "clusterId": "orders-v1",
-      "service": "orders",
-      "majorVersion": 1,
-      "documentId": "orders-v1",
-      "documentPath": "/openapi/orders-v1.json"
-    },
-    {
-      "clusterId": "licensing-v1",
-      "service": "licensing",
-      "majorVersion": 1,
-      "documentId": "licensing-v1",
-      "documentPath": "/openapi/licensing-v1.json"
-    }
-  ],
+  "discovery": "/openapi/index.json",
   "tokenProfiles": [
     {
       "realm": "commerce-customer",

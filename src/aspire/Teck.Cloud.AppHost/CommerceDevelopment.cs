@@ -77,14 +77,29 @@ internal static class CommerceDevelopment
         }
     }
 
+    internal static RunSettings ConfigureResources(IDistributedApplicationBuilder builder, string directory, Preview? preview)
+    {
+        var settings = new RunSettings(
+            directory,
+            string.Empty,
+            omitTrust: false,
+            interactive: true,
+            requireMfa: builder.Configuration.GetValue("Commerce:RequireMfa", defaultValue: false),
+            preview: preview);
+        Realms.Write(directory, settings);
+        CommerceInfrastructure.AddDependencies(builder, directory, preview?.ImageId);
+        builder.AddCommerceApplications(builder.AddFoundationRedisSentinel(), preview);
+        settings.Attach(builder);
+        return settings;
+    }
+
     private static async Task RunAsync(IDistributedApplicationBuilder builder, string directory)
     {
         using var sandbox = StripeSandbox.FromConfiguration(builder.Configuration);
         var preview = Preview.FromEnvironment();
-        var settings = new RunSettings(directory, string.Empty, omitTrust: false, interactive: true, requireMfa: preview is not null || builder.Configuration.GetValue<bool>("Commerce:RequireMfa"), preview: preview);
         using var development = DevelopmentCertificate();
         using var paymentCertificate = RunCertificates.Create(directory, development, preview);
-        ConfigureResources(builder, directory, settings, preview);
+        var settings = ConfigureResources(builder, directory, preview);
 
         using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false };
         using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
@@ -182,14 +197,6 @@ internal static class CommerceDevelopment
         await Readiness.WebAsync(http, settings.Origin(gateway, "https"), "/health/ready", token).ConfigureAwait(false);
         await StartAsync(app, name, token).ConfigureAwait(false);
         await Readiness.WebAsync(pages, settings.Origin(name), "/sign-in", token).ConfigureAwait(false);
-    }
-
-    private static void ConfigureResources(IDistributedApplicationBuilder builder, string directory, RunSettings settings, Preview? preview)
-    {
-        Realms.Write(directory, settings);
-        CommerceInfrastructure.AddDependencies(builder, directory, preview?.ImageTag);
-        builder.AddCommerceApplications(builder.AddFoundationRedisSentinel(), preview);
-        settings.Attach(builder);
     }
 
     private static void AddDashboardActions(IDistributedApplicationBuilder builder, RunSettings settings, Provider? provider)

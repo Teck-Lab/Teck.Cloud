@@ -25,7 +25,13 @@ const PROBLEM_CODES = new Map([
   ["dependency_unavailable", 503],
 ]);
 function fixturePayload(fixture) {
-  if (fixture.kind === "checkoutCreated") return fixture.response;
+  if (
+    ["checkoutCreated", "adminWorkspace", "adminOrderLookup", "adminOrderLookupNoMatch"].includes(
+      fixture.kind,
+    )
+  )
+    return fixture.response;
+  if (["adminOrganizationSearch", "adminQueuePage"].includes(fixture.kind)) return fixture.page;
   return fixture[Object.keys(fixture).find((key) => key !== "kind")];
 }
 const fixtureExample = new Map([
@@ -48,6 +54,14 @@ const fixtureExample = new Map([
   ["example-order-rejected.json", [customer, "RejectedOrder"]],
   ["example-order-legacy-unresolved.json", [customer, "LegacyUnresolvedOrder"]],
   ["example-admin-orders-page.json", [admin, "AdminOrdersPage"]],
+  ["example-admin-organization-search.json", [admin, "OrganizationSearchMixedCase"]],
+  ["example-admin-order-lookup.json", [admin, "OrderLookupOrganization"]],
+  ["example-admin-order-lookup-no-match.json", [admin, "NotFoundProblem"]],
+  ["example-admin-workspace-empty.json", [admin, "AdminWorkspaceEmpty"]],
+  ["example-admin-workspace-recent.json", [admin, "AdminWorkspaceRecent"]],
+  ["example-admin-work-queue-first.json", [admin, "AdminWorkQueueFirstPage"]],
+  ["example-admin-work-queue-next.json", [admin, "AdminWorkQueueNextPage"]],
+  ["example-admin-work-queue-outcomes.json", [admin, "AdminWorkQueueOutcomes"]],
   ["example-admin-order-approved.json", [admin, "AdminOrderApproved"]],
   ["example-admin-order-verifying.json", [admin, "AdminOrderVerifying"]],
   ["example-admin-order-ready.json", [admin, "AdminOrderReady"]],

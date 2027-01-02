@@ -21,7 +21,8 @@ public sealed class GetAdminCommerceOrderEndpoint(IMessageBus bus) : Endpoint<Or
     {
         RequestBinder(new RequestBinder<OrderByIdRequest>(BindingSource.RouteValues));
         _ = Version(ServiceApi.V1);
-        Get("/{version}/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}");
+        Get("/tenants/{tenantId}/orders/{orderId:guid}");
+        Group<AdminCommerceGroup>();
         Policies(CommerceAuth.OrdersReadPolicy);
         Options(builder => builder
             .ProducesProblem(400)

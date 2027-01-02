@@ -5,6 +5,8 @@ using Npgsql;
 using Shouldly;
 using Xunit;
 
+#pragma warning disable MA0051 // The replica journey keeps one standby lifecycle and its authorization proof together.
+
 namespace Orders.IntegrationTests;
 
 /// <summary>Proves the basket read path follows Orders WAL replay, independently of placement.</summary>
@@ -41,6 +43,13 @@ public sealed class OrdersServiceReplicaTests(CommerceKeycloakFixture keycloak, 
         var second = new BasketReader(harness, http, keycloak.CustomerC, c, standby);
         await first.WaitForAsync(initial, ct).ConfigureAwait(true);
         await second.WaitForAsync(other, ct).ConfigureAwait(true);
+
+        var paidOrderId = await CreatePaidOrderAsync(harness, http, keycloak.CustomerB, ct).ConfigureAwait(true);
+        var readOnly = await harness.AdminTokenAsync(keycloak.StaffReadOnly, ct).ConfigureAwait(true);
+        var full = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
+        _ = await WaitForQueueStatusAsync(http, readOnly, paidOrderId, "awaiting_approval", ct).ConfigureAwait(true);
+        var detail = await OrdersFlow.AdminOrderAsync(http, full, keycloak.TenantOneId, paidOrderId, ct).ConfigureAwait(true);
+
         BasketState updated;
         try
         {
@@ -52,6 +61,29 @@ public sealed class OrdersServiceReplicaTests(CommerceKeycloakFixture keycloak, 
             (await RevisionAsync(standby.ConnectionString, keycloak.CustomerA, ct).ConfigureAwait(true)).ShouldBe(initial.Revision);
             (await first.ReadAsync(ct).ConfigureAwait(true)).ShouldBe(initial);
             (await second.ReadAsync(ct).ConfigureAwait(true)).ShouldBe(other);
+
+            var decision = await OrdersFlow.AdminDecisionAsync(
+                http,
+                full,
+                keycloak.TenantOneId,
+                paidOrderId,
+                "approve",
+                "replica-authorization",
+                detail["revision"]!.GetValue<uint>(),
+                ct).ConfigureAwait(true);
+            decision.Status.ShouldBe(HttpStatusCode.OK, decision.Body);
+            var (staleResponse, staleWork) = await harness.Store.ObserveHttpAsync(
+                http,
+                readOnly,
+                "/v1/admin/commerce/order-work-queue?limit=100",
+                body: null,
+                ct).ConfigureAwait(true);
+            staleResponse.Status.ShouldBe(HttpStatusCode.OK, staleResponse.Body);
+            var staleRow = FindQueueRow(staleResponse, paidOrderId);
+            _ = staleRow.ShouldNotBeNull();
+            staleRow["queueStatus"]!.GetValue<string>().ShouldBe("awaiting_approval");
+            staleWork.Commands.Where(command => command.ReadContext && command.CommandText.Contains(OrdersStoreObserver.OrdersTable, StringComparison.Ordinal))
+                .ShouldAllBe(command => command.Port == standby.Port);
         }
         finally
         {
@@ -64,6 +96,7 @@ public sealed class OrdersServiceReplicaTests(CommerceKeycloakFixture keycloak, 
         (await second.ReadAsync(ct).ConfigureAwait(true)).ShouldBe(other);
         (await Db.TextAsync(primary.AdminConnectionString, HistorySql, ct).ConfigureAwait(true)).ShouldBe(history);
         (await Db.TextAsync(standby.AdminConnectionString, HistorySql, ct).ConfigureAwait(true)).ShouldBe(history);
+        _ = await WaitForQueueStatusAsync(http, readOnly, paidOrderId, "paid_not_ready", ct).ConfigureAwait(true);
 
         // The independent read model projects captured order identity from the same standby.
         var order = await OrdersFlow.CreatePayableOrderAsync(
@@ -74,7 +107,7 @@ public sealed class OrdersServiceReplicaTests(CommerceKeycloakFixture keycloak, 
             [],
             ct).ConfigureAwait(true);
         var readSequence = harness.Store.Sequence;
-        JsonObject? detail = null;
+        JsonObject? customerDetail = null;
         await BoundedWait.UntilAsync(
             async token =>
             {
@@ -90,13 +123,13 @@ public sealed class OrdersServiceReplicaTests(CommerceKeycloakFixture keycloak, 
                     return false;
                 }
 
-                detail = json;
+                customerDetail = json;
                 return true;
             },
             TimeSpan.FromSeconds(30),
             "The order projection did not catch up through the replica.",
             ct).ConfigureAwait(true);
-        var resolvedDetail = detail.ShouldNotBeNull();
+        var resolvedDetail = customerDetail.ShouldNotBeNull();
         resolvedDetail["offerId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.SharedOfferId);
         var readerUser = new NpgsqlConnectionStringBuilder(standby.ConnectionString).Username;
         var reads = harness.Store.CorrelatedReads(readSequence, order.OrderId, OrdersStoreObserver.OrdersTable);
@@ -141,6 +174,38 @@ public sealed class OrdersServiceReplicaTests(CommerceKeycloakFixture keycloak, 
         denied.SqlState.ShouldBe(PostgresErrorCodes.InsufficientPrivilege);
     }
 
+    private static async Task<JsonObject> WaitForQueueStatusAsync(
+        CommerceHttp http,
+        HttpBearer token,
+        Guid orderId,
+        string expectedStatus,
+        CancellationToken ct)
+    {
+        JsonObject? row = null;
+        await BoundedWait.UntilAsync(
+            async deadline =>
+            {
+                var response = await http.GetAsync("/v1/admin/commerce/order-work-queue?limit=100", token, deadline).ConfigureAwait(false);
+                if (response.Status != HttpStatusCode.OK)
+                {
+                    return false;
+                }
+
+                row = FindQueueRow(response, orderId);
+                return row is not null
+                    && string.Equals(row["queueStatus"]?.GetValue<string>(), expectedStatus, StringComparison.Ordinal);
+            },
+            TimeSpan.FromSeconds(30),
+            $"Order {orderId:D} did not reach queue status {expectedStatus} through the standby.",
+            ct).ConfigureAwait(false);
+        return row!;
+    }
+
+    private static JsonObject? FindQueueRow(ApiResponse response, Guid orderId) =>
+        response.Json()["items"]!.AsArray()
+            .Select(static item => item!.AsObject())
+            .FirstOrDefault(item => item["order"]!["orderId"]!.GetValue<Guid>() == orderId);
+
     private static async Task PauseReplayAsync(PostgresEndpoint standby, CancellationToken ct)
     {
         var admin = standby.AdminConnectionString;
@@ -159,6 +224,28 @@ public sealed class OrdersServiceReplicaTests(CommerceKeycloakFixture keycloak, 
             ct,
             customer.TenantId.ToString("D"),
             customer.SubjectId);
+
+    private static async Task<Guid> CreatePaidOrderAsync(
+        OrdersHarness harness,
+        CommerceHttp http,
+        CustomerAccount account,
+        CancellationToken ct)
+    {
+        var customer = await harness.CustomerTokenAsync(account, ct).ConfigureAwait(false);
+        var checkout = await OrdersFlow.CreatePayableOrderAsync(
+            harness,
+            http,
+            customer,
+            CommerceTestConfiguration.SharedOfferId,
+            [],
+            ct).ConfigureAwait(false);
+        harness.Stripe.MarkPaid(checkout.OrderId, harness.Stripe.Now.AddMonths(1));
+        var eventId = "evt_replica_queue_" + checkout.OrderId.ToString("N");
+        await OrdersFlow.WebhookAsync(harness, eventId, "checkout.session.completed", checkout.OrderId, "checkout.session", ct).ConfigureAwait(false);
+        await OrdersFlow.WaitReceiptCompletedAsync(harness, eventId, ct).ConfigureAwait(false);
+        await OrdersFlow.WaitPaymentAsync(harness, checkout.OrderId, ct).ConfigureAwait(false);
+        return checkout.OrderId;
+    }
 
     private sealed class BasketReader(OrdersHarness harness, CommerceHttp http, CustomerAccount customer, HttpBearer token, PostgresEndpoint endpoint)
     {
@@ -183,3 +270,4 @@ public sealed class OrdersServiceReplicaTests(CommerceKeycloakFixture keycloak, 
         }
     }
 }
+#pragma warning restore MA0051

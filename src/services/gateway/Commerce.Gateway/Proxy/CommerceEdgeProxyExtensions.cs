@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
+using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Gateway.Composition;
 using Teck.Cloud.Commerce.Gateway.Errors;
 using Teck.Cloud.Commerce.Gateway.Http;
@@ -32,7 +33,7 @@ public static partial class CommerceEdgeProxyExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         _ = services.AddScoped<IOrdersHttpTokenExchange, CustomerOrdersHttpTokenExchange>();
-        return AddCommerceEdgeProxy(services, options, CustomerCommerceRoutes.PublicRoutes);
+        return AddCommerceEdgeProxy(services, options, CommercePaths.Customer, CommerceAuth.CustomerPolicy);
     }
 
     /// <summary>Registers the admin edge proxy and its scope-free staff token exchange.</summary>
@@ -43,10 +44,10 @@ public static partial class CommerceEdgeProxyExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         _ = services.AddScoped<IOrdersHttpTokenExchange, AdminOrdersHttpTokenExchange>();
-        return AddCommerceEdgeProxy(services, options, AdminCommerceRoutes.PublicRoutes);
+        return AddCommerceEdgeProxy(services, options, CommercePaths.Admin, CommerceAuth.StaffGatewayPolicy);
     }
 
-    /// <summary>Adds the exact route match, policy and destination without retries or extra proxy verbs.</summary>
+    /// <summary>Translates gateway transport failures without retrying service operations.</summary>
     /// <param name="app">The edge pipeline.</param>
     /// <returns>The pipeline.</returns>
     public static IApplicationBuilder UseCommerceEdgeProxy(this IApplicationBuilder app)
@@ -58,11 +59,10 @@ public static partial class CommerceEdgeProxyExtensions
     private static IServiceCollection AddCommerceEdgeProxy(
         IServiceCollection services,
         CommerceGatewayOptions options,
-        IReadOnlyList<CommerceEdgeRoute> routes)
+        string prefix,
+        string policy)
     {
         ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(routes);
-        ValidateRoutes(routes);
         _ = services.AddSingleton(options);
 
         // A live Kestrel rebind could replace the validated socket before admission sees the change.
@@ -79,58 +79,26 @@ public static partial class CommerceEdgeProxyExtensions
             new CommerceEdgeAdmissionStartupFilter(provider.GetRequiredService<CommerceEdgeAdmission>()));
         _ = services.AddHostedService<CommerceEdgeListenerStartup>();
 
-        var proxy = services.AddReverseProxy().LoadFromMemory(RouteConfigs(routes), [OrdersCluster(options)]);
+        var route = new RouteConfig
+        {
+            RouteId = policy,
+            ClusterId = OrdersDestinationId,
+            AuthorizationPolicy = policy,
+            Match = new RouteMatch { Path = "/v{version:int:min(1)}" + prefix + "/{**remainder}" },
+        };
+        var proxy = services.AddReverseProxy().LoadFromMemory([route], [OrdersCluster(options, prefix)]);
         _ = proxy.AddTransforms(transform =>
         {
             transform.UseDefaultForwarders = false;
-            _ = transform.AddRequestTransform(CommerceEdgeProxyTransforms.ApplyRequestAsync);
+            _ = transform.AddRequestTransform(context => CommerceEdgeProxyTransforms.ApplyRequestAsync(
+                context,
+                forwardIdempotencyKey: string.Equals(policy, CommerceAuth.CustomerPolicy, StringComparison.Ordinal)));
             _ = transform.AddResponseTransform(CommerceEdgeProxyTransforms.ApplyResponseAsync);
         });
         return services;
     }
 
-    private static void ValidateRoutes(IReadOnlyList<CommerceEdgeRoute> routes)
-    {
-        var routeIds = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var route in routes)
-        {
-            var frozen = CommerceEdgeRouteTable.Find(route.RouteId);
-            if (!routeIds.Add(route.RouteId)
-                || frozen is null
-                || !string.Equals(frozen.Method, route.Method, StringComparison.Ordinal)
-                || !string.Equals(frozen.Path, route.Path, StringComparison.Ordinal)
-                || !string.Equals(frozen.ClusterId, route.ClusterId, StringComparison.Ordinal)
-                || !string.Equals(frozen.AuthorizationPolicy, route.AuthorizationPolicy, StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException(
-                    "The Commerce edge route '" + route.RouteId + "' does not match the frozen route table.");
-            }
-        }
-    }
-
-    private static RouteConfig[] RouteConfigs(IReadOnlyList<CommerceEdgeRoute> routes)
-    {
-        var configs = new RouteConfig[routes.Count];
-        for (var index = 0; index < routes.Count; index++)
-        {
-            var route = routes[index];
-            configs[index] = new RouteConfig
-            {
-                RouteId = route.RouteId,
-                ClusterId = route.ClusterId,
-                AuthorizationPolicy = route.AuthorizationPolicy,
-                Match = new RouteMatch
-                {
-                    Path = route.Path,
-                    Methods = [route.Method],
-                },
-            };
-        }
-
-        return configs;
-    }
-
-    private static ClusterConfig OrdersCluster(CommerceGatewayOptions options)
+    private static ClusterConfig OrdersCluster(CommerceGatewayOptions options, string prefix)
     {
         var destinations = new Dictionary<string, DestinationConfig>(StringComparer.Ordinal)
         {
@@ -138,7 +106,8 @@ public static partial class CommerceEdgeProxyExtensions
         };
         return new ClusterConfig
         {
-            ClusterId = CommerceEdgeRouteTable.OrdersClusterId,
+            ClusterId = OrdersDestinationId,
+            Metadata = new Dictionary<string, string>(StringComparer.Ordinal) { ["ApiPrefix"] = prefix },
             Destinations = destinations,
         };
     }
