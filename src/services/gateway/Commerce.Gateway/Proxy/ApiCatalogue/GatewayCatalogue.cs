@@ -15,16 +15,19 @@ internal sealed class GatewayCatalogue(bool admin, CommerceAuthOptions identity)
 
     internal bool Admin => admin;
 
-    internal void Configure(ScalarOptions options)
+    internal void Configure(ScalarOptions options, IReadOnlyList<ApiCatalogueDocumentBinding> documents)
     {
         _ = options.WithOpenApiRoutePattern(ApiCatalogueContracts.OpenApiRoutePattern)
-            .AddDocument(CommerceEdgeRouteTable.OrdersClusterId)
             .AddAuthorizationCodeFlow(Scheme, flow =>
             {
                 flow.ClientId = (admin ? CommerceAuth.AdminWebClientId : CommerceAuth.CustomerWebClientId) + "-scalar";
                 flow.Pkce = Pkce.Sha256;
                 flow.SelectedScopes = admin ? ["openid"] : ["openid", "organization"];
             });
+        foreach (var document in documents)
+        {
+            _ = options.AddDocument(document.Id, document.Title);
+        }
     }
 
     internal ApiCatalogueDocumentResult Project(ApiCatalogueDocumentResult result)
@@ -39,23 +42,31 @@ internal sealed class GatewayCatalogue(bool admin, CommerceAuthOptions identity)
                 scopes["organization"] = "Select one organization";
             }
 
-            foreach (var route in admin ? AdminCommerceRoutes.PublicRoutes : CustomerCommerceRoutes.PublicRoutes)
+            if (service["paths"] is not JsonObject published)
             {
-                var method = route.Method.ToLowerInvariant();
-                if (service["paths"]?[route.Path]?[method] is not JsonObject operation
-                    || !string.Equals(operation["operationId"]?.GetValue<string>(), route.RouteId, StringComparison.Ordinal))
+                return ApiCatalogueDocumentResult.Unavailable();
+            }
+
+            foreach (var (path, item) in published)
+            {
+                var operations = new JsonObject();
+                foreach (var (method, value) in item!.AsObject().Where(static pair => ApiCatalogueDocumentValidator.OperationNames.Contains(pair.Key)))
+                {
+                    var copy = value!.DeepClone();
+                    copy["security"] = new JsonArray(new JsonObject { [Scheme] = new JsonArray(scopes.Select(s => JsonValue.Create(s.Key)).ToArray()) });
+                    operations[method] = copy;
+                }
+
+                if (operations.Count == 0)
                 {
                     return ApiCatalogueDocumentResult.Unavailable();
                 }
 
-                var copy = operation.DeepClone();
-                copy["security"] = new JsonArray(new JsonObject { [Scheme] = new JsonArray(scopes.Select(s => JsonValue.Create(s.Key)).ToArray()) });
-                paths[route.Path] ??= new JsonObject();
-                paths[route.Path]![method] = copy;
+                paths[path] = operations;
             }
 
             var schemas = new JsonObject();
-            if (!CopyReferences(paths, service["components"]?["schemas"], schemas))
+            if (paths.Count == 0 || !CopyReferences(paths, service["components"]?["schemas"], schemas))
             {
                 return ApiCatalogueDocumentResult.Unavailable();
             }
@@ -64,7 +75,7 @@ internal sealed class GatewayCatalogue(bool admin, CommerceAuthOptions identity)
             {
                 ["openapi"] = service["openapi"]?.DeepClone(),
                 ["info"] = service["info"]?.DeepClone(),
-                ["x-teck-document-id"] = CommerceEdgeRouteTable.OrdersClusterId,
+                ["x-teck-document-id"] = service["x-teck-document-id"]?.DeepClone(),
                 ["paths"] = paths,
                 ["components"] = new JsonObject
                 {

@@ -8,7 +8,7 @@ using Teck.Cloud.Commerce.Gateway.Composition;
 namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 
 /// <summary>The validated <c lang="text">Commerce:ApiCatalog</c> settings for the gateway.</summary>
-internal sealed class ApiCatalogueOptions
+internal sealed record ApiCatalogueOptions
 {
     private const string ListenUrlKey = ApiCatalogueContracts.SectionName + ":ListenUrl";
     private const string CertificatePathKey = ApiCatalogueContracts.SectionName + ":Certificate:Path";
@@ -57,23 +57,7 @@ internal sealed class ApiCatalogueOptions
         var topology = CommerceGatewayOptions.Load(configuration, environment);
         if (section["ListenUrl"] is null)
         {
-            var routes = CustomerCommerceRoutes.PublicRoutes.Concat(AdminCommerceRoutes.PublicRoutes);
-            return new ApiCatalogueOptions
-            {
-                Enabled = true,
-                Trust = trust,
-                Documents =
-                [
-                    new ApiCatalogueDocumentBinding(
-                        CommerceEdgeRouteTable.OrdersClusterId,
-                        "orders",
-                        1,
-                        CommerceEdgeRouteTable.OrdersClusterId,
-                        topology.OrdersHttpAddress,
-                        trust,
-                        routes.Select(route => route.RouteId).ToFrozenSet(StringComparer.Ordinal)),
-                ],
-            };
+            return new ApiCatalogueOptions { Enabled = true, Trust = trust };
         }
 
         if (!IsDevelopmentOrTesting(environment.EnvironmentName))
@@ -152,7 +136,7 @@ internal sealed class ApiCatalogueOptions
         foreach (var child in section.GetChildren())
         {
             var clusterId = child.Key;
-            if (!ApiCatalogueContracts.TryParseDocumentIdentity(clusterId, out _, out _))
+            if (!ApiCatalogueContracts.TryParseDocumentIdentity(clusterId, out var service, out var major))
             {
                 throw new InvalidOperationException(
                     ClustersKey + " keys must be canonical <service>-v<major> ClusterId values"
@@ -160,7 +144,9 @@ internal sealed class ApiCatalogueOptions
             }
 
             var origin = ParseClusterOrigin(child[OriginKey], transport, clusterId);
-            if (string.Equals(clusterId, CommerceEdgeRouteTable.OrdersClusterId, StringComparison.Ordinal)
+
+            // Only the historical aggregate document on the isolated listener is pinned to Orders.
+            if (major == 1 && string.Equals(service, "orders", StringComparison.Ordinal)
                 && !origin.Equals(ordersOrigin))
             {
                 throw new InvalidOperationException(
@@ -217,7 +203,11 @@ internal sealed class ApiCatalogueOptions
                 clusterId,
                 clusterOrigin,
                 trust,
-                LoadOperationIds(child, id)));
+                LoadOperationIds(child, id))
+            {
+                OperationLocations = child.GetSection("OperationLocations").GetChildren()
+                    .ToFrozenDictionary(static item => item.Key, static item => item.Value ?? string.Empty, StringComparer.Ordinal),
+            });
         }
 
         return documents;
