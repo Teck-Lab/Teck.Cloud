@@ -30,11 +30,15 @@ Recovery SHALL authorize a target and backup or UTC time against verified covera
 - **THEN** only that tenant's records and dependencies are included, unaffected customers stay available, and no shared physical backup is exposed or installed over live customers.
 
 ### Requirement: Recovery reconciles external effects outside the restore boundary
-The system SHALL reconcile completed and pending effects with durable non-restored evidence keyed independently of database incarnation. It SHALL suppress known completed effects, preserve eligible pending work, and hold indeterminate outcomes without blind redelivery or silent loss.
+The system SHALL close source write and dispatch admission, drain writes and drain or durably hold admitted dispatch before final reconciliation. It SHALL reconcile against final outbox and non-restored evidence before opening replacement work. Completed effects SHALL NOT repeat, eligible pending work SHALL survive, and held keys SHALL NOT redeliver until resolved.
 
 #### Scenario: The restored outbox disagrees with durable evidence
 - **WHEN** a restore makes a completed effect look pending, still-pending work must resume, and another effect has an indeterminate outcome
 - **THEN** the completed effect is not repeated, eligible pending work completes once, and the indeterminate effect remains held with an operator-visible reason until reconciled.
+
+#### Scenario: An admitted source effect completes after the preliminary scan
+- **WHEN** the receiver accepts a source effect after the preliminary scan and its acknowledgement is delayed through source dispatch closure
+- **THEN** final reconciliation prevents duplicate delivery on the replacement, preserves other eligible pending work, and keeps any unresolved key held across restart.
 
 ### Requirement: Retirement preserves audit and commercial history
 Retirement SHALL close write admission and drain admitted writes before cleanup. The system SHALL preserve a terminal fence and tombstone across retries so stale writers and authorization cannot recreate access. Order and license history and retention holds SHALL survive. Automated purge and live deletion are not authorized.
