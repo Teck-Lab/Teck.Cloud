@@ -87,6 +87,7 @@ public sealed class OrdersMutationValidationTests(OrdersHarnessFixture fixture) 
         await OrdersFlow.WaitForInitialVerificationToResettleAsync(harness, checkout.OrderId, ct).ConfigureAwait(true);
         var adminToken = await harness.AdminTokenAsync(harness.Keycloak.StaffFull, ct).ConfigureAwait(true);
         var readOnlyToken = await harness.AdminTokenAsync(harness.Keycloak.StaffReadOnly, ct).ConfigureAwait(true);
+        var wrongResourceToken = await harness.AdminTokenAsync(harness.Keycloak.StaffWrongResource, ct).ConfigureAwait(true);
         var path = OrdersFlow.AdminPath(account.TenantId, checkout.OrderId) + "/decision";
         var before = await ReadMutationStateAsync(harness, account, ct).ConfigureAwait(true);
         var readsBefore = harness.Store.Sequence;
@@ -110,7 +111,16 @@ public sealed class OrdersMutationValidationTests(OrdersHarnessFixture fixture) 
         denied.Status.ShouldBe(HttpStatusCode.Forbidden, denied.Body);
         denied.Body.Length.ShouldBeGreaterThan(0);
         denied.Code().ShouldBe(CommerceErrorCodes.Forbidden, denied.Body);
+        deniedWork.DirectoryCalls.ShouldBe(0);
         deniedWork.Commands.ShouldBeEmpty();
+        (await ReadMutationStateAsync(harness, account, ct).ConfigureAwait(true)).ShouldBe(before);
+
+        var (umaDenied, umaDeniedWork) = await harness.Store.ObserveHttpAsync(http, wrongResourceToken, path, invalidBody, ct).ConfigureAwait(true);
+        umaDenied.Status.ShouldBe(HttpStatusCode.Forbidden, umaDenied.Body);
+        umaDenied.MediaType.ShouldBe("application/problem+json");
+        umaDenied.Code().ShouldBe(CommerceErrorCodes.Forbidden, umaDenied.Body);
+        umaDeniedWork.DirectoryCalls.ShouldBe(0);
+        umaDeniedWork.Commands.ShouldBeEmpty();
         (await ReadMutationStateAsync(harness, account, ct).ConfigureAwait(true)).ShouldBe(before);
 
         var revision = checked((uint)await Db.ScalarAsync(

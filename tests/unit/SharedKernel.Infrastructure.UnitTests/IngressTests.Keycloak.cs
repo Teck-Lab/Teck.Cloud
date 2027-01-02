@@ -35,6 +35,7 @@ public sealed partial class IngressTests
     public async Task AmbiguousOrMalformedOrganizationFailsClosed(string organization)
     {
         var services = new ServiceCollection();
+        _ = services.AddLogging();
         var directory = Substitute.For<ITenantDirectory>();
         _ = services.AddSingleton(directory);
         await using var provider = services.BuildServiceProvider();
@@ -74,6 +75,7 @@ public sealed partial class IngressTests
     {
         const string ActiveTenant = "11111111-1111-1111-1111-111111111111";
         var services = new ServiceCollection();
+        _ = services.AddLogging();
         var directory = Substitute.For<ITenantDirectory>();
         _ = directory.IsActiveAsync(ActiveTenant, Arg.Any<CancellationToken>()).Returns(returnThis: true);
         _ = services.AddSingleton(directory);
@@ -126,13 +128,14 @@ public sealed partial class IngressTests
     [Fact]
     public async Task UnauthenticatedIdentityOnTenantEndpointFailsClosed()
     {
+        await using var provider = new ServiceCollection().AddLogging().BuildServiceProvider();
         var called = false;
         var middleware = new OperationScopeMiddleware(_ =>
         {
             called = true;
             return Task.CompletedTask;
         });
-        var http = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity()) };
+        var http = new DefaultHttpContext { RequestServices = provider, User = new ClaimsPrincipal(new ClaimsIdentity()) };
         http.SetEndpoint(new Endpoint(_ => Task.CompletedTask, new EndpointMetadataCollection(OperationScope.Tenant), "tenant"));
         await middleware.InvokeAsync(http, new OperationContext()).ConfigureAwait(true);
         called.ShouldBeFalse();
@@ -147,13 +150,14 @@ public sealed partial class IngressTests
     [InlineData("organization")]
     public async Task LegacyClaimsAndAliasesCannotGrantTenantScope(string claimType)
     {
+        await using var provider = new ServiceCollection().AddLogging().BuildServiceProvider();
         var called = false;
         var middleware = new OperationScopeMiddleware(_ =>
         {
             called = true;
             return Task.CompletedTask;
         });
-        var http = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(claimType, "alpha")], "validated-test-jwt")) };
+        var http = new DefaultHttpContext { RequestServices = provider, User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(claimType, "alpha")], "validated-test-jwt")) };
         http.SetEndpoint(new Endpoint(_ => Task.CompletedTask, new EndpointMetadataCollection(OperationScope.Tenant), "tenant"));
         await middleware.InvokeAsync(http, new OperationContext()).ConfigureAwait(true);
         called.ShouldBeFalse();
