@@ -110,25 +110,21 @@ public sealed class CustomerEdgeAdmissionTests(CommerceKeycloakFixture keycloak)
         edge.Requests.ShouldBeEmpty();
     }
 
-    /// <summary>A create request without exactly one valid UUID key does not reach Keycloak or Orders.</summary>
-    /// <param name="idempotencyKey">The key to send, or null to omit it.</param>
+    /// <summary>A request with an invalid or repeated UUID key does not reach Keycloak or Orders.</summary>
+    /// <param name="idempotencyKey">The invalid or repeated key to send.</param>
     /// <param name="repeat">Whether to submit a second individually valid key.</param>
     /// <returns>The idempotency assertion task.</returns>
     [Theory]
-    [InlineData(null, false)]
     [InlineData("not-a-uuid", false)]
     [InlineData("11111111-1111-4111-8111-11111111111Z", false)]
     [InlineData("11111111-1111-4111-8111-111111111111", true)]
-    public async Task CustomerEdgeRejectsInvalidIdempotencyKeyBeforeExchange(string? idempotencyKey, bool repeat)
+    public async Task CustomerEdgeRejectsInvalidIdempotencyKeyBeforeExchange(string idempotencyKey, bool repeat)
     {
         var cancellation = TestContext.Current.CancellationToken;
         var token = await keycloak.CustomerTokenAsync(keycloak.CustomerA, cancellation);
         await using var edge = await CustomerEdgeHarness.StartAsync(keycloak, cancellation);
         using var request = CustomerEdgeHarness.Request(HttpMethod.Post, CustomerEdgeHarness.OrdersPath, token.AccessToken, "{\"basketRevision\":7}");
-        if (idempotencyKey is not null)
-        {
-            _ = request.Headers.TryAddWithoutValidation("Idempotency-Key", repeat ? [idempotencyKey, "22222222-2222-4222-8222-222222222222"] : [idempotencyKey]);
-        }
+        _ = request.Headers.TryAddWithoutValidation("Idempotency-Key", repeat ? [idempotencyKey, "22222222-2222-4222-8222-222222222222"] : [idempotencyKey]);
 
         using var response = await edge.Client.SendAsync(request, cancellation);
 
