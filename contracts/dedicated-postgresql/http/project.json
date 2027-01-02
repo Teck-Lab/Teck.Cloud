@@ -6,7 +6,7 @@
       "command": "redocly lint \"contracts/dedicated-postgresql/http/v1/*.yaml\""
     },
     "contract-breaking": {
-      "command": "bun run contracts:diff:http contracts/dedicated-postgresql/http/v1/openapi.yaml"
+      "command": "node contracts/dedicated-postgresql/http/contract-breaking.mjs contracts/dedicated-postgresql/http/v1/openapi.yaml"
     },
     "contract-test": {
       "command": "node --test \"contracts/dedicated-postgresql/http/*.test.mjs\"",
