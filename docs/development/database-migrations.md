@@ -5,11 +5,35 @@ A service owns its business tables through one write DbContext. The read
 context can point to a replica and never owns migrations. Wolverine manages
 the PostgreSQL inbox, outbox, dead letters and coordination tables.
 
+## Database logic exceptions
+
+Keep business logic in C# and use EF Core mappings, LINQ and provider
+translations for data access. Prefer reusable projections for read models.
+EF-generated SQL and calls to built-in provider functions are ordinary EF use.
+
+Before implementing a custom function, stored procedure, view (including a
+materialized view), trigger or handwritten application SQL:
+
+1. Record the requirement and the EF Core approach tried in the plan. Show
+   the specific limitation with a reproducible example. For a performance
+   claim, include measurements against the agreed target.
+2. Get explicit approval from the human repository owner for that specific
+   exception. Link the evidence and approval in the PR. An agent's plan
+   approval or an EF mapping to a custom function does not authorize it.
+   Reviewers must block the change if either is missing.
+3. For an approved object, version its definition with the owning service in
+   Git. Document application order, compatibility and rollback, and test
+   installation and upgrades. Keep it separate from generated EF migrations.
+   Approval never permits editing EF output or adding SQL to a migration.
+
+This policy covers application data access. Wolverine still manages its own
+storage, and database provisioning remains separate from business migrations.
+
 ## Scaffold a business schema change
 
 1. Change the domain model and its Infrastructure write mappings. Update any
-   affected read mappings separately. Use the `efcore-patterns` skill when
-   available. These repository rules apply even if the skill is unavailable.
+   affected read mappings separately. These rules take precedence over generic
+   skill advice, including `efcore-patterns`, plans and past examples.
 2. Restore the pinned tool and scaffold with the service Infrastructure project
    as both the migrations and startup project. The design-time factories build
    the model without database credentials, a broker or a running AppHost.
@@ -24,10 +48,13 @@ dotnet ef migrations add AddLicenseReference --project src/services/commerce/lic
 3. Review the generated operations and SQL. Check index names, constraints,
    defaults, lengths, conversions, tenant keys and any possible loss of data.
    Commit the timestamped migration, its matching `.Designer.cs` and the
-   updated `*WriteDbContextModelSnapshot.cs`. Never hand-author a schema
-   migration, designer or snapshot. For a required data repair scaffold the
-   migration first, then add only the reviewed data changes in `Up` and
-   document the rollback limits in `Down`. Do not edit applied migrations.
+   updated `*WriteDbContextModelSnapshot.cs` exactly as generated. Never edit
+   any of these files by hand, including `Up` and `Down`, format them, add
+   custom SQL or resolve conflicts in the generated code. For an unapplied,
+   unpublished migration, use `dotnet ef migrations remove` with the same project
+   and context, correct the model and scaffold again. Preserve existing history.
+   If EF cannot express a change, stop and raise the requirement for redesign.
+   Data repairs, grants and database functions do not belong in EF migrations.
 4. Verify the snapshot and test the upgrade on disposable PostgreSQL. For example,
    run these checks for Orders, or substitute the Licensing project and context.
 
@@ -39,10 +66,19 @@ dotnet test --project tests/architecture/Commerce.ArchitectureTests
 
 The [architecture checks](../../tests/architecture/Commerce.ArchitectureTests/MigrationTests.cs)
 run in affected CI. They require a snapshot pointing to the latest ID, model metadata for every migration,
-no pending model changes and no Wolverine tables in EF target models. They do
-not compare a deployed database to the snapshot. Include upgrade and repeat-run
-coverage for changed persistence behavior. Register equivalent checks for each
-new write context.
+no pending model changes and no Wolverine tables in EF target models.
+They reject raw SQL operations in both directions of every migration.
+The compiled migration IDs must match the migration and designer files in
+`Database/Migrations` even if a change touches files outside that directory.
+
+For migration changes the fast CI job compares the checkout to the target branch.
+When adopting the clean baseline, CI verifies every source against EF.
+Subsequent changes must leave existing migrations and designers untouched.
+The [source check](../../tests/architecture/Commerce.ArchitectureTests/MigrationSourceTests.cs)
+uses the EF provider to regenerate new operations, designers and the snapshot
+offline and compares the C# source after normalizing line endings. Register each
+new service write context in that check. Include upgrade and repeat-run
+coverage for changed persistence behavior.
 
 ## Apply with the same service image
 
@@ -64,7 +100,9 @@ default privileges as that owner in the business and messaging schemas so the
 runtime can read and write future tables and use their sequences. Keep schema
 creation, table ownership and EF history writes out of runtime privileges.
 PostgreSQL enforces access. The Host does not maintain a list of migration IDs
-for authorization. Keep each complete connection string scoped to its service.
+for authorization or infer ownership from other schemas. Keep each complete
+connection string scoped to its service. Keep the configured messaging schema
+stable. Changing it can strand existing messages in the previous schema.
 
 | Service   | Primary configuration               | Messaging schema                                                            |
 | --------- | ----------------------------------- | --------------------------------------------------------------------------- |
@@ -88,15 +126,13 @@ for this deployment step. It covers only the business schema.
 
 ## Existing databases and recovery
 
-The transition from the hand-written migrations preserves their business IDs
-and checkout data repairs. Earlier messaging compatibility entries may remain
-in history. No new messaging entry is written. The generated Orders migration
-`AlignOrdersWriteModel` renames existing indexes, adds the audit foreign-key
-index and applies the configured string limits to legacy text columns. Review
-the generated SQL and check existing values against those limits before rollout.
-Allow for PostgreSQL table locks. If a value is too long, the migration fails
-and rolls back. Resolve the data with its owner before retrying. Never silently
-truncate data, drop the database or rewrite migration history.
+Orders and Licensing each start from a single EF-generated initial migration.
+Databases created with the earlier pre-production history cannot upgrade in
+place. For local development, create fresh Orders and Licensing databases with
+the same scoped roles and run each service's migration job. Retire old disposable
+databases only after confirming their contents are no longer needed. Never clear
+EF history on a populated database. The reset does not affect Keycloak or web
+authentication databases.
 
 EF and Wolverine commit separately. If either fails, stop rollout, inspect
 the failure and rerun the migration job after correction. Verify history,
