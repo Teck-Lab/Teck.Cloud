@@ -20,11 +20,14 @@ the shared Wolverine middleware. Eligible public business endpoints carry
 frozen field mapping and failure classification. Preserve listener isolation,
 admission order, started responses, cancellation and Kestrel transport statuses,
 and translate only Application validation failures to `InvalidArgument` at gRPC.
+Use `Group<AdminCommerceGroup>()` or `Group<CustomerCommerceGroup>()` for public routes.
+The group supplies the versioned path prefix and documentation audience. Keep
+Keycloak policies on each endpoint. Keep private routes outside these prefixes.
 Use `Http/Common/` only for types consumed by multiple slices.
 Use `Grpc/` for the internal eligibility endpoint, `Composition/` for transport
 settings and `Workers/` for hosted processes. Keep listener addresses configurable.
 Run the host with `--migrate` separately from normal startup.
 
 Follow [database migrations](../../../../../docs/development/database-migrations.md).
-Scaffold EF changes from the write context. Let Wolverine provision its own
-storage during `--migrate`. Keep DDL out of normal startup.
+Scaffold from the write context. Never edit EF output or add migration SQL.
+Wolverine provisions its storage during `--migrate`. Keep DDL out of normal startup.
