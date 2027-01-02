@@ -29,6 +29,15 @@ Before designing tests, read the relevant tests guidance below.
 
 ## Repository-wide rules
 
+- Keep application logic in C# and data access in EF Core. Before introducing
+  handwritten application SQL, custom database functions, procedures, views
+  or triggers, document why EF Core cannot meet the requirement and obtain
+  [explicit human owner approval](docs/development/database-migrations.md#database-logic-exceptions).
+- EF Core migrations, designers and snapshots must be untouched output from
+  `dotnet ef migrations add`. Never write or edit them by hand, add custom SQL,
+  or accept such changes in review. Fix the model and regenerate. Follow the
+  [migration guide](docs/development/database-migrations.md) over generic skills.
+
 - For a new stateful service, HTTP slice, command or query, use the
   [repository templates](docs/development/service-templates.md) where applicable.
   Adapt the result to the approved contract and test the behavior before delivery.

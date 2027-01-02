@@ -12,6 +12,13 @@ url = "https://open-$MULTICA_PORT.dev.tecklab.dk/"
 ready = "http://127.0.0.1:$MULTICA_PORT/ready"
 ttl = "4h"
 
+[environments.admin-mfa]
+label = "Admin (MFA)"
+start = "bun run dev:admin:mfa"
+url = "https://open-$MULTICA_PORT.dev.tecklab.dk/"
+ready = "http://127.0.0.1:$MULTICA_PORT/ready"
+ttl = "4h"
+
 [environments.storefront]
 label = "Storefront"
 start = "bun run dev:storefront"

@@ -122,6 +122,21 @@ jobs:
       - name: Restore .NET projects
         if: needs.scope.outputs.lightweight != 'true'
         run: dotnet restore Teck.Cloud.slnx --locked-mode
+      - name: Check generated EF migrations against the target branch
+        env:
+          TARGET: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || needs.scope.outputs.base }}
+          TECK_MIGRATION_DIFF: ${{ runner.temp }}/migration-changes
+        run: |
+          # When first adopting the generated baselines, verify every file as new.
+          # Once adopted, the target branch owns immutable migration history.
+          guard=$(git ls-tree --name-only "$TARGET" -- tests/architecture/Commerce.ArchitectureTests/MigrationSourceTests.cs)
+          if [[ -z "$guard" ]]; then
+            TARGET=$(git hash-object -w -t tree --stdin < /dev/null)
+          fi
+          git diff --no-renames --name-status "$TARGET" HEAD -- ':(glob)src/services/**/Migrations/**/*.cs' > "$TECK_MIGRATION_DIFF"
+          if [[ -s "$TECK_MIGRATION_DIFF" ]]; then
+            dotnet test --project tests/architecture/Commerce.ArchitectureTests --no-restore -- --filter-class Commerce.ArchitectureTests.MigrationSourceTests
+          fi
       - name: Build and test a generated service when template inputs change
         if: needs.scope.outputs.lightweight != 'true'
         run: |

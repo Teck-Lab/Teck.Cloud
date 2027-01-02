@@ -15,63 +15,44 @@ const documents = ["customer", "admin"].map((edge) => [
   edge,
   parse(fs.readFileSync(new URL(`v1/${edge}.openapi.yaml`, import.meta.url), "utf8")),
 ]);
-const expectedRoutes = documents.flatMap(([edge, document]) =>
-  Object.entries(document.paths).flatMap(([path, methods]) =>
-    Object.entries(methods).map(([method, { operationId }]) => ({
-      edge,
-      path,
-      method: method.toUpperCase(),
-      operationId,
-      clusterId: "orders-v1",
-    })),
-  ),
-);
 function checkRoutes(routes) {
-  const expected = new Map(expectedRoutes.map((r) => [r.operationId, r]));
-  for (const route of routes) {
-    const id = route.operationId;
-    assert.ok(expected.has(id), `duplicate or unknown operation ${id}`);
-    assert.ok(
-      topology.documents.some((d) => d.clusterId === route.clusterId),
-      `unknown cluster ${route.clusterId}`,
-    );
-    assert.equal(route.clusterId, "orders-v1", `only Orders can serve ${id}`);
-    assert.deepEqual(route, expected.get(id), `route ${id}`);
-    expected.delete(id);
+  assert.deepEqual(routes, [
+    { edge: "customer", prefix: "/commerce", clusterId: "orders" },
+    { edge: "admin", prefix: "/admin/commerce", clusterId: "orders" },
+  ]);
+  const ids = new Set();
+  for (const [edge, document] of documents) {
+    for (const [path, methods] of Object.entries(document.paths)) {
+      const matches = routes.filter(({ prefix }) => path.startsWith(`/v1${prefix}/`));
+      assert.equal(matches.length, 1, path);
+      assert.equal(matches[0].edge, edge, path);
+      for (const { operationId } of Object.values(methods)) {
+        assert.ok(operationId && !ids.has(operationId), path);
+        ids.add(operationId);
+      }
+    }
   }
-  assert.equal(expected.size, 0, `missing routes for ${[...expected.keys()]}`);
 }
-test("every published operation maps exactly once to Orders", () => {
-  assert.equal(topology.schemaVersion, 1);
+test("every published operation belongs to one Orders audience", () => {
+  assert.equal(topology.schemaVersion, 2);
   assert.deepEqual(Object.keys(topology).sort(), [
     "catalogue",
-    "documents",
+    "discovery",
     "routes",
     "schemaVersion",
     "tokenProfiles",
     "transportProfiles",
   ]);
-  assert.deepEqual(
-    new Set(topology.documents),
-    new Set(
-      ["orders", "licensing"].map((service) => ({
-        service,
-        majorVersion: 1,
-        clusterId: `${service}-v1`,
-        documentId: `${service}-v1`,
-        documentPath: `/openapi/${service}-v1.json`,
-      })),
-    ),
-  );
+  assert.equal(topology.discovery, "/openapi/index.json");
   checkRoutes(topology.routes);
 });
-test("reject ambiguous documents, duplicate operations, omissions and private routes", () => {
+test("reject ambiguous documents, duplicate prefixes, omissions and private routes", () => {
   assert.throws(() => parseTopology(String.raw`{"routes":[{"path":1,"p\u0061th":2}]}`), /unique/);
-  const [first, ...rest] = topology.routes;
-  assert.throws(() => checkRoutes([first, first]), /duplicate/);
-  assert.throws(() => checkRoutes(rest), /missing routes/);
-  assert.throws(() => checkRoutes([{ ...first, clusterId: "orders-v9" }]), /unknown cluster/);
-  assert.throws(() => checkRoutes([{ ...first, clusterId: "licensing-v1" }]), /only Orders/);
+  const [first, second] = topology.routes;
+  assert.throws(() => checkRoutes([first, first]));
+  assert.throws(() => checkRoutes([first]));
+  assert.throws(() => checkRoutes([first, { ...second, prefix: "/internal" }]));
+  assert.throws(() => checkRoutes([{ ...first, clusterId: "licensing" }, second]));
 });
 test("realm, requester and workload identities stay bound to the correct audience", () => {
   assert.deepEqual(
