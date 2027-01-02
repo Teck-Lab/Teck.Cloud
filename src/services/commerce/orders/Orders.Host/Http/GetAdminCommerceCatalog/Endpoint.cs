@@ -22,7 +22,8 @@ public sealed class GetAdminCommerceCatalogEndpoint(IMessageBus bus, OperationCo
     public override void Configure()
     {
         _ = Version(ServiceApi.V1);
-        Get("/{version}/admin/commerce/tenants/{tenantId}/catalog");
+        Get("/tenants/{tenantId}/catalog");
+        Group<AdminCommerceGroup>();
         Policies(CommerceAuth.OrdersReadPolicy);
         Options(builder => builder
             .ProducesProblem(400)

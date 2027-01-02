@@ -30,7 +30,8 @@ public sealed class GetCommerceOrderEndpoint(
     {
         RequestBinder(new RequestBinder<OrderByIdRequest>(BindingSource.RouteValues));
         _ = Version(ServiceApi.V1);
-        Get("/{version}/commerce/orders/{orderId:guid}");
+        Get("/orders/{orderId:guid}");
+        Group<CustomerCommerceGroup>();
         Policies(CommerceAuth.CustomerPolicy);
         Options(builder => builder
             .ProducesProblem(400)

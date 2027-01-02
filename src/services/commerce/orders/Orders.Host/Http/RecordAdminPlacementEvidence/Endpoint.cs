@@ -23,7 +23,8 @@ public sealed class RecordAdminPlacementEvidenceEndpoint(IMessageBus bus, Operat
     {
         RequestBinder(new RequestBinder<RecordAdminPlacementEvidenceRequest>(BindingSource.JsonBody));
         _ = Version(ServiceApi.V1);
-        Post("/{version}/admin/commerce/tenants/{tenantId}/orders/{orderId:guid}/placement-evidence");
+        Post("/tenants/{tenantId}/orders/{orderId:guid}/placement-evidence");
+        Group<AdminCommerceGroup>();
         Policies(CommerceAuth.PlacementRecordPolicy);
         Options(builder => builder
             .ProducesProblem(400)

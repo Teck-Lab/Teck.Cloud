@@ -149,7 +149,7 @@ public static class OrdersHost
             : builder.Services.AddFoundationRedis(redis);
         _ = builder.Services.AddGrpc();
 
-        builder.Services.AddServiceApi("orders", "Commerce Orders API", [ServiceApi.V1], global::Orders.Host.DiscoveredTypes.All);
+        builder.Services.AddServiceApi("orders", "Orders", [ServiceApi.V1], global::Orders.Host.DiscoveredTypes.All);
     }
 
     private static CatalogSnapshot CreateCatalogSnapshot(IServiceProvider services)
@@ -326,7 +326,7 @@ public static class OrdersHost
             var isGrpc = context.GetEndpoint()?.Metadata.GetMetadata<GrpcMethodMetadata>() is not null;
             var path = context.Request.Path;
             if ((isGrpc || path.StartsWithSegments("/openapi", StringComparison.OrdinalIgnoreCase)
-                    || path.StartsWithSegments("/v1", StringComparison.OrdinalIgnoreCase)
+                    || context.GetEndpoint()?.Metadata.GetMetadata<PublicOperationMetadata>() is not null
                     || path.StartsWithSegments("/internal/billing", StringComparison.OrdinalIgnoreCase))
                 && !(isGrpc ? grpcListener : httpListener).Matches(context))
             {

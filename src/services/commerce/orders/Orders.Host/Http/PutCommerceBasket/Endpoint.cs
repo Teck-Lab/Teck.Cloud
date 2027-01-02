@@ -8,6 +8,7 @@ using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Baskets.Features.PutBasket.V1;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
+using Teck.Cloud.Commerce.Orders.Host.Http.Common;
 using Wolverine;
 
 namespace Teck.Cloud.Commerce.Orders.Host.Http.PutCommerceBasket;
@@ -22,7 +23,8 @@ public sealed class PutCommerceBasketEndpoint(IMessageBus bus, OperationContext 
     {
         RequestBinder(new RequestBinder<PutCommerceBasketRequest>(BindingSource.JsonBody));
         _ = Version(ServiceApi.V1);
-        Put("/{version}/commerce/basket");
+        Put("/basket");
+        Group<CustomerCommerceGroup>();
         Policies(CommerceAuth.CustomerPolicy);
         Options(builder => builder
             .ProducesProblem(400)
