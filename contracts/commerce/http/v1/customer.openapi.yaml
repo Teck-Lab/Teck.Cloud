@@ -217,6 +217,8 @@ paths:
           items:
             - orderId: 0f0e0d0c-0b0a-4999-8877-665544332211
               subscriptionId: 1a1b1c1d-2e2f-4a3b-8c4d-5e6f708192a3
+              offerId: postgres-shared-monthly
+              productFamilyId: postgresql
               tier: shared
               addOnCodes: []
               total:
@@ -233,6 +235,8 @@ paths:
                 expiresAt: "2026-11-23T20:30:00Z"
             - orderId: 7d8e9fa0-b1c2-4d3e-8f40-516273849506
               subscriptionId: 8e9fa0b1-c2d3-4e4f-9051-627384950617
+              offerId: postgres-shared-monthly
+              productFamilyId: postgresql
               tier: shared
               addOnCodes: []
               total:
@@ -256,6 +260,8 @@ paths:
             snapshot:
               orderId: 7d8e9fa0-b1c2-4d3e-8f40-516273849506
               subscriptionId: 8e9fa0b1-c2d3-4e4f-9051-627384950617
+              offerId: postgres-shared-monthly
+              productFamilyId: postgresql
               tier: shared
               addOnCodes: []
               total:
@@ -270,6 +276,8 @@ paths:
           items:
             - orderId: 7d8e9fa0-b1c2-4d3e-8f40-516273849506
               subscriptionId: 8e9fa0b1-c2d3-4e4f-9051-627384950617
+              offerId: postgres-shared-monthly
+              productFamilyId: postgresql
               tier: shared
               addOnCodes: []
               total:
@@ -282,6 +290,8 @@ paths:
               license: null
             - orderId: 0f0e0d0c-0b0a-4999-8877-665544332211
               subscriptionId: 1a1b1c1d-2e2f-4a3b-8c4d-5e6f708192a3
+              offerId: postgres-shared-monthly
+              productFamilyId: postgresql
               tier: shared
               addOnCodes: []
               total:
@@ -428,6 +438,8 @@ paths:
                   $ref: "#/components/examples/ReadinessFailedOrder"
                 rejected:
                   $ref: "#/components/examples/RejectedOrder"
+                legacyUnresolved:
+                  $ref: "#/components/examples/LegacyUnresolvedOrder"
         "400":
           $ref: "#/components/responses/ValidationProblem"
         "401":
@@ -553,6 +565,10 @@ components:
           minLength: 1
           maxLength: 64
           description: Opaque server-issued offer identifier; clients must not parse it.
+        productFamilyId:
+          type: string
+          pattern: "^[a-z][a-z0-9-]{0,63}$"
+          description: Stable product family identifier; opaque and extensible, not an enumeration.
         tier:
           $ref: "#/components/schemas/Tier"
         displayName:
@@ -573,6 +589,10 @@ components:
       properties:
         code:
           $ref: "#/components/schemas/AddOnCode"
+        productFamilyId:
+          type: string
+          pattern: "^[a-z][a-z0-9-]{0,63}$"
+          description: Stable product family identifier; opaque and extensible, not an enumeration.
         displayName:
           type: string
           minLength: 1
@@ -663,6 +683,15 @@ components:
           type: string
           format: uuid
           pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        offerId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Original opaque server-issued offer identifier saved with the order; clients must not parse it.
+        productFamilyId:
+          type: string
+          pattern: "^[a-z][a-z0-9-]{0,63}$"
+          description: Saved or historically proven product family identifier; omitted when unknown and never null.
         tier:
           $ref: "#/components/schemas/Tier"
         addOnCodes:
@@ -868,6 +897,7 @@ components:
       value:
         offers:
           - offerId: postgres-shared-monthly
+            productFamilyId: postgresql
             tier: shared
             displayName: Shared PostgreSQL
             basePrice:
@@ -875,6 +905,7 @@ components:
               currency: USD
             addOns: []
           - offerId: postgres-dedicated-monthly
+            productFamilyId: postgresql
             tier: dedicated
             displayName: Dedicated PostgreSQL
             basePrice:
@@ -882,6 +913,7 @@ components:
               currency: USD
             addOns:
               - code: replicaReadAccess
+                productFamilyId: postgresql
                 displayName: Read replica access
                 price:
                   amountMinor: 500
@@ -919,6 +951,8 @@ components:
         items:
           - orderId: 5e6f7081-92a3-4b5c-8d6e-7f8091a2b3c4
             subscriptionId: 6c7d8e9f-a0b1-4c4d-8e5f-60718293a4b5
+            offerId: postgres-dedicated-monthly
+            productFamilyId: postgresql
             tier: dedicated
             addOnCodes: []
             total:
@@ -931,6 +965,8 @@ components:
             license: null
           - orderId: 9c0d1e2f-3a4b-4c5d-8e9f-001122334455
             subscriptionId: a0b1c2d3-e4f5-4678-9a0b-1c2d3e4f5061
+            offerId: postgres-shared-monthly
+            productFamilyId: postgresql
             tier: shared
             addOnCodes: []
             total:
@@ -943,6 +979,8 @@ components:
             license: null
           - orderId: 0f0e0d0c-0b0a-4999-8877-665544332211
             subscriptionId: 1a1b1c1d-2e2f-4a3b-8c4d-5e6f708192a3
+            offerId: postgres-shared-monthly
+            productFamilyId: postgresql
             tier: shared
             addOnCodes: []
             total:
@@ -959,6 +997,8 @@ components:
               expiresAt: 2026-11-23T20:30:00Z
           - orderId: 3a4b5c6d-7e8f-4a2b-9c3d-4e5f60718293
             subscriptionId: 5b6c7d8e-9fa0-4b3c-8d4e-5f60718293a4
+            offerId: postgres-shared-monthly
+            productFamilyId: postgresql
             tier: shared
             addOnCodes: []
             total:
@@ -975,6 +1015,8 @@ components:
         order:
           orderId: 0f0e0d0c-0b0a-4999-8877-665544332211
           subscriptionId: 1a1b1c1d-2e2f-4a3b-8c4d-5e6f708192a3
+          offerId: postgres-shared-monthly
+          productFamilyId: postgresql
           tier: shared
           addOnCodes: []
           total:
@@ -991,6 +1033,8 @@ components:
         order:
           orderId: 2b3c4d5e-6f70-4a1b-9c2d-3e4f50617283
           subscriptionId: 4c5d6e7f-8091-4b2c-8d3e-4f5061728394
+          offerId: postgres-dedicated-monthly
+          productFamilyId: postgresql
           tier: dedicated
           addOnCodes: [replicaReadAccess]
           total:
@@ -1007,6 +1051,8 @@ components:
         order:
           orderId: 0f0e0d0c-0b0a-4999-8877-665544332211
           subscriptionId: 1a1b1c1d-2e2f-4a3b-8c4d-5e6f708192a3
+          offerId: postgres-shared-monthly
+          productFamilyId: postgresql
           tier: shared
           addOnCodes: []
           total:
@@ -1027,6 +1073,8 @@ components:
         order:
           orderId: 3a4b5c6d-7e8f-4a2b-9c3d-4e5f60718293
           subscriptionId: 5b6c7d8e-9fa0-4b3c-8d4e-5f60718293a4
+          offerId: postgres-shared-monthly
+          productFamilyId: postgresql
           tier: shared
           addOnCodes: []
           total:
@@ -1042,6 +1090,8 @@ components:
       value:
         orderId: 0f0e0d0c-0b0a-4999-8877-665544332211
         subscriptionId: 1a1b1c1d-2e2f-4a3b-8c4d-5e6f708192a3
+        offerId: postgres-shared-monthly
+        productFamilyId: postgresql
         tier: shared
         addOnCodes: []
         total:
@@ -1060,6 +1110,8 @@ components:
       value:
         orderId: 2b3c4d5e-6f70-4a1b-9c2d-3e4f50617283
         subscriptionId: 4c5d6e7f-8091-4b2c-8d3e-4f5061728394
+        offerId: postgres-dedicated-monthly
+        productFamilyId: postgresql
         tier: dedicated
         addOnCodes: [replicaReadAccess]
         total:
@@ -1078,6 +1130,8 @@ components:
       value:
         orderId: 3a4b5c6d-7e8f-4a2b-9c3d-4e5f60718293
         subscriptionId: 5b6c7d8e-9fa0-4b3c-8d4e-5f60718293a4
+        offerId: postgres-shared-monthly
+        productFamilyId: postgresql
         tier: shared
         addOnCodes: []
         total:
@@ -1092,6 +1146,8 @@ components:
       value:
         orderId: 9c0d1e2f-3a4b-4c5d-8e9f-001122334455
         subscriptionId: a0b1c2d3-e4f5-4678-9a0b-1c2d3e4f5061
+        offerId: postgres-shared-monthly
+        productFamilyId: postgresql
         tier: shared
         addOnCodes: []
         total:
@@ -1106,6 +1162,8 @@ components:
       value:
         orderId: 5e6f7081-92a3-4b5c-8d6e-7f8091a2b3c4
         subscriptionId: 6c7d8e9f-a0b1-4c4d-8e5f-60718293a4b5
+        offerId: postgres-dedicated-monthly
+        productFamilyId: postgresql
         tier: dedicated
         addOnCodes: []
         total:
@@ -1120,6 +1178,8 @@ components:
       value:
         orderId: 3a4b5c6d-7e8f-4a2b-9c3d-4e5f60718293
         subscriptionId: 5b6c7d8e-9fa0-4b3c-8d4e-5f60718293a4
+        offerId: postgres-shared-monthly
+        productFamilyId: postgresql
         tier: shared
         addOnCodes: []
         total:
@@ -1134,6 +1194,8 @@ components:
       value:
         orderId: 2b3c4d5e-6f70-4a1b-9c2d-3e4f50617283
         subscriptionId: 4c5d6e7f-8091-4b2c-8d3e-4f5061728394
+        offerId: postgres-dedicated-monthly
+        productFamilyId: postgresql
         tier: dedicated
         addOnCodes: [replicaReadAccess]
         total:
@@ -1148,6 +1210,8 @@ components:
       value:
         orderId: 4b5c6d7e-8fa0-4b3c-9d4e-5f60718293a4
         subscriptionId: 6c7d8e9f-a0b1-4c4d-8e5f-60718293a4b5
+        offerId: postgres-dedicated-monthly
+        productFamilyId: postgresql
         tier: dedicated
         addOnCodes: []
         total:
@@ -1162,6 +1226,8 @@ components:
       value:
         orderId: 7c8d9e0f-a1b2-4c3d-8e4f-506172839405
         subscriptionId: 8d9e0fa1-b2c3-4d4e-9f50-617283940516
+        offerId: postgres-shared-monthly
+        productFamilyId: postgresql
         tier: shared
         addOnCodes: []
         total:
@@ -1171,6 +1237,21 @@ components:
         revision: 3
         createdAt: 2026-11-23T19:20:00Z
         updatedAt: 2026-11-23T20:25:00Z
+        license: null
+    LegacyUnresolvedOrder:
+      value:
+        orderId: 6a7b8c9d-0e1f-4a2b-9c3d-4e5f60718293
+        subscriptionId: 7b8c9d0e-1f2a-4b3c-8d4e-5f60718293a4
+        offerId: postgres-shared-annual
+        tier: shared
+        addOnCodes: []
+        total:
+          amountMinor: 1000
+          currency: USD
+        status: pendingPayment
+        revision: 1
+        createdAt: 2026-11-23T19:25:00Z
+        updatedAt: 2026-11-23T19:25:00Z
         license: null
     InvalidRequestProblem:
       value:

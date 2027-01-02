@@ -38,15 +38,24 @@ public static class ServiceApi
 
         List<Type>[] discovery = [[typeof(ServiceDocumentEndpoint)], .. endpoints];
         _ = services.AddFastEndpoints(discovery);
-        var ids = new List<string>(releases.Length);
+        var ids = new List<string>();
+        var publications = new List<ApiDocument>();
         foreach (var major in releases)
         {
             var id = service + "-v" + major.ToString(CultureInfo.InvariantCulture);
             ids.Add(id);
             AddRelease(services, title, major, id);
+            foreach (var audience in new[] { ApiAudience.Admin, ApiAudience.Customer })
+            {
+                var name = string.Create(CultureInfo.InvariantCulture, $"{service}-{audience}-v{major}");
+                var label = string.Create(CultureInfo.InvariantCulture, $"{title} \u2014 v{major}");
+                publications.Add(new ApiDocument(name, label, audience));
+                ids.Add(name);
+                AddRelease(services, label, major, name, audience);
+            }
         }
 
-        _ = services.AddSingleton(new Documents(ids.ToFrozenSet(StringComparer.Ordinal)));
+        _ = services.AddSingleton(new Documents(ids.ToFrozenSet(StringComparer.Ordinal), publications));
     }
 
     /// <summary>Checks the service component shared by document producers and the gateway.</summary>
@@ -88,12 +97,17 @@ public static class ServiceApi
         });
     }
 
-    private static void AddRelease(IServiceCollection services, string title, int major, string id)
+    private static void AddRelease(IServiceCollection services, string title, int major, string id, string? audience = null)
     {
         _ = services.SwaggerDocument(options =>
         {
             options.ExcludeNonFastEndpoints = true;
             options.MaxEndpointVersion = major;
+            if (audience is not null)
+            {
+                options.EndpointFilter = endpoint => endpoint.EndpointTags?.Contains(audience) == true;
+            }
+
             options.DocumentSettings = settings =>
             {
                 settings.DocumentName = id;
@@ -113,5 +127,5 @@ public static class ServiceApi
         });
     }
 
-    internal sealed record Documents(FrozenSet<string> Ids);
+    internal sealed record Documents(FrozenSet<string> Ids, IReadOnlyList<ApiDocument> Publications);
 }

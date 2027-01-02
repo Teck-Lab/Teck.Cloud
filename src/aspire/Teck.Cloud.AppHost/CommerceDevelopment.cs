@@ -77,14 +77,29 @@ internal static class CommerceDevelopment
         }
     }
 
+    internal static RunSettings ConfigureResources(IDistributedApplicationBuilder builder, string directory, Preview? preview)
+    {
+        var settings = new RunSettings(
+            directory,
+            string.Empty,
+            omitTrust: false,
+            interactive: true,
+            requireMfa: builder.Configuration.GetValue("Commerce:RequireMfa", defaultValue: false),
+            preview: preview);
+        Realms.Write(directory, settings);
+        CommerceInfrastructure.AddDependencies(builder, directory, preview?.ImageId);
+        builder.AddCommerceApplications(builder.AddFoundationRedisSentinel(), preview);
+        settings.Attach(builder);
+        return settings;
+    }
+
     private static async Task RunAsync(IDistributedApplicationBuilder builder, string directory)
     {
         using var sandbox = StripeSandbox.FromConfiguration(builder.Configuration);
         var preview = Preview.FromEnvironment();
-        var settings = new RunSettings(directory, string.Empty, omitTrust: false, interactive: true, requireMfa: preview is not null || builder.Configuration.GetValue<bool>("Commerce:RequireMfa"), preview: preview);
         using var development = DevelopmentCertificate();
         using var paymentCertificate = RunCertificates.Create(directory, development, preview);
-        ConfigureResources(builder, directory, settings, preview);
+        var settings = ConfigureResources(builder, directory, preview);
 
         using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false };
         using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
@@ -114,7 +129,7 @@ internal static class CommerceDevelopment
 
             if (sandbox is not null)
             {
-                await sandbox.StartAsync(settings, preview?.Origin("storefront") ?? settings.Payment, payment.Lifetime.StopApplication, token).ConfigureAwait(false);
+                await sandbox.StartAsync(settings, builder.AppHostDirectory, preview?.Origin("storefront") ?? settings.Payment, payment.Lifetime.StopApplication, token).ConfigureAwait(false);
             }
 
             await Provisioning.InitializeAsync(settings, (_, ct) => Task.WhenAll(StartAsync(app, "orders-migrate", ct), StartAsync(app, "licensing-migrate", ct)), token).ConfigureAwait(false);
@@ -126,10 +141,7 @@ internal static class CommerceDevelopment
             // The first GET compiles each Next.js page. Use the bounded setup token for
             // that cold start without changing the timeout for API and gateway probes.
             using var pages = new HttpClient(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
-            await Task.WhenAll(StartEdgeAsync(app, settings, http, pages, "storefront", "customer-gateway", token), StartEdgeAsync(app, settings, http, pages, "admin", "admin-gateway", token)).ConfigureAwait(false);
-            ShowEndpoints(settings);
-            preview?.Ready();
-            await app.WaitForShutdownAsync(payment.Lifetime.ApplicationStopping).ConfigureAwait(false);
+            await ManageEdgesAsync(app, settings, http, pages, preview, payment.Lifetime.ApplicationStopping, token).ConfigureAwait(false);
         }
         finally
         {
@@ -137,20 +149,54 @@ internal static class CommerceDevelopment
         }
     }
 
-    private static async Task StartEdgeAsync(DistributedApplication app, RunSettings settings, HttpClient http, HttpClient pages, string name, string gateway, CancellationToken token)
+    private static async Task ManageEdgesAsync(DistributedApplication app, RunSettings settings, HttpClient http, HttpClient pages, Preview? preview, CancellationToken token, CancellationToken setup)
     {
-        await Task.WhenAll(StartAsync(app, gateway, token), StartAsync(app, name + "-migrate", token)).ConfigureAwait(false);
+        if (Environment.GetEnvironmentVariable("TECK_COMMERCE_CONTROL") is not { Length: > 0 } control)
+        {
+            await Task.WhenAll(StartEdgeAsync(app, settings, http, pages, "storefront", "customer-gateway", setup), StartEdgeAsync(app, settings, http, pages, "admin", "admin-gateway", setup)).ConfigureAwait(false);
+            ShowEndpoints(settings);
+            preview?.Ready();
+            await app.WaitForShutdownAsync(token).ConfigureAwait(false);
+            return;
+        }
+
+        using var lifetimeToken = CancellationTokenSource.CreateLinkedTokenSource(
+            app.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping,
+            token);
+        preview?.Ready();
+        await File.WriteAllTextAsync(Path.Combine(control, "backend.ready"), "ready", token).ConfigureAwait(false);
+        await Task.WhenAll(
+            ManageEdgeAsync("admin", "admin-gateway"),
+            ManageEdgeAsync("storefront", "customer-gateway")).ConfigureAwait(false);
+
+        async Task ManageEdgeAsync(string name, string gateway)
+        {
+            await EdgeLifetime.RunAsync(
+                control,
+                name,
+                settings.BrowserOrigin(name),
+                (migrate, ct) => StartEdgeAsync(app, settings, http, pages, name, gateway, ct, migrate),
+                async ct =>
+                {
+                    foreach (var resource in new[] { name, gateway })
+                    {
+                        var result = await app.ResourceCommands.ExecuteCommandAsync(resource, KnownResourceCommands.StopCommand, ct).ConfigureAwait(false);
+                        if (!result.Success)
+                        {
+                            throw new InvalidOperationException("Failed to stop " + resource);
+                        }
+                    }
+                },
+                lifetimeToken.Token).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task StartEdgeAsync(DistributedApplication app, RunSettings settings, HttpClient http, HttpClient pages, string name, string gateway, CancellationToken token, bool migrate = true)
+    {
+        await Task.WhenAll(StartAsync(app, gateway, token), migrate ? StartAsync(app, name + "-migrate", token) : Task.CompletedTask).ConfigureAwait(false);
         await Readiness.WebAsync(http, settings.Origin(gateway, "https"), "/health/ready", token).ConfigureAwait(false);
         await StartAsync(app, name, token).ConfigureAwait(false);
         await Readiness.WebAsync(pages, settings.Origin(name), "/sign-in", token).ConfigureAwait(false);
-    }
-
-    private static void ConfigureResources(IDistributedApplicationBuilder builder, string directory, RunSettings settings, Preview? preview)
-    {
-        Realms.Write(directory, settings);
-        CommerceInfrastructure.AddDependencies(builder, directory, preview?.Slot);
-        builder.AddCommerceApplications(builder.AddFoundationRedisSentinel(), preview);
-        settings.Attach(builder);
     }
 
     private static void AddDashboardActions(IDistributedApplicationBuilder builder, RunSettings settings, Provider? provider)

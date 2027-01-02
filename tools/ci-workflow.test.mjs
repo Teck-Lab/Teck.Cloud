@@ -54,6 +54,25 @@ test("queue selection and downstream Nx jobs compare the entire merge group", ()
   assert.equal(outputs.head, env.NX_HEAD);
 });
 
+test("fast CI requires the shared affected contract command", () => {
+  const checks = workflow.jobs.fast.steps.filter((step) => step.run === "bun run verify:contracts");
+  assert.equal(checks.length, 1);
+  assert.equal(checks[0].if, undefined);
+  assert.equal(checks[0]["continue-on-error"], undefined);
+});
+
+test("migration checks compare the PR or merge group to its actual destination", () => {
+  const gate = workflow.jobs.fast.steps.find((step) => step.env?.TECK_MIGRATION_DIFF);
+  assert.match(
+    gate.env.TARGET,
+    /pull_request\.base\.sha \|\| github\.event\.merge_group\.base_sha/,
+  );
+  assert.ok(gate.run.includes('git diff --no-renames --name-status "$TARGET" HEAD'));
+  assert.match(gate.run, /--filter-class Commerce\.ArchitectureTests\.MigrationSourceTests/);
+  assert.equal(gate.if, undefined);
+  assert.equal(gate["continue-on-error"], undefined);
+});
+
 test("OpenSpec validation is mandatory on every PR, merge group and main push", () => {
   assert.equal(workflow.on.pull_request, null);
   assert.deepEqual(workflow.on.merge_group, { types: ["checks_requested"] });

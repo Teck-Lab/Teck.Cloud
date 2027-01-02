@@ -4,6 +4,7 @@
     "offers": [
       {
         "offerId": "postgres-shared-monthly",
+        "productFamilyId": "postgresql",
         "tier": "shared",
         "displayName": "Shared PostgreSQL",
         "basePrice": { "amountMinor": 1000, "currency": "USD" },
@@ -11,12 +12,14 @@
       },
       {
         "offerId": "postgres-dedicated-monthly",
+        "productFamilyId": "postgresql",
         "tier": "dedicated",
         "displayName": "Dedicated PostgreSQL",
         "basePrice": { "amountMinor": 3000, "currency": "USD" },
         "addOns": [
           {
             "code": "replicaReadAccess",
+            "productFamilyId": "postgresql",
             "displayName": "Read replica access",
             "price": { "amountMinor": 500, "currency": "USD" }
           }

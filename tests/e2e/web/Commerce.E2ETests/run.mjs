@@ -20,6 +20,7 @@ import {
   commerceResult,
   verifyCommerceResult,
 } from "../../../../tools/verify-commerce-e2e-result.mjs";
+import { acquireWorkerTestSlot } from "../../../../tools/worker-test-slot.mjs";
 import { parseControlOrigin, parseDiscovery } from "./reporter.ts";
 
 const negative = process.argv.includes("--verify-failed-setup");
@@ -49,7 +50,8 @@ const cancelled = new AbortController();
 const cancel = () => cancelled.abort();
 process.on("SIGINT", cancel);
 process.on("SIGTERM", cancel);
-const deadline = setTimeout(cancel, negative ? 340_000 : 860_000);
+let deadline;
+let releaseSlot;
 
 async function readDiscovery(file, signal) {
   for (;;) {
@@ -336,6 +338,9 @@ async function execute() {
 }
 
 try {
+  releaseSlot = await acquireWorkerTestSlot(cancelled.signal);
+  if (releaseSlot) env.TECK_HEAVY_TEST_HELD = "1";
+  deadline = setTimeout(cancel, negative ? 340_000 : 860_000);
   const result = await execute().finally(() => {
     if (safeToRemove) rmSync(run, { recursive: true, force: true });
   });
@@ -354,4 +359,6 @@ try {
   process.exitCode = 1;
 } finally {
   clearTimeout(deadline);
+  releaseSlot?.();
+  if (!deadline && safeToRemove) rmSync(run, { recursive: true, force: true });
 }

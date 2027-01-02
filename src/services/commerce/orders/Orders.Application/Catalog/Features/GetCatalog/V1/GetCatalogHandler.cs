@@ -30,14 +30,16 @@ public static class GetCatalogHandler
         IReadOnlyList<OfferDto> offers = [
             .. catalog.GetOffers(query.TenantId).Select(static offer => new OfferDto(
                 offer.OfferId,
+                offer.ProductFamilyId.Value,
                 offer.Tier,
                 offer.DisplayName,
-                new MoneyDto(offer.AmountMinor, offer.Currency),
+                new MoneyDto(offer.BasePrice.AmountMinor, offer.BasePrice.Currency),
                 [
-                    .. offer.AddOns.Select(addOn => new AddOnDto(
+                    .. offer.AddOns.Select(static addOn => new AddOnDto(
                         addOn.Code,
+                        addOn.ProductFamilyId.Value,
                         addOn.DisplayName,
-                        new MoneyDto(addOn.AmountMinor, offer.Currency))),
+                        new MoneyDto(addOn.Price.AmountMinor, addOn.Price.Currency))),
                 ])),
         ];
         return offers.Count == 0

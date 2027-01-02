@@ -39,9 +39,11 @@ Do not create empty projects just to host instructions.
   maintain document JSON by hand. The Admin gateway hosts the Commerce Scalar
   catalogue. Keep framework-owned gRPC, YARP, Scalar and
   health-check registrations on their native middleware.
-- Use the [shared validation contract](../../docs/development/validation.md#http-requests).
-  Declare field aliases in FluentValidation rules. Keep domain status and code
-  decisions in the host and avoid per-service lists of validation field names.
+- Use the [validation boundaries](../../docs/development/validation.md). Keep
+  deterministic input rules in Application validators beside the owning message,
+  keep Host validators transport-only and map public fields at the adapter. Send
+  expected use-case outcomes through ErrorOr and reserve exceptions for unexpected
+  failures and classified dependency faults.
 - For protected business HTTP endpoints, declare the Keycloak resource and scope
   directly with `Options(ep => ep.RequireProtectedResource(resource, scope))`.
   Follow [Keycloak composition](../../docs/identity/keycloak-authservices.md).
@@ -50,7 +52,11 @@ Do not create empty projects just to host instructions.
 - Put inbound RPCs in `Host/Grpc/`, outgoing calls in `Infrastructure/Clients/<Dependency>/`
   and their interfaces in `Application/<Capability>/Ports/`. Configure listeners
   from deployment settings. Keep the read and write mappings separate and run
-  migrations only through the write context.
+  migrations only through the write context. Follow [database migrations](../../docs/development/database-migrations.md)
+  for EF scaffolding, Wolverine storage and the deployment job. Keep generated
+  files untouched. Reject manual edits and custom migration SQL in review.
+  Use C# and EF Core first. For database logic exceptions, require evidence of
+  the EF limitation and explicit human owner approval before implementation.
 - For events/transports read [messaging](../../docs/architecture/messaging.md): local domain
   events, explicit RabbitMQ integration routes, gRPC synchronous service calls.
 - For tenant-owned features read [multi-tenancy](../../docs/architecture/multi-tenancy.md).

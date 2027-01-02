@@ -8,7 +8,7 @@ namespace Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
 /// <summary>Validates and confines a fetched OpenAPI document before any byte may be cached or served.</summary>
 internal static class ApiCatalogueDocumentValidator
 {
-    private static readonly HashSet<string> OperationNames =
+    internal static readonly HashSet<string> OperationNames =
     [
         with(StringComparer.Ordinal),
         "get",
@@ -348,27 +348,25 @@ internal static class ApiCatalogueDocumentValidator
             || !operation.TryGetProperty("operationId", out var operationId)
             || operationId.ValueKind != JsonValueKind.String
             || operationId.GetString() is not { } id
-            || !binding.OperationIds.Contains(id)
+            || string.IsNullOrWhiteSpace(id)
+            || (binding.Prefix is null && !binding.OperationIds.Contains(id))
             || !operationIds.Add(id))
         {
             return false;
         }
 
-        if (!isPathMap
-            || !string.Equals(binding.Service, "orders", StringComparison.Ordinal)
-            || binding.MajorVersion != 1)
+        if (binding.Prefix is null)
         {
-            return true;
+            return !binding.OperationLocations.TryGetValue(id, out var expected)
+                || string.Equals(expected, method.ToUpperInvariant() + " " + StripPathConstraints(pathOrName), StringComparison.Ordinal);
         }
 
-        // The v1 public route table is frozen by method, path and cluster. An
-        // allowlisted operationId at a different effective location is a
-        // documented operation outside the service contract and fails closed.
-        var route = CommerceEdgeRouteTable.Find(id);
-        return route is not null
-            && string.Equals(route.Method, method, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(route.Path, StripPathConstraints(pathOrName), StringComparison.Ordinal)
-            && string.Equals(route.ClusterId, binding.ClusterId, StringComparison.Ordinal);
+        // FastEndpoints can carry a still-active earlier endpoint into a later release.
+        var separator = pathOrName.Length > 2 ? pathOrName.AsSpan(2).IndexOf('/') + 2 : -1;
+        return isPathMap && separator > 2 && pathOrName[1] == 'v'
+            && int.TryParse(pathOrName.AsSpan(2, separator - 2), NumberStyles.None, CultureInfo.InvariantCulture, out var version)
+            && version > 0 && version <= binding.MajorVersion
+            && pathOrName.AsSpan(separator).StartsWith(binding.Prefix + "/", StringComparison.Ordinal);
     }
 
     private static bool IsValidPathTemplate(string path)

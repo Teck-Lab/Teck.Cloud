@@ -4,45 +4,16 @@ The Commerce AppHost binds temporary loopback endpoints. Multica expands only th
 
 ## Decisions
 
-Use one foreground environment, a private Caddy entry point and two independently reserved host groups. Each group is owned for the lifetime of the launch. Fixed first-level names avoid wildcard DNS, zone credentials in tasks and subpath rewrites. Route only the declared browser origins, with private backchannels for identity. Keep the existing commerce profile, validation and service graph. Development staff password-only mode remains loopback-only.
+Each foreground command holds a connection to a checkout-specific local supervisor. The last disconnect shuts down its isolated AppHost. Each UI has an independent start request and readiness marker. Aspire starts its gateway and migration, waits for gateway health and verifies the sign-in page. Reopening the UI reuses the migrated database. Ordinary Commerce runs still start everything.
+
+The supervisor fixes the staff sign-in mode when it starts the AppHost. Managed WARP previews default to password-only; the declared `admin-mfa` environment opts in explicitly and must start first in that checkout. The supervisor rejects a mismatched Admin attachment rather than silently reusing a run with the other mode. The retired numbered preview slots, their standalone reservation and cleanup, legacy `tecklab.dk` hostnames and front-certificate route are removed with no fallback. The launcher, theme builder and AppHost accept only dynamic 16-hex WARP run and image IDs.
+
+The Multica port identifies a temporary entry link. Its only response is a redirect to a fixed surface of a randomly named run. One private TLS listener routes validated hostnames to worker Unix sockets. Keycloak clients use the same issuer via worker DNS. Keep dashboard credentials on the internal hop. The browser uses the enrolled device's Gateway DNS override and private /32 route. No worker task receives DNS credentials.
 
 ## Risks and rollback
 
-Cloudflare must validate Access before forwarding. Treat preview operators as trusted developers because the dashboard contains sensitive controls. Scope to the remote worker. Stop environments and disable the connector before removing routes. Existing local and Steel flows are independent.
+The shared worker is a trusted development boundary. The dashboard contains sensitive controls. Stop the new environments and revert the sidebar declaration and launcher together if needed. No numbered-slot or legacy connector fallback is retained.
 
 ## Verification plan
 
-### Shared worker browser
-
-The Multica declaration selects either the existing dashboard or a browser with
-the same Commerce lifecycle. The two checkouts share a trusted network namespace.
-Separate disposable Steel containers prevent accidental profile and tab sharing.
-They do not isolate hostile code. Reserve the existing slot before starting
-anything and use distinct loopback ports for the API and Chrome debugging.
-The agent attaches explicitly from its checkout. Leave the default worker browser
-alone. Teck.Coolify supplies the pinned viewer build and filters the entry host.
-Teck.Terraform uses the shared GitHub organization policy for all five Access applications. Teck.AiTools
-documents task-local controls. Roll back by stopping the Steel environment and
-selecting Aspire Dashboard. Keep the restricted Access policy in place.
-
-- Run the candidate tools tests for the two slots, session-specific viewer and
-  cast URLs, untrusted requests, startup and cleanup. Build the AppHost and test
-  certificate coverage. Validate the candidate Caddy configurations and Compose
-  model. Run OpenTofu mock tests for the shared GitHub organization policy.
-- Locally exercise the pinned Steel container with a disposable page and CDP.
-  After deployment verify access for a second member, signed-out and nonmember denial, live frames,
-  input, navigation, sign-in, hot reload, two concurrent issue checkouts, and
-  stop/expiry including stale viewer and socket links on the full Linux worker.
-  Record the deployed revisions and results on the delivery issue.
-
-- On the candidate checkout run Node tooling tests for exact names, allocation, capacity, release and invalid inputs. Build the AppHost using the locked SDK and check generated routes with Caddy. Exercise the local worker boundary with disposable listeners.
-- Check mock OpenTofu plans, Compose configuration and worker packaging on the matching repository branches. Required PR and merge queue checks in docs/delivery/ci.md apply to each head.
-- After deployment use two disposable task checkouts. Verify anonymous denial, one-click dashboard access, both tiers, staff MFA, Scalar and test payment navigation. Stop one, verify stale access fails while the other works, then expire the other. Only the deployed endpoints can prove the external identity and tunnel flow.
-
-## Three-tab review
-
-Use the existing agent-browser session for all three tabs. Discover its tab IDs at launch, restore Storefront and pass only Chrome target IDs to the protected viewer. Keep follow opt-in per viewer. Publish only a validated target ID after wrapper commands. Use the existing per-session GET with a query for that ID, with no new public route. Keep Steel's active-tab binary stream and coalesce pointer updates per animation frame.
-
-Test command order and invalid targets in Node, exercise the pinned viewer with a disposable browser and compare continuous pointer delivery. Verify deployed routing and the browser UI independently. Preserve the existing resource limits absent evidence of sustained contention.
-
-The pinned viewer uses a tab bar and a separate binary stream for the selected tab. Adapt its returned HTML only after validating the session. A changed template must fail the compatibility check rather than silently serve broken controls. When upgrading Steel, exercise the viewer with three tabs, switch six times rapidly and check that one stream remains and frames keep arriving. Replay a continuous mouse movement at 8 ms intervals and check for intermediate motion messages. Check that a manual selection cancels follow and a stale viewer cannot read the focus target.
+On the proposed revision run the Node launcher tests, AppHost unit tests and strict OpenSpec validation. Check the companion OpenTofu mock plans and Compose configuration. Before rollout, verify an unknown hostname returns 404 over WARP, public DNS has no address and an unauthorized enrolled device is denied. On a disposable worker checkout test each UI alone and both together, check real sign-in, opt-in MFA, copy/paste and hot reload, then close one UI and finally the last environment. Verify numbered preview IDs and legacy hostnames are rejected, another checkout stays available and stale run hosts fail. Keep screenshots free of secrets.

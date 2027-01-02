@@ -6,6 +6,17 @@ context: |
   AGENTS.md and the scoped instructions for each affected area. Verify existing
   contracts, callers, registrations, tests, and CI targets before choosing a design.
 
+  For database changes follow docs/development/database-migrations.md. Scaffold
+  EF migrations from the Infrastructure write DbContext with dotnet ef. Commit
+  the migration, designer and snapshot together exactly as generated. Reject
+  manual edits and custom migration SQL, including repairs. If EF cannot
+  generate the change, revisit the design. Keep logic in C# and use EF Core.
+  Before implementing handwritten application SQL, custom database functions,
+  procedures, views or triggers, show reproducible evidence of the EF limitation
+  in the plan and obtain explicit human owner approval for that exception.
+  Require both in review. Never put exceptions in EF migrations. Wolverine owns its
+  PostgreSQL storage and provisions it in the same Host --migrate process.
+
   In planning, review, handoffs and execution, limit initial checks to tools the next
   step needs and the working branch declares. Read .NET SDK selection and roll-forward
   from global.json, Node and package manager constraints from package.json and the
@@ -25,6 +36,10 @@ context: |
   Use the generators in docs/development/service-templates.md when introducing a
   stateful service, HTTP slice, command or query that fits those templates.
   Specify real behavior, permissions, tenant boundaries and evidence beyond generation.
+  During intake, planning and review, trace new access restrictions and business
+  limits to explicit product requirements. If an issue adds restrictions absent
+  from the original request, resolve the difference with the owner before
+  adopting them. Keep paging and concurrency limits separate from entitlements.
   For .NET services, follow docs/architecture/service-structure.md for layout and transport,
   docs/development/dotnet-quality.md and Directory.Packages.props for dependencies, and
   docs/development/validation.md and docs/identity/keycloak-authservices.md for request boundaries.
@@ -74,6 +89,11 @@ rules:
       required checks if the head or target branch changes. Routine main advancement alone does
       not require syncing, replanning or reapproval. Use the merge queue for main and let GitHub
       test the synthetic merge group. Preserve explicit pins, approvals and holds.
+      For a proven Product ancestry conflict, follow docs/delivery/ci.md#final-pr-recovery.
+      Reconcile the accepted change onto current main in the same issue. Treat an equivalent
+      delivery branch and replacement PR as implementation work. Require fresh PR review,
+      affected verification and CI without reopening the plan or replaying an archived delta.
+      Revisit only material changes to approved requirements or constraints.
     - >-
       Plan each required check once. Reuse passing child evidence for unchanged tested inputs.
       Address conflicts and recheck affected requirements when inputs change or evidence is stale.
@@ -91,6 +111,7 @@ rules:
     - Resolve questions that would change the contract, design, or task breakdown before tasks are finalized. State remaining deferrable questions explicitly.
 
   tasks:
+    - For schema changes include EF pending-model checks, generated migration review, and fresh, upgrade and repeat-run tests for the affected write database. Verify Wolverine resource setup separately from EF business migrations.
     - Keep UI iteration inside the feature. Track demonstrable implementation outcomes, including affected tests. Keep future PR, merge and deployment logistics outside the implementation checklist.
     - Give each child a focused local check and name any assembled proof reserved for the parent PR. Reuse required CI results for the same revision. A job skipped by scope is not evidence that a behavior passed.
     - Group implementation, tests, and documentation with the behavior they support. Each tracked task must name a feasible verification method at the smallest real boundary that can expose its defect.

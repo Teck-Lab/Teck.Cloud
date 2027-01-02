@@ -55,6 +55,22 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
     internal string Origin(string name, string endpoint = "http") =>
         (string.Equals(endpoint, "https", StringComparison.Ordinal) ? "https" : "http") + "://127.0.0.1:" + _ports[name + endpoint].ToString(CultureInfo.InvariantCulture);
 
+    internal string ServiceDatabase(string service, bool migrate = false)
+    {
+        var role = service + (migrate ? "_migrator" : "_user");
+        return new NpgsqlConnectionStringBuilder
+        {
+            Host = "127.0.0.1",
+            Port = _ports["database"],
+            Database = service,
+            Username = role,
+            Password = Secret(role),
+            SslMode = SslMode.Disable,
+            Timeout = 5,
+            CommandTimeout = 10,
+        }.ConnectionString;
+    }
+
     internal string Database(string database, string target = "database", bool reader = false) => new NpgsqlConnectionStringBuilder
     {
         Host = "127.0.0.1",
@@ -160,9 +176,9 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
         ConfigureLicensing(licensing);
         if (interactive)
         {
-            _settings["orders-migrate"]["ConnectionStrings__orders"] = Database("orders");
+            _settings["orders-migrate"]["ConnectionStrings__orders"] = ServiceDatabase("orders", migrate: true);
             _settings["orders-migrate"]["CommerceOrders__MessagingSchema"] = OrdersMessagingSchema;
-            _settings["licensing-migrate"]["ConnectionStrings__LicensingWrite"] = Database("licensing");
+            _settings["licensing-migrate"]["ConnectionStrings__LicensingWrite"] = ServiceDatabase("licensing", migrate: true);
         }
 
         ConfigureEdge("storefront", "customer-gateway", CustomerRealm);
@@ -232,8 +248,8 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
 
     private void ConfigureOrders(Dictionary<string, string> env)
     {
-        env["ConnectionStrings__orders"] = Database("orders");
-        env["ConnectionStrings__orders-read"] = Database("orders");
+        env["ConnectionStrings__orders"] = ServiceDatabase("orders");
+        env["ConnectionStrings__orders-read"] = ServiceDatabase("orders");
         env["CommerceOrders__Redis__Standalone"] = "false";
         env["CommerceOrders__MessagingSchema"] = OrdersMessagingSchema;
         env["CommerceOrders__Cursor__SigningKey"] = Secret("cursor");
@@ -273,6 +289,7 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
             var placement = "CommerceOrders__Placements__" + index + "__";
             var id = "postgres-" + tier + "-monthly";
             env[offer + "OfferId"] = id;
+            env[offer + "ProductFamilyId"] = "postgresql";
             env[offer + "Tier"] = tier;
             env[offer + "DisplayName"] = "PostgreSQL " + tier + " monthly";
             env[offer + "AmountMinor"] = string.Equals(tier, "shared", StringComparison.Ordinal) ? "1000" : "3000";
@@ -299,8 +316,8 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
             env["SSL_CERT_FILE"] = "/etc/ssl/certs/ca-certificates.crt";
         }
 
-        env["ConnectionStrings__LicensingWrite"] = Database("licensing");
-        env["ConnectionStrings__LicensingRead"] = Database("licensing");
+        env["ConnectionStrings__LicensingWrite"] = ServiceDatabase("licensing");
+        env["ConnectionStrings__LicensingRead"] = ServiceDatabase("licensing");
         env["CommerceLicensing__Grpc__ListenUrl"] = Origin("licensing", "grpc");
         env["CommerceLicensing__Grpc__CleartextHttp2"] = "true";
         env["CommerceLicensing__Redis__Standalone"] = "false";
@@ -333,6 +350,11 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
             }
         }
 
+        if (preview is not null && string.Equals(name, "admin", StringComparison.Ordinal))
+        {
+            edge["Commerce__Identity__IsolatedPreview"] = "true";
+        }
+
         edge["ASPNETCORE_URLS"] = Origin(gateway, "https");
         if (!interactive)
         {
@@ -351,11 +373,6 @@ internal sealed class RunSettings(string directory, string advertised, bool omit
             if (!_settings.TryGetValue(executable, out var app))
             {
                 continue;
-            }
-
-            if (interactive && string.Equals(name, "admin", StringComparison.Ordinal))
-            {
-                app["COMMERCE_ADMIN_TENANTS"] = System.Text.Json.JsonSerializer.Serialize(Tenants);
             }
 
             app["BETTER_AUTH_URL"] = BrowserOrigin(name);

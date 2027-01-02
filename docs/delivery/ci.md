@@ -19,9 +19,13 @@ the repeated title from that comment and keeps the file walkthrough collapsed.
 The PR title, description and closing links stay intact.
 
 Grant Teck.Cloud access to the organization Actions secret `LITELLM_API_KEY`.
-Use a dedicated virtual key for `deepseek-v4.1-flash` and its gateway fallback
-`gpt-6-luna`. PR Agent sends the diff and relevant context to LiteLLM with a
-PR-specific session ID. Feedback is advisory and does not satisfy independent review.
+Allow the dedicated virtual key to call both `deepseek-v4.1-flash` and
+`gpt-6-luna` directly. PR Agent streams requests through LiteLLM with a
+PR-specific session ID and requests high reasoning effort. If DeepSeek hits
+its output limit without returning any text, PR Agent tries Luna without
+repeating the request on DeepSeek. The 20-minute job limit covers the summary,
+review and fallback together. Feedback is advisory and does not satisfy
+independent review.
 
 ## Independent PR reviews
 
@@ -46,11 +50,46 @@ a representative PR and that an updated diff gets a fresh review. Check that
 the reviewer can address outstanding threads and that the reviewed change can
 enter the merge queue where applicable.
 
+## Integration PR ownership
+
+Keep the original writer, branch and checkout for review corrections, CI
+failures and conflicts. Link the child to its own PR into the recorded
+integration branch. Keep interim repairs separate from the parent's closing
+PR. Request independent review while CI runs. Provide screenshots for visual
+changes and respect any required human preview before enabling a merge.
+
+For Multica delivery, verify independent approval in both Multica and GitHub
+for the same target and full head SHA. Only the explicitly authorized publisher
+may request a squash. Never write directly to integration.
+
 ## Merge queue
 
 The `main` ruleset requires GitHub's merge queue, configured for one PR at a
 time with squash and all checks green. Check the live rules on the actual
-target. Child PRs into `integration/*` keep their reviewed squash flow.
+target. The queue applies only to `main`.
+
+### Integration branches
+
+For child and prerequisite PRs into `integration/*`, the assigned publisher
+may request **squash auto-merge** while required CI is pending only with
+explicit authorization for that PR. Verify the target, independent approval
+on the exact head, acceptance and absence of holds. Require live rules
+enforcing both required checks, at least one approval and dismissal of
+stale approvals.
+
+Supply the approved head SHA with the request. This guards submission only.
+GitHub dismisses stale approvals based on the diff and cannot enforce an
+external hold. Use early auto-merge only when everyone routes every head
+update (even with an identical diff), retarget and new hold through the
+publisher. The publisher must cancel the request and confirm the PR remains
+open with auto-merge off before the change takes effect. Renew review and
+checks after any head or target change.
+
+If any safeguard or this coordination is unavailable, wait for green CI.
+Once CI passes, verify the live target, approval, acceptance and holds again.
+If no request is active, squash using the approved SHA as the expected head.
+
+### Queue for main
 
 Bind approval to the repository, PR number, target branch and full PR head SHA.
 If only the tip of `main` advances, keep working. Let the queue combine the
@@ -70,6 +109,43 @@ and **Security and quality gate** run against GitHub's synthetic commit. A new
 group SHA alone does not change the reviewed PR head. Nx compares `base_sha` to
 `head_sha` for the whole group using the lanes for a PR into `main`. Queued runs
 cannot publish releases. Investigate missing checks on the group SHA itself.
+
+### Final PR recovery
+
+Keep the reviewed child squash flow. The normal Product final PR goes from
+`integration/*` to `main`. Bring over a missing prerequisite through a reviewed
+child only when needed. A squash copies content without recording the other
+branch as a parent. Repeating it cannot advance the merge base.
+
+1. **Classify the conflict.** Check the live target, head and common ancestor.
+   Keep ordinary repairs on the existing PR. If a trial merge still conflicts
+   because earlier squashes already brought the relevant changes into integration,
+   use the exception below. A newer base, a pending check or a failed build alone
+   never triggers replacement. Confirm the old PR is unqueued with auto-merge off.
+2. **Reconcile once.** Keep the same issue, publisher and checkout. Preserve
+   unpublished work. Identify the accepted feature changes against the last
+   verified main inputs actually incorporated. Reconcile those changes onto
+   current `main`, keeping intervening fixes. Inspect overlapping edits, removals,
+   renames and modes. Never copy the entire old tree over a newer base. Recheck
+   affected tests and acceptance, including any changed evidence inputs. Record
+   the base, accepted source and tested Git tree. Preserve explicit holds and
+   pins. Reopen only a material change to the approved scope or constraints.
+3. **Publish the tested result.** For Multica, the assigned publisher uses
+   GitHub App MCP to create a dedicated `delivery/<issue>-<slug>` branch from
+   the verified main commit. Respect live rules. Reuse an existing branch only
+   after confirming ownership and progress. Publish ordinary file changes in
+   one or more commits, including deletions and old rename paths. Verify the
+   new tip descends from the base and its tree matches the tested tree. No
+   single-commit or identical local SHA requirement applies. Reconcile uncertain
+   writes before retrying. Never emulate a merge commit with file writes,
+   force-push, or write directly to integration or main.
+4. **Replace the final PR.** Keep the original open until the replacement
+   targets `main` with the verified head, intended diff and correct closing
+   references. Link the replacement to the same parent before unlinking the
+   obsolete PR. Verify the completing association, then close the superseded
+   PR without merging it. Preserve all unrelated links and holds. Require
+   fresh independent review on the replacement PR and full head, required CI,
+   acceptance and the normal merge queue. No previous verdict transfers.
 
 ## CI scope
 
@@ -105,8 +181,13 @@ all selected image builds. Static handler verification exercises generated paths
 | Documentation only                                    | Workspace, formatting, OpenSpec and layout checks | Same                                            |
 
 Use the target branch to select child behavior. The [tooling allowlist](../../tools/documentation-only.mjs)
-covers the Aspire and Steel preview scripts and top-level tooling tests, optionally
+covers the Aspire preview script and top-level tooling tests, optionally
 with documentation. The shortcut permits only the root and tooling suites.
+The fast job runs [affected contract checks](../../contracts/README.md#verify-from-the-repository-root)
+with `bun run verify:contracts` using the same baseline. Nx caches validation
+per transport. Compatibility checks read the selected Git baseline. Each
+transport's `contract-test` runs its domain tests without a cached result.
+
 The fast job runs `bun run nx affected -t test:tooling`. Each `tools/*.test.mjs`
 suite tracks itself and its matching script. Declare additional inputs in
 the tooling plugin options in `nx.json`. Use `bun run test:tooling` locally for all suites.
@@ -115,7 +196,7 @@ CI matches unit and integration projects to Nx by directory, including custom
 project names. Only affected consumers run. An empty selection skips the job.
 A broken graph, duplicate root or missing test target fails planning.
 List each published OpenAPI input explicitly in the consuming project. Candidate
-contracts and examples run the contract verifier without starting unrelated hosts.
+contracts and examples select their transport checks without starting unrelated hosts.
 
 Unit and integration jobs start independently when selected. The unit job
 builds the solution in Release and runs selected unit projects. Each selected
@@ -130,6 +211,11 @@ reports remain optional. To reproduce a lane from a Release build, run
 `node tools/backend-tests.mjs --unit` or pass one project path from
 `node tools/backend-tests.mjs --matrix`. With no argument, the local runner
 still runs both suites with two project slots.
+The affected Commerce architecture tests check [EF migration completeness](../development/database-migrations.md)
+for both write contexts offline. When migration sources change, the fast job also
+checks history and compares the changed files with EF-generated output against
+the actual target branch. PostgreSQL integration tests exercise the Host migration path.
+
 The fast job still runs affected component tests. UI-only changes skip Redis
 failover but can affect the deployed Keycloak image. Outside integration-target
 PRs, KIND selection includes platform paths, identity fixtures, shared build
@@ -280,8 +366,11 @@ Gitleaks checks `base..head` for every PR and `before..after` for pushes to
 `main`, including commits that later removed a secret. Creating `main` scans its
 reachable history. Missing revisions fail the scan.
 
-For intermediate PRs, `tools/security-scope.mjs` checks the merge parents against
-the event, compares each changed lockfile to the target revision and checks newly
+For PRs, `tools/security-scope.mjs` verifies GitHub's test merge SHA and the PR
+head. The merge's first parent must equal or descend from the event base.
+This lets GitHub refresh the test merge when the target advances without
+requiring a branch update. Changed paths, affected images and intermediate PR
+lockfile comparisons use that first parent. The delta audit checks newly
 resolved direct and transitive versions against GitHub's advisory database.
 Inherited NuGet vulnerability warnings remain visible during builds. A missing
 comparison base, a failed lookup or a new advisory at any severity fails the gate.
@@ -294,6 +383,32 @@ and feed errors fail the audit. The `security-audits` artifact contains nuget.lo
 bun.json and stderr logs. The independent Gitleaks job blocks on secret findings
 and stores redacted results in `security-secrets`. Failed dependency checks print
 both output streams in the job log.
+
+### Dependency repairs
+
+Use this procedure within approved scope for compatible fixes confined to
+package manifests and lockfiles. Major upgrades and changes to code, public
+contracts, workflows or security policy follow normal delivery.
+
+1. Check for an existing repair. Trace the advisory on the PR and its actual
+   target with `bun why <package>` or `dotnet nuget why` for the affected
+   project. Record the dependency path and resolved version.
+2. Apply the smallest compatible change. Respect pins and aligned package
+   groups. Regenerate the affected lockfile with the repository toolchain.
+   Inspect the diff for unexpected resolutions. For a transitive override,
+   explain why the parent still needs it and when it can be removed.
+3. Use the pinned Bun version, run `bun install --frozen-lockfile` and
+   `bun run security:audit`. Require both Bun and locked NuGet audits to pass,
+   including for an inherited finding that an integration PR's delta check
+   would miss. Keep required hooks and .NET policy checks.
+4. Verify the affected consumer resolves the fixed version. For Nx, check
+   project discovery with `bun run nx show projects`. Select relevant local
+   tests against the actual target. Publish for independent review and CI
+   once the applicable checks pass. No extra specification or unrelated
+   local suites are needed for this repair alone.
+
+Never suppress advisories, waive required checks or retry an unchanged
+finding. Escalate a repair outside the authorized branch or scope.
 
 ### Hardened image registry access
 
@@ -371,9 +486,13 @@ dependency changes, run `dotnet restore Teck.Cloud.slnx --locked-mode`.
   and unit tests with up to two
   concurrent tasks. It skips architecture, integration, E2E and Kubernetes
   test projects. Push the checked-out HEAD. Git supplies the destination tip
-  for existing branches. A new branch compares against `origin/main` by default.
-  For a new child branch, set `NX_BASE` to the fetched integration ref for
-  that push. Tags and deletions skip these checks.
+  for existing branches. On the first push of an `agent/*` branch, the hook
+  looks for a single fetched `origin/integration/*` tip reachable from HEAD.
+  When `origin/main` is available, the hook excludes tips already merged into
+  it and falls back to it if there is no unique match. Without `origin/main`,
+  a unique match still works. Otherwise, fetch `origin/main` or set `NX_BASE`.
+  Other new branches default to `origin/main`. An explicit `NX_BASE` takes
+  precedence on the first push. Tags and deletions skip these checks.
 
 Run `bun run lefthook run pre-commit` to repeat the staged checks. Run applicable
 tests before publication. Coverage measurements are optional. GitHub API file
@@ -443,13 +562,13 @@ workflow does not run on pull requests, pushes, or merge groups. Configure
 the `stripe-ci` GitHub environment to allow only the main branch and set
 its secret `STRIPE_API_KEY` and variable `STRIPE_ACCOUNT_ID` (the `acct_`
 identifier). Use a separate CI sandbox. Give its restricted key permission
-to read the account and prices, authorize Stripe CLI sessions, and create
-and expire Checkout sessions. Configure only the shared monthly price from
-the [development price table](../development/local-development.md#optional-stripe-sandbox-with-aspire)
-in that sandbox.
+to read account, balance, products and prices, create missing products and
+prices, authorize Stripe CLI sessions, and create and expire Checkout sessions.
 
-The job checks the account and test key, obtains a webhook signing secret
-without printing it, and creates and expires one unpaid subscription Checkout
-session. It does not submit a payment or prove downstream webhook processing.
-For that, use the assembled Aspire stack. The workflow never checks out
-repository code or exposes the key to the regular test jobs.
+The workflow checks out the seeder and [shared development catalog](../../tools/stripe/catalog.json)
+from main with read-only repository access. It checks the CI account ID and
+test mode before writing, provisions all three prices, and reuses them on
+later runs. It verifies listener authorization and creates and expires one
+unpaid subscription Checkout session for the shared plan. It never submits
+a payment. Use the assembled [Aspire stack](../development/local-development.md#optional-stripe-sandbox-with-aspire)
+to verify webhook processing. Regular test jobs receive no Stripe key.

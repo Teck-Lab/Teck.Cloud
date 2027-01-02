@@ -31,9 +31,13 @@ Read only the contracts for the area being changed:
 - Preserve correlated trace/span logs across transport boundaries. Use shared
   OTLP/Serilog composition and application masking; never log secrets or use
   tenant/request/trace IDs as metric labels. Alloy is additional redaction.
-- Keep [validation responses](../../../docs/development/validation.md#http-requests) consistent
-  across hosts. SharedKernel formats public errors, services own business codes
-  and YARP forwards the result.
+- Keep [validation and public problem responses](../../../docs/development/validation.md#http-requests)
+  consistent across hosts. SharedKernel owns the opt-in metadata-selected HTTP
+  status-page and exception branches plus public validation formatting; services
+  own frozen codes, field mapping and dependency classification, and YARP forwards
+  the result. Broker failures distinguish permanent validation/tenant-scope
+  failures from typed transient dependency failures with bounded policies and an
+  explicit durable dead-letter destination.
 - Keep required readiness dependencies enabled, database checks provider-dependent,
   liveness independent of external outages and diagnostics internal/sanitized.
 - Runtime Redis uses Sentinel. Output caching is explicit and policy-scoped; do
@@ -44,3 +48,7 @@ Read only the contracts for the area being changed:
 For signed assurance and freshness on administrative operations, read
 [identity MFA](../../../docs/identity/mfa.md). Do not substitute token issuance time
 for original authentication time or combine claims from separate identities.
+
+Follow [database migrations](../../../docs/development/database-migrations.md).
+Scaffold from the write context. Never edit EF output or add migration SQL.
+Wolverine provisions its storage during `--migrate`. Keep DDL out of normal startup.

@@ -147,6 +147,35 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         var staffMalformed = await http.GetAsync(malformed, staff, ct).ConfigureAwait(true);
         staffMalformed.Status.ShouldBe(HttpStatusCode.BadRequest);
         staffMalformed.Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
+        const string malformedCatalog = "/v1/admin/commerce/tenants/not-a-uuid/catalog";
+        var staffMalformedCatalog = await http.GetAsync(malformedCatalog, staff, ct).ConfigureAwait(true);
+        staffMalformedCatalog.Status.ShouldBe(HttpStatusCode.BadRequest);
+        staffMalformedCatalog.Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
+    }
+
+    /// <summary>Routed v1 denials use Problem Details for accepted version casing while unknown paths stay ordinary 404s.</summary>
+    /// <returns>The routed Problem Details assertions.</returns>
+    [Fact]
+    public async Task RoutedV1DenialsUseProblemDetailsAcrossVersionCasing_Orders()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var harness = shared.Harness;
+        using var http = harness.Http();
+        var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
+
+        var unauthenticated = await http.SendAsync(HttpMethod.Get, "/V1/commerce/catalog", token: null, body: null, ct).ConfigureAwait(true);
+        unauthenticated.Status.ShouldBe(HttpStatusCode.Unauthorized, unauthenticated.Body);
+        unauthenticated.MediaType.ShouldBe("application/problem+json");
+        unauthenticated.Code().ShouldBe(CommerceErrorCodes.Unauthenticated);
+
+        var malformed = await http.GetAsync("/V1/admin/commerce/tenants/not-a-uuid/catalog", staff, ct).ConfigureAwait(true);
+        malformed.Status.ShouldBe(HttpStatusCode.BadRequest, malformed.Body);
+        malformed.MediaType.ShouldBe("application/problem+json");
+        malformed.Code().ShouldBe(CommerceErrorCodes.InvalidRequest);
+
+        var unknown = await http.SendAsync(HttpMethod.Get, "/v1/commerce/not-a-route", token: null, body: null, ct).ConfigureAwait(true);
+        unknown.Status.ShouldBe(HttpStatusCode.NotFound);
+        unknown.MediaType.ShouldNotBe("application/problem+json", StringComparer.Ordinal);
     }
 
     /// <summary>A real, successfully exchanged roleless staff token is rejected before Orders business work.</summary>
@@ -168,8 +197,9 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         await AssertForeignCredentialAsync(harness, checkout, roleless, ct).ConfigureAwait(true);
     }
 
+#pragma warning disable MA0051 // The ingress-only denial and positive staff control share one scenario.
     /// <summary>Gateway grants alone cannot authorize any delegated staff operation, even before tenant binding.</summary>
-    /// <returns>The four denied operations and their authorized controls.</returns>
+    /// <returns>The five denied operations and their authorized controls.</returns>
     [Fact]
     public async Task IngressOnlyStaffIsDeniedBeforeTenantBindingAtOrders()
     {
@@ -186,6 +216,7 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         var ingress = await keycloak.StaffTokenIngressOnlyAsync(ct).ConfigureAwait(true);
         var delegated = await OrdersFlow.AdminOrdersTokenAsync(keycloak, ingress, ct).ConfigureAwait(true);
         AssertIngressOnlyProfile(ingress, delegated);
+        var wrongResource = await harness.AdminTokenAsync(keycloak.StaffWrongResource, ct).ConfigureAwait(true);
         var staff = await harness.AdminTokenAsync(keycloak.StaffFull, ct).ConfigureAwait(true);
         var detail = OrdersFlow.AdminPath(keycloak.TenantOneId, checkout.OrderId);
         var list = detail[..detail.LastIndexOf('/', StringComparison.Ordinal)];
@@ -193,6 +224,22 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         const string malformed = "/v1/admin/commerce/tenants/not-a-uuid/orders";
         await AssertDeniedBeforeBindingAsync(target, malformed, body: null, ct).ConfigureAwait(true);
         (await http.GetAsync(malformed, staff, ct).ConfigureAwait(true)).Status.ShouldBe(HttpStatusCode.BadRequest);
+        const string malformedCatalog = "/v1/admin/commerce/tenants/not-a-uuid/catalog";
+        (await http.GetAsync(malformedCatalog, staff, ct).ConfigureAwait(true)).Status.ShouldBe(HttpStatusCode.BadRequest);
+        var (umaDenied, umaWork) = await harness.Store.ObserveHttpAsync(http, wrongResource, detail, body: null, ct).ConfigureAwait(true);
+        umaDenied.Status.ShouldBe(HttpStatusCode.Forbidden, umaDenied.Body);
+        umaDenied.Code().ShouldBe(CommerceErrorCodes.Forbidden);
+        umaWork.DirectoryCalls.ShouldBe(0);
+        umaWork.Commands.ShouldBeEmpty();
+        var catalogPath = AdminCatalogPath(keycloak.TenantOneId);
+        var deniedCatalog = await http.GetAsync(catalogPath, target.IngressOnly, ct).ConfigureAwait(true);
+        deniedCatalog.Status.ShouldBe(HttpStatusCode.Forbidden, deniedCatalog.Body);
+        deniedCatalog.Body.ShouldNotContain(CommerceTestConfiguration.SharedOfferId);
+        var allowedCatalog = await http.GetAsync(catalogPath, staff, ct).ConfigureAwait(true);
+        allowedCatalog.Status.ShouldBe(HttpStatusCode.OK, allowedCatalog.Body);
+        var catalogOffers = allowedCatalog.Json()["offers"]!.AsArray();
+        catalogOffers.ShouldContain(offer => string.Equals((string?)offer!["offerId"], CommerceTestConfiguration.SharedOfferId, StringComparison.Ordinal)
+            && string.Equals((string?)offer["productFamilyId"], CommerceTestConfiguration.FixtureProductFamilyId, StringComparison.Ordinal));
         var page = await AssertAdminOperationAsync(target, list, body: null, ct).ConfigureAwait(true);
         page["items"]!.AsArray().ShouldContain(item => item!["orderId"]!.GetValue<Guid>() == checkout.OrderId);
         var order = await AssertAdminOperationAsync(target, detail, body: null, ct).ConfigureAwait(true);
@@ -216,6 +263,7 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         var recorded = await AssertAdminOperationAsync(target, detail + "/placement-evidence", evidence, ct).ConfigureAwait(true);
         recorded["fulfillment"]!["evidenceReference"]!.GetValue<string>().ShouldBe("staff-placement");
     }
+#pragma warning restore MA0051
 
     /// <summary>Independently signed second-realm identities cannot access Orders HTTP or RPC.</summary>
     /// <returns>The foreign-issuer denial matrix.</returns>
@@ -274,6 +322,9 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
             await harness.RestartOrdersWithReadConnectionAsync(connection: null, restore.Token).ConfigureAwait(true);
         }
     }
+
+    private static string AdminCatalogPath(Guid tenant) =>
+        "/v1/admin/commerce/tenants/" + tenant.ToString("D") + "/catalog";
 
     private static OrdersV2.CheckCurrentEntitlementRequest EntitlementRequest(Guid tenant, Checkout checkout, uint revision) => new()
     {
@@ -402,7 +453,12 @@ public sealed class OrdersAuthorityTests(CommerceKeycloakFixture keycloak, Order
         var detail = OrdersFlow.AdminPath(keycloak.TenantOneId, orderId);
         var list = detail[..detail.LastIndexOf('/', StringComparison.Ordinal)];
         (HttpMethod Method, string Path)[] operations = [(HttpMethod.Get, list), (HttpMethod.Get, detail),
-            (HttpMethod.Post, detail + "/decision"), (HttpMethod.Post, detail + "/placement-evidence"),];
+            (HttpMethod.Post, detail + "/decision"), (HttpMethod.Post, detail + "/placement-evidence"),
+            (HttpMethod.Get, AdminCatalogPath(keycloak.TenantOneId)),
+            (HttpMethod.Get, "/v1/admin/commerce/organizations?name=Commerce"),
+            (HttpMethod.Get, "/v1/admin/commerce/order-lookup/" + orderId.ToString("D")),
+            (HttpMethod.Get, "/v1/admin/commerce/order-work-queue"),
+            (HttpMethod.Get, "/v1/admin/commerce/tenants/" + keycloak.TenantOneId.ToString("D") + "/workspace"),];
         foreach (var (method, path) in operations)
         {
             var denied = await http.SendAsync(method, path, token, new JsonObject(), ct).ConfigureAwait(false);

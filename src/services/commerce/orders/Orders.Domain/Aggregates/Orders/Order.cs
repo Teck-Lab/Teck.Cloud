@@ -35,6 +35,9 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     /// <summary>Gets the immutable catalog offer id.</summary>
     public string OfferId { get; private set; } = string.Empty;
 
+    /// <summary>Gets the immutable product family captured with the checkout selection.</summary>
+    public string? ProductFamilyId { get; private set; }
+
     /// <summary>Gets the immutable database tier.</summary>
     public Tier Tier { get; private set; }
 
@@ -250,10 +253,13 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
     /// <param name="subscriptionId">The subscription id.</param>
     /// <param name="selection">The canonical selection.</param>
     /// <param name="tier">The effective tier.</param>
+    /// <param name="productFamilyId">The validated product family resolved by the catalog.</param>
     /// <param name="total">The server-priced snapshot total.</param>
     /// <param name="catalogPriceSnapshot">The immutable serialized catalog price request.</param>
     /// <param name="now">The current UTC instant.</param>
     /// <returns>The new order.</returns>
+    /// <exception cref="ArgumentException">A required creation fact is blank.</exception>
+    /// <exception cref="ArgumentNullException">The validated total or family is missing.</exception>
     public static Order Create(
         string tenantId,
         string subjectId,
@@ -261,6 +267,7 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         Guid subscriptionId,
         BasketSelection selection,
         Tier tier,
+        ProductFamilyId productFamilyId,
         Money total,
         string catalogPriceSnapshot,
         DateTimeOffset now)
@@ -269,6 +276,9 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
         ArgumentException.ThrowIfNullOrWhiteSpace(subjectId);
         ArgumentException.ThrowIfNullOrWhiteSpace(catalogPriceSnapshot);
         ArgumentNullException.ThrowIfNull(selection);
+        ArgumentNullException.ThrowIfNull(productFamilyId);
+        ArgumentNullException.ThrowIfNull(total);
+
         var order = new Order
         {
             Id = orderId,
@@ -276,6 +286,7 @@ public sealed class Order : BaseEntity<Guid>, IAggregateRoot, ITenantScoped
             SubjectId = subjectId,
             SubscriptionId = subscriptionId,
             OfferId = selection.OfferId,
+            ProductFamilyId = productFamilyId.Value,
             Tier = tier,
             AddOnCodesCsv = selection.EncodeAddOnCodes(),
             TotalAmountMinor = total.AmountMinor,

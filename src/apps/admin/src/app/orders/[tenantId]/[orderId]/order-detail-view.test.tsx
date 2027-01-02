@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import {
   EVIDENCE_REFERENCE,
   makeAdminOrder,
@@ -239,6 +239,82 @@ describe("OrderDetailView", () => {
     expect(text).not.toMatch(/force[- ]?(paid|ready)/i);
   });
 
+  it("preserves validated return context when detail loading fails", () => {
+    const queueReturn = "/orders/queue?status=paid_not_ready&minAgeHours=24";
+    render(
+      <OrderDetailView
+        result={{ kind: "unavailable" }}
+        actions={actions}
+        returnHref={queueReturn}
+      />,
+    );
+    expect(screen.getByRole("link", { name: "Back to work queue" }).getAttribute("href")).toBe(
+      queueReturn,
+    );
+    cleanup();
+
+    const lookupReturn = `/orders?orderId=${ORDER_ID}`;
+    render(
+      <OrderDetailView
+        result={{ kind: "forbidden" }}
+        actions={actions}
+        returnHref={lookupReturn}
+      />,
+    );
+    expect(screen.getByRole("link", { name: "Back to lookup" }).getAttribute("href")).toBe(
+      lookupReturn,
+    );
+    cleanup();
+
+    const workspaceReturn = `/orders/${TENANT_ID}?return=${encodeURIComponent(lookupReturn)}`;
+    render(
+      <OrderDetailView
+        result={{ kind: "notFound" }}
+        actions={actions}
+        returnHref={workspaceReturn}
+      />,
+    );
+    expect(screen.getByRole("link", { name: "Back to workspace" }).getAttribute("href")).toBe(
+      workspaceReturn,
+    );
+  });
+
+  it("uses the same return context labels and destinations on a successful detail", () => {
+    const queueReturn = "/orders/queue?status=paid_not_ready&minAgeHours=24";
+    render(<OrderDetailView result={okResult()} actions={actions} returnHref={queueReturn} />);
+    expect(screen.getByRole("link", { name: "Back to work queue" }).getAttribute("href")).toBe(
+      queueReturn,
+    );
+    cleanup();
+
+    const lookupReturn = `/orders?orderId=${ORDER_ID}`;
+    render(<OrderDetailView result={okResult()} actions={actions} returnHref={lookupReturn} />);
+    expect(screen.getByRole("link", { name: "Back to lookup" }).getAttribute("href")).toBe(
+      lookupReturn,
+    );
+    expect(screen.queryByRole("link", { name: "Back to tenant orders" })).toBeNull();
+    cleanup();
+
+    const searchReturn = "/orders?name=Example&cursor=opaque";
+    render(<OrderDetailView result={okResult()} actions={actions} returnHref={searchReturn} />);
+    expect(screen.getByRole("link", { name: "Back to lookup" }).getAttribute("href")).toBe(
+      searchReturn,
+    );
+    cleanup();
+
+    const workspaceReturn = `/orders/${TENANT_ID}?return=${encodeURIComponent(lookupReturn)}`;
+    render(<OrderDetailView result={okResult()} actions={actions} returnHref={workspaceReturn} />);
+    expect(screen.getByRole("link", { name: "Back to workspace" }).getAttribute("href")).toBe(
+      workspaceReturn,
+    );
+    cleanup();
+
+    render(<OrderDetailView result={okResult()} actions={actions} />);
+    expect(screen.getByRole("link", { name: "Back to tenant orders" }).getAttribute("href")).toBe(
+      `/orders?tenantId=${TENANT_ID}`,
+    );
+  });
+
   it("never renders a license envelope or provider reference in a successful detail", () => {
     render(<OrderDetailView result={okResult()} actions={actions} />);
 
@@ -272,5 +348,68 @@ describe("OrderDetailView", () => {
     render(<MutationNotice state={state} />);
 
     expect(screen.getByText("Decision recorded.")).toBeDefined();
+  });
+
+  it("shows the saved product family and original offer in the purchase summary", () => {
+    render(
+      <OrderDetailView
+        result={okResult(
+          makeAdminOrder({
+            productFamilyId: "postgresql",
+            offerId: "postgres-dedicated-monthly",
+          }),
+        )}
+        actions={actions}
+      />,
+    );
+
+    const purchase = screen.getByRole("heading", { name: "Purchase" }).closest("article");
+    if (purchase === null) throw new Error("expected purchase summary");
+    expect(within(purchase).getByText("Product family")).toBeDefined();
+    expect(within(purchase).getByText("PostgreSQL")).toBeDefined();
+    expect(within(purchase).getByText("Original offer")).toBeDefined();
+    expect(within(purchase).getByText("postgres-dedicated-monthly")).toBeDefined();
+    expect(within(purchase).getByText("Dedicated")).toBeDefined();
+    expect(within(purchase).getByText("$35.00")).toBeDefined();
+    expect(within(purchase).queryByRole("button")).toBeNull();
+    expect(within(purchase).queryByRole("link")).toBeNull();
+  });
+
+  it("shows an opaque future family and localized unknown history without a catalog lookup", () => {
+    render(
+      <OrderDetailView
+        result={okResult(
+          makeAdminOrder({
+            productFamilyId: "future-db",
+            offerId: "opaque/offer-v2",
+          }),
+        )}
+        actions={actions}
+      />,
+    );
+
+    const purchase = screen.getByRole("heading", { name: "Purchase" }).closest("article");
+    if (purchase === null) throw new Error("expected purchase summary");
+    expect(within(purchase).getByText("future-db")).toBeDefined();
+    expect(within(purchase).getByText("opaque/offer-v2")).toBeDefined();
+    cleanup();
+
+    render(
+      <OrderDetailView
+        result={okResult(
+          makeAdminOrder({
+            productFamilyId: undefined,
+            offerId: undefined,
+          }),
+        )}
+        actions={actions}
+      />,
+      { locale: "da" },
+    );
+
+    const legacy = screen.getByRole("heading", { name: "Køb" }).closest("article");
+    if (legacy === null) throw new Error("expected purchase summary");
+    expect(within(legacy).getByText("Familie ikke registreret")).toBeDefined();
+    expect(within(legacy).getByText("Ikke registreret")).toBeDefined();
   });
 });

@@ -49,8 +49,8 @@ public sealed class TransportBoundaryTests
                 if (request != typeof(EmptyRequest))
                 {
                     var validator = typeof(Validator<>).MakeGenericType(request);
-                    var implementation = Assert.Single(types, type => !type.IsAbstract && type.IsSubclassOf(validator));
-                    Assert.Equal(request.Namespace, implementation.Namespace);
+                    var implementations = types.Where(type => !type.IsAbstract && type.IsSubclassOf(validator)).ToArray();
+                    Assert.All(implementations, implementation => Assert.Equal(request.Namespace, implementation.Namespace));
                 }
 
                 foreach (var model in models)

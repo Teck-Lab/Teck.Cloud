@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using Keycloak.AuthServices.Sdk.Kiota;
 using Keycloak.AuthServices.Sdk.Kiota.Admin;
@@ -37,7 +39,7 @@ public sealed class KeycloakTenantResponseTests
         using var adapter = new HttpClientRequestAdapter(new AnonymousAuthenticationProvider(), httpClient: http) { BaseUrl = "https://identity.test" };
         await using var services = CacheProvider();
         var store = CreateStore(adapter, services);
-        _ = await Should.ThrowAsync<InvalidOperationException>(() => store.GetAsync(TenantId, TestContext.Current.CancellationToken)).ConfigureAwait(true);
+        _ = await Should.ThrowAsync<TenantDirectoryUnavailableException>(() => store.GetAsync(TenantId, TestContext.Current.CancellationToken)).ConfigureAwait(true);
         handler.Body = Active;
         (await store.GetAsync(TenantId, TestContext.Current.CancellationToken).ConfigureAwait(true)).ShouldNotBeNull().Id.ShouldBe(TenantId);
         handler.Count.ShouldBe(2);
@@ -67,6 +69,47 @@ public sealed class KeycloakTenantResponseTests
         handler.Count.ShouldBe(1);
     }
 
+    /// <summary>Invalid cached metadata is reported as an unavailable directory rather than an application defect.</summary>
+    /// <param name="cachedText">The corrupt cached bytes.</param>
+    /// <returns>The verification task.</returns>
+    [Theory]
+    [InlineData("null")]
+    [InlineData("not-json")]
+    public async Task InvalidCachedMetadataIsReportedAsDirectoryUnavailable(string cachedText)
+    {
+        using var handler = new OrganizationHandler();
+        using var http = new HttpClient(handler);
+        using var adapter = new HttpClientRequestAdapter(new AnonymousAuthenticationProvider(), httpClient: http) { BaseUrl = "https://identity.test" };
+        await using var services = CacheProvider();
+        await services.GetRequiredService<IFusionCache>()
+            .SetAsync(CacheKey(), Encoding.UTF8.GetBytes(cachedText), token: TestContext.Current.CancellationToken)
+            .ConfigureAwait(true);
+        var store = CreateStore(adapter, services);
+        _ = await Should.ThrowAsync<TenantDirectoryUnavailableException>(() => store.GetAsync(TenantId, TestContext.Current.CancellationToken)).ConfigureAwait(true);
+        handler.Count.ShouldBe(0);
+    }
+
+    /// <summary>Repeated stale snapshots are reported as an unavailable directory after the bounded refresh attempts.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+    public async Task ExpiredRefreshIsReportedAsDirectoryUnavailable()
+    {
+        var clock = new AdjustableTimeProvider(DateTimeOffset.Parse("2026-12-29T00:00:00Z", CultureInfo.InvariantCulture));
+        using var handler = new OrganizationHandler { BeforeResponse = () => clock.Advance(TimeSpan.FromSeconds(6)) };
+        using var http = new HttpClient(handler);
+        using var adapter = new HttpClientRequestAdapter(new AnonymousAuthenticationProvider(), httpClient: http) { BaseUrl = "https://identity.test" };
+        await using var services = CacheProvider();
+        var store = CreateStore(adapter, services, clock);
+        _ = await Should.ThrowAsync<TenantDirectoryUnavailableException>(() => store.GetAsync(TenantId, TestContext.Current.CancellationToken)).ConfigureAwait(true);
+        handler.Count.ShouldBe(2);
+    }
+
+    private static string CacheKey()
+    {
+        var identity = new Uri("https://identity.test").AbsoluteUri + "\nteck\ntenant-reader";
+        return "keycloak-tenants:v1:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))) + ":" + TenantId;
+    }
+
     private static ServiceProvider CacheProvider()
     {
         var services = new ServiceCollection();
@@ -74,10 +117,11 @@ public sealed class KeycloakTenantResponseTests
         return services.BuildServiceProvider();
     }
 
-    private static KeycloakTenantStore CreateStore(HttpClientRequestAdapter adapter, IServiceProvider services) => new(
+    private static KeycloakTenantStore CreateStore(HttpClientRequestAdapter adapter, IServiceProvider services, TimeProvider? clock = null) => new(
         new KeycloakAdminApiClient(adapter),
         services.GetRequiredService<IFusionCache>(),
-        Options.Create(new KeycloakAdminClientOptions { AuthServerUrl = "https://identity.test", Realm = "teck", Resource = "tenant-reader" }));
+        Options.Create(new KeycloakAdminClientOptions { AuthServerUrl = "https://identity.test", Realm = "teck", Resource = "tenant-reader" }),
+        clock);
 
     private sealed class OrganizationHandler : HttpMessageHandler
     {
@@ -87,11 +131,23 @@ public sealed class KeycloakTenantResponseTests
 
         internal int Count { get; private set; }
 
+        internal Action? BeforeResponse { get; set; }
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Count++;
+            BeforeResponse?.Invoke();
             return Task.FromResult(new HttpResponseMessage(Status) { Content = new StringContent(Body, Encoding.UTF8, "application/json") });
         }
+    }
+
+    private sealed class AdjustableTimeProvider(DateTimeOffset start) : TimeProvider
+    {
+        private long _ticks = start.UtcDateTime.Ticks;
+
+        public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref _ticks), TimeSpan.Zero);
+
+        internal void Advance(TimeSpan by) => Interlocked.Add(ref _ticks, by.Ticks);
     }
 }

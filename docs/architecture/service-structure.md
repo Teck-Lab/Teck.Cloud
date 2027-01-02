@@ -62,7 +62,7 @@ src/services/<domain>/<service>/:
     Request.cs
     Response.cs
     Mapper.cs
-    Validator.cs
+    Validator.cs                  # Optional transport-only checks; omit when binding suffices
   Http/Common/                    # Requests, responses and mappers shared by HTTP slices
   Grpc/                           # Inbound synchronous service adapters
   Composition/                    # Transport settings, validation and wiring
@@ -165,9 +165,10 @@ Aggregate and value-object factories enforce their own invariants, including
 required values, maximum string lengths and valid quantities. Return ErrorOr<T>
 for expected creation or mutation failures, using stable domain error codes defined
 beside the owning aggregate (for example, OrderErrors.NameTooLong). A factory
-must reject an overlong name before constructing the value or aggregate; request
-and handler validators may give earlier feedback, but they do not own or replace
-the Domain invariant. Guard constructors so callers cannot bypass the factory.
+must reject an overlong name before constructing the value or aggregate;
+Application input validators may give earlier feedback, but they do not own or
+replace the Domain invariant. Guard constructors so callers cannot bypass the
+factory.
 Application owns orchestration errors such as a requested ID not being found or a
 downstream capability being unavailable. Host maps the full ErrorOr result to
 transport status; it does not define business errors. This is the chosen Teck.Cloud
@@ -210,7 +211,12 @@ Endpoint -> Application command/query -> handler -> domain/persistence -> respon
 - Put use-case requests, commands/queries, validators and handlers together in
   Application/<Capability>/Features/<UseCase>/V<n>. Responses and mappings belong to
   the capability. An HTTP-only binding contract, if needed, must be distinguished
-  explicitly from the use-case contract rather than duplicating business validation.
+  explicitly from the use-case contract. Host validators, when a transport shape
+  cannot be expressed by binding, stay transport-only; deterministic value rules
+  live with the Application message. External-event consumer validators live in
+  the consuming capability's EventHandlers/IntegrationEvents area. Follow
+  [validation boundaries](../development/validation.md) and do not duplicate rules
+  or tenant authority.
 - Wolverine handlers use its supported method conventions; do not introduce a second
   mediator framework. Keep domain events distinct from public integration events.
 - Keep Program.cs as composition. Host binds and validates typed options; handlers
@@ -236,7 +242,12 @@ with FastEndpoints `Version(...)` and the shared `{version}` route template.
 Use FastEndpoints for private HTTP handlers and webhooks as well. Endpoint classes own
 HTTP binding and response mapping; Wolverine handlers own application behavior.
 Use Wolverine for CQRS rather than adding FastEndpoints' command/event bus as a
-second dispatch mechanism.
+second dispatch mechanism. Eligible public HTTP operations opt into the shared
+metadata-selected Problem Details chain; Application validators own
+deterministic message rules while Host validators retain only transport checks.
+See [validation boundaries](../development/validation.md) and the
+[Orders public problem contract](../../src/services/commerce/orders/Orders.Host/Http/OrdersPublicProblemContract.cs)
+as the pilot.
 
 Command/query handlers return typed success/error results (retain ErrorOr<T> when
 porting the existing convention). Expected validation, not-found and conflict
@@ -253,9 +264,20 @@ For generated DI registration, use ServiceScan.SourceGenerator with explicit
 assembly/type filters and lifetimes. Use its supported
 GenerateServiceRegistrations and ScanForTypes APIs; the legacy [ServiceScan]
 examples are not the supported pattern. Central version declarations alone do not
-install or activate the generator. Verify generated registrations and scoped
-context/unit-of-work ownership in the consuming service. Keep FastEndpoints and
-Wolverine validator discovery with their [respective pipelines](../development/validation.md).
+install or activate the generator: the emitting project needs its own
+PackageReference. Orders is the pilot and the service template mirrors it:
+`OrdersHost.AddOrdersServices` calls `AddOrdersApplication` and
+`AddOrdersInfrastructure`, which invoke generated registrations for conventional
+application helpers and infrastructure stores. Keep configured options and the
+validated catalog snapshot, connection-specific contexts and data source,
+explicitly routed repositories, configured factories, decorators and
+hosted/provider wiring manual where they need composition knowledge. Preserve
+one registration per contract and lifetime; do not register an interface and
+concrete implementation separately when two instances would result. Verify
+generated registrations and scoped context/unit-of-work ownership through the
+consuming host with real scopes. Keep FastEndpoints and Wolverine validator and
+handler discovery with their [respective pipelines](../development/validation.md);
+ServiceScan must not register endpoints, validators or handlers.
 
 For FastEndpoints HTTP services, enable `GenerateSerializerContexts` in the Host
 project. Follow [Orders.Host](../../src/services/commerce/orders/Orders.Host/Orders.Host.csproj).
@@ -280,7 +302,12 @@ Register the supported release groups once per service, for example
 Each group generates a separate document, such as `/openapi/inventory-v3.json`.
 FastEndpoints selects the latest version of each route up to the group's major
 version. Keep older endpoint classes for releases that still need them.
-Register only the intended documents in the [gateway catalogue](../../contracts/commerce/http/v1/edge-and-service-http.md#9-api-catalogue).
+For Orders, use `Group<AdminCommerceGroup>()` or `Group<CustomerCommerceGroup>()`
+with a relative route. The group supplies the versioned prefix and FastEndpoints
+audience tag. Keep endpoint authorization explicit. The private document index
+lists nonempty releases by audience. Each [gateway catalogue](../../contracts/commerce/http/v1/edge-and-service-http.md#9-api-catalogue)
+discovers those releases from its trusted clusters. Adding an operation or a
+release needs no gateway changes.
 Licensing generates a document with empty paths because it has no business HTTP
 routes. Keep the checked-in [v1 client contracts](../../contracts/commerce/README.md)
 as compatibility and client-generation inputs. Never serve them as runtime documents.
@@ -514,6 +541,9 @@ References:
 
 ## Migrations, hosting and deployment
 
+Follow [database migrations](../development/database-migrations.md) for EF scaffolding,
+Wolverine resource provisioning and upgrade verification.
+
 Retain the same Host image with a bounded --migrate mode, with generated EF
 migrations under Infrastructure/Database/Migrations and the write context as migration target.
 The normal server mode and migration mode use the same candidate version. Migration
@@ -557,8 +587,13 @@ proves that these rules reject compiled bad fixtures. A stateful service archite
 test loads its Domain, Application, Infrastructure and Host assemblies with ArchLoader,
 then calls SharedArchitectureRules.AssertAll(architecture, domainAssembly,
 applicationAssembly, infrastructureAssembly, hostAssembly, domainNamespace,
-applicationNamespace). No service-specific rule runs until that service and its
-test suite exist; runtime behavior still requires integration evidence.
+applicationNamespace) and ServiceLayerRules.EndpointsShouldNotDependOnRepositories
+for the Host assembly. A service with external-event validators sets the
+generated ServiceArchitectureTests ExternalEventConsumerNamespace constant to
+its consuming capability's EventHandlers/IntegrationEvents namespace and passes
+it as the optional external consumer area. No service-specific rule runs until
+that service and its test suite exist; runtime behavior still requires
+integration evidence.
 
 The only service layout exception is a service-root service-layout.json whose full
 contents are exactly {"kind":"stateless-worker"}. It requires Application,

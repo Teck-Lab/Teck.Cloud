@@ -1,7 +1,22 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json.Nodes;
 using Commerce.IntegrationTests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Npgsql;
+using SharedKernel.Core.MultiTenancy;
+using SharedKernel.Persistence.Database;
 using Shouldly;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Billing;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Features.GetCustomerOrder.V1;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
+using Teck.Cloud.Commerce.Orders.Application.Orders.ReadModels;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Responses;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Settings;
+using Teck.Cloud.Commerce.Orders.Domain.Common;
+using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
 using Xunit;
 
 namespace Commerce.IntegrationTests.Tests;
@@ -11,10 +26,78 @@ namespace Commerce.IntegrationTests.Tests;
 public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixture postgres) : IClassFixture<CommercePostgresFixture>
 {
     private const string Custom = "regional_orders";
-    private const string Rejected = "messaging catalog";
-    private const string OrdersBusinessMigration = "20261209030000_RestoreProvableNoDispatchCheckout";
+    private const string MigrationTenant = "migration-tenant";
+    private const string MigrationSubject = "migration-subject";
+    private const string OldOrderColumns =
+        "\"Id\", \"AddOnCodesCsv\", \"AppliedDesiredRevision\", \"ApprovalActorId\", \"ApprovalOccurredAt\", " +
+        "\"ApprovalReason\", \"ApprovalStatus\", \"CatalogPriceSnapshot\", \"CheckoutCreateAttempts\", " +
+        "\"CheckoutCreateDeadline\", \"CheckoutCreateForbiddenAt\", \"CheckoutExpiresAt\", " +
+        "\"CheckoutLastErrorCategory\", \"CheckoutLeaseToken\", \"CheckoutLeaseUntil\", \"CheckoutLookupOnlyAt\", " +
+        "\"CheckoutProviderMode\", \"CheckoutProviderSessionId\", \"CheckoutRecoveryCursor\", " +
+        "\"CheckoutRecoverySessionId\", \"CheckoutRecoverySubscriptionId\", \"CheckoutRecoveryWindowEnd\", " +
+        "\"CheckoutRecoveryWindowStart\", \"CheckoutRequestedAt\", \"CheckoutSessionBoundAt\", \"CheckoutUrl\", " +
+        "\"CreatedAt\", \"CreatedBy\", \"Currency\", \"DeletedBy\", \"DeletedOn\", \"DesiredAddOnCodesCsv\", " +
+        "\"DesiredEnabled\", \"DesiredNotAfter\", \"DesiredRevision\", \"DesiredTier\", \"DesiredUpdatedAt\", " +
+        "\"EvidencePlacementId\", \"EvidenceRecordedAt\", \"EvidenceReference\", \"EvidenceRevision\", " +
+        "\"FulfillmentStatus\", \"IsDeleted\", \"LastCheckoutAttemptAt\", \"LicenseExpiresAt\", \"LicenseKeyId\", " +
+        "\"LicenseRevision\", \"LicenseState\", \"OfferId\", \"PaidThrough\", \"PaymentFenceVersion\", " +
+        "\"PaymentObservedAt\", \"PaymentStatus\", \"PaymentVerifiedAt\", \"ProofEvidenceRevision\", " +
+        "\"ProofFailureCode\", \"ProofObservedAt\", \"ProofPlacementId\", \"ProviderAccountId\", " +
+        "\"ProviderChargeId\", \"ProviderIdempotencyKey\", \"ProviderInvoiceId\", \"ProviderMode\", " +
+        "\"ProviderPaymentIntentId\", \"ProviderSubscriptionId\", \"Revision\", \"SortKey\", \"SubjectId\", " +
+        "\"SubscriptionId\", \"TenantId\", \"Tier\", \"TotalAmountMinor\", \"UpdatedBy\", \"UpdatedOn\", " +
+        "\"VerifiedPriceKey\", \"VerifiedPriceSnapshot\"";
 
-    /// <summary>Fresh stores exactly match the frozen catalog and stay bound across reruns.</summary>
+    private const string OldOrderValues =
+        "$1, '', 0, NULL, NULL, " +
+        "NULL, 0, $11, 0, " +
+        "NULL, NULL, NULL, " +
+        "NULL, NULL, NULL, NULL, " +
+        "NULL, NULL, NULL, " +
+        "NULL, NULL, NULL, " +
+        "NULL, $2, NULL, NULL, " +
+        "$2, NULL, 'USD', NULL, NULL, '', " +
+        "FALSE, NULL, 0, $3, NULL, " +
+        "NULL, NULL, NULL, 0, " +
+        "0, FALSE, NULL, NULL, NULL, " +
+        "NULL, 0, $4, NULL, 0, " +
+        "NULL, 0, NULL, 0, " +
+        "NULL, NULL, NULL, NULL, " +
+        "NULL, $5, NULL, NULL, " +
+        "NULL, NULL, 1, $6, $7, " +
+        "$8, $9, $3, $10, NULL, NULL, " +
+        "NULL, $12";
+
+    private const string OldOrderInsert = "INSERT INTO orders.\"Orders\" (" + OldOrderColumns + ") VALUES (" + OldOrderValues + ");";
+
+    private const string OldOrderUpdate =
+        "UPDATE orders.\"Orders\" SET \"UpdatedOn\" = $2, \"UpdatedBy\" = 'old-writer', \"Revision\" = 2, " +
+        "\"ApprovalStatus\" = 1, \"ApprovalActorId\" = 'old-writer', \"ApprovalReason\" = 'old-shape-update', " +
+        "\"ApprovalOccurredAt\" = $3 WHERE \"Id\" = $1 AND \"TenantId\" = 'migration-tenant' AND \"Revision\" = 1 " +
+        "AND \"CheckoutLeaseToken\" IS NULL AND \"PaymentFenceVersion\" = 0 AND \"PaymentObservedAt\" IS NULL";
+
+    private const string CaptureOrderFamily =
+        "UPDATE orders.\"Orders\" SET \"ProductFamilyId\" = $1 WHERE \"Id\" = $2 AND \"TenantId\" = 'migration-tenant' AND \"Revision\" = 1";
+
+    /// <summary>The fresh Orders baseline rejects overlong values without truncation.</summary>
+    /// <returns>The verification task.</returns>
+    [Fact]
+    public async Task OrdersRejectsOverlongValuesWithoutTruncation()
+    {
+        using var deadline = Deadline();
+        var database = await CreateAsync(orders: true, schema: null, deadline.Token).ConfigureAwait(true);
+        await using var lifetime = database.ConfigureAwait(true);
+        await database.MigrateAsync().ConfigureAwait(true);
+        await database.SeedBusinessAsync().ConfigureAwait(true);
+        var before = (await database.BusinessRowsAsync().ConfigureAwait(true)).ShouldNotBeNull();
+        var error = await Should.ThrowAsync<PostgresException>(() => database.ExecuteAsync(static sql => sql.CommandText =
+            """UPDATE orders."Baskets" SET "SubjectId" = repeat('x', 129)""")).ConfigureAwait(true);
+        error.SqlState.ShouldBe(PostgresErrorCodes.StringDataRightTruncation);
+        (await database.BusinessRowsAsync().ConfigureAwait(true)).ShouldBe(before);
+        await AssertNoOpAsync(database).ConfigureAwait(true);
+    }
+
+    /// <summary>Fresh stores use the configured schema and stay bound across reruns.</summary>
     /// <param name="orders">Whether to use Orders instead of Licensing.</param>
     /// <param name="schema">Optional Orders schema override.</param>
     /// <returns>The verification task.</returns>
@@ -39,19 +122,6 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         (await Db.TextAsync(read, CommerceMessagingStoreSql.CatalogSnapshot, deadline.Token).ConfigureAwait(true)).ShouldBe(readBefore);
         (await Db.TextAsync(standby, CommerceMessagingStoreSql.CatalogSnapshot, deadline.Token).ConfigureAwait(true)).ShouldBe(standbyBefore);
         (await database.CatalogAsync("reference").ConfigureAwait(true)).ShouldBe(unrelated);
-        if (schema is not null)
-        {
-            using var retarget = database.Start("migration-retarget", schema: null);
-            await retarget.ExpectExitAsync(Rejected, deadline.Token).ConfigureAwait(true);
-            (await database.CatalogAsync("orders_messaging").ConfigureAwait(true)).ShouldBeNull();
-            await database.AssertCurrentAsync().ConfigureAwait(true);
-        }
-
-        var history = await database.HistoryAsync().ConfigureAwait(true);
-        await database.ExecuteAsync(static sql => sql.CommandText = "COMMENT ON COLUMN wolverine_incoming_envelopes.group_id IS 'wrong-owner'").ConfigureAwait(true);
-        await database.MigrateAsync(Rejected).ConfigureAwait(true);
-        (await database.MarkerAsync(database.Schema).ConfigureAwait(true)).ShouldBe("wrong-owner");
-        (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history);
     }
 
     /// <summary>Invalid explicit targets must not silently provision the default or run business migrations.</summary>
@@ -73,7 +143,6 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         (await database.HistoryTableAsync().ConfigureAwait(true)).ShouldBeNull();
         (await database.BusinessSchemaAsync().ConfigureAwait(true)).ShouldBeNull();
         (await database.CatalogAsync(database.Schema).ConfigureAwait(true)).ShouldBeNull();
-        (await database.MarkerAsync(database.Schema).ConfigureAwait(true)).ShouldBeNull();
     }
 
     /// <summary>The migration process uses the runtime's file locations and setting precedence.</summary>
@@ -116,13 +185,11 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
 
     /// <summary>Existing business history stays in its schema even when public is first in search_path.</summary>
     /// <param name="orders">Whether to use Orders instead of Licensing.</param>
-    /// <param name="pending">Whether one real Orders EF migration still needs its history row applied.</param>
     /// <returns>The verification task.</returns>
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    public async Task VisibleHistoryRemainsInTheBusinessSchema(bool orders, bool pending)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task VisibleHistoryRemainsInTheBusinessSchema(bool orders)
     {
         using var deadline = Deadline();
         var database = await CreateAsync(orders, schema: null, deadline.Token).ConfigureAwait(true);
@@ -131,17 +198,6 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         await database.MoveHistoryAndSeedBusinessAsync().ConfigureAwait(true);
         var history = await database.HistoryAsync(database.Owner).ConfigureAwait(true);
         _ = history.ShouldNotBeNull();
-        if (pending)
-        {
-            await database.ExecuteAsync(static sql =>
-            {
-                sql.CommandText = "DELETE FROM orders.\"__EFMigrationsHistory\" WHERE \"MigrationId\"=$1";
-                _ = sql.Parameters.AddWithValue(OrdersBusinessMigration);
-            }).ConfigureAwait(true);
-            var pendingHistory = await database.HistoryAsync(database.Owner).ConfigureAwait(true);
-            pendingHistory.ShouldNotBeNull().ShouldNotContain(OrdersBusinessMigration);
-        }
-
         var business = await database.BusinessRowsAsync().ConfigureAwait(true);
         business.ShouldNotBeNullOrEmpty();
         var rows = await database.RowsAsync(database.Schema).ConfigureAwait(true);
@@ -149,7 +205,7 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         await database.MigrateAsync(searchPath: searchPath).ConfigureAwait(true);
         await AssertNoOpAsync(database, database.Owner, searchPath).ConfigureAwait(true);
         (await database.HistoryTableAsync().ConfigureAwait(true)).ShouldBeNull();
-        (await database.HistoryAsync(database.Owner).ConfigureAwait(true)).ShouldBe(history + "," + database.HistoryEntry);
+        (await database.HistoryAsync(database.Owner).ConfigureAwait(true)).ShouldBe(history);
         (await database.BusinessRowsAsync().ConfigureAwait(true)).ShouldBe(business);
         (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(rows);
     }
@@ -182,7 +238,6 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
             duplicate ? "Multiple __EFMigrationsHistory tables" : "outside the connection's effective search_path",
             searchPath: duplicate ? "public," + database.Owner : "public").ConfigureAwait(true);
         (await database.SnapshotAsync().ConfigureAwait(true)).ShouldBe(snapshot);
-        (await database.MarkerAsync(database.Schema).ConfigureAwait(true)).ShouldBeNull();
         (await database.BusinessRowsAsync().ConfigureAwait(true)).ShouldBe(business);
         (await database.HistoryAsync(database.Owner).ConfigureAwait(true)).ShouldBe(history);
         (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(rows);
@@ -196,88 +251,42 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         }
     }
 
-    /// <summary>A swapped primary rejects the other service even when only its messaging marker identifies the owner.</summary>
-    /// <param name="orders">Whether Orders owns the populated primary.</param>
-    /// <param name="current">Whether the populated store has already expanded.</param>
-    /// <param name="markerOnly">Whether to remove EF history before launching the other service.</param>
+    /// <summary>Tables in unrelated schemas do not identify the database owner.</summary>
+    /// <param name="orders">Whether to migrate Orders.</param>
     /// <returns>The verification task.</returns>
     [Theory]
-    [InlineData(true, false, false)]
-    [InlineData(false, false, false)]
-    [InlineData(true, true, false)]
-    [InlineData(false, true, false)]
-    [InlineData(true, true, true)]
-    [InlineData(false, true, true)]
-    public async Task SwappedPrimaryRejectsBeforeWrites(bool orders, bool current, bool markerOnly)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnrelatedMessagingTablesDoNotBlockMigration(bool orders)
     {
         using var deadline = Deadline();
         var database = await CreateAsync(orders, schema: null, deadline.Token).ConfigureAwait(true);
         await using var lifetime = database.ConfigureAwait(true);
-        await database.SeedPriorAsync().ConfigureAwait(true);
-        await database.SeedBusinessAsync().ConfigureAwait(true);
-        if (current)
-        {
-            await database.MigrateAsync().ConfigureAwait(true);
-            await database.AssertCurrentAsync().ConfigureAwait(true);
-        }
-
-        if (markerOnly)
-        {
-            await database.ExecuteAsync(static sql => sql.CommandText = "DROP TABLE public.\"__EFMigrationsHistory\"").ConfigureAwait(true);
-        }
-
-        var requester = orders ? "licensing" : "orders";
-        var target = orders ? "licensing_messages" : "orders_messaging";
-        var initial = orders ? "20261127000000_InitialOrders" : "20261127120000_InitialLicensing";
-        var snapshot = await database.SnapshotAsync().ConfigureAwait(true);
-        var catalog = await database.CatalogAsync(database.Schema).ConfigureAwait(true);
-        catalog.ShouldNotBeNullOrEmpty();
-        var marker = await database.MarkerAsync(database.Schema).ConfigureAwait(true);
-        marker.ShouldBe(current ? $"teck.cloud.messaging-schema:{database.Owner}:{database.MigrationId}:{database.Schema}" : null);
-        var history = markerOnly ? null : await database.HistoryAsync().ConfigureAwait(true);
-        var rows = await database.RowsAsync(database.Schema).ConfigureAwait(true);
-        var business = await database.BusinessRowsAsync().ConfigureAwait(true);
-        business.ShouldNotBeNullOrEmpty();
-
-        using var process = database.StartSibling();
-        await process.ExpectExitAsync(markerOnly ? Rejected : $"'{initial}' is not owned by service '{requester}'", deadline.Token).ConfigureAwait(true);
-        (await database.SnapshotAsync().ConfigureAwait(true)).ShouldBe(snapshot);
-        (await database.SchemaAsync(requester).ConfigureAwait(true)).ShouldBeNull();
-        (await database.SchemaAsync(target).ConfigureAwait(true)).ShouldBeNull();
-        (await database.CatalogAsync(target).ConfigureAwait(true)).ShouldBeNull();
-        (await database.CatalogAsync(database.Schema).ConfigureAwait(true)).ShouldBe(catalog);
-        (await database.MarkerAsync(database.Schema).ConfigureAwait(true)).ShouldBe(marker);
-        (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(rows);
-        (await database.BusinessRowsAsync().ConfigureAwait(true)).ShouldBe(business);
-        if (markerOnly)
-        {
-            snapshot.ShouldNotBeNull().ShouldNotContain("__EFMigrationsHistory");
-            (await database.HistoryTableAsync().ConfigureAwait(true)).ShouldBeNull();
-        }
-        else
-        {
-            history.ShouldNotBeNull().ShouldContain(initial);
-            (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history);
-        }
+        await database.ExecuteAsync(static sql => sql.CommandText = "CREATE TABLE reference.wolverine_incoming_envelopes (id integer PRIMARY KEY)").ConfigureAwait(true);
+        var before = (await database.CatalogAsync("reference").ConfigureAwait(true)).ShouldNotBeNull();
+        await database.MigrateAsync().ConfigureAwait(true);
+        await AssertNoOpAsync(database).ConfigureAwait(true);
+        (await database.CatalogAsync("reference").ConfigureAwait(true)).ShouldBe(before);
     }
 
-    /// <summary>One foreign migration among owned rows invalidates an otherwise current, visible business history.</summary>
+    /// <summary>EF leaves retired history entries intact without a service-specific allowlist.</summary>
+    /// <param name="orders">Whether to migrate Orders.</param>
     /// <returns>The verification task.</returns>
-    [Fact]
-    public async Task MixedHistoryRejectsEvenOnRerun()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LegacyHistoryEntryRemainsUntouched(bool orders)
     {
         using var deadline = Deadline();
-        var database = await CreateAsync(orders: true, schema: null, deadline.Token).ConfigureAwait(true);
+        var database = await CreateAsync(orders, schema: null, deadline.Token).ConfigureAwait(true);
         await using var lifetime = database.ConfigureAwait(true);
         await database.MigrateAsync().ConfigureAwait(true);
-        await database.MoveHistoryAndSeedBusinessAsync().ConfigureAwait(true);
-        await database.ExecuteAsync(static sql => sql.CommandText = "INSERT INTO orders.\"__EFMigrationsHistory\" (\"MigrationId\",\"ProductVersion\") " +
-            "VALUES ('20261127120000_InitialLicensing','10.0.15')").ConfigureAwait(true);
-        var history = await database.HistoryAsync(database.Owner).ConfigureAwait(true);
-        var snapshot = await database.SnapshotAsync().ConfigureAwait(true);
-        await database.MigrateAsync("'20261127120000_InitialLicensing' is not owned by service 'orders'", searchPath: "public,orders").ConfigureAwait(true);
-        (await database.HistoryAsync(database.Owner).ConfigureAwait(true)).ShouldBe(history);
-        (await database.SnapshotAsync().ConfigureAwait(true)).ShouldBe(snapshot);
+        await database.ExecuteAsync(static sql => sql.CommandText =
+            """INSERT INTO public."__EFMigrationsHistory" ("MigrationId","ProductVersion") VALUES ('RetiredHistoryEntry','10.0.15')""").ConfigureAwait(true);
+
+        var history = await database.HistoryAsync().ConfigureAwait(true);
+        await database.MigrateAsync().ConfigureAwait(true);
+        (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history);
     }
 
     /// <summary>First-time history cannot be created inside a populated messaging catalog.</summary>
@@ -297,13 +306,12 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         var rows = await database.RowsAsync(database.Schema).ConfigureAwait(true);
         var snapshot = await database.SnapshotAsync().ConfigureAwait(true);
         snapshot.ShouldNotBeNull().ShouldNotContain("__EFMigrationsHistory");
-        await database.MigrateAsync("refusing to create EF migrations history inside the messaging catalog", database.Schema + ",public").ConfigureAwait(true);
+        await database.MigrateAsync("EF migration history cannot share the messaging schema", database.Schema + ",public").ConfigureAwait(true);
         (await database.SnapshotAsync().ConfigureAwait(true)).ShouldBe(snapshot);
         (await database.HistoryTableAsync().ConfigureAwait(true)).ShouldBeNull();
         (await database.HistoryTableAsync(database.Schema).ConfigureAwait(true)).ShouldBeNull();
         (await database.BusinessSchemaAsync().ConfigureAwait(true)).ShouldBeNull();
         (await database.CatalogAsync(database.Schema).ConfigureAwait(true)).ShouldBe(prior);
-        (await database.MarkerAsync(database.Schema).ConfigureAwait(true)).ShouldBeNull();
         (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(rows);
     }
 
@@ -375,30 +383,158 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         await database.AssertCurrentAsync().ConfigureAwait(true);
     }
 
-    /// <summary>Unknown predecessors and expanded-but-unbound targets fail before any DDL.</summary>
+#pragma warning disable MA0051 // Verify the same purchases across repeated provisioning and old-writer updates.
+    /// <summary>Reruns preserve earlier purchase facts, old-writer compatibility and exact history.</summary>
+    /// <returns>The purchase history verification task.</returns>
+    [Fact]
+    public async Task OrdersMigrationRerunsPreservePurchaseFactsAndHistory()
+    {
+        using var deadline = Deadline();
+        var database = await CreateAsync(orders: true, schema: null, deadline.Token).ConfigureAwait(true);
+        await using var lifetime = database.ConfigureAwait(true);
+        var priorOrder = new Guid(0x11111111, 0x1111, 0x4111, 0x81, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11);
+        var capturedOrder = new Guid(0x22222222, 0x2222, 0x4222, 0x82, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22);
+        var oldWriterOrder = new Guid(0x33333333, 0x3333, 0x4333, 0x83, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33);
+
+        await database.SeedPriorAsync().ConfigureAwait(true);
+        await database.SeedBusinessAsync().ConfigureAwait(true);
+        var expectedHistory = (await database.HistoryAsync().ConfigureAwait(true)).ShouldNotBeNull();
+        var businessBefore = await database.BusinessRowsAsync().ConfigureAwait(true);
+        (await InsertOldOrderAsync(
+            database,
+            priorOrder,
+            CommerceTestConfiguration.SharedOfferId,
+            tier: 1,
+            totalAmountMinor: 1_000,
+            createdAt: "2026-01-15T12:00:00Z",
+            providerKey: "checkout-11111111",
+            deadline.Token).ConfigureAwait(true)).ShouldBe(1);
+        var purchaseBefore = (await PurchaseFactsAsync(database, priorOrder, deadline.Token).ConfigureAwait(true)).ShouldNotBeNull();
+        var purchaseObject = JsonNode.Parse(purchaseBefore)!.AsObject();
+        purchaseObject["TenantId"]!.GetValue<string>().ShouldBe(MigrationTenant);
+        purchaseObject["SubjectId"]!.GetValue<string>().ShouldBe(MigrationSubject);
+        purchaseObject["OfferId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.SharedOfferId);
+        purchaseObject["Tier"]!.GetValue<int>().ShouldBe(1);
+        purchaseObject["TotalAmountMinor"]!.GetValue<long>().ShouldBe(1_000L);
+        purchaseObject["Currency"]!.GetValue<string>().ShouldBe("USD");
+        purchaseObject["ProviderIdempotencyKey"]!.GetValue<string>().ShouldBe("checkout-11111111");
+        var catalogSnapshot = purchaseObject["CatalogPriceSnapshot"]!.GetValue<string>();
+        catalogSnapshot.ShouldNotBe("{}", StringComparer.Ordinal);
+        PriceSnapshot.DecodeCatalog(catalogSnapshot).ShouldNotBeNull().CatalogKey.ShouldBe(CommerceTestConfiguration.SharedOfferId);
+        var verifiedSnapshot = purchaseObject["VerifiedPriceSnapshot"]!.GetValue<string>();
+        PriceSnapshot.Decode(verifiedSnapshot).ShouldHaveSingleItem().Code.ShouldBe(CommerceTestConfiguration.SharedOfferId);
+
+        var queuedBefore = (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldNotBeNull();
+        await database.MigrateAsync(searchPath: "public,orders").ConfigureAwait(true);
+        (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(expectedHistory);
+        (await HistoryTableCountAsync(database, deadline.Token).ConfigureAwait(true)).ShouldBe("1");
+        (await database.BusinessRowsAsync().ConfigureAwait(true)).ShouldBe(businessBefore);
+        var migrated = JsonNode.Parse((await database.OrderRowsAsync().ConfigureAwait(true)).ShouldNotBeNull())!.AsArray();
+        migrated.Count.ShouldBe(1);
+        migrated[0]!["id"]!.GetValue<string>().ShouldBe(priorOrder.ToString("D"));
+        migrated[0]!["offerId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.SharedOfferId);
+        migrated[0]!["productFamilyId"].ShouldBeNull();
+        (await PurchaseFactsAsync(database, priorOrder, deadline.Token).ConfigureAwait(true)).ShouldBe(purchaseBefore);
+        (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(queuedBefore);
+
+        // An older writer can still omit the family. Only fixture provenance can resolve it.
+        (await InsertOldOrderAsync(
+            database,
+            oldWriterOrder,
+            CommerceTestConfiguration.SharedOfferId,
+            tier: 1,
+            totalAmountMinor: 1_000,
+            createdAt: "2026-01-15T12:00:00Z",
+            providerKey: "checkout-33333333",
+            deadline.Token).ConfigureAwait(true)).ShouldBe(1);
+        var unknown = await ReadCustomerOrderAsync(database, oldWriterOrder, includeProvenance: false, deadline.Token).ConfigureAwait(true);
+        unknown.ProductFamilyId.ShouldBeNull();
+        unknown.OfferId.ShouldBe(CommerceTestConfiguration.SharedOfferId);
+        unknown.Tier.ShouldBe(Tier.Shared);
+        unknown.Total.AmountMinor.ShouldBe(1_000L);
+        var proven = await ReadCustomerOrderAsync(database, oldWriterOrder, includeProvenance: true, deadline.Token).ConfigureAwait(true);
+        proven.ProductFamilyId.ShouldBe(CommerceTestConfiguration.FixtureProductFamilyId);
+        AssertSamePurchaseFacts(proven, unknown);
+        var rollingRows = JsonNode.Parse((await database.OrderRowsAsync().ConfigureAwait(true)).ShouldNotBeNull())!.AsArray();
+        rollingRows.Single(row => string.Equals(row!["id"]!.GetValue<string>(), oldWriterOrder.ToString("D"), StringComparison.Ordinal))!["productFamilyId"].ShouldBeNull();
+
+        // A new-writer captured family survives an old-writer update guarded by tenant, revision and operation fences.
+        (await InsertOldOrderAsync(
+            database,
+            capturedOrder,
+            CommerceTestConfiguration.DedicatedOfferId,
+            tier: 2,
+            totalAmountMinor: 3_000,
+            createdAt: "2026-01-16T12:00:00Z",
+            providerKey: "checkout-22222222",
+            deadline.Token).ConfigureAwait(true)).ShouldBe(1);
+        (await Db.ExecuteAsync(
+            database.ConnectionString,
+            CaptureOrderFamily,
+            deadline.Token,
+            CommerceTestConfiguration.FixtureProductFamilyId,
+            capturedOrder).ConfigureAwait(true)).ShouldBe(1);
+        var updatedAt = DateTimeOffset.Parse("2026-02-02T00:00:00Z", CultureInfo.InvariantCulture);
+        (await Db.ExecuteAsync(
+            database.ConnectionString,
+            OldOrderUpdate,
+            deadline.Token,
+            capturedOrder,
+            updatedAt,
+            updatedAt).ConfigureAwait(true)).ShouldBe(1);
+        var rows = JsonNode.Parse((await database.OrderRowsAsync().ConfigureAwait(true)).ShouldNotBeNull())!.AsArray();
+        rows.Count.ShouldBe(3);
+        var captured = rows.Single(row => string.Equals(row!["id"]!.GetValue<string>(), capturedOrder.ToString("D"), StringComparison.Ordinal))!;
+        captured["productFamilyId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.FixtureProductFamilyId);
+        captured["approvalStatus"]!.GetValue<int>().ShouldBe(1);
+        captured["approvalActorId"]!.GetValue<string>().ShouldBe("old-writer");
+        captured["approvalReason"]!.GetValue<string>().ShouldBe("old-shape-update");
+        captured["revision"]!.GetValue<long>().ShouldBe(2L);
+        var capturedRead = await ReadCustomerOrderAsync(database, capturedOrder, includeProvenance: true, deadline.Token).ConfigureAwait(true);
+        capturedRead.ProductFamilyId.ShouldBe(CommerceTestConfiguration.FixtureProductFamilyId);
+
+        var snapshot = await database.SnapshotAsync().ConfigureAwait(true);
+        var catalog = await database.CatalogAsync(database.Schema).ConfigureAwait(true);
+        var orderRows = await database.OrderRowsAsync().ConfigureAwait(true);
+        var business = await database.BusinessRowsAsync().ConfigureAwait(true);
+        await database.MigrateAsync(searchPath: "public,orders").ConfigureAwait(true);
+        (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(expectedHistory);
+        (await database.SnapshotAsync().ConfigureAwait(true)).ShouldBe(snapshot);
+        (await database.CatalogAsync(database.Schema).ConfigureAwait(true)).ShouldBe(catalog);
+        (await database.OrderRowsAsync().ConfigureAwait(true)).ShouldBe(orderRows);
+        (await database.BusinessRowsAsync().ConfigureAwait(true)).ShouldBe(business);
+        (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(queuedBefore);
+        (await PurchaseFactsAsync(database, priorOrder, deadline.Token).ConfigureAwait(true)).ShouldBe(purchaseBefore);
+        (await HistoryTableCountAsync(database, deadline.Token).ConfigureAwait(true)).ShouldBe("1");
+    }
+#pragma warning restore MA0051
+
+    /// <summary>Wolverine restores its own missing storage on the explicit migration path.</summary>
     /// <param name="orders">Whether to use Orders instead of Licensing.</param>
     /// <returns>The verification task.</returns>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task DriftIsNeverRepaired(bool orders)
+    public async Task WolverineRepairsMissingStorage(bool orders)
     {
         using var deadline = Deadline();
         var database = await CreateAsync(orders, schema: null, deadline.Token).ConfigureAwait(true);
         await using var lifetime = database.ConfigureAwait(true);
         var unrelated = await database.CatalogAsync("reference").ConfigureAwait(true);
-        await database.SeedAsync(database.Schema).ConfigureAwait(true);
-        await database.ExecuteAsync(static sql => sql.CommandText = "ALTER TABLE wolverine_dead_letters ALTER COLUMN message_type TYPE text").ConfigureAwait(true);
-        await AssertRejectedAsync(database).ConfigureAwait(true);
-        await database.ExecuteAsync(static sql => sql.CommandText = "ALTER TABLE wolverine_dead_letters ALTER COLUMN message_type TYPE varchar; DROP INDEX idx_wolverine_dead_letters_failure_group").ConfigureAwait(true);
-        await AssertRejectedAsync(database).ConfigureAwait(true);
-        await database.ExecuteAsync(static sql => sql.CommandText = "DO $seed$ BEGIN EXECUTE format('DROP SCHEMA %I CASCADE', current_setting('fixture.target')); EXECUTE format($ddl$ " +
-            CommerceMessagingStoreSql.Current + " $ddl$, current_setting('fixture.target')); END $seed$;").ConfigureAwait(true);
-        await AssertRejectedAsync(database).ConfigureAwait(true);
+        await database.MigrateAsync().ConfigureAwait(true);
+        var history = await database.HistoryAsync().ConfigureAwait(true);
+        var original = await database.CatalogAsync(database.Schema).ConfigureAwait(true);
+        original.ShouldNotBeNull().ShouldContain("wolverine_dead_letters");
+        await database.ExecuteAsync(static sql => sql.CommandText = "DROP TABLE wolverine_dead_letters").ConfigureAwait(true);
+        (await database.CatalogAsync(database.Schema).ConfigureAwait(true)).ShouldNotBe(original, StringComparer.Ordinal);
+        await database.MigrateAsync().ConfigureAwait(true);
+        (await database.CatalogAsync(database.Schema).ConfigureAwait(true)).ShouldBe(original);
+        await AssertNoOpAsync(database).ConfigureAwait(true);
+        (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history);
         (await database.CatalogAsync("reference").ConfigureAwait(true)).ShouldBe(unrelated);
     }
 
-    /// <summary>Cancels a real blocked ALTER after the inbox lock, then retries from the exact predecessor.</summary>
+    /// <summary>Interrupts Wolverine storage setup and retries without losing durable messages.</summary>
     /// <param name="orders">Whether to use Orders instead of Licensing.</param>
     /// <returns>The verification task.</returns>
     [Theory]
@@ -418,8 +554,16 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         var barrier = await BlockAsync(database, deadline.Token).ConfigureAwait(true);
         await using (barrier.ConfigureAwait(true))
         {
-            using var process = database.Start("migration-first", schema: null);
-            var pid = await database.WaitForLockAsync(second: false).ConfigureAwait(true);
+            // Bound any Wolverine retry while the deliberate table lock is held.
+            using var process = database.Start("migration-first", schema: null, configure: info =>
+            {
+                var key = orders ? "ConnectionStrings__orders" : "ConnectionStrings__LicensingWrite";
+                info.Environment[key] = new NpgsqlConnectionStringBuilder(info.Environment[key])
+                {
+                    Options = "-c lock_timeout=4000",
+                }.ConnectionString;
+            });
+            var pid = await database.WaitForLockAsync().ConfigureAwait(true);
             await database.ExecuteAsync(sql =>
             {
                 sql.CommandText = "SELECT pg_cancel_backend($1)";
@@ -427,7 +571,6 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
             }).ConfigureAwait(true);
             await process.ExpectExitAsync("57014", deadline.Token).ConfigureAwait(true);
             (await database.CatalogAsync(database.Schema).ConfigureAwait(true)).ShouldBe(prior);
-            (await database.MarkerAsync(database.Schema).ConfigureAwait(true)).ShouldBeNull();
             (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history);
             (await database.SnapshotAsync().ConfigureAwait(true)).ShouldBe(snapshot);
             (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(rows);
@@ -436,61 +579,159 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         await database.MigrateAsync().ConfigureAwait(true);
         await AssertNoOpAsync(database).ConfigureAwait(true);
         (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(rows);
-        (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history + "," + database.HistoryEntry);
+        (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history);
         (await database.CatalogAsync("reference").ConfigureAwait(true)).ShouldBe(unrelated);
     }
 
-    /// <summary>Independent processes contend on the owner lock even for two different eligible Orders schemas.</summary>
+    /// <summary>Independent processes contend on the service lock.</summary>
     /// <param name="orders">Whether to use Orders instead of Licensing.</param>
-    /// <param name="differentTargets">Whether the second process requests the other eligible schema.</param>
     /// <returns>The verification task.</returns>
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    public async Task ConcurrentProcessesSerializeBeforeCatalogPreflight(bool orders, bool differentTargets)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ConcurrentProcessesSerializeProvisioning(bool orders)
     {
         using var deadline = Deadline();
-        var schema = differentTargets ? Custom : null;
-        var database = await CreateAsync(orders, schema, deadline.Token).ConfigureAwait(true);
+        var database = await CreateAsync(orders, schema: null, deadline.Token).ConfigureAwait(true);
         await using var lifetime = database.ConfigureAwait(true);
         await database.SeedPriorAsync().ConfigureAwait(true);
         var rows = await database.RowsAsync(database.Schema).ConfigureAwait(true);
         var history = await database.HistoryAsync().ConfigureAwait(true);
-        string? losingCatalog = null;
-        string? losingRows = null;
-        if (differentTargets)
-        {
-            await database.SeedAsync("orders_messaging").ConfigureAwait(true);
-            losingCatalog = await database.CatalogAsync("orders_messaging").ConfigureAwait(true);
-            losingRows = await database.RowsAsync("orders_messaging").ConfigureAwait(true);
-        }
-
         var unrelated = await database.CatalogAsync("reference").ConfigureAwait(true);
         var barrier = await BlockAsync(database, deadline.Token).ConfigureAwait(true);
         await using var blocker = barrier.ConfigureAwait(true);
         var owner = await database.OpenAsync().ConfigureAwait(true);
         await using var ownerLifetime = owner.ConfigureAwait(true);
         await HoldOwnerLockAsync(owner, database.Owner, deadline.Token).ConfigureAwait(true);
-        using var first = database.Start("migration-first", schema);
+        using var first = database.Start("migration-first", schema: null);
         await database.WaitForOwnersAsync(owner.ProcessID, 1).ConfigureAwait(true);
         using var second = database.Start("migration-second", schema: null);
         await database.WaitForOwnersAsync(owner.ProcessID, 2).ConfigureAwait(true);
         await owner.CloseAsync().ConfigureAwait(true);
-        _ = await database.WaitForLockAsync(second: true).ConfigureAwait(true);
+        _ = await database.WaitForLockAsync().ConfigureAwait(true);
         await barrier.CloseAsync().ConfigureAwait(true);
         await first.ExpectExitAsync(rejection: null, deadline.Token).ConfigureAwait(true);
-        await second.ExpectExitAsync(differentTargets ? Rejected : null, deadline.Token).ConfigureAwait(true);
+        await second.ExpectExitAsync(rejection: null, deadline.Token).ConfigureAwait(true);
         (await database.CatalogAsync("reference").ConfigureAwait(true)).ShouldBe(unrelated);
         await AssertNoOpAsync(database).ConfigureAwait(true);
-        (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history + "," + database.HistoryEntry);
+        (await database.HistoryAsync().ConfigureAwait(true)).ShouldBe(history);
         (await database.RowsAsync(database.Schema).ConfigureAwait(true)).ShouldBe(rows);
-        if (differentTargets)
+    }
+
+    private static Task<int> InsertOldOrderAsync(
+        CommerceMigrationDatabase database,
+        Guid orderId,
+        string offerId,
+        int tier,
+        long totalAmountMinor,
+        string createdAt,
+        string providerKey,
+        CancellationToken cancellationToken)
+    {
+        var tierName = tier == (int)Tier.Dedicated ? "dedicated" : "shared";
+        var catalogSnapshot = PriceSnapshot.EncodeCatalog(new BillingPrice(
+            offerId,
+            tierName,
+            [new BillingPriceLine(offerId, totalAmountMinor, "USD", "month", 1)]));
+        var verifiedSnapshot = PriceSnapshot.Encode(
+            [new BillingVerifiedPriceLine(offerId, providerKey, totalAmountMinor, "USD", "month", 1)]);
+        return Db.ExecuteAsync(
+            database.ConnectionString,
+            OldOrderInsert,
+            cancellationToken,
+            orderId,
+            DateTimeOffset.Parse(createdAt, CultureInfo.InvariantCulture),
+            tier,
+            offerId,
+            providerKey,
+            orderId.ToString("D"),
+            MigrationSubject,
+            Guid.NewGuid(),
+            MigrationTenant,
+            totalAmountMinor,
+            catalogSnapshot,
+            verifiedSnapshot);
+    }
+
+    private static Task<string?> PurchaseFactsAsync(
+        CommerceMigrationDatabase database,
+        Guid orderId,
+        CancellationToken cancellationToken) =>
+        Db.TextAsync(
+            database.ConnectionString,
+            "SELECT (to_jsonb(o) - 'ProductFamilyId')::text FROM orders.\"Orders\" o WHERE o.\"Id\" = $1",
+            cancellationToken,
+            orderId);
+
+    private static Task<string?> HistoryTableCountAsync(CommerceMigrationDatabase database, CancellationToken cancellationToken) =>
+        Db.TextAsync(
+            database.ConnectionString,
+            "SELECT count(*)::text FROM pg_class WHERE relname = '__EFMigrationsHistory' AND relkind IN ('r', 'p')",
+            cancellationToken);
+
+    private static async Task<CustomerOrderDto> ReadCustomerOrderAsync(
+        CommerceMigrationDatabase database,
+        Guid orderId,
+        bool includeProvenance,
+        CancellationToken cancellationToken)
+    {
+        var operation = new OperationContext();
+        operation.Initialize(DataScope.ForTenant(MigrationTenant));
+        var options = new DbContextOptionsBuilder<OrdersReadDbContext>()
+            .UseNpgsql(database.ConnectionString)
+            .Options;
+        var context = new OrdersReadDbContext(options, operation);
+        await using var contextLifetime = context.ConfigureAwait(false);
+        var repository = new GenericReadRepository<OrderReadModel, Guid, OrdersReadDbContext>(context);
+        var history = new OrderProductFamilyHistory(Options.Create(HistoryOptions(includeProvenance)));
+        var result = await GetCustomerOrderHandler.HandleAsync(
+            new GetCustomerOrderQuery(MigrationTenant, MigrationSubject, orderId),
+            repository,
+            history,
+            TimeProvider.System,
+            cancellationToken).ConfigureAwait(false);
+        result.IsError.ShouldBeFalse();
+        return result.Value;
+    }
+
+    private static OrderProductFamilyHistoryOptions HistoryOptions(bool includeProvenance)
+    {
+        var options = new OrderProductFamilyHistoryOptions();
+        if (!includeProvenance)
         {
-            (await database.CatalogAsync("orders_messaging").ConfigureAwait(true)).ShouldBe(losingCatalog);
-            (await database.MarkerAsync("orders_messaging").ConfigureAwait(true)).ShouldBeNull();
-            (await database.RowsAsync("orders_messaging").ConfigureAwait(true)).ShouldBe(losingRows);
+            return options;
         }
+
+        options.Version = CommerceTestConfiguration.FixtureFamilyMapVersion;
+        options.Entries.Add(HistoryEntry(CommerceTestConfiguration.SharedOfferId, Tier.Shared));
+        options.Entries.Add(HistoryEntry(CommerceTestConfiguration.DedicatedOfferId, Tier.Dedicated));
+        return options;
+    }
+
+    private static OrderProductFamilyHistoryEntryOptions HistoryEntry(string offerId, Tier tier) =>
+        new()
+        {
+            OfferId = offerId,
+            Tier = tier,
+            ProductFamilyId = CommerceTestConfiguration.FixtureProductFamilyId,
+            EffectiveFrom = DateTimeOffset.Parse(CommerceTestConfiguration.FixtureFamilyEffectiveFrom, CultureInfo.InvariantCulture),
+            EffectiveTo = DateTimeOffset.Parse(CommerceTestConfiguration.FixtureFamilyEffectiveTo, CultureInfo.InvariantCulture),
+            Source = CommerceTestConfiguration.FixtureFamilySource,
+        };
+
+    private static void AssertSamePurchaseFacts(CustomerOrderDto left, CustomerOrderDto right)
+    {
+        left.OrderId.ShouldBe(right.OrderId);
+        left.SubscriptionId.ShouldBe(right.SubscriptionId);
+        left.OfferId.ShouldBe(right.OfferId);
+        left.Tier.ShouldBe(right.Tier);
+        left.AddOnCodes.SequenceEqual(right.AddOnCodes, StringComparer.Ordinal).ShouldBeTrue();
+        left.Total.ShouldBe(right.Total);
+        left.Status.ShouldBe(right.Status);
+        left.Revision.ShouldBe(right.Revision);
+        left.CreatedAt.ShouldBe(right.CreatedAt);
+        left.UpdatedAt.ShouldBe(right.UpdatedAt);
+        left.DesiredRevision.ShouldBe(right.DesiredRevision);
     }
 
     private static Task WriteSchemaSettingAsync(string root, string file, string schema, CancellationToken token) =>
@@ -560,15 +801,6 @@ public sealed class CommerceMessagingSchemaMigrationTests(CommercePostgresFixtur
         command.CommandText = "BEGIN; LOCK TABLE wolverine_dead_letters IN ACCESS SHARE MODE";
         _ = await command.ExecuteNonQueryAsync(token).ConfigureAwait(true);
         return connection;
-    }
-
-    private static async Task AssertRejectedAsync(CommerceMigrationDatabase database)
-    {
-        var before = await database.CatalogAsync(database.Schema).ConfigureAwait(true);
-        await database.MigrateAsync(Rejected).ConfigureAwait(true);
-        (await database.HistoryTableAsync().ConfigureAwait(true)).ShouldBeNull();
-        (await database.BusinessSchemaAsync().ConfigureAwait(true)).ShouldBeNull();
-        (await database.CatalogAsync(database.Schema).ConfigureAwait(true)).ShouldBe(before);
     }
 
     private static async Task AssertNoOpAsync(CommerceMigrationDatabase database, string historySchema = "public", string? searchPath = null)

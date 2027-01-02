@@ -418,6 +418,8 @@ public sealed class OrdersProjectionTests(OrdersProjectionFixture fixture) : ICl
         order["status"]!.GetValue<string>().ShouldBe("active");
         order["orderId"]!.GetValue<string>().ShouldBe(fixture.Checkout.OrderId.ToString("D"));
         order["subscriptionId"]!.GetValue<string>().ShouldBe(fixture.Checkout.SubscriptionId.ToString("D"));
+        order["offerId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.SharedOfferId);
+        order["productFamilyId"]!.GetValue<string>().ShouldBe(CommerceTestConfiguration.FixtureProductFamilyId);
         var envelope = OrdersLicenseScript.Envelope(signedRevision).License;
         var license = order["license"].ShouldNotBeNull();
         license["document"]!.GetValue<string>().ShouldBe(envelope.Document);

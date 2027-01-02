@@ -16,8 +16,6 @@ export function toolingOnly(files) {
   const code = files.filter((file) => !documentationOnly([file]));
   return (
     code.length > 0 &&
-    code.every((file) =>
-      /^tools\/(?:[\w.-]+\.test|aspire-preview|steel-preview|steel-viewer)\.mjs$/.test(file),
-    )
+    code.every((file) => /^tools\/(?:[\w.-]+\.test|aspire-preview)\.mjs$/.test(file))
   );
 }

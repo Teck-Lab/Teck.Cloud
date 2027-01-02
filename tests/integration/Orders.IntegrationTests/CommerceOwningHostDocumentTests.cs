@@ -93,6 +93,35 @@ public sealed class CommerceOwningHostDocumentTests(CommerceKeycloakFixture keyc
         }
     }
 
+    /// <summary>The private audience publications match the complete public contracts independently.</summary>
+    /// <param name="audience">Selected gateway.</param>
+    /// <returns>The document publication assertion task.</returns>
+    [Theory]
+    [InlineData("customer")]
+    [InlineData("admin")]
+    public async Task AudienceDocumentMatchesPublishedContract(string audience)
+    {
+        var id = "orders-" + audience + "-v1";
+        var response = await SendDocumentRequestAsync(
+            shared.Harness.OrdersHttpAddress,
+            "/openapi/" + id + ".json",
+            HttpVersion.Version11,
+            HttpVersionPolicy.RequestVersionOrLower,
+            host: null,
+            forwarded: false,
+            TestContext.Current.CancellationToken).ConfigureAwait(true);
+        response.Status.ShouldBe(HttpStatusCode.OK);
+        using var document = JsonDocument.Parse(response.Body);
+        AssertOwningHostDocument(document, id);
+        var paths = document.RootElement.GetProperty("paths");
+        var expected = CommerceOpenApi.Operations(audience).ToArray();
+        AssertOperationInventory(paths, [.. expected.Select(operation => operation.Id)]);
+        foreach (var (operation, path, method) in expected)
+        {
+            paths.GetProperty(path).GetProperty(method.ToLowerInvariant()).GetProperty("operationId").GetString().ShouldBe(operation);
+        }
+    }
+
     /// <summary>The real Orders host serves its own v1 document directly on the private HTTP listener.</summary>
     /// <returns>The document publication assertion task.</returns>
     [Fact]
@@ -114,6 +143,9 @@ public sealed class CommerceOwningHostDocumentTests(CommerceKeycloakFixture keyc
         using var document = JsonDocument.Parse(response.Body);
         AssertOwningHostDocument(document, "orders-v1");
         var paths = document.RootElement.GetProperty("paths");
+        var expectedOperations = CommerceOpenApi.OperationIds();
+        AssertOperationInventory(paths, expectedOperations);
+        AssertAdminCatalogDocument(paths);
         paths.GetProperty("/v1/commerce/catalog").GetProperty("get").ValueKind.ShouldBe(JsonValueKind.Object);
         var basket = paths.GetProperty("/v1/commerce/basket").GetProperty("put");
         basket.GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema").ValueKind.ShouldBe(JsonValueKind.Object);
@@ -199,6 +231,44 @@ public sealed class CommerceOwningHostDocumentTests(CommerceKeycloakFixture keyc
         admitted.Status.ShouldBe(HttpStatusCode.OK);
         using var document = JsonDocument.Parse(admitted.Body);
         AssertOwningHostDocument(document, "orders-v1");
+    }
+
+    private static void AssertOperationInventory(JsonElement paths, string[] expectedOperations)
+    {
+        var published = paths.EnumerateObject()
+            .SelectMany(path => path.Value.EnumerateObject())
+            .Where(operation => operation.Value.TryGetProperty("operationId", out _))
+            .Select(operation => operation.Value.GetProperty("operationId").GetString()
+                ?? throw new InvalidOperationException("Published operation has no operationId."))
+            .ToArray();
+        published.Length.ShouldBe(expectedOperations.Length);
+        published.Order(StringComparer.Ordinal).SequenceEqual(expectedOperations.Order(StringComparer.Ordinal), StringComparer.Ordinal)
+            .ShouldBeTrue("the Orders document must publish exactly the published OpenAPI operation inventory");
+    }
+
+    private static void AssertAdminCatalogDocument(JsonElement paths)
+    {
+        var catalog = paths.GetProperty("/v1/admin/commerce/tenants/{tenantId}/catalog").GetProperty("get");
+        catalog.GetProperty("operationId").GetString().ShouldBe("getAdminCommerceCatalog");
+        catalog.TryGetProperty("requestBody", out _).ShouldBeFalse();
+        var tenant = catalog.GetProperty("parameters").EnumerateArray()
+            .Single(parameter => string.Equals(parameter.GetProperty("name").GetString(), "tenantId", StringComparison.Ordinal));
+        tenant.GetProperty("in").GetString().ShouldBe("path");
+        tenant.GetProperty("required").GetBoolean().ShouldBeTrue();
+        var responses = catalog.GetProperty("responses");
+        AssertMediaSchema(responses.GetProperty("200"), "application/json");
+        foreach (var status in new[] { "400", "401", "403", "503" })
+        {
+            AssertMediaSchema(responses.GetProperty(status), "application/problem+json");
+        }
+    }
+
+    private static void AssertMediaSchema(JsonElement response, string mediaType)
+    {
+        var media = response.GetProperty("content").GetProperty(mediaType);
+        media.ValueKind.ShouldBe(JsonValueKind.Object);
+        media.TryGetProperty("schema", out var schema).ShouldBeTrue(mediaType + " must publish schema metadata");
+        schema.ValueKind.ShouldBe(JsonValueKind.Object);
     }
 
     private static void AssertOwningHostDocument(JsonDocument document, string expectedDocumentId)

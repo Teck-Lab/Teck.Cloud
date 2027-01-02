@@ -14,7 +14,8 @@ public sealed class OrdersServiceArchitectureTests
 
     /// <summary>Orders keeps the Domain/Application/Infrastructure/Host direction and slice conventions.</summary>
     [Fact]
-    public void OrdersFollowsSharedServiceArchitecture() =>
+    public void OrdersFollowsSharedServiceArchitecture()
+    {
         SharedArchitectureRules.AssertAll(
             OrdersArchitecture,
             OrdersAssemblies.Domain,
@@ -22,5 +23,8 @@ public sealed class OrdersServiceArchitectureTests
             OrdersAssemblies.Infrastructure,
             OrdersAssemblies.Host,
             OrdersAssemblies.OrdersNamespace + ".Domain",
-            OrdersAssemblies.OrdersNamespace + ".Application");
+            OrdersAssemblies.OrdersNamespace + ".Application",
+            OrdersAssemblies.OrdersNamespace + ".Application.Orders.EventHandlers.IntegrationEvents");
+        ServiceLayerRules.EndpointsShouldNotDependOnRepositories(OrdersArchitecture, OrdersAssemblies.Host);
+    }
 }

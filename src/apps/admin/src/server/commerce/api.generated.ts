@@ -86,6 +86,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/commerce/organizations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search authorized customer organizations by display name
+         * @description Searches active customer organizations by a display-name substring trimmed to 2-100 characters (raw length 2-100 with at least two non-whitespace characters after trimming) and matched case-insensitively. Results are distinct by canonical tenant UUID and ordered by normalized displayName ascending (case-insensitive), then tenantId ascending. Limit defaults to 25 and allows 1-100. Cursors are opaque, expiring, and bound to the exact operation, trusted admin issuer, immutable staff subject, normalized trimmed query, page size and name sort position; an altered, expired, cross-operation, cross-issuer, cross-subject cursor returns 400 invalid_request. No match within the active customer directory returns an empty page. Orders enforces the `CommerceOrdersRead` role and protected `admin-orders` read scope; the admin gateway only admits staff. No tenant hint is accepted.
+         */
+        get: operations["searchAdminCommerceOrganizations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/commerce/order-lookup/{orderId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resolve the owning organization for an exact order ID
+         * @description Resolves the owning active customer organization for an exact order UUID without a tenant hint. Searches order primary keys only inside active tenant scopes and returns only the organization tenantId and displayName, never order, customer, subscription, license or audit data. An unknown order and an order outside the active directory return the identical sanitized 404 not_found response. Orders enforces the `CommerceOrdersRead` role and protected `admin-orders` read scope; the admin gateway only admits staff.
+         */
+        get: operations["resolveAdminCommerceOrder"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/commerce/tenants/{tenantId}/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List one selected tenant's currently advertised offers and families
+         * @description Read-only, tenant-scoped catalog for an explicitly selected active tenant. The response has the same bounded offer and add-on shape as the customer catalog and requires `productFamilyId` on every advertised entry. Staff access uses the existing `CommerceOrdersRead` admission and Orders tenant read policy; no new grant or customer token is accepted. The operation has no request body, write behavior or cross-tenant query. Its staff API documentation is loopback-only and is never exposed on the customer or public partner catalogue. There is no 404 for this route: a malformed tenant is `400 invalid_request`; an unapproved, inactive or unknown tenant or a caller lacking the role is `403 forbidden`; an unavailable dependency or a catalog with no advertised offers is `503 dependency_unavailable`.
+         */
+        get: operations["getAdminCommerceCatalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/commerce/tenants/{tenantId}/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open one authorized organization workspace
+         * @description Opens one active customer organization by its canonical Keycloak organization UUID. Returns the canonical organization identity and at most the ten most recent order summaries for that organization, newest createdAt first with orderId ascending as tie-breaker. An empty recentOrders array is a successful workspace. Null subscriptionId or fulfillmentStatus means unavailable and is not guessed. Orders enforces the `CommerceOrdersRead` role and protected `admin-orders` read scope; the admin gateway only admits staff. An unauthorized, disabled or absent organization is 403 forbidden.
+         */
+        get: operations["getAdminCommerceWorkspace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/commerce/order-work-queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the bounded scoped order work queue
+         * @description Lists a bounded, paginated work queue over active customer organizations. Optional status selects awaiting_approval (effective pendingApproval), paid_not_ready (effective pendingReadiness, including retryable verification or grant-pending cases and never terminal failure), or activation_failed (effective failed with current terminal activation failure). Optional minAgeHours and maxAgeHours are inclusive elapsed-whole-hour bounds from UTC createdAt at first-page time, 0-8760; omitted bounds do not limit age. When both age bounds are supplied, minAgeHours <= maxAgeHours is required; minAgeHours > maxAgeHours returns 400 invalid_request. Limit defaults to 25 and allows 1-100. Rows sort by createdAt descending then orderId ascending. Filters and authorization apply before paging. Cursors are opaque, expiring, and bound to the exact operation, trusted admin issuer, immutable staff subject, normalized filters, page size, first-page reference clock and order position; an altered, expired, cross-operation, cross-issuer, cross-subject, or context-changed cursor returns 400 invalid_request. The continuation rechecks current tenant access and keeps the first-page clock. PendingPayment, Rejected and Active orders are never listed. Orders enforces the `CommerceOrdersRead` role and protected `admin-orders` read scope; the admin gateway only admits staff. No tenant hint is accepted.
+         */
+        get: operations["listAdminCommerceOrderWorkQueue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -111,6 +211,32 @@ export interface components {
          */
         OrderStatus: "pendingPayment" | "pendingApproval" | "pendingReadiness" | "active" | "rejected" | "failed";
         AddOnCode: string;
+        /** @description Stable product family identifier; opaque and extensible, not an enumeration. */
+        ProductFamilyId: string;
+        CatalogResponse: {
+            offers: components["schemas"]["Offer"][];
+        } & {
+            [key: string]: unknown;
+        };
+        Offer: {
+            /** @description Opaque server-issued offer identifier; clients must not parse it. */
+            offerId: string;
+            productFamilyId: components["schemas"]["ProductFamilyId"];
+            tier: components["schemas"]["Tier"];
+            displayName: string;
+            basePrice: components["schemas"]["Money"];
+            addOns: components["schemas"]["AddOn"][];
+        } & {
+            [key: string]: unknown;
+        };
+        AddOn: {
+            code: components["schemas"]["AddOnCode"];
+            productFamilyId: components["schemas"]["ProductFamilyId"];
+            displayName: string;
+            price: components["schemas"]["Money"];
+        } & {
+            [key: string]: unknown;
+        };
         Payment: {
             /** @enum {string} */
             status: "pending" | "paid";
@@ -149,6 +275,10 @@ export interface components {
             orderId: string;
             /** Format: uuid */
             subscriptionId: string;
+            /** @description Original opaque server-issued offer identifier saved with the order; clients must not parse it. */
+            offerId?: string;
+            /** @description Saved or historically proven product family identifier; omitted when unknown and never null. */
+            productFamilyId?: string;
             tier: components["schemas"]["Tier"];
             addOnCodes: components["schemas"]["AddOnCode"][];
             total: components["schemas"]["Money"];
@@ -196,6 +326,46 @@ export interface components {
             instance?: string;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * @description `verifying` includes the retryable nonterminal probe_unavailable outcome; `failed` is the terminal activation failure.
+         * @enum {string}
+         */
+        FulfillmentStatus: "awaitingEvidence" | "verifying" | "ready" | "failed";
+        Organization: {
+            tenantId: components["schemas"]["TenantId"];
+            displayName: string;
+        };
+        OrganizationPage: {
+            items: components["schemas"]["Organization"][];
+            nextCursor: string | null;
+        };
+        OrderSummary: {
+            /** Format: uuid */
+            orderId: string;
+            subscriptionId: string | null;
+            status: components["schemas"]["OrderStatus"];
+            /**
+             * Format: date-time
+             * @description RFC 3339 UTC timestamp ending in Z; offsets are rejected.
+             */
+            createdAt: string;
+            fulfillmentStatus: components["schemas"]["FulfillmentStatus"] | null;
+        };
+        /** @enum {string} */
+        QueueStatus: "awaiting_approval" | "paid_not_ready" | "activation_failed";
+        QueueRow: {
+            organization: components["schemas"]["Organization"];
+            order: components["schemas"]["OrderSummary"];
+            queueStatus: components["schemas"]["QueueStatus"];
+        };
+        QueuePage: {
+            items: components["schemas"]["QueueRow"][];
+            nextCursor: string | null;
+        };
+        Workspace: {
+            organization: components["schemas"]["Organization"];
+            recentOrders: components["schemas"]["OrderSummary"][];
         };
     };
     responses: {
@@ -260,6 +430,14 @@ export interface components {
         OrderId: string;
         Limit: number;
         Cursor: string;
+        /** @description Display-name substring; the query value is trimmed and must contain 2-100 characters after trimming, matched case-insensitively. Raw values outside 2-100 characters or with fewer than two non-whitespace characters after trimming return 400 invalid_request. */
+        OrganizationName: string;
+        /** @description Optional effective queue-state filter. */
+        QueueStatus: components["schemas"]["QueueStatus"];
+        /** @description Inclusive minimum whole hours since UTC createdAt at first-page time; when both bounds are supplied, must not exceed maxAgeHours or the request returns 400 invalid_request. */
+        MinAgeHours: number;
+        /** @description Inclusive maximum whole hours since UTC createdAt at first-page time; when both bounds are supplied, must be greater than or equal to minAgeHours or the request returns 400 invalid_request. */
+        MaxAgeHours: number;
     };
     requestBodies: never;
     headers: never;
@@ -388,6 +566,147 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    searchAdminCommerceOrganizations: {
+        parameters: {
+            query: {
+                /** @description Display-name substring; the query value is trimmed and must contain 2-100 characters after trimming, matched case-insensitively. Raw values outside 2-100 characters or with fewer than two non-whitespace characters after trimming return 400 invalid_request. */
+                name: components["parameters"]["OrganizationName"];
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A bounded page of matching active authorized organizations */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationPage"];
+                };
+            };
+            400: components["responses"]["ValidationProblem"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    resolveAdminCommerceOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderId: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The owning active organization for the exact order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Organization"];
+                };
+            };
+            400: components["responses"]["ValidationProblem"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getAdminCommerceCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenantId: components["parameters"]["TenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A bounded catalog of the selected tenant's advertised offers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogResponse"];
+                };
+            };
+            400: components["responses"]["ValidationProblem"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getAdminCommerceWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenantId: components["parameters"]["TenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The authorized organization workspace with at most ten recent orders */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Workspace"];
+                };
+            };
+            400: components["responses"]["ValidationProblem"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listAdminCommerceOrderWorkQueue: {
+        parameters: {
+            query?: {
+                /** @description Optional effective queue-state filter. */
+                status?: components["parameters"]["QueueStatus"];
+                /** @description Inclusive minimum whole hours since UTC createdAt at first-page time; when both bounds are supplied, must not exceed maxAgeHours or the request returns 400 invalid_request. */
+                minAgeHours?: components["parameters"]["MinAgeHours"];
+                /** @description Inclusive maximum whole hours since UTC createdAt at first-page time; when both bounds are supplied, must be greater than or equal to minAgeHours or the request returns 400 invalid_request. */
+                maxAgeHours?: components["parameters"]["MaxAgeHours"];
+                limit?: components["parameters"]["Limit"];
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A bounded page of eligible authorized work-queue rows */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueuePage"];
+                };
+            };
+            400: components["responses"]["ValidationProblem"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["Unavailable"];
         };
     };

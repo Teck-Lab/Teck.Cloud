@@ -4,7 +4,12 @@ import { Badge } from "@teck/ui/components/badge";
 import { useLocale, useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 import type { OrderDetailResult } from "@/server/commerce/orders";
-import { formatMoney, formatTimestamp, MESSAGES } from "@/server/commerce/types";
+import {
+  formatMoney,
+  formatProductFamily,
+  formatTimestamp,
+  MESSAGES,
+} from "@/server/commerce/types";
 import type { AdminOrderView } from "@/server/commerce/validate";
 import type { MutationAction } from "./action-state";
 import { DecisionForm, type DecisionNotice } from "./decision-form";
@@ -18,6 +23,7 @@ export type DetailActions = {
 type OrderDetailViewProps = {
   result: OrderDetailResult;
   actions: DetailActions;
+  returnHref?: string | null;
 };
 
 const PAYMENT_LABELS: Record<string, string> = {
@@ -116,6 +122,25 @@ function labelFor(
   return Object.hasOwn(labels, key) ? t(labels[key] as string) : undefined;
 }
 
+const WORKSPACE_RETURN_PATTERN =
+  /^\/orders\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:[?/]|$)/u;
+
+type ReturnContext = {
+  href: string;
+  labelKey: "backToQueue" | "backToWorkspace" | "backToDiscovery";
+};
+
+function returnContext(returnHref: string | null): ReturnContext | null {
+  if (returnHref === null) return null;
+  if (returnHref.startsWith("/orders/queue")) {
+    return { href: returnHref, labelKey: "backToQueue" };
+  }
+  if (WORKSPACE_RETURN_PATTERN.test(returnHref)) {
+    return { href: returnHref, labelKey: "backToWorkspace" };
+  }
+  return { href: returnHref, labelKey: "backToDiscovery" };
+}
+
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
@@ -125,11 +150,14 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-export function OrderDetailView({ result, actions }: OrderDetailViewProps) {
+export function OrderDetailView({ result, actions, returnHref = null }: OrderDetailViewProps) {
   const locale = useLocale();
   const t = useTranslations();
+  const returnBack = returnContext(returnHref);
 
   if (result.kind !== "ok") {
+    const failureBackHref = returnBack?.href ?? "/orders";
+    const failureBackLabel = returnBack === null ? t("backToOrders") : t(returnBack.labelKey);
     return (
       <section className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-10">
         <header className="flex flex-col gap-1">
@@ -153,8 +181,8 @@ export function OrderDetailView({ result, actions }: OrderDetailViewProps) {
           <StateNotice>{t(MESSAGES.unavailable)}</StateNotice>
         ) : null}
         {result.kind === "error" ? <StateNotice>{t(result.message)}</StateNotice> : null}
-        <a className="text-sm underline" href="/orders">
-          {t("backToOrders")}
+        <a className="text-sm underline" href={failureBackHref}>
+          {failureBackLabel}
         </a>
       </section>
     );
@@ -181,12 +209,14 @@ export function OrderDetailView({ result, actions }: OrderDetailViewProps) {
           ? "pendingPayment"
           : null;
   const tenantHref = `/orders?tenantId=${encodeURIComponent(tenantId)}`;
+  const backHref = returnBack?.href ?? tenantHref;
+  const backLabel = returnBack === null ? t("tenantOrders") : t(returnBack.labelKey);
 
   return (
     <section className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-10">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <a className="text-sm text-muted-foreground underline" href={tenantHref}>
-          {t("tenantOrders")}
+        <a className="text-sm text-muted-foreground underline" href={backHref}>
+          {backLabel}
         </a>
         <a className="text-sm text-muted-foreground underline" href="/orders">
           {t("changeTenant")}
@@ -213,6 +243,24 @@ export function OrderDetailView({ result, actions }: OrderDetailViewProps) {
           {formatTimestamp(order.createdAt, locale)}
         </p>
       </header>
+
+      <article className="rounded-lg border border-border bg-card p-4">
+        <h2 className="text-sm font-medium text-foreground">{t("purchase")}</h2>
+        <dl className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Fact label={t("productFamily")}>
+            {formatProductFamily(order.productFamilyId, t("familyUnavailable"))}
+          </Fact>
+          <Fact label={t("originalOffer")}>
+            {order.offerId === undefined ? (
+              t("notRecorded")
+            ) : (
+              <span className="break-all font-mono text-xs">{order.offerId}</span>
+            )}
+          </Fact>
+          <Fact label={t("tier")}>{order.tier === "dedicated" ? t("dedicated") : t("shared")}</Fact>
+          <Fact label={t("total")}>{formatMoney(order.total, locale)}</Fact>
+        </dl>
+      </article>
 
       <div className="grid gap-4 lg:grid-cols-3">
         <article className="rounded-lg border border-border bg-card p-4">

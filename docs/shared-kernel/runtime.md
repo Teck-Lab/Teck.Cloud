@@ -47,7 +47,7 @@ builder.Services.AddDbContext<ReadContext>(options =>
     options.UseNpgsql(readConnection));
 builder.Services.AddDbContextWithWolverineIntegration<WriteContext>(
     options => options.UseNpgsql(writeConnection, provider =>
-        provider.MigrationsAssembly(typeof(Program).Assembly.GetName().Name!)),
+        provider.MigrationsAssembly(typeof(WriteContext).Assembly.GetName().Name!)),
     "orders_messages");
 builder.Services.AddReadRepository<GetOrderByIdReadModel, Guid, ReadContext>();
 builder.Services.AddWriteRepository<Order, Guid, WriteContext>();
@@ -135,7 +135,8 @@ There is no throwing WolverineUnitOfWork adapter.
 
 UseFoundationMessaging<TWrite> also enables Wolverine FluentValidation discovery
 and middleware for public application validators; invalid commands stop before
-their handlers. See [validation](../development/validation.md). It registers the actual
+their handlers, after tenant middleware establishes scope. See
+[validation](../development/validation.md). It registers the actual
 WriteDbContext as IUnitOfWork
 and teaches Wolverine that abstraction through WithDbContextAbstraction. Handlers
 can depend only on repositories and IUnitOfWork. The Eager transactional middleware
@@ -225,9 +226,13 @@ FastEndpoints configures errors once per process. All hosts install the same
 shared validation response builder. Keep domain error decisions in the owning
 service and leave proxied Problem Details intact.
 The shared test fixture exercises `AddFoundationApi` and `UseFoundationApi` with
-a standalone typed-result mapper. For new business hosts follow
+a standalone typed-result mapper. Business hosts may opt into the shared
+metadata-selected public Problem handling through `AddPublicProblemContract<T>`,
+`UsePublicOperationStatusPages` and `UsePublicOperationExceptionHandling`;
+services own frozen codes and field mapping while SharedKernel owns the safe
+exception, empty-auth and generic-500 branches. For new business hosts follow
 [service registration](../architecture/service-structure.md#registration-and-source-generation)
-and [HTTP validation](../development/validation.md#http-requests).
+and [validation and public problem translation](../development/validation.md#http-requests).
 
 Documentation access is a host/ingress policy decision.
 AddFoundationAuthentication requires an HTTPS
@@ -271,6 +276,7 @@ The API fixture uses WebApplicationFactory, generated endpoint discovery and
 standard FastEndpoints to check responses, error mapping, health, OpenAPI and
 Scalar. It is test code, not a sample production service to deploy.
 
+Follow [database migrations](../development/database-migrations.md) for EF and Wolverine.
 Services own their permissions and provider-specific migrations. See the
 [Commerce contract](../../contracts/commerce/http/v1/edge-and-service-http.md) for current
 transport boundaries and [testing](../testing/strategy.md) for Aspire and KIND evidence.

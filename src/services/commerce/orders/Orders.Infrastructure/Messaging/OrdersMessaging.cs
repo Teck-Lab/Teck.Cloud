@@ -1,6 +1,7 @@
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.Messaging;
 using Teck.Cloud.Commerce.Contracts;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
 using Wolverine;
 using Wolverine.RabbitMQ;
@@ -20,9 +21,12 @@ public static class OrdersMessaging
         ArgumentNullException.ThrowIfNull(options);
         options.UseFoundationMessaging<OrdersWriteDbContext>(writeConnection, messagingSchema);
         _ = options.CodeGeneration.AlwaysUseServiceLocationFor<ITenantDirectory>();
+        _ = options.CodeGeneration.AlwaysUseServiceLocationFor<IStaffOrganizationDirectory>();
         options.UseRequiredRabbitMq(broker);
         options.RouteJsonIntegrationEvent<LicenseDesiredEvent>(CommerceMessaging.LicenseDesired);
-        _ = options.ListenToRabbitQueue(CommerceMessaging.LicenseState);
+        _ = options.ListenToRabbitQueue(CommerceMessaging.LicenseState)
+            .DeadLetterQueueing(new DeadLetterQueue(CommerceMessaging.LicenseState + "-errors", DeadLetterQueueMode.WolverineStorage))
+            .UseDurableInbox();
         _ = options.Discovery.IncludeAssembly(typeof(Teck.Cloud.Commerce.Orders.Application.Orders.EventHandlers.IntegrationEvents.LicenseStateHandler).Assembly);
         _ = options.Discovery.IncludeAssembly(typeof(LicenseDesiredEvent).Assembly);
     }

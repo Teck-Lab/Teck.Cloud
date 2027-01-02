@@ -1367,7 +1367,9 @@
       "invalid.application.rules": {
         "type": "Project",
         "dependencies": {
-          "SharedKernel.Core": "[1.0.0, )"
+          "FluentValidation": "[12.2.0, )",
+          "SharedKernel.Core": "[1.0.0, )",
+          "Valid.Domain.Rules": "[1.0.0, )"
         }
       },
       "invalid.domain.rules": {
@@ -1482,6 +1484,7 @@
       "valid.application.rules": {
         "type": "Project",
         "dependencies": {
+          "FluentValidation": "[12.2.0, )",
           "SharedKernel.Core": "[1.0.0, )",
           "Valid.Domain.Rules": "[1.0.0, )"
         }

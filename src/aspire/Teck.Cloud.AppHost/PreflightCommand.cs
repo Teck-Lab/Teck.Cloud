@@ -17,23 +17,26 @@ internal static class PreflightCommand
             ?? throw new FileNotFoundException(tool + " is required on an absolute PATH entry.");
     }
 
-    internal static async Task<string> RunAsync(string executable, string[] arguments, string guidance, CancellationToken cancellationToken)
+    internal static Task<string> RunAsync(string executable, string[] arguments, string guidance, CancellationToken cancellationToken)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(20));
-        var start = new ProcessStartInfo(executable)
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            RedirectStandardInput = true,
-            CreateNoWindow = true,
-        };
+        var start = new ProcessStartInfo(executable);
         foreach (var argument in arguments)
         {
             start.ArgumentList.Add(argument);
         }
 
+        return RunAsync(start, guidance, 20, cancellationToken);
+    }
+
+    internal static async Task<string> RunAsync(ProcessStartInfo start, string guidance, int timeoutSeconds, CancellationToken cancellationToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+        start.UseShellExecute = false;
+        start.RedirectStandardOutput = true;
+        start.RedirectStandardError = true;
+        start.RedirectStandardInput = true;
+        start.CreateNoWindow = true;
         using var process = new Process { StartInfo = start };
         try
         {
@@ -58,7 +61,7 @@ internal static class PreflightCommand
         }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new TimeoutException(guidance + " The prerequisite probe exceeded 20 seconds.", exception);
+            throw new TimeoutException(guidance + " The prerequisite probe timed out.", exception);
         }
         finally
         {

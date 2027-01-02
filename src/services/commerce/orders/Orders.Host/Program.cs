@@ -4,6 +4,7 @@ using JasperFx.CodeGeneration.Model;
 using JasperFx.CodeGeneration.Services;
 using SharedKernel.Core.Database;
 using SharedKernel.Core.MultiTenancy;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
 using Wolverine;
 #endif
@@ -25,6 +26,7 @@ public static class Program
         typeof(OrdersReadDbContext),
         typeof(OrdersWriteDbContext),
         typeof(IUnitOfWork),
+        typeof(IStaffOrganizationDirectory),
     ];
 
     private static string HostAssemblyName => typeof(OrdersHost).Assembly.GetName().Name ?? nameof(OrdersHost);

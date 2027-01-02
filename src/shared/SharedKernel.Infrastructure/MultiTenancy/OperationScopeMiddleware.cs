@@ -36,30 +36,23 @@ public sealed class OperationScopeMiddleware(RequestDelegate next)
             var tenantId = await ResolveTenantAsync(http, metadata).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(tenantId))
             {
-                http.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await WriteForbiddenAsync(http).ConfigureAwait(false);
                 return;
             }
 
-            if (!Guid.TryParseExact(tenantId, "D", out var id))
+            if (!Guid.TryParseExact(tenantId, "D", out var id)
+                || (metadata.RouteParameter is not null
+                    && !string.Equals(tenantId, id.ToString("D"), StringComparison.Ordinal)))
             {
-                await TypedResults.Problem(
-                    statusCode: StatusCodes.Status400BadRequest,
-                    title: "Invalid request",
-                    extensions: new Dictionary<string, object?>(StringComparer.Ordinal) { ["code"] = "invalid_request" })
-                    .ExecuteAsync(http).ConfigureAwait(false);
+                await WriteInvalidRequestAsync(http).ConfigureAwait(false);
                 return;
             }
 
             tenantId = id.ToString("D");
             var directory = http.RequestServices.GetService<ITenantDirectory>()
                 ?? throw new InvalidOperationException("Tenant endpoints require a registered ITenantDirectory.");
-            if (!await directory.IsActiveAsync(tenantId, http.RequestAborted).ConfigureAwait(false))
-            {
-                http.Response.StatusCode = StatusCodes.Status403Forbidden;
-                return;
-            }
-
-            operation.Initialize(DataScope.ForTenant(tenantId), http.User.FindFirstValue("sub"));
+            await InvokeTenantAsync(http, operation, metadata, tenantId, directory).ConfigureAwait(false);
+            return;
         }
 
         _ = Activity.Current?.SetTag("tenant.id", operation.Scope.TenantId);
@@ -84,6 +77,20 @@ public sealed class OperationScopeMiddleware(RequestDelegate next)
 
         return SingleOrganizationId(http.User);
     }
+
+    private static Task WriteForbiddenAsync(HttpContext http) =>
+        TypedResults.Problem(
+            statusCode: StatusCodes.Status403Forbidden,
+            title: "Forbidden",
+            extensions: new Dictionary<string, object?>(StringComparer.Ordinal) { ["code"] = "forbidden" })
+            .ExecuteAsync(http);
+
+    private static Task WriteInvalidRequestAsync(HttpContext http) =>
+        TypedResults.Problem(
+            statusCode: StatusCodes.Status400BadRequest,
+            title: "Invalid request",
+            extensions: new Dictionary<string, object?>(StringComparer.Ordinal) { ["code"] = "invalid_request" })
+            .ExecuteAsync(http);
 
     private static string? SingleOrganizationId(ClaimsPrincipal principal)
     {
@@ -149,4 +156,47 @@ public sealed class OperationScopeMiddleware(RequestDelegate next)
         Guid.TryParseExact(value, "D", out var id) ? id.ToString("D") : null;
 
     private static bool IsOrganizationId(string value) => NormalizeOrganizationId(value) is not null;
+
+    private async Task InvokeTenantAsync(
+        HttpContext http,
+        OperationContext operation,
+        OperationScope metadata,
+        string tenantId,
+        ITenantDirectory directory)
+    {
+        var originalAborted = http.RequestAborted;
+        CancellationTokenSource? deadline = null;
+        if (metadata.ActiveTenantDeadline is { } budget)
+        {
+            deadline = CancellationTokenSource.CreateLinkedTokenSource(originalAborted);
+            deadline.CancelAfter(budget);
+            http.RequestAborted = deadline.Token;
+        }
+
+        try
+        {
+            if (!await directory.IsActiveAsync(tenantId, http.RequestAborted).ConfigureAwait(false))
+            {
+                await WriteForbiddenAsync(http).ConfigureAwait(false);
+                return;
+            }
+
+            operation.Initialize(DataScope.ForTenant(tenantId), http.User.FindFirstValue("sub"));
+            _ = Activity.Current?.SetTag("tenant.id", operation.Scope.TenantId);
+            await next(http).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException exception) when (deadline?.IsCancellationRequested == true
+            && !originalAborted.IsCancellationRequested)
+        {
+            throw new TenantDirectoryUnavailableException("The tenant directory is unavailable.", exception);
+        }
+        finally
+        {
+            if (deadline is not null)
+            {
+                http.RequestAborted = originalAborted;
+                deadline.Dispose();
+            }
+        }
+    }
 }

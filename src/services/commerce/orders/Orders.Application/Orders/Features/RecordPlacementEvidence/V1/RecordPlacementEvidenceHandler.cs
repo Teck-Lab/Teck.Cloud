@@ -1,6 +1,7 @@
 using ErrorOr;
 using SharedKernel.Core.Database;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Entitlements;
+using Teck.Cloud.Commerce.Orders.Application.Orders.Identity;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Mapping;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Placements;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Ports;
@@ -24,6 +25,7 @@ public static class RecordPlacementEvidenceHandler
     /// <param name="placement">The configured placement allowlist.</param>
     /// <param name="unitOfWork">The save boundary.</param>
     /// <param name="bus">The message bus.</param>
+    /// <param name="familyHistory">The historical family resolver.</param>
     /// <param name="clock">The application clock.</param>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>The updated admin projection, or a stable error.</returns>
@@ -35,11 +37,12 @@ public static class RecordPlacementEvidenceHandler
         IPlacementProbe placement,
         IUnitOfWork unitOfWork,
         IMessageBus bus,
+        OrderProductFamilyHistory familyHistory,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
-        return HandleCoreAsync(command, orders, audit, work, placement, unitOfWork, bus, clock, cancellationToken);
+        return HandleCoreAsync(command, orders, audit, work, placement, unitOfWork, bus, familyHistory, clock, cancellationToken);
     }
 
     private static async Task<ErrorOr<AdminOrderDto>> HandleCoreAsync(
@@ -50,6 +53,7 @@ public static class RecordPlacementEvidenceHandler
         IPlacementProbe placement,
         IUnitOfWork unitOfWork,
         IMessageBus bus,
+        OrderProductFamilyHistory familyHistory,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
@@ -101,7 +105,7 @@ public static class RecordPlacementEvidenceHandler
 
         var entries = await audit.FindAsync(candidate => candidate.OrderId == order.Id, cancellationToken).ConfigureAwait(false);
         return OrderProjection.Admin(
-            OrderProjection.From(order),
+            OrderProjection.From(order, familyHistory),
             [.. entries.OrderBy(static item => item.OccurredAt).Select(OrderProjection.Audit)],
             now);
     }

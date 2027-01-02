@@ -117,15 +117,38 @@ function fixture(inventory, { mode = "pass", installDotnet = true } = {}) {
   const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH";
   env[pathKey] = bin;
   const eventsPath = path.join(cwd, "events");
+  fs.writeFileSync(eventsPath, "");
   return {
     cwd,
     env,
-    events: () =>
-      fs.existsSync(eventsPath)
-        ? fs.readFileSync(eventsPath, "utf8").trim().split("\n").map(JSON.parse)
-        : [],
+    events({ polling = false } = {}) {
+      // The writer commits each record with a newline. A live read can end mid-append.
+      const lines = fs.readFileSync(eventsPath, "utf8").split("\n");
+      const tail = lines.pop();
+      if (!polling) assert.equal(tail, "", "Incomplete event after the runner stopped");
+      return lines.map(JSON.parse);
+    },
   };
 }
+
+test("event polling waits for complete lines and rejects malformed records", (t) => {
+  const checkout = fixture([], { installDotnet: false });
+  t.after(() => fs.rmSync(checkout.cwd, { recursive: true, force: true }));
+  const file = path.join(checkout.cwd, "events");
+  const poll = () => checkout.events({ polling: true });
+
+  assert.deepEqual(poll(), []);
+  fs.appendFileSync(file, '{"type":"start"}\n{"type":"te');
+  assert.deepEqual(poll(), [{ type: "start" }]);
+  assert.throws(() => checkout.events(), /Incomplete event/);
+  fs.appendFileSync(file, 'rm"}');
+  assert.deepEqual(poll(), [{ type: "start" }]);
+  fs.appendFileSync(file, "\n");
+  assert.deepEqual(checkout.events(), [{ type: "start" }, { type: "term" }]);
+
+  fs.appendFileSync(file, "invalid\n");
+  assert.throws(poll, SyntaxError);
+});
 
 test("sign-in stages survive CI redaction while sensitive lines remain hidden", async (t) => {
   const checkout = fixture([C], { mode: "signin" });
@@ -213,7 +236,7 @@ function start(t, checkout, { reap = false, nodeArgs = [fileURLToPath(runner)], 
         if (supervised && fs.existsSync(runnerPid))
           kill(Number(fs.readFileSync(runnerPid, "utf8")), "SIGKILL");
         else child.kill("SIGKILL");
-        for (const { type, pid } of events())
+        for (const { type, pid } of events({ polling: true }))
           if (type === "start") kill(windows ? pid : -pid, "SIGKILL");
       }
     } finally {
@@ -446,6 +469,7 @@ test("external SIGINT completes before the hosted SIGINT/SIGTERM cutoff in the a
   checkSummary(output, [`${A}: CANCELLED`, `${B}: CANCELLED`]);
 });
 
+// Let fake dotnet install its SIGTERM handler before the timeout fires under load.
 test("external cancellation shortens a per-project timeout cleanup already underway", {
   skip: windows,
   timeout: 15000,
@@ -461,13 +485,15 @@ test("external cancellation shortens a per-project timeout cleanup already under
        process.on("SIGINT", () => controller.abort("SIGINT"));
        process.exitCode = await runQueue({
          signal: controller.signal,
-         timeoutFor: (project) => (project === ${JSON.stringify(A)} ? 300 : 60000),
+         timeoutFor: (project) => (project === ${JSON.stringify(A)} ? 2000 : 60000),
        });`,
     ],
   });
   await until(
     () =>
-      checkout.events().some(({ type, project }) => type === "term" && project === A) &&
+      checkout
+        .events({ polling: true })
+        .some(({ type, project }) => type === "term" && project === A) &&
       ["A", "B"].every((name) => fs.existsSync(path.join(checkout.cwd, `${name}.descendant`))),
     run.output,
   );

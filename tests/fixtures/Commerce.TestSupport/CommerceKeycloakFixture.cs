@@ -207,6 +207,9 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
     /// <summary>Gets tenant two's immutable organization identifier.</summary>
     public Guid TenantTwoId { get; private set; }
 
+    /// <summary>Gets a fixture-owned disabled organization identifier.</summary>
+    public Guid DisabledTenantId { get; private set; }
+
     /// <summary>Gets the tenant one organization alias used for direct-grant selection.</summary>
     public string TenantOneAlias { get; } = "commerce-tenant-one";
 
@@ -218,6 +221,60 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
 
     /// <summary>Gets or sets an externally owned stack disposed with this fixture.</summary>
     internal IAsyncDisposable? AttachedStack { get; set; }
+
+    /// <summary>Creates one disposable organization for an isolated discovery test.</summary>
+    /// <param name="alias">The unique organization alias.</param>
+    /// <param name="name">The canonical organization display name.</param>
+    /// <param name="enabled">Whether the organization is active.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>The immutable organization identifier.</returns>
+    /// <exception cref="InvalidOperationException">Keycloak omitted the created organization location.</exception>
+    public async Task<Guid> CreateDisposableOrganizationAsync(
+        string alias,
+        string name,
+        bool enabled = true,
+        CancellationToken cancellationToken = default)
+    {
+        await EnsureAdminTokenAsync(cancellationToken).ConfigureAwait(false);
+        var body = new JsonObject { ["name"] = name, ["alias"] = alias, ["enabled"] = enabled };
+        using var content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        using var response = await _http.PostAsync(AdminUri("organizations"), content, cancellationToken).ConfigureAwait(false);
+        _ = response.EnsureSuccessStatusCode();
+        var location = response.Headers.Location ?? throw new InvalidOperationException("Keycloak did not return the organization location.");
+        return Guid.Parse(new Uri(AdminUri("organizations"), location).Segments[^1]);
+    }
+
+    /// <summary>Deletes one disposable organization created for an isolated test.</summary>
+    /// <param name="organizationId">The disposable organization identifier.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>The cleanup task.</returns>
+    public async Task DeleteDisposableOrganizationAsync(Guid organizationId, CancellationToken cancellationToken = default)
+    {
+        await EnsureAdminTokenAsync(cancellationToken).ConfigureAwait(false);
+        using var response = await _http.DeleteAsync(AdminUri("organizations/" + organizationId.ToString("D")), cancellationToken).ConfigureAwait(false);
+        _ = response.EnsureSuccessStatusCode();
+    }
+
+    /// <summary>Renames one disposable organization created for an isolated discovery test.</summary>
+    /// <param name="organizationId">The disposable organization identifier.</param>
+    /// <param name="alias">The organization's unchanged unique alias.</param>
+    /// <param name="name">The new canonical display name.</param>
+    /// <param name="enabled">Whether the organization remains active.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>The rename task.</returns>
+    public async Task RenameDisposableOrganizationAsync(
+        Guid organizationId,
+        string alias,
+        string name,
+        bool enabled = true,
+        CancellationToken cancellationToken = default)
+    {
+        await EnsureAdminTokenAsync(cancellationToken).ConfigureAwait(false);
+        var body = new JsonObject { ["name"] = name, ["alias"] = alias, ["enabled"] = enabled };
+        using var content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        using var response = await _http.PutAsync(AdminUri("organizations/" + organizationId.ToString("D")), content, cancellationToken).ConfigureAwait(false);
+        _ = response.EnsureSuccessStatusCode();
+    }
 
     /// <inheritdoc/>
     public async ValueTask InitializeAsync()
@@ -736,6 +793,7 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
         var tenantTwo = await CreateOrganizationAsync(TenantTwoAlias, "Commerce tenant two", cancellationToken).ConfigureAwait(false);
         TenantOneId = tenantOne;
         TenantTwoId = tenantTwo;
+        DisabledTenantId = await CreateOrganizationAsync("commerce-tenant-disabled", "Commerce disabled tenant", cancellationToken, enabled: false).ConfigureAwait(false);
 
         var customerA = await CreateUserAsync("commerce-customer-a", ["commerce.customer"], cancellationToken).ConfigureAwait(false);
         var customerB = await CreateUserAsync("commerce-customer-b", ["commerce.customer"], cancellationToken).ConfigureAwait(false);
@@ -1039,9 +1097,9 @@ public sealed class CommerceKeycloakFixture : IAsyncLifetime
             ?? throw new InvalidOperationException("The Keycloak client has no identifier.");
     }
 
-    private async Task<Guid> CreateOrganizationAsync(string alias, string name, CancellationToken cancellationToken)
+    private async Task<Guid> CreateOrganizationAsync(string alias, string name, CancellationToken cancellationToken, bool enabled = true)
     {
-        using var created = await PostAsync("organizations", new JsonObject { ["name"] = name, ["alias"] = alias, ["enabled"] = true }, cancellationToken).ConfigureAwait(false);
+        using var created = await PostAsync("organizations", new JsonObject { ["name"] = name, ["alias"] = alias, ["enabled"] = enabled }, cancellationToken).ConfigureAwait(false);
         _ = created;
         using var organizations = await GetAsync("organizations", cancellationToken).ConfigureAwait(false);
         var id = organizations.RootElement.EnumerateArray()

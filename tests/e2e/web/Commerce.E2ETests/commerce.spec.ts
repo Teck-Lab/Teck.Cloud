@@ -202,11 +202,79 @@ async function waitForStatus(page: Page, text: string) {
 }
 
 async function openStaffOrder(page: Page, tier: Tier, order: string) {
-  await page.getByLabel("Tenant UUID").fill(run.tenants[tier]);
-  await button(page, "Open tenant").click();
+  await page.getByLabel("Organization name").fill(tier);
+  await button(page, "Search organizations").click();
+  const result = page.getByRole("listitem").filter({ hasText: run.tenants[tier] });
+  await expect(result).toContainText(tier);
+  await result.getByRole("link", { name: "Open workspace" }).click();
+  await page.waitForURL(
+    (url) => url.origin === run.admin && url.pathname === `/orders/${run.tenants[tier]}`,
+  );
+  await expect(page.getByRole("heading", { name: tier, exact: true })).toBeVisible();
   await page.getByRole("link", { name: order, exact: true }).click();
   await expect(page.getByRole("heading", { name: order })).toBeVisible();
+  const purchase = page
+    .locator("article")
+    .filter({ has: page.getByRole("heading", { name: "Purchase", exact: true }) });
+  await expect(purchase).toBeVisible();
+  await expect(purchase.getByText("Product family", { exact: true })).toBeVisible();
+  await expect(purchase.getByText("PostgreSQL", { exact: true })).toBeVisible();
+  await expect(purchase.getByText("Original offer", { exact: true })).toBeVisible();
+  await expect(purchase.getByText(`postgres-${tier}-monthly`, { exact: true })).toBeVisible();
+  await expect(
+    purchase.getByText(tier === "dedicated" ? "Dedicated" : "Shared", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    purchase.getByText(tier === "dedicated" ? "$35.00" : "$10.00", { exact: true }),
+  ).toBeVisible();
   await pending(page, "Approval pending");
+}
+
+async function openStaffOffers(page: Page, tier: Tier) {
+  await page.getByRole("link", { name: "Offers", exact: true }).click();
+  await page.waitForURL((url) => url.origin === run.admin && url.pathname === "/offers");
+  await page.getByLabel("Tenant UUID").fill(run.tenants[tier]);
+  await button(page, "Open tenant").click();
+  await expect(page.getByRole("heading", { name: "Offers", exact: true })).toBeVisible();
+  const offerName =
+    tier === "dedicated" ? "PostgreSQL dedicated monthly" : "PostgreSQL shared monthly";
+  const card = page
+    .locator("article")
+    .filter({ has: page.getByRole("heading", { name: offerName, exact: true }) });
+  await expect(card).toBeVisible();
+  const offerFacts = card.locator("dl").first();
+  await expect(offerFacts.getByText("PostgreSQL", { exact: true })).toBeVisible();
+  await expect(card.getByText(`postgres-${tier}-monthly`, { exact: true })).toBeVisible();
+  await expect(
+    card.getByText(tier === "dedicated" ? "Dedicated" : "Shared", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    card.getByText(tier === "dedicated" ? "$30.00" : "$10.00", { exact: true }),
+  ).toBeVisible();
+  if (tier === "dedicated") {
+    await expect(
+      card.getByRole("heading", { name: "Eligible add-ons", exact: true }),
+    ).toBeVisible();
+    await expect(card.getByText("Read replica access", { exact: true })).toBeVisible();
+    await expect(card.getByText("replicaReadAccess", { exact: true })).toBeVisible();
+    await expect(card.getByText("$5.00", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "PostgreSQL shared monthly", exact: true }),
+    ).toBeVisible();
+  } else {
+    await expect(card.getByRole("heading", { name: "Eligible add-ons", exact: true })).toHaveCount(
+      0,
+    );
+    await expect(
+      page.getByRole("heading", { name: "PostgreSQL dedicated monthly", exact: true }),
+    ).toHaveCount(0);
+  }
+  for (const control of [
+    page.getByRole("button", { name: /publish|unpublish|edit|create|delete|archive/i }),
+    page.getByRole("link", { name: /publish|unpublish|edit|create|delete|archive/i }),
+  ]) {
+    await expect(control).toHaveCount(0);
+  }
 }
 
 async function readOnly(page: Page, evidence: boolean, placement: string) {
@@ -348,9 +416,85 @@ for (const tier of ["shared", "dedicated"] as const) {
           ).map(async ([staffPage, role]) => {
             const user = `${tier}-${role}`;
             await login(staffPage, user, undefined, await enroll(browser, user));
-            await openStaffOrder(staffPage, tier, order);
           }),
         );
+      });
+      await test.step("staff offers catalog", () => openStaffOffers(admin, tier));
+      await test.step("staff and reader order family", async () => {
+        await admin.getByRole("link", { name: "Orders", exact: true }).click();
+        await admin.waitForURL((url) => url.origin === run.admin && url.pathname === "/orders");
+        await Promise.all([
+          openStaffOrder(admin, tier, order),
+          openStaffOrder(viewer, tier, order),
+        ]);
+      });
+      await test.step("live tenant list keeps product family and tier", async () => {
+        await admin.goto(`${run.admin}/orders?tenantId=${run.tenants[tier]}`);
+        await expect(
+          admin.getByRole("columnheader", { name: "Product family", exact: true }),
+        ).toBeVisible();
+        const listRow = admin.getByRole("row").filter({ hasText: order });
+        await expect(listRow).toContainText("PostgreSQL");
+        await expect(listRow).toContainText(tier === "dedicated" ? "Dedicated" : "Shared");
+      });
+      await test.step("work queue drilldown", async () => {
+        await admin.goto(`${run.admin}/orders/queue`);
+        await expect(
+          admin.getByRole("heading", { name: "Order work queue", exact: true }),
+        ).toBeVisible();
+        const row = admin.getByRole("row").filter({ hasText: order });
+        await expect(row).toContainText("Awaiting approval");
+        await row.getByRole("link", { name: order, exact: true }).click();
+        await expect(admin.getByRole("heading", { name: order })).toBeVisible();
+        await expect(admin.getByRole("link", { name: "Back to work queue" })).toBeVisible();
+        await pending(admin, "Approval pending");
+      });
+      await test.step("exact order lookup", async () => {
+        await admin.goto(`${run.admin}/orders`);
+        await admin.getByLabel("Exact order ID").fill(order);
+        await button(admin, "Find order organization").click();
+        await expect(
+          admin.getByRole("heading", { name: "Order organization", exact: true }),
+        ).toBeVisible();
+        await admin.getByRole("link", { name: "Open workspace" }).click();
+        await admin.waitForURL(
+          (url) => url.origin === run.admin && url.pathname === `/orders/${run.tenants[tier]}`,
+        );
+        await expect(admin.getByRole("heading", { name: tier, exact: true })).toBeVisible();
+        await admin.getByRole("link", { name: order, exact: true }).click();
+        await expect(admin.getByRole("heading", { name: order })).toBeVisible();
+        await expect(admin.getByRole("link", { name: "Back to workspace" })).toBeVisible();
+        await pending(admin, "Approval pending");
+        await admin.getByRole("link", { name: "Back to workspace" }).click();
+        await expect(admin.getByRole("heading", { name: tier, exact: true })).toBeVisible();
+        await admin.getByRole("link", { name: "Back to lookup" }).click();
+        await expect(
+          admin.getByRole("heading", { name: "Order organization", exact: true }),
+        ).toBeVisible();
+        await admin.getByRole("link", { name: "Open order detail" }).click();
+        await expect(admin.getByRole("heading", { name: order })).toBeVisible();
+        await expect(admin.getByRole("link", { name: "Back to lookup" })).toBeVisible();
+        await pending(admin, "Approval pending");
+        await admin.getByRole("link", { name: "Back to lookup" }).click();
+        await expect(admin).toHaveURL(`${run.admin}/orders?orderId=${order}`);
+        await expect(
+          admin.getByRole("heading", { name: "Order organization", exact: true }),
+        ).toBeVisible();
+        await admin.getByRole("link", { name: "Open order detail" }).click();
+        await expect(admin.getByRole("heading", { name: order })).toBeVisible();
+        await pending(admin, "Approval pending");
+      });
+      await test.step("read access does not cross tenant boundaries", async () => {
+        const other = tier === "shared" ? "dedicated" : "shared";
+        await viewer.goto(`${run.admin}/orders/${run.tenants[other]}/${order}`);
+        await expect(
+          viewer.getByText("This order is not available for the selected tenant."),
+        ).toBeVisible();
+        await expect(viewer.getByText(order)).toHaveCount(0);
+        await expect(button(viewer, "Approve")).toHaveCount(0);
+        await viewer.goto(path);
+        await expect(viewer.getByRole("heading", { name: order })).toBeVisible();
+        await pending(viewer, "Approval pending");
       });
       const placement = run.placements[tier];
       await test.step("reader decision denied", () => readOnly(viewer, false, placement));

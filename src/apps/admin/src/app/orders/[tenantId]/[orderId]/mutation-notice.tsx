@@ -34,8 +34,8 @@ export function MutationNotice({ state }: { state: MutationState }) {
               ? t(current.approvalStatus)
               : t("unknown")}
             {t("orderStatus")}{" "}
-            {t.has("ui.statuses." + current.status)
-              ? t("ui.statuses." + current.status)
+            {t.has(`ui.statuses.${current.status}`)
+              ? t(`ui.statuses.${current.status}`)
               : t("unknown")}
             .
           </span>

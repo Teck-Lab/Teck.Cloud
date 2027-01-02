@@ -68,6 +68,12 @@
         "resolved": "5.6.7",
         "contentHash": "WIE9RJswdSc2j+rLz2gW6U+gMUjMHzY2j7C/CL8/R2olXNM/+twarfMnWqm+rZodDBvaYDApJyxM8mVYf9FGrQ=="
       },
+      "ServiceScan.SourceGenerator": {
+        "type": "Direct",
+        "requested": "[3.2.2, )",
+        "resolved": "3.2.2",
+        "contentHash": "w67H6W/37qVmT1vPB7vwYvUgSbAfdB+XW/nq3efCA3OwqPACku60hN/CTKRKB1eA5vL74+dyqQgLiZ9TFie/hA=="
+      },
       "SmartAnalyzers.ExceptionAnalyzer": {
         "type": "Direct",
         "requested": "[1.0.10, )",

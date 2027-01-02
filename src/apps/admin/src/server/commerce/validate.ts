@@ -13,6 +13,8 @@ import { type AdminOrder, MAX_CURSOR_LENGTH, UUID_PATTERN } from "./types";
 export type AdminOrderView = {
   orderId: string;
   subscriptionId: string;
+  offerId?: string;
+  productFamilyId?: string;
   tier: AdminOrder["tier"];
   addOnCodes: string[];
   total: { amountMinor: number; currency: string };
@@ -48,9 +50,49 @@ export type AdminOrderPageView = {
   nextCursor: string | null;
 };
 
+export type OrganizationView = {
+  tenantId: string;
+  displayName: string;
+};
+
+export type OrderSummaryView = {
+  orderId: string;
+  subscriptionId: string | null;
+  status: string;
+  createdAt: string;
+  fulfillmentStatus: string | null;
+};
+
+export type QueueRowView = {
+  organization: OrganizationView;
+  order: OrderSummaryView;
+  queueStatus: string;
+};
+
+export type OrganizationPageView = {
+  items: OrganizationView[];
+  nextCursor: string | null;
+};
+
+export type QueuePageView = {
+  items: QueueRowView[];
+  nextCursor: string | null;
+};
+
+export type WorkspaceView = {
+  organization: OrganizationView;
+  recentOrders: OrderSummaryView[];
+};
+
 const CURRENCY_PATTERN = /^[A-Z]{3}$/u;
 const STATUS_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
+const ADD_ON_CODE_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
+const PRODUCT_FAMILY_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
 const MAX_ADD_ON_CODE_LENGTH = 64;
+const MAX_OFFER_ID_LENGTH = 64;
+const MAX_DISPLAY_NAME_LENGTH = 120;
+const MAX_OFFERS = 20;
+const MAX_ADD_ONS_PER_OFFER = 20;
 const MAX_AUDIT_ENTRIES = 200;
 const MAX_PAGE_ITEMS = 100;
 
@@ -60,6 +102,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isNonEmptyString(value: unknown, maxLength: number): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= maxLength;
+}
+
+/**
+ * Matches the Orders API's code-point limits for offer identifiers and display
+ * names. Supplementary characters count once, unlike JavaScript's UTF-16 length.
+ */
+function isNonEmptyCodePointString(value: unknown, maxCodePoints: number): value is string {
+  if (typeof value !== "string" || value.length === 0) return false;
+  let count = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const codePoint = value.codePointAt(index);
+    if (codePoint === undefined) return false;
+    count += 1;
+    if (count > maxCodePoints) return false;
+    if (codePoint > 0xffff) index += 1;
+  }
+  return true;
 }
 
 function isTimestamp(value: unknown): value is string {
@@ -221,6 +280,13 @@ export function readAdminOrderView(value: unknown): AdminOrderView | null {
   const approval = readApproval(value.approval);
   const fulfillment = readFulfillment(value.fulfillment);
   const audit = readAudit(value.audit);
+  const offerId = isNonEmptyCodePointString(value.offerId, MAX_OFFER_ID_LENGTH)
+    ? value.offerId
+    : undefined;
+  const productFamilyId =
+    typeof value.productFamilyId === "string" && PRODUCT_FAMILY_PATTERN.test(value.productFamilyId)
+      ? value.productFamilyId
+      : undefined;
   if (
     addOnCodes === null ||
     total === null ||
@@ -235,6 +301,8 @@ export function readAdminOrderView(value: unknown): AdminOrderView | null {
   return {
     orderId,
     subscriptionId,
+    ...(offerId === undefined ? {} : { offerId }),
+    ...(productFamilyId === undefined ? {} : { productFamilyId }),
     tier,
     addOnCodes,
     total,
@@ -247,6 +315,193 @@ export function readAdminOrderView(value: unknown): AdminOrderView | null {
     fulfillment,
     audit,
   };
+}
+
+function readOrganization(value: unknown): OrganizationView | null {
+  if (!isRecord(value)) return null;
+  if (!isUuid(value.tenantId) || !isNonEmptyString(value.displayName, 512)) return null;
+  return { tenantId: value.tenantId, displayName: value.displayName };
+}
+
+function readOrderSummary(value: unknown): OrderSummaryView | null {
+  if (!isRecord(value)) return null;
+  const subscriptionId =
+    value.subscriptionId === null
+      ? null
+      : isUuid(value.subscriptionId)
+        ? value.subscriptionId
+        : undefined;
+  const status = isStatusToken(value.status) ? value.status : null;
+  const createdAt = isTimestamp(value.createdAt) ? value.createdAt : null;
+  const fulfillmentStatus =
+    value.fulfillmentStatus === null
+      ? null
+      : isStatusToken(value.fulfillmentStatus)
+        ? value.fulfillmentStatus
+        : undefined;
+  if (
+    !isUuid(value.orderId) ||
+    subscriptionId === undefined ||
+    status === null ||
+    createdAt === null ||
+    fulfillmentStatus === undefined
+  ) {
+    return null;
+  }
+  return {
+    orderId: value.orderId,
+    subscriptionId,
+    status,
+    createdAt,
+    fulfillmentStatus,
+  };
+}
+
+function readNextCursor(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  return isCursor(value) ? value : undefined;
+}
+
+export function readOrganizationPageView(value: unknown): OrganizationPageView | null {
+  if (!isRecord(value) || !Array.isArray(value.items) || value.items.length > MAX_PAGE_ITEMS) {
+    return null;
+  }
+  const items: OrganizationView[] = [];
+  for (const item of value.items) {
+    const parsed = readOrganization(item);
+    if (parsed === null) return null;
+    items.push(parsed);
+  }
+  const nextCursor = readNextCursor(value.nextCursor);
+  return nextCursor === undefined ? null : { items, nextCursor };
+}
+
+export function readOrganizationView(value: unknown): OrganizationView | null {
+  return readOrganization(value);
+}
+
+export function readWorkspaceView(value: unknown): WorkspaceView | null {
+  if (!isRecord(value)) return null;
+  const organization = readOrganization(value.organization);
+  if (
+    organization === null ||
+    !Array.isArray(value.recentOrders) ||
+    value.recentOrders.length > 10
+  ) {
+    return null;
+  }
+  const recentOrders: OrderSummaryView[] = [];
+  for (const item of value.recentOrders) {
+    const parsed = readOrderSummary(item);
+    if (parsed === null) return null;
+    recentOrders.push(parsed);
+  }
+  return { organization, recentOrders };
+}
+
+export function readQueuePageView(value: unknown): QueuePageView | null {
+  if (!isRecord(value) || !Array.isArray(value.items) || value.items.length > MAX_PAGE_ITEMS) {
+    return null;
+  }
+  const items: QueueRowView[] = [];
+  for (const item of value.items) {
+    if (!isRecord(item)) return null;
+    const organization = readOrganization(item.organization);
+    const order = readOrderSummary(item.order);
+    const queueStatus = isStatusToken(item.queueStatus) ? item.queueStatus : null;
+    if (organization === null || order === null || queueStatus === null) return null;
+    items.push({ organization, order, queueStatus });
+  }
+  const nextCursor = readNextCursor(value.nextCursor);
+  return nextCursor === undefined ? null : { items, nextCursor };
+}
+
+export type AdminAddOnView = {
+  code: string;
+  productFamilyId: string;
+  displayName: string;
+  price: AdminOrderView["total"];
+};
+
+export type AdminOfferView = {
+  offerId: string;
+  productFamilyId: string;
+  tier: AdminOrder["tier"];
+  displayName: string;
+  basePrice: AdminOrderView["total"];
+  addOns: AdminAddOnView[];
+};
+
+export type AdminCatalogView = {
+  offers: AdminOfferView[];
+};
+
+function readAdminAddOnView(value: unknown): AdminAddOnView | null {
+  if (!isRecord(value)) return null;
+  const { code, productFamilyId } = value;
+  const displayName = isNonEmptyCodePointString(value.displayName, MAX_DISPLAY_NAME_LENGTH)
+    ? value.displayName
+    : null;
+  const price = readMoney(value.price);
+  if (
+    typeof code !== "string" ||
+    !ADD_ON_CODE_PATTERN.test(code) ||
+    typeof productFamilyId !== "string" ||
+    !PRODUCT_FAMILY_PATTERN.test(productFamilyId) ||
+    displayName === null ||
+    price === null
+  ) {
+    return null;
+  }
+  return { code, productFamilyId, displayName, price };
+}
+
+function readAdminOfferView(value: unknown): AdminOfferView | null {
+  if (!isRecord(value)) return null;
+  const tier = value.tier;
+  if (tier !== "shared" && tier !== "dedicated") return null;
+  const { offerId, productFamilyId } = value;
+  const displayName = isNonEmptyCodePointString(value.displayName, MAX_DISPLAY_NAME_LENGTH)
+    ? value.displayName
+    : null;
+  const basePrice = readMoney(value.basePrice);
+  if (
+    !isNonEmptyCodePointString(offerId, MAX_OFFER_ID_LENGTH) ||
+    typeof productFamilyId !== "string" ||
+    !PRODUCT_FAMILY_PATTERN.test(productFamilyId) ||
+    displayName === null ||
+    basePrice === null ||
+    !Array.isArray(value.addOns) ||
+    value.addOns.length > MAX_ADD_ONS_PER_OFFER
+  ) {
+    return null;
+  }
+  const addOns: AdminAddOnView[] = [];
+  for (const addOn of value.addOns) {
+    const parsed = readAdminAddOnView(addOn);
+    if (parsed === null) return null;
+    addOns.push(parsed);
+  }
+  return { offerId, productFamilyId, tier, displayName, basePrice, addOns };
+}
+
+/** Validates and projects the staff catalog, or returns null for a foreign shape. */
+export function readAdminCatalogView(value: unknown): AdminCatalogView | null {
+  if (!isRecord(value)) return null;
+  if (
+    !Array.isArray(value.offers) ||
+    value.offers.length === 0 ||
+    value.offers.length > MAX_OFFERS
+  ) {
+    return null;
+  }
+  const offers: AdminOfferView[] = [];
+  for (const offer of value.offers) {
+    const parsed = readAdminOfferView(offer);
+    if (parsed === null) return null;
+    offers.push(parsed);
+  }
+  return { offers };
 }
 
 export function readAdminOrderPageView(value: unknown): AdminOrderPageView | null {

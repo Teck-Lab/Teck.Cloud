@@ -3,6 +3,7 @@ using FastEndpoints;
 using Keycloak.AuthServices.Authorization;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.Hosting;
+using SharedKernel.Infrastructure.Http;
 using SharedKernel.Infrastructure.MultiTenancy;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Orders.Application.Orders.Entitlements;
@@ -27,7 +28,8 @@ public sealed class ListCommerceOrdersEndpoint(
     {
         RequestBinder(new RequestBinder<OrderPageRequest>(BindingSource.QueryParams));
         _ = Version(ServiceApi.V1);
-        Get("/{version}/commerce/orders");
+        Get("/orders");
+        Group<CustomerCommerceGroup>();
         Policies(CommerceAuth.CustomerPolicy);
         Options(builder => builder
             .ProducesProblem(400)
@@ -36,7 +38,9 @@ public sealed class ListCommerceOrdersEndpoint(
             .ProducesProblem(404)
             .ProducesProblem(503)
             .RequireProtectedResource("orders", "read")
-            .WithName("listCommerceOrders").WithMetadata(OperationScope.Tenant));
+            .WithName("listCommerceOrders")
+            .WithMetadata(OperationScope.Tenant)
+            .WithMetadata(PublicOperationMetadata.Instance));
     }
 
     /// <inheritdoc/>

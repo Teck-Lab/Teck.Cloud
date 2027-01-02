@@ -4,13 +4,13 @@ namespace Teck.Cloud.AppHost.Commerce;
 
 internal static class CommerceInfrastructure
 {
-    internal static void AddDependencies(IDistributedApplicationBuilder builder, string directory, string? previewSlot = null)
+    internal static void AddDependencies(IDistributedApplicationBuilder builder, string directory, string? previewImageId = null)
     {
         using var runtime = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Identity", "runtime.json")));
         var image = runtime.RootElement.GetProperty("image").GetString()!.Split(':');
-        if (previewSlot is not null)
+        if (previewImageId is not null)
         {
-            image[1] += "-preview-" + previewSlot;
+            image[1] += "-preview-" + previewImageId;
         }
 
         var postgres = builder.AddContainer("database", "dhi.io/postgres", "18.7-alpine").WithImageSHA256("8bffc47fc01fbad9a7346bb6ec483363bbf1731bf21e2981e4f18630a10bac75")

@@ -138,6 +138,7 @@ local commands. It should not repeat the parent service policy.
 ### Application/AGENTS.md
 
 - Put each command/query, validator and handler together under <Capability>/Features/<UseCase>/V<n>; keep Ports, Responses, ReadModels, Mapping and EventHandlers capability-scoped. Root C# files are limited to the six names in the canonical guide.
+- Own deterministic message validation beside the Application command/query; external-event validators belong in the consuming capability's EventHandlers/IntegrationEvents area. Do not duplicate tenant authority or Domain invariants in validators. See [validation boundaries](validation.md).
 - Use Wolverine CQRS and ErrorOr for application results. Domain owns invariant errors; Host owns transport status mapping.
 - Query handlers use read repositories. Command handlers use tracked aggregate
   loading and the scoped IUnitOfWork; preserve Wolverine transaction ownership.
@@ -149,15 +150,21 @@ local commands. It should not repeat the parent service policy.
 
 - State the service-owned write/read contexts, EF configurations, migration target and provider-specific adapters.
 - Keep handlers behind Application ports; infrastructure implements those ports and depends inward on Application/Domain.
-- Link persistence, migration, tenancy and integration-test guidance.
+- Link [migration guidance](database-migrations.md), persistence, tenancy and integration tests.
+  Require unmodified EF output. Reject custom migration SQL and manual edits.
+  Link the [database logic exception policy](database-migrations.md#database-logic-exceptions)
+  for evidence of EF limitations and explicit human owner approval.
 
 ### Host/AGENTS.md
 
 - Name the inbound adapters under `Http/<UseCase>/` and `Grpc/`. Point to the
   caller under `Infrastructure/Clients/<Dependency>/` and its Application port.
 - For HTTP operations, link [FastEndpoints and typed results](../architecture/service-structure.md#http-endpoints-and-typed-results)
-  and [shared validation](validation.md#http-requests). Declare Keycloak permissions
-  directly on protected endpoints. Keep service RPCs private.
+  and [shared validation](validation.md#http-requests). Keep Host validators
+  transport-only and omit them when binding suffices; map Application validation
+  failures and expected failures through the service's public Problem contract.
+  Declare Keycloak permissions directly on protected endpoints. Keep service RPCs
+  private and translate only Application validation failures at their adapter.
 - Link [generated OpenAPI](../architecture/service-structure.md#api-documentation) for document
   ownership and Scalar exposure. An RPC-only host needs no public HTTP operation.
 - Wire trusted auth/scope, the distinct read/write contexts and native inbox/outbox.

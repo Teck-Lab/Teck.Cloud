@@ -123,6 +123,28 @@ internal sealed class ApiCatalogueStore : IDisposable
         }
     }
 
+    internal async Task<byte[]?> ReadIndexAsync(ApiCatalogueOptionsSnapshot snapshot, Uri origin, CancellationToken ct)
+    {
+#pragma warning disable CA2000 // The store owns the transport and the lease is returned in finally.
+        var transport = AcquireTransport(snapshot);
+#pragma warning restore CA2000
+        if (transport is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var address = new Uri(origin, "/openapi/index.json");
+            var result = await FetchAsync(transport.Client, address, etag: null, ct).ConfigureAwait(false);
+            return result.Bytes;
+        }
+        finally
+        {
+            transport.Return();
+        }
+    }
+
     private static async Task<byte[]?> ReadBoundedAsync(HttpContent content, CancellationToken cancellationToken)
     {
         if (content.Headers.ContentLength is > ApiCatalogueContracts.MaximumDocumentBytes)
@@ -192,7 +214,7 @@ internal sealed class ApiCatalogueStore : IDisposable
 #pragma warning disable MA0051 // One refresh owns the shared deadline and its protocol fallback.
     private static async Task<ApiCatalogueFetchOutcome> FetchAsync(
         HttpClient client,
-        ApiCatalogueDocumentBinding binding,
+        Uri address,
         string? etag,
         CancellationToken cancellationToken)
     {
@@ -203,7 +225,7 @@ internal sealed class ApiCatalogueStore : IDisposable
         {
             var http1 = await FetchOnceAsync(
                 client,
-                binding,
+                address,
                 etag,
                 HttpVersion.Version11,
                 HttpVersionPolicy.RequestVersionOrLower,
@@ -238,7 +260,7 @@ internal sealed class ApiCatalogueStore : IDisposable
         {
             return await FetchOnceAsync(
                 client,
-                binding,
+                address,
                 etag,
                 HttpVersion.Version20,
                 HttpVersionPolicy.RequestVersionExact,
@@ -266,13 +288,13 @@ internal sealed class ApiCatalogueStore : IDisposable
 
     private static async Task<ApiCatalogueFetchOutcome> FetchOnceAsync(
         HttpClient client,
-        ApiCatalogueDocumentBinding binding,
+        Uri address,
         string? etag,
         Version version,
         HttpVersionPolicy versionPolicy,
         CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, binding.DocumentAddress)
+        using var request = new HttpRequestMessage(HttpMethod.Get, address)
         {
             Version = version,
             VersionPolicy = versionPolicy,
@@ -311,8 +333,7 @@ internal sealed class ApiCatalogueStore : IDisposable
         var body = await ReadBoundedAsync(response.Content, cancellationToken).ConfigureAwait(false);
         return !cancellationToken.IsCancellationRequested
             && body is not null
-            && ApiCatalogueDocumentValidator.TryValidate(body, binding, out var stripped)
-            ? ApiCatalogueFetchOutcome.Success(stripped, response.Headers.ETag?.ToString())
+            ? ApiCatalogueFetchOutcome.Success(body, response.Headers.ETag?.ToString())
             : ApiCatalogueFetchOutcome.Failed();
     }
 
@@ -333,17 +354,18 @@ internal sealed class ApiCatalogueStore : IDisposable
         }
 
         var etag = entry?.ETag;
-        var fetch = await FetchAsync(client, binding, etag, cancellationToken).ConfigureAwait(false);
+        var fetch = await FetchAsync(client, binding.DocumentAddress, etag, cancellationToken).ConfigureAwait(false);
         if (!IsActive(snapshot, slot, binding))
         {
             return CurrentBindingResult(binding.Id);
         }
 
-        if (fetch.Kind == ApiCatalogueFetchKind.Success)
+        if (fetch.Kind == ApiCatalogueFetchKind.Success
+            && ApiCatalogueDocumentValidator.TryValidate(fetch.Bytes!, binding, out var stripped))
         {
             var updated = new ApiCatalogueDocumentEntry(
                 binding,
-                fetch.Bytes!,
+                stripped,
                 fetch.ETag,
                 _time.GetUtcNow());
             return TryPublish(snapshot, slot, binding, updated)

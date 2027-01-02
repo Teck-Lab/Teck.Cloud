@@ -31,10 +31,7 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var stack = await keycloak.StackAsync(cancellationToken).ConfigureAwait(true);
-        var orderOperations = await ReadOperationIdsAsync(
-            stack.OrdersHttpAddress,
-            "/openapi/orders-v1.json",
-            cancellationToken).ConfigureAwait(true);
+        var orderOperations = CommerceOpenApi.OperationIds();
         using var certificate = CreateCertificate();
         var documents = new CatalogueDocument[]
         {
@@ -54,6 +51,12 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
             var orders = await GetDocumentTextAsync(client, "/openapi/orders-v1.json", cancellationToken).ConfigureAwait(true);
             orders.ShouldContain("\"x-teck-document-id\":\"orders-v1\"");
             orders.ShouldContain("\"operationId\"");
+            using (var document = JsonDocument.Parse(orders))
+            {
+                var paths = document.RootElement.GetProperty("paths");
+                AssertOperationInventory(paths, orderOperations);
+                AssertAdminCatalogDocument(paths);
+            }
 
             var licensing = await GetDocumentTextAsync(client, "/openapi/licensing-v1.json", cancellationToken).ConfigureAwait(true);
             licensing.ShouldContain("\"x-teck-document-id\":\"licensing-v1\"");
@@ -216,37 +219,42 @@ public sealed class ApiCatalogueTests(CommerceKeycloakFixture keycloak)
         }
     }
 
-    /// <summary>Reads the operation ids published by one owning host document.</summary>
-    /// <param name="origin">The owning host origin.</param>
-    /// <param name="path">The fixed versioned document path.</param>
-    /// <param name="cancellationToken">Operation cancellation.</param>
-    /// <returns>The ordered operation ids in the document.</returns>
-    /// <exception cref="InvalidOperationException">The owning host did not publish the required document shape.</exception>
-    private static async Task<IReadOnlyList<string>> ReadOperationIdsAsync(
-        Uri origin,
-        string path,
-        CancellationToken cancellationToken)
+    private static void AssertOperationInventory(JsonElement paths, string[] expectedOperations)
     {
-#pragma warning disable CA5399 // The owning host is a loopback HTTP fixture; revocation is not applicable.
-        using var handler = new HttpClientHandler { AllowAutoRedirect = false };
-        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
-#pragma warning restore CA5399
-        using var response = await client.GetAsync(new Uri(origin, path), cancellationToken).ConfigureAwait(true);
-        _ = response.EnsureSuccessStatusCode();
-        var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(true);
-        using var document = JsonDocument.Parse(body);
-        var paths = document.RootElement.TryGetProperty("paths", out var published)
-            && published.ValueKind == JsonValueKind.Object
-                ? published
-                : throw new InvalidOperationException("The owning host document has no paths.");
+        var published = paths.EnumerateObject()
+            .SelectMany(path => path.Value.EnumerateObject())
+            .Where(operation => operation.Value.TryGetProperty("operationId", out _))
+            .Select(operation => operation.Value.GetProperty("operationId").GetString()
+                ?? throw new InvalidOperationException("Published operation has no operationId."))
+            .ToArray();
+        published.Length.ShouldBe(expectedOperations.Length);
+        published.Order(StringComparer.Ordinal).SequenceEqual(expectedOperations.Order(StringComparer.Ordinal), StringComparer.Ordinal)
+            .ShouldBeTrue("the published document must match the published OpenAPI operation inventory");
+    }
 
-        return
-        [
-            .. paths.EnumerateObject()
-                .SelectMany(pathItem => pathItem.Value.EnumerateObject())
-                .Where(operation => operation.Value.TryGetProperty("operationId", out _))
-                .Select(operation => operation.Value.GetProperty("operationId").GetString()!),
-        ];
+    private static void AssertAdminCatalogDocument(JsonElement paths)
+    {
+        var catalog = paths.GetProperty("/v1/admin/commerce/tenants/{tenantId}/catalog").GetProperty("get");
+        catalog.GetProperty("operationId").GetString().ShouldBe("getAdminCommerceCatalog");
+        catalog.TryGetProperty("requestBody", out _).ShouldBeFalse();
+        var tenant = catalog.GetProperty("parameters").EnumerateArray()
+            .Single(parameter => string.Equals(parameter.GetProperty("name").GetString(), "tenantId", StringComparison.Ordinal));
+        tenant.GetProperty("in").GetString().ShouldBe("path");
+        tenant.GetProperty("required").GetBoolean().ShouldBeTrue();
+        var responses = catalog.GetProperty("responses");
+        AssertMediaSchema(responses.GetProperty("200"), "application/json");
+        foreach (var status in new[] { "400", "401", "403", "503" })
+        {
+            AssertMediaSchema(responses.GetProperty(status), "application/problem+json");
+        }
+    }
+
+    private static void AssertMediaSchema(JsonElement response, string mediaType)
+    {
+        var media = response.GetProperty("content").GetProperty(mediaType);
+        media.ValueKind.ShouldBe(JsonValueKind.Object);
+        media.TryGetProperty("schema", out var schema).ShouldBeTrue(mediaType + " must publish schema metadata");
+        schema.ValueKind.ShouldBe(JsonValueKind.Object);
     }
 
     private static TestCertificate CreateCertificate()

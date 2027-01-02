@@ -25,3 +25,7 @@ Follow the [service layout](../../../../../docs/architecture/service-structure.m
 - See [shared runtime](../../../../../docs/shared-kernel/runtime.md),
   [persistence](../../../../../docs/architecture/specifications.md) and
   [multi-tenancy](../../../../../docs/architecture/multi-tenancy.md).
+
+Follow [database migrations](../../../../../docs/development/database-migrations.md).
+Scaffold from the write context. Never edit EF output or add migration SQL.
+Wolverine provisions its storage during `--migrate`. Keep DDL out of normal startup.

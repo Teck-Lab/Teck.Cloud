@@ -1,3 +1,4 @@
+import { messageText } from "#message-text";
 import { type KcContext } from "../KcContext";
 import { useI18n } from "../i18n";
 import { KcForm, KcButton, KcCard, KcAlert, KcInput } from "../components";
@@ -131,8 +132,7 @@ export default function RegisterPage({ kcContext }: { kcContext: Extract<KcConte
 
     // Set document title
     useEffect(() => {
-        const titleText = typeof title === "string" ? title.replace(/<[^>]*>/g, "") : title;
-        document.title = titleText || "Register";
+        document.title = messageText(title) || "Register";
     }, [title]);
 
     // Memoize inputComponent

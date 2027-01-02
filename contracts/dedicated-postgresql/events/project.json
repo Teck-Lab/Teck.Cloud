@@ -1,0 +1,25 @@
+{
+  "name": "dedicated-postgresql-contracts-events",
+  "targets": {
+    "contract-lint": {
+      "inputs": [
+        "default",
+        "workspaceDependencies",
+        "{workspaceRoot}/contracts/dedicated-postgresql/examples/v1/example-stale-overlapping-notifications.json"
+      ],
+      "options": {
+        "cwd": "contracts/dedicated-postgresql/events",
+        "command": "ajv validate --spec=draft2020 -c ajv-formats -s fixture.schema.json -r v1/realtime-subscription.schema.json -r v1/signalr-events.schema.json -d ../examples/v1/example-stale-overlapping-notifications.json"
+      },
+      "executor": "nx:run-commands"
+    },
+    "contract-test": {
+      "command": "node --test \"contracts/dedicated-postgresql/events/*.test.mjs\"",
+      "inputs": [
+        "default",
+        "workspaceDependencies",
+        "{workspaceRoot}/contracts/dedicated-postgresql/examples/v1/example-stale-overlapping-notifications.json"
+      ]
+    }
+  }
+}

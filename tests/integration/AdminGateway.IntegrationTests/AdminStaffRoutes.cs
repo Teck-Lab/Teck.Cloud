@@ -5,19 +5,26 @@ using Teck.Cloud.Commerce.Contracts;
 
 namespace AdminGateway.IntegrationTests;
 
-/// <summary>Concrete requests and authorization expectations for the four documented Admin operations.</summary>
+/// <summary>Concrete requests and authorization expectations for the nine documented Admin operations.</summary>
 internal static class AdminStaffRoutes
 {
     internal const string OrdersTemplate = "/v1/admin/commerce/tenants/{tenantId}/orders";
     internal const string DetailTemplate = OrdersTemplate + "/{orderId}";
+    internal const string CatalogTemplate = "/v1/admin/commerce/tenants/{tenantId}/catalog";
     internal const string ListQuery = "?limit=17&cursor=two%2Bparts%2Fnext";
+    internal const string OrganizationsTemplate = "/v1/admin/commerce/organizations";
+    internal const string OrderLookupTemplate = "/v1/admin/commerce/order-lookup/{orderId}";
+    internal const string WorkspaceTemplate = "/v1/admin/commerce/tenants/{tenantId}/workspace";
+    internal const string WorkQueueTemplate = "/v1/admin/commerce/order-work-queue";
+    internal const string SearchQuery = "?name=Commerce&limit=17";
+    internal const string WorkQueueQuery = "?status=paid_not_ready&limit=17";
     internal const string ForbiddenProblem = """
         {"type":"about:blank","title":"Forbidden","status":403,"code":"forbidden"}
         """;
 
     internal static IReadOnlyList<StaffRoute> All { get; } =
     [
-        new("listAdminCommerceOrders", HttpMethod.Get, OrdersTemplate, CommerceAuth.OrdersReadPolicy, CommerceAuth.OrdersReadPermission),
+        new("listAdminCommerceOrders", HttpMethod.Get, OrdersTemplate, CommerceAuth.OrdersReadPolicy, CommerceAuth.OrdersReadPermission, Query: ListQuery),
         new("getAdminCommerceOrder", HttpMethod.Get, DetailTemplate, CommerceAuth.OrdersReadPolicy, CommerceAuth.OrdersReadPermission),
         new(
             "decideAdminCommerceOrder",
@@ -33,6 +40,11 @@ internal static class AdminStaffRoutes
             CommerceAuth.PlacementRecordPolicy,
             CommerceAuth.PlacementRecordPermission,
             "{\n  \"placementId\": \"11111111-1111-4111-8111-111111111111\", \"evidenceReference\": \"evidence-1\", \"expectedRevision\": 2\n}"),
+        new("getAdminCommerceCatalog", HttpMethod.Get, CatalogTemplate, CommerceAuth.OrdersReadPolicy, CommerceAuth.OrdersReadPermission),
+        new("searchAdminCommerceOrganizations", HttpMethod.Get, OrganizationsTemplate, CommerceAuth.OrdersReadPolicy, CommerceAuth.OrdersReadPermission, Query: SearchQuery),
+        new("resolveAdminCommerceOrder", HttpMethod.Get, OrderLookupTemplate, CommerceAuth.OrdersReadPolicy, CommerceAuth.OrdersReadPermission),
+        new("getAdminCommerceWorkspace", HttpMethod.Get, WorkspaceTemplate, CommerceAuth.OrdersReadPolicy, CommerceAuth.OrdersReadPermission),
+        new("listAdminCommerceOrderWorkQueue", HttpMethod.Get, WorkQueueTemplate, CommerceAuth.OrdersReadPolicy, CommerceAuth.OrdersReadPermission, Query: WorkQueueQuery),
     ];
 
     internal static string Expand(string template, Guid tenant, Guid order) => Expand(template, tenant.ToString("D"), order);
@@ -49,12 +61,19 @@ internal static class AdminStaffRoutes
         problem.RootElement.GetProperty("code").GetString().ShouldBe(code);
     }
 
-    internal sealed record StaffRoute(string Id, HttpMethod Method, string Template, string Policy, string Permission, string? Body = null)
+    internal sealed record StaffRoute(string Id, HttpMethod Method, string Template, string Policy, string Permission, string? Body = null, string? Query = null)
     {
         internal string Path(Guid tenant, Guid order) => Expand(Template, tenant, order);
 
-        internal string Target(Guid tenant, Guid order) => Body is null && string.Equals(Template, OrdersTemplate, StringComparison.Ordinal)
-            ? Path(tenant, order) + ListQuery
-            : Path(tenant, order);
+        internal string Target(Guid tenant, Guid order) => Query is null ? Path(tenant, order) : Path(tenant, order) + Query;
+
+        internal string InvalidSyntaxTarget() => Id switch
+        {
+            "searchAdminCommerceOrganizations" => OrganizationsTemplate + "?name=a",
+            "resolveAdminCommerceOrder" => "/v1/admin/commerce/order-lookup/not-a-uuid",
+            "getAdminCommerceWorkspace" => "/v1/admin/commerce/tenants/not-a-uuid/workspace",
+            "listAdminCommerceOrderWorkQueue" => WorkQueueTemplate + "?limit=0",
+            _ => Expand(Template, "not-a-uuid", Guid.NewGuid()),
+        };
     }
 }

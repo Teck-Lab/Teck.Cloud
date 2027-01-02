@@ -6,8 +6,8 @@ gRPC contracts, and the durable `commerce.license-desired.v1` and
 `commerce.license-state.v1` RabbitMQ events. [Customer](http/v1/customer.openapi.yaml) and
 [admin](http/v1/admin.openapi.yaml) use OpenAPI 3.1. The
 [event schemas](events/v1/) use JSON Schema draft 2020-12. [Fixtures](examples/v1/) are
-checked by `tools/commerce-contract.test.mjs`; the frozen error wire map and the
-paging reread example are checked by `tools/commerce-wire.test.mjs`.
+checked by [transport tests](../README.md#verify-from-the-repository-root).
+[Wire tests](http/wire.test.mjs) cover the frozen error map and paging reread.
 
 For the service implementation follow the [service layout](../../docs/architecture/service-structure.md#layout).
 Problem examples illustrate the shape. Match errors by HTTP status and stable
@@ -26,7 +26,10 @@ API catalogue rules are normative in
 [edge-and-service-http.md](http/v1/edge-and-service-http.md); the route, document, token
 and transport topology is machine-checked in
 [edge-topology.json](http/v1/edge-topology.json). The public v1 wire in this directory is
-unchanged by that addendum. [grpc/v2/orders.proto](grpc/v2/orders.proto)
+unchanged by that addendum, except for the narrow product-family response-field
+exception and active Admin catalog operation in section 1.1.1 and the additive
+Admin customer-workspace discovery exception in section 1.1.2 of that
+document. [grpc/v2/orders.proto](grpc/v2/orders.proto)
 and [grpc/v2/licensing.proto](grpc/v2/licensing.proto) are the
 private cutover for the three retained RPCs; the v1 protos remain historical
 compatible source.
@@ -170,6 +173,17 @@ or readiness-override operation exists in either contract.
   render unknown string enum values. Requests reject unknown properties.
 - `shared` and `dedicated` are the only tiers; `dedicated` means a
   tenant-specific database, not a cluster.
+- `productFamilyId` is an opaque string matching
+  `^[a-z][a-z0-9-]{0,63}$` on catalog offers, add-ons and order projections; it
+  is not an enum. It is optional on the customer catalog and order projections,
+  and required on offers and add-ons returned by the active staff catalog
+  `GET /v1/admin/commerce/tenants/{tenantId}/catalog`
+  (`getAdminCommerceCatalog`, permission `CommerceOrdersRead`). `offerId` on an
+  order is the original opaque saved catalog offer identifier. Orders without
+  proven family omit `productFamilyId` rather than returning `null`, and old
+  providers may omit both new order properties. The staff catalog is documented
+  on the admin gateway loopback scope only and is never exposed on the customer
+  surface.
 
 ## Basket and checkout semantics
 
@@ -337,7 +351,7 @@ Each stable HTTP code is frozen to exactly one gRPC status/code pair:
 
 This table is the normative wire map; `customer.openapi.yaml` mirrors it as the
 document-level `x-commerce-error-wire` extension and
-`tools/commerce-wire.test.mjs` executes it. Orders owns the public HTTP
+[Wire tests](http/wire.test.mjs) execute it. Orders owns the public HTTP
 [operation contracts](http/v1/edge-and-service-http.md#62-layer-behavior). The gateway
 streams the service response, including Problem Details extensions, without
 interpreting the body. Public validation failures can include an `errors`
@@ -406,22 +420,17 @@ validate closed response schemas.
 
 ## Verification and fixtures
 
-`bun run test:tooling` runs `tools/commerce-contract.test.mjs`, which executes
-`tools/verify-commerce-contract.mjs` and rejects mutations of the checked-in
-contract. It validates both OpenAPI documents, every JSON example, the two event
-schemas, the protobuf structure and the license verification matrix, then compiles
-both protos:
+Run `bun run verify:contracts` for affected inputs or `bun run verify:contracts:all`
+for all domains. HTTP tests check the published v1 structure, examples, routes,
+order history and access boundaries. Event tests cover licensing scenarios.
+The gRPC tests build the locked schema harness and inspect the compiled descriptors.
 
-```bash
-dotnet build contracts/commerce/grpc/v1/Commerce.Contract.Protos.csproj -p:RestoreLockedMode=true
-```
-
-`bun run test:tooling` also runs `tools/commerce-wire.test.mjs`, which reads the
+[Wire tests](http/wire.test.mjs) read the
 `x-commerce-error-wire` and `x-commerce-paging-example` extensions from
-`customer.openapi.yaml`, compares the error map with this README's table,
-executes the phase-aware fail-closed resolver for every error class, including
+`customer.openapi.yaml`, compare the error map with this README's table,
+execute the phase-aware fail-closed resolver for every error class, including
 the pairs that share an HTTP status and the `initial`-versus-`confirmation`
-Licensing `NOT_FOUND` split, and replays the paging example to prove fixed
+Licensing `NOT_FOUND` split, and replay the paging example to prove fixed
 membership, the B-then-A reorder and the unchanged original cursor.
 
 `Commerce.Contract.Protos.csproj` references the central `Grpc.Tools` and

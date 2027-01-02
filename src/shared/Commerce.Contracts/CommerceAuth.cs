@@ -122,6 +122,9 @@ public static class CommerceAuth
     /// <summary>The customer policy for catalog, basket and order operations.</summary>
     public const string CustomerPolicy = CustomerPermission;
 
+    /// <summary>Staff audience with at least one role on the administrative gateway.</summary>
+    public const string StaffGatewayPolicy = "commerce.staff";
+
     /// <summary>The admin order-list and detail policy.</summary>
     public const string OrdersReadPolicy = OrdersReadPermission;
 
@@ -184,6 +187,7 @@ public static class CommerceAuth
         {
             ServerUrl = serverUrl,
             LocalPasswordSignIn = section.GetValue<bool>(nameof(CommerceAuthOptions.LocalPasswordSignIn)),
+            IsolatedPreview = section.GetValue<bool>(nameof(CommerceAuthOptions.IsolatedPreview)),
             EnableScalarClient = configuration.GetValue<bool>("Commerce:ApiCatalog:Enabled") && configuration["Commerce:ApiCatalog:ListenUrl"] is null,
             Realm = realm,
             PublicIssuer = publicIssuer,
@@ -249,11 +253,12 @@ public static class CommerceAuth
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(options);
+        var loopback = options.AdminBoundary.Issuer.IsLoopback && options.AdminBoundary.ServerUrl.IsLoopback && options.ServerUrl.IsLoopback;
         if (options.LocalPasswordSignIn && (!string.Equals(environmentName, "Development", StringComparison.OrdinalIgnoreCase)
             || options.Transport != IdentityTransport.IsolatedDevelopment
-            || !options.AdminBoundary.Issuer.IsLoopback || !options.AdminBoundary.ServerUrl.IsLoopback || !options.ServerUrl.IsLoopback))
+            || !(loopback || options.IsolatedPreview)))
         {
-            throw new InvalidOperationException("Password-only staff login requires the isolated Development loopback realm.");
+            throw new InvalidOperationException("Password-only staff login requires the isolated Development loopback realm or an explicitly isolated preview.");
         }
 
         services.TryAddScoped<OperationContext>();
@@ -267,12 +272,17 @@ public static class CommerceAuth
         // The Admin BFF boundary requires native ACR 2 and the original authentication age on every
         // administrative route policy. The disposable Keycloak fixture mints real direct-grant staff
         // tokens, which are browser-less grants: they carry ACR 1 and no auth_time. The Testing profile
-        // is therefore the only environment that keeps the fixture's otherwise-real staff principals
-        // usable; every other environment fails closed on assurance.
-        AddStaffPolicies(
-            services.AddAuthorizationBuilder(),
-            CommerceAdminGatewayAudience,
-            requireAssurance: !IsTestingFixture(environmentName) && !options.LocalPasswordSignIn);
+        // and an explicitly isolated password-only preview/local realm keep those principals usable;
+        // every other environment fails closed on assurance.
+        _ = services.AddAuthorizationBuilder().AddPolicy(StaffGatewayPolicy, policy =>
+        {
+            _ = policy.RequireAuthenticatedUser().RequireAssertion(static context =>
+                HasClientRoles(context, CommerceAdminGatewayAudience, static granted => granted.Any(static role => !string.IsNullOrWhiteSpace(role))));
+            if (!IsTestingFixture(environmentName) && !options.LocalPasswordSignIn)
+            {
+                _ = policy.RequireKeycloakAssurance("2", TimeSpan.FromMinutes(5));
+            }
+        });
         AddOutboundCredentials(services, options);
         _ = services.AddScoped<IAccessTokenProvider, AdminGatewayTokenProvider>();
         return services;
@@ -505,7 +515,7 @@ public static class CommerceAuth
         ArgumentException.ThrowIfNullOrWhiteSpace(resource);
         ArgumentNullException.ThrowIfNull(roles);
         return roles.Length > 0 && roles.All(static role => !string.IsNullOrWhiteSpace(role))
-            ? policy.RequireAssertion(context => HasClientRoles(context, resource, roles))
+            ? policy.RequireAssertion(context => HasClientRoles(context, resource, granted => roles.All(granted.Contains)))
             : throw new ArgumentException("At least one nonblank client role is required.", nameof(roles));
     }
 
@@ -725,29 +735,6 @@ public static class CommerceAuth
             PublicIssuer = boundary.Issuer,
             Transport = options.Transport,
         };
-
-    private static void AddStaffPolicies(AuthorizationBuilder authorization, string resource, bool requireAssurance)
-    {
-        _ = authorization.AddPolicy(OrdersReadPolicy, policy =>
-            StaffPolicy(policy, resource, OrdersReadPermission, requireAssurance));
-        _ = authorization.AddPolicy(OrdersDecidePolicy, policy =>
-            StaffPolicy(policy, resource, OrdersDecidePermission, requireAssurance));
-        _ = authorization.AddPolicy(PlacementRecordPolicy, policy =>
-            StaffPolicy(policy, resource, PlacementRecordPermission, requireAssurance));
-    }
-
-    private static void StaffPolicy(
-        AuthorizationPolicyBuilder policy,
-        string resource,
-        string role,
-        bool requireAssurance)
-    {
-        _ = policy.RequireAuthenticatedUser().RequireClientRoles(resource, role);
-        if (requireAssurance)
-        {
-            _ = policy.RequireKeycloakAssurance("2", TimeSpan.FromMinutes(5));
-        }
-    }
 
     private static void AddOrdersAuthorizationServer(IServiceCollection services, CommerceAuthOptions options)
     {
@@ -999,7 +986,7 @@ public static class CommerceAuth
             : throw new InvalidOperationException("Commerce:Identity:InternalClientIds entries must be nonblank.");
     }
 
-    private static bool HasClientRoles(AuthorizationHandlerContext context, string resource, string[] roles)
+    private static bool HasClientRoles(AuthorizationHandlerContext context, string resource, Func<HashSet<string>, bool> matches)
     {
         var identities = context.User.Identities.Where(identity => identity.IsAuthenticated).Take(2).ToArray();
         var claims = context.User.FindAll("resource_access").Take(2).ToArray();
@@ -1018,7 +1005,7 @@ public static class CommerceAuth
                 .Select(static role => role?.GetValue<string>())
                 .OfType<string>()
                 .ToHashSet(StringComparer.Ordinal);
-            if (roles.All(grantedRoles.Contains))
+            if (matches(grantedRoles))
             {
                 return true;
             }

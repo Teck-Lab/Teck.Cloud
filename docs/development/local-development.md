@@ -88,8 +88,8 @@ session specific.
    Checkout uses the local payment simulator. No real charge is made.
 3. For staff access open **admin**. Use `shared-staff` or `dedicated-staff`,
    or the corresponding `-reader` account for read-only access. The interactive
-   profile defaults to password-only login. To test MFA, start
-   with `bun run dev:mfa` (equivalent to `Commerce__RequireMfa=true`). Use **Enroll staff MFA** on **admin** first, set up an
+   profile defaults to password-only login. To test MFA, start with
+   `bun run dev:mfa` (which passes `--Commerce:RequireMfa=true`). Use **Enroll staff MFA** on **admin** first, set up an
    authenticator, then use the next code to sign in. Enrollment expires with
    this run. Start with `bun run dev` again for password-only login.
    The dashboard opens without a tenant. In **Orders**, choose the tenant by name.
@@ -118,8 +118,14 @@ keys. Keep only one development listener active against a shared Stripe
 sandbox to avoid forwarding other checkouts' events to multiple stacks.
 
 1. Use a dedicated [Stripe development sandbox](https://docs.stripe.com/testing/overview)
-   and create these active, monthly USD prices. Use the exact lookup keys,
-   not product names. The AppHost resolves the current price IDs on startup.
+   shared by the development stacks. On startup the AppHost runs the
+   [catalog seeder](../../tools/stripe/seed.mjs) before the Stripe listener.
+   It verifies test mode, creates missing products and monthly USD prices from
+   [catalog.json](../../tools/stripe/catalog.json) and reuses matching entries.
+   No Dashboard setup is needed for the catalog. For a standalone check and
+   setup, run `node tools/stripe/seed.mjs` from the repository root.
+   If a price is inactive or conflicts with the catalog, resolve it explicitly.
+   The seeder never transfers lookup keys or updates an existing price.
 
    | Lookup key                   | Price per month |
    | ---------------------------- | --------------: |
@@ -129,9 +135,12 @@ sandbox to avoid forwarding other checkouts' events to multiple stacks.
 
 2. Install the [Stripe CLI](https://docs.stripe.com/cli) if working outside
    the AiTools image. Provide `STRIPE_API_KEY` through the development
-   environment's secret manager. Prefer a restricted sandbox key with account,
-   price, customer, Checkout, subscription, invoice and payment evidence read
-   access and permission to create Checkout and Stripe CLI webhook sessions.
+   environment's secret manager. Use a sandbox key with account, balance,
+   product, price, customer, Checkout, subscription, invoice and payment
+   evidence read access. The balance response confirms test mode even when
+   the VM only sees a placeholder. Allow product and price creation for initial
+   setup and repairs, plus creation of Checkout and Stripe CLI webhook sessions.
+   You can remove catalog write access once all entries exist.
    Do not commit keys or pass them in arguments. The Docker Sandbox binding
    uses an API-host placeholder. The Coolify worker uses a private proxy
    at `TECK_STRIPE_API_BASE=http://127.0.0.1:8083` and the worker placeholder.
@@ -153,26 +162,47 @@ If you stop after a successful test, cancel any recurring test subscriptions
 from the Stripe sandbox dashboard. The [manual CI smoke test](../delivery/ci.md#stripe-sandbox)
 uses a separate account.
 
+## Start only the Commerce applications you need
+
+Use the usual Commerce prerequisites, including the Aspire CLI, development certificate, dependencies and container runtime. Run each command in its own terminal from the checkout root.
+
+| Local command            | Multica environment | What starts                                                                          |
+| ------------------------ | ------------------- | ------------------------------------------------------------------------------------ |
+| `bun run dev:backend`    | `backend`           | Infrastructure, identity, Orders, Licensing, migrations and the Aspire dashboard     |
+| `bun run dev:admin`      | `admin`             | Shared backend, Admin auth migration, Admin Gateway and Admin                        |
+| `bun run dev:admin:mfa`  | `admin-mfa`         | Shared backend, Admin auth migration, Admin Gateway and Admin with staff MFA enabled |
+| `bun run dev:storefront` | `storefront`        | Shared backend, customer auth migration, Customer Gateway and Storefront             |
+
+The first command launches an isolated AppHost. Later commands in that checkout share the same data and credentials. Stop a command to release its application pair. The last command shuts the stack down. Keep Backend running to preserve the same session while switching UIs. Use `aspire ps` locally for the dashboard. The existing `bun run dev` still launches everything. Stop it before using the independent commands in the same checkout.
+
+The first environment started for a checkout fixes the staff sign-in mode for the shared run. Start `admin-mfa` before `backend` or `storefront` to opt in to staff MFA. An MFA attachment to a password-only run is rejected instead of silently reusing it; stop every environment sharing the checkout before switching modes.
+
 ## Remote Commerce preview in Multica
 
-Use the full Coolify worker and a trusted issue checkout. In the issue sidebar choose **Environments** and select one mode. Inside an agent run, check `multica env list` and reuse that checkout's instance. The launcher restores locked dependencies, builds the theme and runs Commerce. Leave the environment running during review.
+Use a trusted checkout on the full WARP-enabled worker. Check `multica env list` and reuse running environments. Start the desired UI from the sidebar or run `multica env start admin` or `multica env start storefront`. The worker restores locked dependencies and builds the theme. Start `backend` separately to open the dashboard for the same run. Dashboard links for stopped pairs need their environment started first. Only dynamically generated WARP run IDs are supported; numbered preview slots and legacy `tecklab.dk` routes are rejected.
 
-| Sidebar          | Agent command              | What opens                                         |
-| ---------------- | -------------------------- | -------------------------------------------------- |
-| Live Preview     | `multica env start steel`  | Storefront, Admin and Aspire in one Steel browser  |
-| Aspire Dashboard | `multica env start aspire` | Direct dashboard with links for your local browser |
+Enroll the reviewing device with GitHub in Cloudflare One Client and use Traffic
+and DNS mode. Open the private HTTPS sidebar link in a browser using the system
+resolver. Worker localhost links are internal.
 
-Sign in to Cloudflare Access with a GitHub account that belongs to Teck-Lab. Live Preview requires the Steel-enabled worker. Reviewers and the agent share the same remote tabs and input. Coordinate control before typing.
+For the Admin dashboard, open **backend** in the sidebar and reveal the Aspire
+secret parameter `commerce-password`. Then open **admin** and sign in through
+Keycloak as `shared-staff` or `dedicated-staff`. A fresh preview uses password-only
+staff sign-in by default. Staff permissions still apply.
 
-Live Preview starts on Storefront. Select **Admin** or **Aspire** in the remote tab bar. Select **Follow agent** to follow tab changes after the agent completes a browser command. Selecting a tab yourself stops following. This setting is local to your viewer. Opening the preview again starts on Storefront while the original tabs are still open.
+The first environment started for a checkout fixes the sign-in mode for the
+shared run. To test MFA, start **Admin (MFA)** (`admin-mfa` in the sidebar or
+`multica env start admin-mfa`) before any other environment in that checkout,
+then attach `backend` and the other UI. Use **Enroll staff MFA** before signing
+in. The launcher rejects an MFA Admin attachment to a password-only run instead
+of silently reusing it. To return to password-only access, stop all environments
+sharing that checkout and start **Admin** (`admin`) fresh. Restarting Admin
+alone reuses a running backend and its realm.
 
-For browser automation use `node tools/steel-preview.mjs snapshot -i` and subsequent agent-browser commands from that checkout root. Use `node tools/steel-preview.mjs tab` to list tabs, `node tools/steel-preview.mjs tab admin` or `node tools/steel-preview.mjs tab aspire` to switch, and the listed Storefront tab ID to return. Other browser tools have independent sessions. The proxy uses the development token internally. Never paste the dashboard token or the generated private configuration in an issue.
+Attach verified UI screenshots to Deliverables. Keep credentials, enrollment
+codes, dashboard tokens and generated configuration out of screenshots and comments.
 
-Multica also detects listeners and lists them as `localhost` links. Those ports belong to the remote worker. Use **Aspire Dashboard** to reach the protected web URLs from your own machine.
-
-From Aspire open Storefront, Admin, Keycloak or either gateway's Scalar link. For staff, use **Enroll staff MFA** first. Use the seeded development identities described above. Use only disposable data. All authorized organization members can access both slots and developer controls. Steel has a fresh profile per launch, but browsers, automation and other trusted tasks share the worker's network and can reach its loopback listeners.
-
-Two simultaneous checkouts get separate browser hosts. A third launch fails without taking over an occupied slot. Stop the selected environment in the sidebar before switching modes or checkouts, or after review. Closing a viewer tab leaves Steel running. Multica expires the environment after four hours. Close old tabs and reopen through the sidebar because future previews reuse hostnames and ports. The local `bun run dev` workflow needs no tunnel.
+Each environment expires after four hours. Stop only your own environments. Capacity depends on worker resources. Each run has fresh hostnames and a shared issuer. Reopen from the sidebar after a restart. Never publish a public fallback when private DNS or Access fails.
 
 ## Infrastructure-only resource contract (`bun run dev:infra`)
 

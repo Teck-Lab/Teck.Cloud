@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import test from "node:test";
 import kind from "../tests/e2e/kubernetes/Kind.E2ETests/project.json" with { type: "json" };
 import { affectedTests, selectLanes, uncertainDeletion } from "./ci-scope.mjs";
@@ -249,13 +248,8 @@ test("service images and backend tests run independently even with no affected t
 
 test("preview scripts, tooling tests and prose do not start backend or identity jobs", () => {
   for (const eventName of ["pull_request", "merge_group", "push"]) {
-    for (const file of [
-      "tools/steel-preview.mjs",
-      "tools/steel-viewer.mjs",
-      "tools/aspire-preview.test.mjs",
-      "tools/steel-viewer.test.mjs",
-      "tools/example.test.mjs",
-    ]) {
+    const scripts = ["tools/aspire-preview.mjs", "tools/aspire-preview.test.mjs"];
+    for (const file of [...scripts, "tools/example.test.mjs"]) {
       const plan = selectLanes([file, "docs/guide.md"], empty, "main", { eventName });
       assert.equal(plan.toolingOnly, true);
       assert.equal(plan.docsOnly, false);
@@ -265,33 +259,15 @@ test("preview scripts, tooling tests and prose do not start backend or identity 
   for (const file of [
     "tools/build-service-image.mjs",
     "tools/foo.mjs",
-    "tools/steel-preview-other.mjs",
+    "tools/aspire-preview-other.mjs",
     "src/shared/Thing.cs",
     "nx.json",
     "tools/ci-scope.mjs",
   ]) {
-    const plan = selectLanes(["tools/steel-preview.mjs", file], empty, "main", pr);
+    const plan = selectLanes(["tools/aspire-preview.mjs", file], empty, "main", pr);
     assert.equal(plan.toolingOnly, false);
     assert.equal(plan.backend, false);
   }
-});
-
-test("candidate contracts select the verifier without selecting backend consumers", () => {
-  const files = [
-    "contracts/commerce/http/v1/admin-workspace.candidate.openapi.yaml",
-    "contracts/commerce/examples/v1/candidate-admin-workspace-empty.json",
-  ];
-  const projects = JSON.parse(
-    execFileSync(
-      "bun",
-      ["run", "nx", "show", "projects", "--affected", "--json", `--files=${files.join(",")}`],
-      { encoding: "utf8" },
-    ),
-  );
-  assert.deepEqual(
-    projects.filter((name) => name !== "teck-cloud"),
-    ["check-commerce-contract"],
-  );
 });
 
 const unit = "tests/unit/Core/Core.csproj";
@@ -309,7 +285,7 @@ test("Nx test targets select only affected owners, including custom project name
     affectedTests([orders, commerce], "test:integration", graph, new Set(names));
   assert.deepEqual(integration(["Host", "custom-commerce"]), [commerce]);
   assert.deepEqual(integration(["Orders"]), [orders]);
-  assert.deepEqual(integration(["teck-cloud", "check-commerce-contract"]), []);
+  assert.deepEqual(integration(["teck-cloud", "commerce-contracts-http"]), []);
   assert.deepEqual(integration([]), []);
   assert.deepEqual(affectedTests([unit], "test", nodes, new Set(["Core"])), [unit]);
   assert.throws(() => integration([], { ...nodes, duplicate: nodes.Core }), /Ambiguous/);
@@ -321,7 +297,7 @@ test("Nx test targets select only affected owners, including custom project name
 });
 
 test("a real project hit or uncertain deletion takes priority over a tooling shortcut", () => {
-  const files = ["tools/steel-preview.mjs"];
+  const files = ["tools/aspire-preview.mjs"];
   assert.equal(
     selectLanes(files, { ...empty, affectedProject: true }, "main", pr).toolingOnly,
     false,

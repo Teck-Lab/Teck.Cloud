@@ -3,10 +3,13 @@ using JasperFx;
 using JasperFx.CodeGeneration;
 using SharedKernel.Core.MultiTenancy;
 using SharedKernel.Infrastructure.Hosting;
+using SharedKernel.Infrastructure.Http;
 using SharedKernel.Infrastructure.Messaging;
 using SharedKernel.Infrastructure.MultiTenancy;
+using Teck.Cloud.SampleDomain.SampleService.Application;
 using Teck.Cloud.SampleDomain.SampleService.Application.Items.ReadModels;
 using Teck.Cloud.SampleDomain.SampleService.Host.Composition;
+using Teck.Cloud.SampleDomain.SampleService.Infrastructure;
 using Teck.Cloud.SampleDomain.SampleService.Infrastructure.Database;
 using Wolverine;
 
@@ -19,7 +22,26 @@ public static class SampleServiceHost
     /// <param name="args">Host configuration arguments.</param>
     /// <returns>The application ready to start.</returns>
     /// <exception cref="InvalidOperationException">A required setting is missing.</exception>
-    public static WebApplication Build(string[] args)
+    public static WebApplication Build(string[] args) => Build(args, configureServices: null, configureWolverine: null);
+
+    /// <summary>Builds the configured application with an isolated test hook for replacing foundational services.</summary>
+    /// <param name="args">Host configuration arguments.</param>
+    /// <param name="configureServices">An optional final registration callback used by isolated tests.</param>
+    /// <returns>The application ready to start.</returns>
+    /// <exception cref="InvalidOperationException">A required setting is missing.</exception>
+    public static WebApplication Build(string[] args, Action<IServiceCollection>? configureServices) =>
+        Build(args, configureServices, configureWolverine: null);
+
+    /// <summary>Builds the configured application with isolated service and pre-build Wolverine hooks.</summary>
+    /// <param name="args">Host configuration arguments.</param>
+    /// <param name="configureServices">An optional final registration callback used by isolated tests.</param>
+    /// <param name="configureWolverine">An optional pre-build Wolverine configuration callback used by isolated tests.</param>
+    /// <returns>The application ready to start.</returns>
+    /// <exception cref="InvalidOperationException">A required setting is missing.</exception>
+    public static WebApplication Build(
+        string[] args,
+        Action<IServiceCollection>? configureServices,
+        Action<WolverineOptions>? configureWolverine)
     {
         var builder = WebApplication.CreateBuilder(args);
         builder.AddFoundationHost();
@@ -28,8 +50,10 @@ public static class SampleServiceHost
             ?? throw new InvalidOperationException("ConnectionStrings:SampleServiceWrite is required.");
         var rabbit = config.GetConnectionString("rabbitmq")
             ?? throw new InvalidOperationException("ConnectionStrings:rabbitmq is required.");
-        builder.Services.AddSampleServicePersistence(write, config.GetConnectionString("SampleServiceRead"));
+        _ = builder.Services.AddSampleServiceApplication();
+        _ = builder.Services.AddSampleServiceInfrastructure(write, config.GetConnectionString("SampleServiceRead"));
         builder.Services.AddSampleServiceIdentity(config);
+        _ = builder.Services.AddPublicProblemContract<SampleServicePublicProblemContract>();
 #if SERVICE_HTTP
         builder.Services.AddServiceApi("serviceSlug", "SampleService API", [ServiceApi.V1], global::SampleService.Host.DiscoveredTypes.All);
 #else
@@ -57,10 +81,14 @@ public static class SampleServiceHost
                 ConfigureProfile(settings.Development);
                 ConfigureProfile(settings.Production);
             });
+            configureWolverine?.Invoke(options);
         });
+        configureServices?.Invoke(builder.Services);
 
         var app = builder.Build();
         _ = app.UseRouting();
+        _ = app.UsePublicOperationStatusPages();
+        _ = app.UsePublicOperationExceptionHandling();
         _ = app.UseAuthentication();
         _ = app.UseAuthorization();
         _ = app.UseMiddleware<OperationScopeMiddleware>();

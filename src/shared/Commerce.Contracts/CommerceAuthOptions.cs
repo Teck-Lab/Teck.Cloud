@@ -41,6 +41,9 @@ public sealed class CommerceAuthOptions
     /// <summary>Gets a value indicating whether the local, isolated Aspire staff realm uses password-only login.</summary>
     public bool LocalPasswordSignIn { get; init; }
 
+    /// <summary>Gets a value indicating whether this host is an isolated private preview where password-only staff login is allowed outside loopback.</summary>
+    public bool IsolatedPreview { get; init; }
+
     /// <summary>Gets a value indicating whether the gateway accepts its dedicated public PKCE client.</summary>
     public bool EnableScalarClient { get; init; }
 
