@@ -82,7 +82,11 @@ coverage for changed persistence behavior.
 
 ## Apply with the same service image
 
-Run the release Host once with `--migrate` before starting its ordinary replicas.
+For a fresh database or a database already on the compatible approved baseline,
+run the release Host once with `--migrate` before starting its ordinary replicas.
+This migrator step is not an upgrade path for predecessor databases; populated
+cutover remains held pending an approved, tested migration (see
+[Existing databases and recovery](#existing-databases-and-recovery)).
 Supply only the named primary connection through the deployment secret store.
 Aspire generates separate PostgreSQL logins for each Commerce service. Use
 equivalent roles in each deployment. Only inject the migrator's connection into
@@ -127,14 +131,26 @@ for this deployment step. It covers only the business schema.
 ## Existing databases and recovery
 
 Orders and Licensing each start from a single EF-generated initial migration.
-Databases created with the earlier pre-production history cannot upgrade in
-place. For local development, create fresh Orders and Licensing databases with
+The normal `--migrate` step applies only to fresh databases or databases already
+on the compatible approved EF baseline. Databases created with the earlier
+pre-production history cannot upgrade in place, and populated cutover remains
+held pending an approved, tested migration; do not run the normal migrator or a
+reset against a populated predecessor database.
+
+For local development or verified disposable preproduction databases whose
+contents are no longer needed, create fresh Orders and Licensing databases with
 the same scoped roles and run each service's migration job. Retire old disposable
 databases only after confirming their contents are no longer needed. Never clear
 EF history on a populated database. The reset does not affect Keycloak or web
 authentication databases.
 
-EF and Wolverine commit separately. If either fails, stop rollout, inspect
-the failure and rerun the migration job after correction. Verify history,
-tenant data and queued messages. Restore from a tested backup if necessary.
-Switching the runtime image alone cannot undo schema or data changes.
+Restoring a predecessor backup restores its incompatible schema history and is
+recovery of the predecessor system, not an upgrade to the approved baseline. Do
+not treat a backup restore as a migration path or clear or rewrite EF history to
+force compatibility.
+
+EF and Wolverine commit separately. If either fails for a supported fresh or
+compatible database, stop rollout, inspect the failure and rerun the migration
+job after correction. Verify history, tenant data and queued messages. Restore
+from a tested backup only as recovery; switching the runtime image alone cannot
+undo schema or data changes.

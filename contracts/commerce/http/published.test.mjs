@@ -47,12 +47,26 @@ const APPROVED_DESCRIPTION_POINTERS = new Map([
         "post",
         "description",
       ),
+      descriptionPointer("paths", "/v1/admin/commerce/organizations", "get", "description"),
+      descriptionPointer(
+        "paths",
+        "/v1/admin/commerce/order-lookup/{orderId}",
+        "get",
+        "description",
+      ),
+      descriptionPointer(
+        "paths",
+        "/v1/admin/commerce/tenants/{tenantId}/workspace",
+        "get",
+        "description",
+      ),
+      descriptionPointer("paths", "/v1/admin/commerce/order-work-queue", "get", "description"),
     ]),
   ],
 ]);
 const CUSTOMER_STRUCTURE_SHA256 =
   "6310e71a8da99e961126402ae43f45f5b524b44e2ece137255b7ae17244b9395";
-const ADMIN_STRUCTURE_SHA256 = "b9ddee4723382aa12423aa8193d8a52f34b061754e1f0f2983b69fa9245cdb72";
+const ADMIN_STRUCTURE_SHA256 = "b2794025e0e0e94bdd73b6a3fd9a5beee854b0d67bf8ccbd933ccef34b607af4";
 const FROZEN_OPENAPI_STRUCTURE_DIGESTS = new Map([
   ["customer.openapi.yaml", CUSTOMER_STRUCTURE_SHA256],
   ["admin.openapi.yaml", ADMIN_STRUCTURE_SHA256],

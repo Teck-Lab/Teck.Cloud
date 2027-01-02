@@ -42,8 +42,10 @@ Except for the fields, examples and staff catalog operation permitted in section
 the only permitted edits to the two OpenAPI documents for this addendum are
 documentation prose in `info.description`, in
 `components.securitySchemes.bearerAuth.description`, in the
-`createCommerceOrder`, `getCommerceOrder`, `decideAdminCommerceOrder` and
-`recordAdminPlacementEvidence` operation `description` fields,
+`createCommerceOrder`, `getCommerceOrder`, `decideAdminCommerceOrder`,
+`recordAdminPlacementEvidence`, `searchAdminCommerceOrganizations`,
+`resolveAdminCommerceOrder`, `getAdminCommerceWorkspace` and
+`listAdminCommerceOrderWorkQueue` operation `description` fields,
 and in the documentation `description` fields inside the
 `x-commerce-error-wire` extension. Every structural element remains frozen:
 paths, verbs, `operationId`s, `x-required-permission`, parameters, responses,

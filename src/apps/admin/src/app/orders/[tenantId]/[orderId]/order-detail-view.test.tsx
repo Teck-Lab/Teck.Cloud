@@ -239,6 +239,46 @@ describe("OrderDetailView", () => {
     expect(text).not.toMatch(/force[- ]?(paid|ready)/i);
   });
 
+  it("preserves validated return context when detail loading fails", () => {
+    const queueReturn = "/orders/queue?status=paid_not_ready&minAgeHours=24";
+    render(
+      <OrderDetailView
+        result={{ kind: "unavailable" }}
+        actions={actions}
+        returnHref={queueReturn}
+      />,
+    );
+    expect(screen.getByRole("link", { name: "Back to work queue" }).getAttribute("href")).toBe(
+      queueReturn,
+    );
+    cleanup();
+
+    const lookupReturn = `/orders?orderId=${ORDER_ID}`;
+    render(
+      <OrderDetailView
+        result={{ kind: "forbidden" }}
+        actions={actions}
+        returnHref={lookupReturn}
+      />,
+    );
+    expect(screen.getByRole("link", { name: "Back to lookup" }).getAttribute("href")).toBe(
+      lookupReturn,
+    );
+    cleanup();
+
+    const workspaceReturn = `/orders/${TENANT_ID}?return=${encodeURIComponent(lookupReturn)}`;
+    render(
+      <OrderDetailView
+        result={{ kind: "notFound" }}
+        actions={actions}
+        returnHref={workspaceReturn}
+      />,
+    );
+    expect(screen.getByRole("link", { name: "Back to workspace" }).getAttribute("href")).toBe(
+      workspaceReturn,
+    );
+  });
+
   it("never renders a license envelope or provider reference in a successful detail", () => {
     render(<OrderDetailView result={okResult()} actions={actions} />);
 

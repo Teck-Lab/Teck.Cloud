@@ -82,6 +82,7 @@ export type OrganizationSearchResult =
       kind: "ok";
       items: { tenantId: string; displayName: string }[];
       nextCursor: string | null;
+      cursor: string | null;
       scope: string;
       query: string;
       baseHref: string;
@@ -320,4 +321,13 @@ export function workQueueFilterParams(filter: StaffQueueFilter): URLSearchParams
 export function workQueueBaseHref(filter: StaffQueueFilter): string {
   const search = workQueueFilterParams(filter).toString();
   return search.length === 0 ? "/orders/queue" : `/orders/queue?${search}`;
+}
+
+export function organizationSearchHref(name: string, cursor: string | null): string {
+  const base = `/orders?name=${encodeURIComponent(name)}`;
+  return cursor === null ? base : `${base}&cursor=${encodeURIComponent(cursor)}`;
+}
+
+export function organizationLookupHref(orderId: string): string | null {
+  return UUID_PATTERN.test(orderId) ? `/orders?orderId=${encodeURIComponent(orderId)}` : null;
 }

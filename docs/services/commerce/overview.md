@@ -46,10 +46,14 @@ currency, display name, current catalog or Stripe.
 
 Rollout gates:
 
-1. Run the ordinary Orders migrator on the owning primary. The initial Orders
-   schema includes the nullable family column without a default. See the
-   [database reset instructions](../../development/database-migrations.md#existing-databases-and-recovery)
-   for databases created before this baseline.
+1. Run the ordinary Orders migrator only against a fresh Orders database or a
+   database already on the compatible approved EF baseline; it is not an upgrade
+   path for databases created with earlier pre-production history. The initial
+   Orders schema includes the nullable family column without a default. Populated
+   cutover remains held pending an approved, tested migration; do not clear EF
+   history or reset populated databases, and do not treat restoring a predecessor
+   backup as an upgrade. See the
+   [database migration and recovery guide](../../development/database-migrations.md#existing-databases-and-recovery).
 2. Let the independent Orders read replica replay the schema before serving the
    new read-model projection.
 3. Applying the column is not the start of guaranteed capture. Before declaring

@@ -49,6 +49,7 @@ describe("admin organization discovery", () => {
     if (first.kind !== "ok") throw new Error("expected search page");
     expect(first.items).toEqual([organization, otherOrganization]);
     expect(first.nextCursor).toBe("opaque+/=");
+    expect(first.cursor).toBeNull();
     expect(first.baseHref).toBe("/orders?name=CoMmErCe");
     const firstUrl = new URL(callAt(calls, 0).url);
     expect(firstUrl.pathname).toBe("/v1/admin/commerce/organizations");
@@ -64,6 +65,7 @@ describe("admin organization discovery", () => {
     const secondUrl = new URL(callAt(calls, 1).url);
     expect(secondUrl.searchParams.get("cursor")).toBe("opaque+/=");
     expect(second.nextCursor).toBeNull();
+    expect(second.cursor).toBe("opaque+/=");
     expect(JSON.stringify(first)).not.toContain("organization-secret");
     expect(JSON.stringify(first)).not.toContain("trace-secret");
   });

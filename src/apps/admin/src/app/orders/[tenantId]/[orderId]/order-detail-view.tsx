@@ -136,6 +136,18 @@ export function OrderDetailView({ result, actions, returnHref = null }: OrderDet
   const t = useTranslations();
 
   if (result.kind !== "ok") {
+    const failureBackHref = returnHref ?? "/orders";
+    const failureBackLabel =
+      returnHref?.startsWith("/orders/queue") === true
+        ? t("backToQueue")
+        : returnHref !== null &&
+            /^\/orders\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:[?/]|$)/u.test(
+              returnHref,
+            )
+          ? t("backToWorkspace")
+          : returnHref !== null
+            ? t("backToDiscovery")
+            : t("backToOrders");
     return (
       <section className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-10">
         <header className="flex flex-col gap-1">
@@ -159,8 +171,8 @@ export function OrderDetailView({ result, actions, returnHref = null }: OrderDet
           <StateNotice>{t(MESSAGES.unavailable)}</StateNotice>
         ) : null}
         {result.kind === "error" ? <StateNotice>{t(result.message)}</StateNotice> : null}
-        <a className="text-sm underline" href="/orders">
-          {t("backToOrders")}
+        <a className="text-sm underline" href={failureBackHref}>
+          {failureBackLabel}
         </a>
       </section>
     );

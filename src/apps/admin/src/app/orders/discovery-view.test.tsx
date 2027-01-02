@@ -37,6 +37,7 @@ describe("DiscoveryView", () => {
             { tenantId: SOUTH, displayName: "Example South" },
           ],
           nextCursor: "opaque+/=",
+          cursor: "previous+/=",
           scope: "fixture-scope",
           query: "eXaMpLe",
           baseHref: "/orders?name=eXaMpLe",
@@ -45,12 +46,13 @@ describe("DiscoveryView", () => {
     );
 
     const links = screen.getAllByRole("link", { name: "Open workspace" });
+    const searchHref = `/orders?name=eXaMpLe&cursor=${encodeURIComponent("previous+/=")}`;
     expect(links).toHaveLength(2);
     expect(links[0]?.getAttribute("href")).toBe(
-      `/orders/${NORTH}?return=${encodeURIComponent("/orders?name=eXaMpLe")}`,
+      `/orders/${NORTH}?return=${encodeURIComponent(searchHref)}`,
     );
     expect(links[1]?.getAttribute("href")).toBe(
-      `/orders/${SOUTH}?return=${encodeURIComponent("/orders?name=eXaMpLe")}`,
+      `/orders/${SOUTH}?return=${encodeURIComponent(searchHref)}`,
     );
     expect(screen.getByText("Example North")).toBeDefined();
     expect(screen.getByText("Example South")).toBeDefined();
@@ -69,6 +71,7 @@ describe("DiscoveryView", () => {
           kind: "ok",
           items: [],
           nextCursor: null,
+          cursor: null,
           scope: "fixture-scope",
           query: "Missing",
           baseHref: "/orders?name=Missing",
@@ -119,12 +122,13 @@ describe("DiscoveryView", () => {
       />,
     );
 
+    const lookupHref = `/orders?orderId=${ORDER}`;
     expect(screen.getByText("Example North")).toBeDefined();
     expect(screen.getByRole("link", { name: "Open workspace" }).getAttribute("href")).toBe(
-      `/orders/${NORTH}?return=${encodeURIComponent("/orders")}`,
+      `/orders/${NORTH}?return=${encodeURIComponent(lookupHref)}`,
     );
     expect(screen.getByRole("link", { name: "Open order detail" }).getAttribute("href")).toBe(
-      `/orders/${NORTH}/${ORDER}?return=${encodeURIComponent("/orders")}`,
+      `/orders/${NORTH}/${ORDER}?return=${encodeURIComponent(lookupHref)}`,
     );
     expect(screen.queryByRole("button", { name: /approve|reject/i })).toBeNull();
   });

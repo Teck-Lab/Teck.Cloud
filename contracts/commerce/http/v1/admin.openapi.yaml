@@ -5,18 +5,18 @@ info:
   description: >-
     Normative v1 JSON contract for the staff commerce gateway. Every
     tenant-scoped operation targets exactly one tenant named in the route and
-    requires its own staff permission. The three bounded discovery operations
-    (/organizations, /order-lookup/{orderId} and /order-work-queue) are the
-    bounded discovery exception to the one-tenant route rule: they accept no
-    tenant hint and use the paged Keycloak customer directory. Each endpoint
-    requires its Keycloak role and UMA protected-resource permission. Staff
-    authorized to read orders can discover all active customer organizations.
-    Disabled or absent organizations are excluded from
-    discovery and denied on direct access. Known authorized scope with no matches
-    returns an empty page, not an outage. Exact order lookup returns the same
-    sanitized 404 not_found response for unknown and out-of-scope orders. The
-    three existing staff roles and five existing staff routes (including the
-    tenant catalog) keep their paths,
+    enforces its own staff permission in Orders. The three bounded discovery
+    operations (/organizations, /order-lookup/{orderId} and /order-work-queue)
+    are the bounded discovery exception to the one-tenant route rule: they
+    accept no tenant hint and use the paged Keycloak customer directory. In
+    Orders, each endpoint enforces its Keycloak role and UMA protected-resource
+    permission. Staff authorized to read orders can discover all active
+    customer organizations. Disabled or absent organizations are excluded from
+    discovery and denied on direct access. A known active directory scope with
+    no matches returns an empty page, not an outage. Exact order lookup returns
+    the same sanitized 404 not_found response for unknown and out-of-scope
+    orders. The three existing staff roles and five existing staff routes
+    (including the tenant catalog) keep their paths,
     response shapes and action semantics. This contract exposes no provisioning,
     deletion, payment override or readiness override operation; fulfillment
     readiness is derived from internal verification of recorded placement
@@ -43,28 +43,30 @@ info:
     impersonation or write semantics.
 
     The bearer credential is a commerce-admin-realm access token issued to the
-    admin web client. The admin edge validates the configured issuer, signature,
-    expiry, exact audience `commerce-admin-gateway` and the fixed web-client
-    authorized party `admin`, then performs one same-realm native standard token
-    exchange with its confidential `commerce-admin-gateway` client for the
-    Orders audience. Before forwarding, the edge revalidates the Orders-bound
-    token for the same issuer and subject, exact audience
-    `commerce-orders-http` and authorized party `commerce-admin-gateway`; there
-    is no refresh grant, token cache or cross-realm exchange, and a failed or
-    unpreserved exchange never falls back to forwarding the original bearer.
-    The admin edge requires the operation's named `x-required-permission` role
-    as an admission check (`CommerceOrdersRead`, `CommerceOrdersDecide`, or
-    `CommercePlacementRecord`). Orders independently requires the same route
-    role on the Orders-bound identity before resolving the URL `tenantId`
-    through `OperationScope.AdministrativeTenant("tenantId", policy)`. Gateway
-    admission is not service authorization. The tenant is the immutable
-    customer-realm Keycloak organization UUID, and no organization membership
-    in that tenant is required. The audit actor is the authenticated subject
-    under the commerce-admin issuer, never a body or header value. An absent,
-    malformed, expired, wrong-issuer or wrong-audience credential is `401
-    unauthenticated`; an authenticated caller without the route role is `403
-    forbidden`. Gateway route admission and token exchange are separate from
-    Orders' business authorization.
+    admin web client. The admin edge admits authenticated staff principals whose
+    token carries a configured staff ingress role; it validates the configured
+    issuer, signature, expiry, exact audience `commerce-admin-gateway` and the
+    fixed web-client authorized party `admin`, then performs one same-realm
+    native standard token exchange with its confidential
+    `commerce-admin-gateway` client for the Orders audience. Before forwarding,
+    the edge revalidates the Orders-bound token for the same issuer and subject,
+    exact audience `commerce-orders-http` and authorized party
+    `commerce-admin-gateway`; there is no refresh grant, token cache or
+    cross-realm exchange, and a failed or unpreserved exchange never falls back
+    to forwarding the original bearer. Orders enforces each route's named
+    `x-required-permission` role (`CommerceOrdersRead`, `CommerceOrdersDecide`,
+    or `CommercePlacementRecord`) and its Keycloak role and UMA
+    protected-resource permission on that Orders-bound identity before resolving
+    the URL `tenantId` through `OperationScope.AdministrativeTenant("tenantId",
+    policy)`. Gateway admission is staff ingress admission, not service
+    operation authorization. The tenant is the immutable customer-realm Keycloak
+    organization UUID, and no organization membership in that tenant is
+    required. The audit actor is the authenticated subject under the
+    commerce-admin issuer, never a body or header value. An absent, malformed,
+    expired, wrong-issuer or wrong-audience credential is `401 unauthenticated`;
+    an authenticated caller without the route role is `403 forbidden` at
+    Orders. Gateway staff admission and token exchange are separate from Orders'
+    operation authorization.
 servers:
   - url: https://api.teck.cloud
 security:
@@ -277,9 +279,10 @@ paths:
         operation, trusted admin issuer, immutable staff subject, normalized trimmed query, page size and name sort
         position; an altered, expired, cross-operation, cross-issuer,
         cross-subject cursor returns 400 invalid_request. No
-        match within authorized scope returns an empty page. Requires
-        CommerceOrdersRead and the protected admin-orders read scope; no tenant hint is
-        accepted.
+        match within the active customer directory returns an empty page.
+        Orders enforces the `CommerceOrdersRead` role and protected
+        `admin-orders` read scope; the admin gateway only admits staff. No
+        tenant hint is accepted.
       x-required-permission: CommerceOrdersRead
       parameters:
         - $ref: "#/components/parameters/OrganizationName"
@@ -314,8 +317,9 @@ paths:
         active tenant scopes and returns only the organization
         tenantId and displayName, never order, customer, subscription, license
         or audit data. An unknown order and an order outside the active
-        directory return the identical sanitized 404 not_found response. Requires
-        CommerceOrdersRead and the protected admin-orders read scope.
+        directory return the identical sanitized 404 not_found response. Orders
+        enforces the `CommerceOrdersRead` role and protected `admin-orders` read
+        scope; the admin gateway only admits staff.
       x-required-permission: CommerceOrdersRead
       parameters:
         - $ref: "#/components/parameters/OrderId"
@@ -389,9 +393,9 @@ paths:
         most the ten most recent order summaries for that organization, newest
         createdAt first with orderId ascending as tie-breaker. An empty
         recentOrders array is a successful workspace. Null subscriptionId or
-        fulfillmentStatus means unavailable and is not guessed. The route
-        requires CommerceOrdersRead and the protected admin-orders read scope.
-        An unauthorized, disabled or
+        fulfillmentStatus means unavailable and is not guessed. Orders enforces
+        the `CommerceOrdersRead` role and protected `admin-orders` read scope;
+        the admin gateway only admits staff. An unauthorized, disabled or
         absent organization is 403 forbidden.
       x-required-permission: CommerceOrdersRead
       parameters:
@@ -441,8 +445,9 @@ paths:
         or context-changed cursor returns 400 invalid_request. The
         continuation rechecks current tenant access and keeps the first-page
         clock. PendingPayment, Rejected and Active orders are never listed.
-        Requires CommerceOrdersRead and the protected admin-orders read scope; no tenant hint is
-        accepted.
+        Orders enforces the `CommerceOrdersRead` role and protected
+        `admin-orders` read scope; the admin gateway only admits staff. No
+        tenant hint is accepted.
       x-required-permission: CommerceOrdersRead
       parameters:
         - $ref: "#/components/parameters/QueueStatus"
@@ -479,16 +484,18 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: >-
-        A commerce-admin-realm access token. The edge validates the configured
-        issuer, signature, expiry, exact audience `commerce-admin-gateway` and the
+        A commerce-admin-realm access token. The admin gateway admits
+        authenticated staff principals carrying at least one staff ingress role;
+        the operation role and UMA protected-resource permission are enforced in
+        Orders, not at gateway admission. The edge validates the configured
+        issuer, signature, expiry, exact audience `commerce-admin-gateway` and
         fixed web-client authorized party `admin`, then exchanges it in the same
         realm with the confidential `commerce-admin-gateway` client for the
         Orders audience. The Orders-bound token is revalidated for audience
         `commerce-orders-http` and authorized party `commerce-admin-gateway`; it
         is never the original bearer, and there is no refresh, cache or
-        cross-realm fallback. The route role is enforced by the gateway and
-        independently by Orders; the `tenantId` URL UUID is resolved only after
-        that role check.
+        cross-realm fallback. Orders enforces the route role and UMA
+        protected-resource permission before resolving any `tenantId` URL UUID.
   parameters:
     TenantId:
       name: tenantId

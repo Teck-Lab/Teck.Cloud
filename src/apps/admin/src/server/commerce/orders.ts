@@ -566,6 +566,7 @@ export function createAdminCommerce(deps: CommerceDeps): AdminCommerce {
           kind: "ok",
           items: page.items,
           nextCursor: page.nextCursor,
+          cursor: input.cursor,
           scope: identity.scope,
           query: name,
           baseHref: firstPageHref,

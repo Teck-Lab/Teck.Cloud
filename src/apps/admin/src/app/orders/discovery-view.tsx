@@ -8,6 +8,8 @@ import {
   MESSAGES,
   type OrderLookupResult,
   type OrganizationSearchResult,
+  organizationLookupHref,
+  organizationSearchHref,
 } from "@/server/commerce/types";
 
 type DiscoveryViewProps = {
@@ -55,6 +57,10 @@ export function DiscoveryView({
   const t = useTranslations();
   const searchValue = search?.kind === "ok" ? search.query : searchInput;
   const lookupValue = lookupInput;
+  const searchHref =
+    search?.kind === "ok" ? organizationSearchHref(search.query, search.cursor) : null;
+  const lookupDestination = organizationLookupHref(lookupInput);
+  const lookupHref = lookupDestination ?? "/orders";
 
   return (
     <section className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-10">
@@ -156,7 +162,7 @@ export function DiscoveryView({
                       </div>
                       <a
                         className="text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        href={`/orders/${organization.tenantId}?return=${encodeURIComponent(search.baseHref)}`}
+                        href={`/orders/${organization.tenantId}?return=${encodeURIComponent(searchHref ?? search.baseHref)}`}
                       >
                         {t("openWorkspace")}
                       </a>
@@ -202,14 +208,14 @@ export function DiscoveryView({
               <div className="flex flex-wrap gap-4">
                 <a
                   className="text-sm font-medium text-primary underline-offset-4 hover:underline"
-                  href={`/orders/${lookup.organization.tenantId}?return=${encodeURIComponent("/orders")}`}
+                  href={`/orders/${lookup.organization.tenantId}?return=${encodeURIComponent(lookupHref)}`}
                 >
                   {t("openWorkspace")}
                 </a>
-                {lookupInput.length > 0 ? (
+                {lookupDestination !== null ? (
                   <a
                     className="text-sm font-medium text-primary underline-offset-4 hover:underline"
-                    href={`/orders/${lookup.organization.tenantId}/${lookupInput}?return=${encodeURIComponent("/orders")}`}
+                    href={`/orders/${lookup.organization.tenantId}/${lookupInput}?return=${encodeURIComponent(lookupHref)}`}
                   >
                     {t("lookupOrderLink")}
                   </a>
