@@ -22,8 +22,9 @@ request flowing.
 
 ### 1.1 Frozen public v1 wire
 
-Except for the narrow product-family exception in section 1.1.1, this addendum
-changes none of the following:
+Except for the narrow product-family exception in section 1.1.1 and the
+additive Admin customer-workspace discovery exception in section 1.1.2, this
+addendum changes none of the following:
 
 - any public v1 path, verb or `operationId`;
 - any public v1 HTTP status or media type, including `application/json` and
@@ -38,17 +39,21 @@ changes none of the following:
   its exchange, routing, message identity, schema, examples, fixtures or
   baseline JSON wire shape.
 
-Except for the fields, examples and staff catalog operation permitted in section 1.1.1,
-the only permitted edits to the two OpenAPI documents for this addendum are
-documentation prose in `info.description`, in
+Except for the fields, examples and staff catalog operation permitted in
+section 1.1.1 and the four additive Admin discovery operations permitted in
+section 1.1.2, the only permitted edits to the two OpenAPI documents for this
+addendum are documentation prose in `info.description`, in
 `components.securitySchemes.bearerAuth.description`, in the
-`createCommerceOrder`, `getCommerceOrder`, `decideAdminCommerceOrder` and
-`recordAdminPlacementEvidence` operation `description` fields,
+`createCommerceOrder`, `getCommerceOrder`, `decideAdminCommerceOrder`,
+`recordAdminPlacementEvidence`, `searchAdminCommerceOrganizations`,
+`resolveAdminCommerceOrder`, `getAdminCommerceWorkspace` and
+`listAdminCommerceOrderWorkQueue` operation `description` fields,
 and in the documentation `description` fields inside the
-`x-commerce-error-wire` extension. Every structural element remains frozen:
-paths, verbs, `operationId`s, `x-required-permission`, parameters, responses,
-media types, schemas, examples and every wire-bearing value of the extension
-(`operation`, `phase`, `when`, `action` and the status/code pairs).
+`x-commerce-error-wire` extension. Outside those approved additions, every
+structural element remains frozen: paths, verbs, `operationId`s,
+`x-required-permission`, parameters, responses, media types, schemas, examples
+and every wire-bearing value of the extension (`operation`, `phase`, `when`,
+`action` and the status/code pairs).
 
 #### 1.1.1 Product-family contract exception (PF-1 and PF-2)
 
@@ -81,14 +86,64 @@ permitted:
   cross-tenant query, is backed by the live Orders implementation and generated
   Admin client, and accepts no new grant, audience or customer token.
 
-The staff catalog operation is the only active Admin catalog route beyond the
-orders list, detail, decision and placement-evidence operations. It is included
-in the eleven public operations and five live Admin operations, the route table,
-permission and Problem inventories, edge topology, loopback documentation and
-generated Admin client; the customer surface has no `getAdminCommerceCatalog`
-operation. The former staged `proposed-admin-catalog.openapi.yaml` amendment is
-removed. All other structural and wire requirements in this section remain
-frozen.
+The staff catalog operation is part of the Admin permission and Problem
+inventories, loopback documentation and generated Admin client. The customer
+surface has no `getAdminCommerceCatalog` operation.
+
+#### 1.1.2 Admin customer-workspace discovery exception
+
+The approved Commerce Admin customer-workspace change (Teck.Cloud #154, OpenSpec
+`commerce-admin-customer-workspace`) makes one additive structural exception to
+the freeze above. Only the following four new Admin GET paths, operations,
+request parameters, response shapes, examples and bounded paging rules, as
+published in [admin.openapi.yaml](admin.openapi.yaml), are permitted in addition
+to the existing Admin operations:
+
+- `GET /v1/admin/commerce/organizations`, operation
+  `searchAdminCommerceOrganizations`: required `name` (trimmed 2-100 characters,
+  case-insensitive substring) and optional `limit` and `cursor`; returns
+  `200 OrganizationPage` with `items: Organization[]` (distinct canonical
+  `tenantId` and `displayName`) and `nextCursor: string or null`; errors
+  `400 invalid_request`, `401 unauthenticated`, `403 forbidden` and
+  `503 dependency_unavailable`.
+- `GET /v1/admin/commerce/order-lookup/{orderId}`, operation
+  `resolveAdminCommerceOrder`: exact lowercase order UUID path input with no
+  tenant hint; returns `200 Organization` for the owning active organization
+  without order, customer, subscription, license or audit data; an unknown or
+  out-of-scope order returns the identical sanitized `404 not_found`; errors
+  `400 invalid_request`, `401 unauthenticated`, `403 forbidden`,
+  `404 not_found` and `503 dependency_unavailable`.
+- `GET /v1/admin/commerce/tenants/{tenantId}/workspace`, operation
+  `getAdminCommerceWorkspace`: canonical organization UUID path input; returns
+  `200 Workspace` with `organization: Organization` and `recentOrders:
+  OrderSummary[]` (at most ten, newest `createdAt` first then `orderId`
+  ascending; an empty array is valid); errors `400 invalid_request`,
+  `401 unauthenticated`, `403 forbidden` and `503 dependency_unavailable`.
+- `GET /v1/admin/commerce/order-work-queue`, operation
+  `listAdminCommerceOrderWorkQueue`: optional `status` (`awaiting_approval`,
+  `paid_not_ready` or `activation_failed`), inclusive `minAgeHours` and
+  `maxAgeHours` (0-8760), `limit` and `cursor`; returns `200 QueuePage` with
+  `items: QueueRow[]` and `nextCursor: string or null`; errors
+  `400 invalid_request`, `401 unauthenticated`, `403 forbidden` and
+  `503 dependency_unavailable`.
+
+The additive response shapes are `Organization { tenantId, displayName }`,
+`OrganizationPage { items, nextCursor }`,
+`Workspace { organization, recentOrders }`,
+`OrderSummary { orderId, subscriptionId, status, createdAt, fulfillmentStatus }`,
+`QueueRow { organization, order, queueStatus }` and
+`QueuePage { items, nextCursor }`, where `subscriptionId` and
+`fulfillmentStatus` may be `null`, and `status`/`fulfillmentStatus` use the
+existing Admin order and fulfillment enums. All four operations return
+`application/json` on `200` and `application/problem+json` for errors, require
+`CommerceOrdersRead`, are admitted only by the staff Admin gateway, and have
+Orders enforce the operation role and protected-resource scope before business
+work. Pagination cursors are opaque, expiring and bound to the operation,
+trusted Admin issuer, immutable staff subject and normalized query, filters and
+page size. These four operations are the only structural addition permitted by
+this section; no existing Admin or customer path, field, status, Problem code,
+event or RPC is reopened or changed, and the freeze continues to apply to every
+other path and response shape.
 
 ### 1.2 Normative sources and precedence
 
@@ -98,7 +153,7 @@ The normative sources are disjoint:
 | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [README.md](../../README.md) and the two OpenAPI documents                                                                  | Public v1 HTTP message shapes, statuses, Problem codes, cursors, revisions, idempotency and license envelope                                                     |
 | [../../grpc/v2/orders.proto](../../grpc/v2/orders.proto) and [../../grpc/v2/licensing.proto](../../grpc/v2/licensing.proto) | Private v2 gRPC packages, messages, field numbers, presence and retained RPC set                                                                                 |
-| [edge-topology.json](edge-topology.json)                                                                                    | The enumerated route, document, token-profile, transport-profile and catalogue values                                                                            |
+| [edge-topology.json](edge-topology.json)                                                                                    | Audience prefixes, discovery path, token and transport profiles, and catalogue settings                                                                          |
 | This document                                                                                                               | Edge process ownership, proxy admission, realm and principal delegation, service enforcement, private workload identity, transport policy and catalogue behavior |
 
 A value repeated in this document and in `edge-topology.json` must agree
@@ -128,60 +183,37 @@ and failure domains. Neither process hosts the other's routes, and neither
 selects the other's cluster. A shared library may supply common proxy mechanics,
 but there is no shared public listener and no shared issuer handler.
 
-Both edges point their business traffic at the same Orders HTTP cluster,
-`orders-v1`. Orders owns every public operation in the route table. The edges do
-not call Licensing, do not call Orders gRPC, and do not implement a second
-business state model.
+Both edges forward business traffic to the trusted `orders` HTTP cluster.
+Orders owns operation dispatch and per-operation authorization.
 
-### 2.2 Exact route table
+### 2.2 Audience namespaces
 
-These are the only public routes. Each row is a distinct YARP route whose
-`RouteId` equals the OpenAPI `operationId`. The route forwards the same verb,
-the exact path and the original query string to `orders-v1`.
+The Customer gateway matches `/v{version:int:min(1)}/commerce/{**remainder}`.
+The Admin gateway matches `/v{version:int:min(1)}/admin/commerce/{**remainder}`.
+Each cluster serves all releases at the same origin. See the [customer](customer.openapi.yaml)
+and [admin](admin.openapi.yaml) contracts for the published operations.
+Orders checks the required permission on the endpoint before business work.
 
-| Edge     | Method | Path                                                                        | Operation ID (`RouteId`)       | Cluster ID  |
-| -------- | ------ | --------------------------------------------------------------------------- | ------------------------------ | ----------- |
-| customer | `GET`  | `/v1/commerce/catalog`                                                      | `getCommerceCatalog`           | `orders-v1` |
-| customer | `GET`  | `/v1/commerce/basket`                                                       | `getCommerceBasket`            | `orders-v1` |
-| customer | `PUT`  | `/v1/commerce/basket`                                                       | `putCommerceBasket`            | `orders-v1` |
-| customer | `GET`  | `/v1/commerce/orders`                                                       | `listCommerceOrders`           | `orders-v1` |
-| customer | `POST` | `/v1/commerce/orders`                                                       | `createCommerceOrder`          | `orders-v1` |
-| customer | `GET`  | `/v1/commerce/orders/{orderId}`                                             | `getCommerceOrder`             | `orders-v1` |
-| admin    | `GET`  | `/v1/admin/commerce/tenants/{tenantId}/orders`                              | `listAdminCommerceOrders`      | `orders-v1` |
-| admin    | `GET`  | `/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}`                    | `getAdminCommerceOrder`        | `orders-v1` |
-| admin    | `POST` | `/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/decision`           | `decideAdminCommerceOrder`     | `orders-v1` |
-| admin    | `POST` | `/v1/admin/commerce/tenants/{tenantId}/orders/{orderId}/placement-evidence` | `recordAdminPlacementEvidence` | `orders-v1` |
-| admin    | `GET`  | `/v1/admin/commerce/tenants/{tenantId}/catalog`                             | `getAdminCommerceCatalog`      | `orders-v1` |
-
-The Customer edge owns exactly the six customer rows. The Admin edge owns
-exactly the five admin rows. The union is the complete operation set of both
-OpenAPI documents; every operation is mapped exactly once, and no route exists
-outside this table.
-
-The route's required permission or role is not encoded in the topology table; it
-is fixed by the OpenAPI `x-required-permission` extension:
-
-| Routes                                | Required authorization                                               |
-| ------------------------------------- | -------------------------------------------------------------------- |
-| All customer routes                   | `commerce.customer` permission on the customer-realm delegated token |
-| Admin list, detail and catalog routes | `CommerceOrdersRead`                                                 |
-| Admin decision route                  | `CommerceOrdersDecide`                                               |
-| Admin placement-evidence route        | `CommercePlacementRecord`                                            |
+| Routes                                                      | Required authorization                                               |
+| ----------------------------------------------------------- | -------------------------------------------------------------------- |
+| All customer routes                                         | `commerce.customer` permission on the customer-realm delegated token |
+| Admin list, detail, catalog, workspace and discovery routes | `CommerceOrdersRead`                                                 |
+| Admin decision route                                        | `CommerceOrdersDecide`                                               |
+| Admin placement-evidence route                              | `CommercePlacementRecord`                                            |
 
 ### 2.3 Route admission rules
 
-- A route matches only the exact method and exact path above. There is no
-  trailing-slash alias, case-variant alias, optional segment, wildcard segment
-  and no additional path segment accepted.
-- The route `RouteId` must equal the OpenAPI `operationId` exactly. Metrics,
-  logs, traces and tests use that identity; no second route name may exist.
+- The gateway selects the audience namespace. FastEndpoints in Orders selects
+  the operation by method and path, validates identifiers and handles unknown
+  routes and unsupported methods. A new endpoint under the namespace needs no
+  gateway entry. Private endpoints must stay outside both namespaces.
 - The cluster is fixed by trusted route configuration. No request header, query
   parameter, cookie, body property or claim may select a cluster, destination,
   issuer handler or audience.
 - The edge forwards the same HTTP verb. It forwards the raw allowed path, the
   original query string (`limit` and `cursor` included) and the raw request body
   unchanged. It does not reorder, add, remove or reinterpret query parameters.
-- There is no catch-all route, no path rewrite that changes the public path, no
+- There is no path rewrite that changes the public path, no
   response status translation for successful responses, no body aggregation and
   no synthetic business response.
 - There is no audience crossover: a customer route cannot be configured for the
@@ -193,7 +225,7 @@ is fixed by the OpenAPI `x-required-permission` extension:
   provisioning, deletion or readiness-override operation. Neither edge proxies a service's raw
   document, management surface, reflection or service-to-service endpoint.
   Section 9 describes the gateway's own route-filtered documentation.
-- These eleven v1 routes each proxy a single Orders operation. Orders owns the
+- Each matched request proxies to Orders once. Orders owns the
   customer license lookup and confirmation in section 5.7. A new gateway
   operation that combines multiple services needs its own FastEndpoints route,
   authorization, response contract and tests outside this proxy table.
@@ -464,13 +496,13 @@ not authentication.
 
 ### 4.7 Administrative MFA assurance
 
-The interactive Commerce AppHost can opt into password-only staff access for
-an isolated Development realm on loopback. This is the default for local
-development. Set `Commerce__RequireMfa=true` to exercise the assurance
-requirement below. Non-interactive Commerce browser tests retain MFA.
-The local option does not change role, realm, audience or delegation checks.
+The interactive Commerce AppHost defaults to password-only staff access on
+loopback and in explicitly isolated private previews. This requires Development
+and the isolated development transport. Set `Commerce__RequireMfa=true` to
+exercise MFA. Role, realm, audience and delegation checks still apply.
 
-Administrative API requests are admitted only through the assurance boundary
+Outside this development exception, including non-interactive Commerce browser
+tests, administrative API requests must meet the assurance boundary
 fixed by [Identity MFA and session assurance](../../../../docs/identity/mfa.md). The
 Admin BFF enforces native ACR 2 and original `auth_time` freshness on every
 administrative API request and before delegation. The Admin edge/BFF registers
@@ -606,16 +638,23 @@ the edge preserved.
 
 For an admin route, Orders must:
 
-1. require the `CommerceAdminHttp` scheme and the route's named role;
-2. only after that role policy succeeds, resolve the URL `tenantId` through
+1. require the `CommerceAdminHttp` scheme and the route's named role and UMA
+   protected-resource admission;
+2. for tenant-scoped routes, resolve the URL `tenantId` through
    `OperationScope.AdministrativeTenant("tenantId", policy)`, where the policy is
-   the same route role policy;
-3. require the route value to be a canonical UUID; a malformed value is
-   `400 invalid_request`;
-4. resolve the UUID through `ITenantDirectory` and reject an unknown, disabled
-   or inactive tenant with `403 forbidden`;
-5. establish the administrative tenant scope and perform only the bounded
+   the same route role policy, require the canonical UUID (`400
+   invalid_request` otherwise), resolve it through `ITenantDirectory` and reject
+   an unknown, disabled or inactive tenant with `403 forbidden`;
+3. establish the administrative tenant scope and perform only the bounded
    per-tenant operation in the OpenAPI contract.
+
+The three discovery routes (`/organizations`, `/order-lookup/{orderId}` and
+`/order-work-queue`) are the only documented exception to the one-tenant route
+shape. They accept no tenant hint, require the Keycloak read role and protected-resource
+permission, and read the active customer organizations in pages. There is
+no per-staff assignment list or cap. Limit concurrent tenant queries and
+never return partial data on a failed directory page. Exact order lookup returns the
+same sanitized `404 not_found` response for unknown and out-of-scope orders.
 
 Staff need no organization membership in the target tenant. The staff realm
 never creates, aliases or translates a tenant: the URL UUID is the immutable
@@ -634,7 +673,7 @@ The edge forwards only:
 - the delegated `Authorization: Bearer <token>` that it just validated;
 - `Accept`;
 - `Content-Type` when the operation has a body;
-- `Idempotency-Key` on `createCommerceOrder`, after validating its UUID shape;
+- `Idempotency-Key` when supplied on the Customer edge, after validating its UUID shape. Orders requires it for checkout.
 - a correlation identifier (`X-Correlation-ID` only when it matches
   `^[A-Za-z0-9._-]{1,64}$`, otherwise a new value) and standard trace context;
 - the raw allowed path, query string and request body.
@@ -737,9 +776,9 @@ and gRPC pairs. No other 409 code is introduced.
 
 - A missing, malformed, expired, wrong-issuer or wrong-audience bearer is
   `401 unauthenticated`. The edge does not exchange, forward or reinterpret it.
-- An authenticated caller that lacks `commerce.customer` or the route's named
-  staff role is `403 forbidden`. Orders independently enforces the same service
-  permission; the gateway's success never grants it.
+- The gateway rejects customers without `commerce.customer` and staff without a
+  role on the admin gateway client. Orders rejects delegated callers without the
+  operation's required role or protected resource permission with `403 forbidden`.
 - An order outside the validated tenant and subject scope is `404 not_found`,
   the same shape as an absent order. The edge does not turn it into `403` or
   reveal whether the order exists elsewhere.
@@ -750,9 +789,9 @@ and gRPC pairs. No other 409 code is introduced.
   `401`, `403` or `404`.
 - A valid, authenticated identity provider refusal of the requested exchange
   audience or organization scope is `403 forbidden`, not `503`.
-- The gateway checks the named route role for admission only. Orders
-  independently checks that role before resolving tenant scope; the gateway does
-  not authorize the service operation. It does not decide order state,
+- The gateway authenticates the audience and applies staff assurance before
+  delegation. Orders checks the operation role before resolving tenant scope.
+  The gateway does not decide order state,
   approval, readiness, entitlement or idempotency; `404`, `409` and `422`
   business outcomes originate in Orders and pass through unchanged.
 - The calling service validates private gRPC status and trailers. The gateway
@@ -1007,33 +1046,16 @@ remains rejected.
 
 ### 9.1 Cluster and contract identity
 
-There is one cluster/contract identity per `(service, API major version)` per
-gateway. A cluster is a contract identity, not a deployment inventory: two
-deployments of the same version may differ in build or replica count only if
-they serve the same compatible document identity, version and operation set.
+Each gateway discovers documentation through its configured YARP clusters.
+A service declares supported releases once. Its private `/openapi/index.json`
+lists nonempty FastEndpoints publications with `name`, `title` and `audience`.
+An entry such as `orders-admin-v2` identifies the service, audience and major
+release. The index cannot register a proxy route or override a destination.
+Untagged endpoints stay out of both audience documents.
 
-The gateway uses its own versioned route table. The separate diagnostic
-listener accepts explicit `Commerce:ApiCatalog:Documents` and
-`Commerce:ApiCatalog:Clusters` bindings for testing multiple contracts. The ID is
-`<service>-v<major>`. Service names start with a lowercase ASCII letter and
-use lowercase ASCII letters, digits and single hyphens between segments.
-Major versions are positive integers without leading zeros. Each document
-declares its service, major version, matching cluster ID and permitted operation
-IDs. Multiple releases may point to the same service origin through distinct
-cluster IDs. Adding a catalogue entry does not add a public proxy route.
-
-The v1 documents are:
-
-| Cluster / document ID | Service     | Major version | Document path                |
-| --------------------- | ----------- | ------------- | ---------------------------- |
-| `orders-v1`           | `orders`    | 1             | `/openapi/orders-v1.json`    |
-| `licensing-v1`        | `licensing` | 1             | `/openapi/licensing-v1.json` |
-
-`orders-v1` is the only business cluster for the public routes and is used by
-both edges. Only isolated diagnostics can list Licensing, which has no public
-business routes. A future `orders-v2` must have a distinct
-cluster ID, distinct routes and a distinct document identity; replicas of
-`orders-v1` and `orders-v2` are never mixed behind one cluster.
+The isolated diagnostic listener retains explicit document and cluster bindings
+for private aggregate documents such as `orders-v1` and `licensing-v1`.
+These bindings are independent of gateway discovery.
 
 ### 9.2 Service publication
 
@@ -1055,11 +1077,10 @@ caller-supplied URL.
 ### 9.3 Exposure and listener
 
 Set `Commerce:ApiCatalog:Enabled=true` and configure the trust fingerprint
-to serve `/scalar/` and `/openapi/orders-v1.json` over gateway HTTPS.
-The feature defaults off. The Customer gateway exposes the six partner
-operations. The Admin gateway limits the five staff operations to loopback.
-Neither surface challenges readers for a password. The gateway selects
-operations by exact path, verb and ID, then includes only referenced schemas.
+to serve `/scalar/` and the selected documents over gateway HTTPS.
+The feature defaults off. The Customer gateway lists customer documents.
+The Admin gateway limits admin documents to loopback. Each gateway verifies
+the service, audience, paths and identity before publishing reachable schemas.
 It never serves an unfiltered document when projection fails.
 
 Try It uses the corresponding Keycloak realm's authorization-code flow with
@@ -1077,8 +1098,9 @@ It is read-only and has no Try It or public gateway surface.
 
 ### 9.4 Allowlist and fetch
 
-The gateway loads an allowlist of document metadata from trusted configuration:
-document ID, owning service, major version, cluster origin and expected cluster.
+The gateway refreshes its index on documentation requests after 60 seconds,
+or after five seconds when no documents are available. Discovery failure never
+changes business routing. The service and origin come from YARP configuration.
 It fetches only the fixed path `/openapi/{id}.json` on that origin. It never
 accepts a user URL, user `$ref`, user token or request-selected origin, and it
 does not follow redirects. Incoming credentials are never forwarded.
@@ -1108,9 +1130,9 @@ The fetched document is validated before use:
 
 ### 9.5 Gateway-owned fetch and cache (TECCL-12 execution rule)
 
-The catalogue is implemented with repository-pinned `Scalar.AspNetCore` 2.21.0
-and `MapScalarApiReference` using `AddDocument` calls in ordinal (not culture)
-order of document ID and
+The catalogue uses Scalar.AspNetCore and `MapScalarApiReference`. The gateway
+calls `AddDocument` with the discovered IDs and titles in service and numeric
+release order and uses
 `WithOpenApiRoutePattern("/openapi/{documentName}.json")`.
 
 There is no MMLib/yarp-swagger adapter, no build-time document bundling and no
@@ -1519,7 +1541,7 @@ merely because it was issued in `commerce-admin`.
 A reader requests the partner document without credentials.
 
 ```http
-GET /openapi/orders-v1.json HTTP/1.1
+GET /openapi/orders-customer-v1.json HTTP/1.1
 Host: 127.0.0.1:8443
 ```
 
@@ -1528,7 +1550,7 @@ HTTP/1.1 200 OK
 Content-Type: application/json
 Cache-Control: no-store
 
-{"openapi":"3.1.0","info":{"title":"Commerce Orders service","version":"1.0.0"},"x-teck-document-id":"orders-v1","paths":{"/v1/commerce/catalog":{"get":{"operationId":"getCommerceCatalog"}}}}
+{"openapi":"3.1.0","info":{"title":"Commerce Orders service","version":"1.0.0"},"x-teck-document-id":"orders-customer-v1","paths":{"/v1/commerce/catalog":{"get":{"operationId":"getCommerceCatalog"}}}}
 ```
 
 A stale but still valid cached document is served with:
@@ -1544,7 +1566,7 @@ published.
 ## 12. Negative fixtures and verification
 
 Run `bun run verify:contracts:all` from the repository root.
-[Topology tests](../topology.test.mjs) bind each route to the published
+[Topology tests](../topology.test.mjs) check audience prefixes against published
 operations and check token, transport and catalogue policy. [Published v1
 tests](../published.test.mjs) pin each OpenAPI structure except for approved
 prose and validate the active Admin catalog operation inside the eleven-operation
@@ -1559,10 +1581,7 @@ Use the following mutations when reviewing a change to these checks.
 
 | Rejecting mutation                                                                                                                                              | Diagnostic must name                                           |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| A route references a cluster that is not in `documents` (`orders-v9`)                                                                                           | `unknown cluster` and the offending cluster ID                 |
-| The same `operationId` is mapped twice                                                                                                                          | `duplicate` and the operation ID                               |
-| An OpenAPI operation has no route                                                                                                                               | `missing` and the operation ID                                 |
-| A public route maps to a non-Orders cluster (`licensing-v1`)                                                                                                    | `only Orders` and the offending route/cluster                  |
+| A gateway prefix is missing, duplicated, private or assigned to another cluster                                                                                 | The audience prefix or cluster mismatch                        |
 | A token profile puts `storefront` in `commerce-admin`, or an admin/workload principal in `commerce-customer`                                                    | `cross-realm` and the realm/requester                          |
 | A document's `documentId`, `clusterId` and `${service}-v${major}` disagree (`orders-v2`, version 1)                                                             | `documentId`, `clusterId` or `version` and the offending value |
 | A transport profile changes `protectedScheme` from `https` to `http`                                                                                            | `protectedScheme` and the `(from, to)` pair                    |
@@ -1574,11 +1593,8 @@ Use the following mutations when reviewing a change to these checks.
 | A product-family response example has an invalid `productFamilyId` or `offerId`                                                                                 | `productFamilyId` or `offerId` and the offending value         |
 | The active Admin catalog operation changes its path, permission, errors, schema, examples or loopback-only documentation, or is exposed on the customer surface | `admin catalog` and the violated invariant                     |
 
-These checks also reject unknown top-level topology keys, unknown route or
-document fields, duplicate `(method, path)` pairs, a non-uppercase method, a
-wildcard path, a missing `clusterId`/`documentPath`/`documentId`, a wrong
-`documentPath`, a duplicate document ID or path, a non-loopback Admin catalogue
-listener, a mismatched PKCE client, a non-`anonymous` catalogue auth value, a
+These checks also reject unknown topology keys, cross-audience paths,
+a non-loopback Admin catalogue listener, a mismatched PKCE client, a non-`anonymous` catalogue auth value, a
 missing v2 proto, an unparseable v2 proto, a v2 `proto2` syntax, a missing
 `GrpcServices="None"` harness entry, and a v1 package/namespace or message
 drift that the v2 files copy. The published and fixture tests validate the
@@ -1602,7 +1618,8 @@ This addendum does not define, implement or authorize:
 - RabbitMQ exchange, queue, binding or broker configuration;
 - reopening a published v1 contract, schema, example, fixture or Problem table,
   except for the narrow product-family response-field and staff catalog
-  operation exception in section 1.1.1;
+  operation exception in section 1.1.1 and the additive Admin customer-workspace
+  discovery exception in section 1.1.2;
 - a public v2 route, a public v2 event or a replacement for a historical v1
   gRPC package;
 - a public issue, provider/consumer sign-off or rollout approval.

@@ -145,6 +145,95 @@ public sealed class ApiCatalogueTests
 
     private static readonly TimeSpan StaleWindow = TimeSpan.FromMinutes(10);
 
+    /// <summary>Scalar tracks index changes while business authentication stays independent of discovery.</summary>
+    /// <returns>The live gateway refresh assertion.</returns>
+    [Fact]
+    public async Task GatewayRefreshesItsIndexAndRejectsRetiredDocuments()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
+        await using var stub = await CatalogueStub.StartAsync(ct);
+        var arguments = BaseArguments("Testing", stub.Address);
+        arguments.Add("--Commerce:ApiCatalog:Enabled=true");
+        await using var app = AdminGatewayHostApi.Build([.. arguments], builder =>
+        {
+            CommerceEdgeTls.Configure(builder);
+            _ = builder.Services.AddSingleton<TimeProvider>(clock);
+        });
+        await app.StartAsync(ct);
+        using var handler = CommerceEdgeTls.CreateHandler();
+        using var client = new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri(app.Urls.Single()) };
+        var scalar = new Uri("/scalar/", UriKind.Relative);
+        const string Index = """[{"name":"orders-admin-v1","title":"Orders v1","audience":"admin"}]""";
+        stub.Serve("index", Index);
+        (await client.GetStringAsync(scalar, ct)).ShouldContain("orders-admin-v1");
+        stub.Serve("index", Index.Replace("v1", "v3", StringComparison.Ordinal));
+        (await client.GetStringAsync(scalar, ct)).ShouldContain("orders-admin-v1");
+        clock.Advance(TimeSpan.FromMinutes(2));
+        var refreshed = await client.GetStringAsync(scalar, ct);
+        refreshed.ShouldContain("orders-admin-v3");
+        refreshed.ShouldNotContain("orders-admin-v1");
+        using var retired = await client.GetAsync(new Uri("/openapi/orders-admin-v1.json", UriKind.Relative), ct);
+        retired.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        stub.Fail("index");
+        clock.Advance(TimeSpan.FromMinutes(2));
+        using var unavailable = await client.GetAsync(scalar, ct);
+        unavailable.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        using var protectedRoute = await client.GetAsync(new Uri("/v3/admin/commerce/future", UriKind.Relative), ct);
+        protectedRoute.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    /// <summary>An unchanged warm document keeps its bytes and validators when a sibling release appears.</summary>
+    /// <returns>The sibling inventory refresh assertion.</returns>
+    [Fact]
+    public async Task GatewayDiscoveryKeepsWarmDocumentWhenSiblingReleaseAppears()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
+        await using var stub = await CatalogueStub.StartAsync(ct);
+        const string V1Document = """{"openapi":"3.1.0","info":{"title":"Orders","version":"1.0.0"},"x-teck-document-id":"orders-admin-v1","paths":{"/v1/admin/commerce/catalog":{"get":{"operationId":"getAdminCommerceCatalog"}}}}""";
+        const string V2Document = """{"openapi":"3.1.0","info":{"title":"Orders v2","version":"2.0.0"},"x-teck-document-id":"orders-admin-v2","paths":{"/v2/admin/commerce/future":{"get":{"operationId":"futureAdmin"}}}}""";
+        const string InitialIndex = """[{"name":"orders-admin-v1","title":"Orders v1","audience":"admin"}]""";
+        const string UpdatedIndex = """[{"name":"orders-admin-v1","title":"Orders v1","audience":"admin"},{"name":"orders-admin-v2","title":"Orders v2","audience":"admin"}]""";
+        const string V1Etag = "\"orders-admin-v1-etag\"";
+        stub.Serve("orders-admin-v1", V1Document, V1Etag);
+        stub.Serve("orders-admin-v2", V2Document);
+        stub.Serve("index", InitialIndex);
+        var arguments = BaseArguments("Testing", stub.Address);
+        arguments.Add("--Commerce:ApiCatalog:Enabled=true");
+        await using var app = AdminGatewayHostApi.Build([.. arguments], builder =>
+        {
+            CommerceEdgeTls.Configure(builder);
+            _ = builder.Services.AddSingleton<TimeProvider>(clock);
+        });
+        await app.StartAsync(ct);
+        using var handler = CommerceEdgeTls.CreateHandler();
+        using var client = new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri(app.Urls.Single()) };
+        var firstBytes = await GetDocumentBytesAsync(client, "/openapi/orders-admin-v1.json", ct);
+
+        stub.Serve("index", UpdatedIndex);
+        clock.Advance(TimeSpan.FromMinutes(2));
+        using var scalar = await client.GetAsync("/scalar/", ct);
+        scalar.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var html = await scalar.Content.ReadAsStringAsync(ct);
+        html.ShouldContain("orders-admin-v1");
+        html.ShouldContain("orders-admin-v2");
+        var writesBeforeRevalidation = stub.BodyWrites;
+
+        var secondBytes = await GetDocumentBytesAsync(client, "/openapi/orders-admin-v1.json", ct);
+        secondBytes.AsSpan().SequenceEqual(firstBytes).ShouldBeTrue();
+        stub.BodyWrites.ShouldBe(writesBeforeRevalidation);
+        var v1Requests = stub.Observations
+            .Where(observation => string.Equals(observation.Path, "/openapi/orders-admin-v1.json", StringComparison.Ordinal))
+            .ToArray();
+        v1Requests.Length.ShouldBe(2);
+        v1Requests[1].IfNoneMatch.ShouldBe(V1Etag);
+
+        var v2 = await GetDocumentTextAsync(client, "/openapi/orders-admin-v2.json", ct);
+        v2.ShouldContain("\"x-teck-document-id\":\"orders-admin-v2\"");
+        stub.BodyWrites.ShouldBe(writesBeforeRevalidation + 1);
+    }
+
     /// <summary>Only the allowlisted documents, Scalar without a login prompt are reachable.</summary>
     /// <returns>The verification task.</returns>
     [Fact]
@@ -1744,6 +1833,7 @@ public sealed class ApiCatalogueTests
         arguments.Add(prefix + ":Service=" + document.Service);
         arguments.Add(prefix + ":MajorVersion=" + document.MajorVersion.ToString(CultureInfo.InvariantCulture));
         arguments.Add(prefix + ":ClusterId=" + document.ClusterId);
+        arguments.Add(prefix + ":OperationLocations:getCommerceCatalog=GET /v1/commerce/catalog");
         for (var operationIndex = 0; operationIndex < document.OperationIds.Count; operationIndex++)
         {
             arguments.Add(

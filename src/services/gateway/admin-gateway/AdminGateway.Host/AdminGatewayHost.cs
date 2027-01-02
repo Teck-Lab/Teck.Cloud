@@ -1,7 +1,6 @@
 using SharedKernel.Infrastructure.Hosting;
 using Teck.Cloud.Commerce.Contracts;
 using Teck.Cloud.Commerce.Gateway.Composition;
-using Teck.Cloud.Commerce.Gateway.Errors;
 using Teck.Cloud.Commerce.Gateway.Http;
 using Teck.Cloud.Commerce.Gateway.Proxy;
 using Teck.Cloud.Commerce.Gateway.Proxy.ApiCatalogue;
@@ -37,27 +36,10 @@ public static class AdminGatewayHost
         _ = app.UseCommerceProblemStatusPages();
         _ = app.UseAuthentication();
         _ = app.UseAuthorization();
-        _ = app.Use(ValidateAdminTenantPathAsync);
         app.MapCommerceApiCatalogue();
         _ = app.UseCommerceEdgeProxy();
         _ = app.MapReverseProxy();
         _ = app.MapCommerceEdgeHealth();
         return app;
-    }
-
-    private static async Task ValidateAdminTenantPathAsync(HttpContext context, RequestDelegate next)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        ArgumentNullException.ThrowIfNull(next);
-        if (context.Request.Path.StartsWithSegments("/v1/admin/commerce/tenants", StringComparison.Ordinal)
-            && context.Request.RouteValues.TryGetValue("tenantId", out var value)
-            && !CommerceRequestValidation.TryUuid(value as string, out _))
-        {
-            await CommerceHttpResults.WriteProblemAsync(context, CommerceProblemFactory.FromCode(CommerceErrorCodes.InvalidRequest))
-                .ConfigureAwait(false);
-            return;
-        }
-
-        await next(context).ConfigureAwait(false);
     }
 }

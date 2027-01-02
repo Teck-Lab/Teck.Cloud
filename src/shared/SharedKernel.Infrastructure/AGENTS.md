@@ -50,5 +50,5 @@ For signed assurance and freshness on administrative operations, read
 for original authentication time or combine claims from separate identities.
 
 Follow [database migrations](../../../docs/development/database-migrations.md).
-Scaffold EF changes from the write context. Let Wolverine provision its own
-storage during `--migrate`. Keep DDL out of normal startup.
+Scaffold from the write context. Never edit EF output or add migration SQL.
+Wolverine provisions its storage during `--migrate`. Keep DDL out of normal startup.

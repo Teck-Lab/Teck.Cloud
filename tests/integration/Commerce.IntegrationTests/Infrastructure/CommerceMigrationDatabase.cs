@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Shouldly;
 using Teck.Cloud.Commerce.Licensing.Host;
+using Teck.Cloud.Commerce.Licensing.Infrastructure.Database;
 using Teck.Cloud.Commerce.Orders.Host;
 using Teck.Cloud.Commerce.Orders.Infrastructure.Database;
 
@@ -87,17 +88,6 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
         _ = await command.ExecuteNonQueryAsync(cleanup.Token).ConfigureAwait(false);
     }
 
-    internal async Task SeedLegacyOrdersAsync(string migration)
-    {
-        var context = new OrdersWriteDbContextFactory().CreateDbContext([]);
-        await using var lifetime = context.ConfigureAwait(false);
-        context.Database.SetConnectionString(ConnectionString);
-        await context.Database.MigrateAsync(migration, token).ConfigureAwait(false);
-        await ExecuteAsync(static sql => sql.CommandText = OrdersRow).ConfigureAwait(false);
-    }
-
-    internal Task SeedLegacyMessagingAsync() => SeedAsync(Schema);
-
     internal async Task CreateAsync()
     {
         var connection = new NpgsqlConnection(endpoint.AdminConnectionString);
@@ -128,8 +118,6 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
             schema,
             name,
             configure);
-
-    internal CommerceMigrationProcess StartSibling() => new(ConnectionString, endpoint.ConnectionString, !orders, schema: null, "migration-sibling", configure: null);
 
     internal async Task MigrateAsync(string? rejection = null, string? searchPath = null)
     {
@@ -306,13 +294,11 @@ internal sealed class CommerceMigrationDatabase(PostgresEndpoint endpoint, bool 
         (await ReadAsync(static sql => sql.CommandText = NoBackfill, searchPath: Schema).ConfigureAwait(false)).ShouldBe("true");
         var history = await HistoryAsync(historySchema).ConfigureAwait(false);
         _ = history.ShouldNotBeNull();
-        history.ShouldContain(orders ? "20261127000000_InitialOrders" : "20261127120000_InitialLicensing");
-        if (orders)
-        {
-            history.ShouldContain("20261228181345_AddOrderProductFamily");
-        }
-
-        history.ShouldNotContain("MessagingCompatibility");
+        DbContext context = orders
+            ? new OrdersWriteDbContextFactory().CreateDbContext([])
+            : new LicensingWriteDbContextFactory().CreateDbContext([]);
+        await using var lifetime = context.ConfigureAwait(false);
+        history.Split(',').Select(row => row.Split(':')[0]).ShouldBe(context.Database.GetMigrations());
     }
 
     private async Task<string?> ReadAsync(Action<NpgsqlCommand> configure, string? parameter = null, string searchPath = "public")

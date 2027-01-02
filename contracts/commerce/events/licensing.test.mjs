@@ -7,6 +7,11 @@ const readJson = (file) =>
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_UINT32 = 4294967295;
 test("license message generations are bounded and distinguish enable and disable", () => {
+  assert.deepEqual(
+    fs.readdirSync(new URL("v1/", import.meta.url)).sort(),
+    ["license-desired.schema.json", "license-state.schema.json"],
+    "event schema baseline files stay unchanged",
+  );
   const licenseDesired = JSON.parse(
     fs.readFileSync(new URL("v1/license-desired.schema.json", import.meta.url)),
   );

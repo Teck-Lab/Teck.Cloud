@@ -427,6 +427,17 @@ function snapshots({ readFixture = readJson, customerDocument: document = custom
 
         break;
       }
+      case "adminOrganizationSearch":
+        assertProjection(fixture.page, ADMIN_FORBIDDEN, label);
+        break;
+      case "adminWorkspace":
+      case "adminOrderLookup":
+      case "adminOrderLookupNoMatch":
+        assertProjection(fixture.response, ADMIN_FORBIDDEN, label);
+        break;
+      case "adminQueuePage":
+        assertProjection(fixture.page, ADMIN_FORBIDDEN, label);
+        break;
       case "problemCatalog":
         break;
       default:

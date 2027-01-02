@@ -27,7 +27,8 @@ API catalogue rules are normative in
 and transport topology is machine-checked in
 [edge-topology.json](http/v1/edge-topology.json). The public v1 wire in this directory is
 unchanged by that addendum, except for the narrow product-family response-field
-exception and active Admin catalog operation in section 1.1.1 of that
+exception and active Admin catalog operation in section 1.1.1 and the additive
+Admin customer-workspace discovery exception in section 1.1.2 of that
 document. [grpc/v2/orders.proto](grpc/v2/orders.proto)
 and [grpc/v2/licensing.proto](grpc/v2/licensing.proto) are the
 private cutover for the three retained RPCs; the v1 protos remain historical

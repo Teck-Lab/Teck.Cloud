@@ -5,35 +5,32 @@ namespace Teck.Cloud.AppHost.Commerce;
 /// <summary>Browser origins for a single isolated worker preview.</summary>
 internal sealed class Preview
 {
-    private readonly string _suffix;
     private readonly string _directory;
 
-    private Preview(string suffix, string directory)
+    private Preview(string id, string directory)
     {
-        Slot = suffix;
-        _suffix = suffix + (suffix.Length == 16 ? ".dev.tecklab.dk" : ".tecklab.dk");
+        Id = id;
         _directory = directory;
     }
 
-    internal string Slot { get; }
+    internal string Id { get; }
 
-    internal string ImageTag => Environment.GetEnvironmentVariable("TECK_PREVIEW_IMAGE") is { } tag
-        ? ForSlot(tag, _directory).Slot
-        : Slot;
+    internal string ImageId => Environment.GetEnvironmentVariable("TECK_PREVIEW_IMAGE") is { } image
+        ? ForId(image, _directory).Id
+        : Id;
 
     internal string Identity => Origin("auth");
 
     internal static Preview? FromEnvironment()
     {
         var path = Environment.GetEnvironmentVariable("TECK_PREVIEW_RUN");
-        return string.IsNullOrEmpty(path) ? null : ForSlot(Environment.GetEnvironmentVariable("TECK_PREVIEW_SLOT"), path);
+        return string.IsNullOrEmpty(path) ? null : ForId(Environment.GetEnvironmentVariable("TECK_PREVIEW_ID"), path);
     }
 
-    internal static Preview ForSlot(string? slot, string path) =>
-        !Path.IsPathFullyQualified(path) || slot is null ||
-        (slot is not ("1" or "2") && (slot.Length != 16 || !slot.All(char.IsAsciiHexDigitLower)))
-            ? throw new InvalidOperationException("Invalid preview reservation.")
-            : new Preview(slot, path);
+    internal static Preview ForId(string? id, string path) =>
+        !Path.IsPathFullyQualified(path) || id is null || id.Length != 16 || !id.All(char.IsAsciiHexDigitLower)
+            ? throw new InvalidOperationException("Invalid preview run ID.")
+            : new Preview(id, path);
 
     internal string Origin(string name)
     {
@@ -44,7 +41,7 @@ internal sealed class Preview
             "admin-gateway" => "admin-api",
             _ => name,
         };
-        return "https://" + host + "-" + _suffix;
+        return "https://" + host + "-" + Id + ".dev.tecklab.dk";
     }
 
     internal void Register(RunSettings settings, string certificates)

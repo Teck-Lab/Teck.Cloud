@@ -42,6 +42,7 @@ public static class ApiCatalogueExtensions
         if (options.ListenUrl is null)
         {
             _ = services.AddSingleton(provider => new GatewayCatalogue(admin, provider.GetRequiredService<CommerceAuthOptions>()));
+            _ = services.AddSingleton<ApiCatalogueDiscovery>();
             _ = services.AddSingleton<ApiCatalogueEndpointGuard>();
             return services;
         }
@@ -62,20 +63,30 @@ public static class ApiCatalogueExtensions
         }
 
         var settings = app.Services.GetRequiredService<ApiCatalogueOptionsProvider>();
+        var discovery = app.Services.GetRequiredService<ApiCatalogueDiscovery>();
         _ = app.Use(async (context, next) =>
         {
             var path = context.Request.Path;
-            if ((path.StartsWithSegments(ApiCatalogueContracts.ScalarPath, StringComparison.OrdinalIgnoreCase)
+            if (path.StartsWithSegments(ApiCatalogueContracts.ScalarPath, StringComparison.OrdinalIgnoreCase)
                 || path.StartsWithSegments("/openapi", StringComparison.OrdinalIgnoreCase))
-                && (!settings.Current.Enabled || settings.Current.ListenUrl is not null
-                    || (catalogue.Admin && (context.Connection.RemoteIpAddress is not { } address || !IPAddress.IsLoopback(address)))))
             {
-                context.Response.StatusCode = StatusCodes.Status404NotFound;
-                return;
+                if (!settings.Current.Enabled || settings.Current.ListenUrl is not null
+                    || (catalogue.Admin && (context.Connection.RemoteIpAddress is not { } address || !IPAddress.IsLoopback(address))))
+                {
+                    context.Response.StatusCode = StatusCodes.Status404NotFound;
+                    return;
+                }
+
+                await discovery.RefreshAsync(context.RequestAborted).ConfigureAwait(false);
+                if (settings.Current.Documents.Count == 0)
+                {
+                    context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                    return;
+                }
             }
 
             await next(context).ConfigureAwait(false);
         });
-        _ = app.MapScalarApiReference(ApiCatalogueContracts.ScalarPath, catalogue.Configure);
+        _ = app.MapScalarApiReference(ApiCatalogueContracts.ScalarPath, options => catalogue.Configure(options, settings.Current.Documents));
     }
 }

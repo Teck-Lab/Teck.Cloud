@@ -44,6 +44,37 @@ test("the schema harness compiles all four files without generating services", (
   );
 });
 
+test("published protos keep their frozen packages and RPC inventory", () => {
+  const v1 = path.join(contractRoot, "grpc/v1");
+  const v2 = path.join(contractRoot, "grpc/v2");
+  const ordersV1 = fs.readFileSync(path.join(v1, "orders.proto"), "utf8");
+  const licensingV1 = fs.readFileSync(path.join(v1, "licensing.proto"), "utf8");
+  const ordersV2 = fs.readFileSync(path.join(v2, "orders.proto"), "utf8");
+  const licensingV2 = fs.readFileSync(path.join(v2, "licensing.proto"), "utf8");
+  assert.match(ordersV1, /^package teck\.cloud\.commerce\.orders\.v1;$/mu);
+  assert.match(licensingV1, /^package teck\.cloud\.commerce\.licensing\.v1;$/mu);
+  assert.equal(
+    [...ordersV1.matchAll(/^\s*rpc\s+(\w+)/gmu)].length,
+    11,
+    "v1 Orders RPC baseline stays unchanged",
+  );
+  assert.equal(
+    [...licensingV1.matchAll(/^\s*rpc\s+(\w+)/gmu)].length,
+    2,
+    "v1 Licensing RPC baseline stays unchanged",
+  );
+  assert.deepEqual(
+    [...ordersV2.matchAll(/^\s*rpc\s+(\w+)/gmu)].map((match) => match[1]),
+    ["CheckCurrentEntitlement"],
+    "v2 Orders exposes exactly its retained entitlement RPC",
+  );
+  assert.deepEqual(
+    [...licensingV2.matchAll(/^\s*rpc\s+(\w+)/gmu)].map((match) => match[1]),
+    ["GetCurrentLicense", "VerifyLicense"],
+    "v2 Licensing exposes exactly its retained two RPCs",
+  );
+});
+
 const DESCRIPTOR_READER_SOURCE = `using System.Reflection;
 using System.Text.Json;
 using Google.Protobuf.Reflection;

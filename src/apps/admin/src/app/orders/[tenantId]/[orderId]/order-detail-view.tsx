@@ -23,6 +23,7 @@ export type DetailActions = {
 type OrderDetailViewProps = {
   result: OrderDetailResult;
   actions: DetailActions;
+  returnHref?: string | null;
 };
 
 const PAYMENT_LABELS: Record<string, string> = {
@@ -121,6 +122,25 @@ function labelFor(
   return Object.hasOwn(labels, key) ? t(labels[key] as string) : undefined;
 }
 
+const WORKSPACE_RETURN_PATTERN =
+  /^\/orders\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:[?/]|$)/u;
+
+type ReturnContext = {
+  href: string;
+  labelKey: "backToQueue" | "backToWorkspace" | "backToDiscovery";
+};
+
+function returnContext(returnHref: string | null): ReturnContext | null {
+  if (returnHref === null) return null;
+  if (returnHref.startsWith("/orders/queue")) {
+    return { href: returnHref, labelKey: "backToQueue" };
+  }
+  if (WORKSPACE_RETURN_PATTERN.test(returnHref)) {
+    return { href: returnHref, labelKey: "backToWorkspace" };
+  }
+  return { href: returnHref, labelKey: "backToDiscovery" };
+}
+
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
@@ -130,11 +150,14 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-export function OrderDetailView({ result, actions }: OrderDetailViewProps) {
+export function OrderDetailView({ result, actions, returnHref = null }: OrderDetailViewProps) {
   const locale = useLocale();
   const t = useTranslations();
+  const returnBack = returnContext(returnHref);
 
   if (result.kind !== "ok") {
+    const failureBackHref = returnBack?.href ?? "/orders";
+    const failureBackLabel = returnBack === null ? t("backToOrders") : t(returnBack.labelKey);
     return (
       <section className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-10">
         <header className="flex flex-col gap-1">
@@ -158,8 +181,8 @@ export function OrderDetailView({ result, actions }: OrderDetailViewProps) {
           <StateNotice>{t(MESSAGES.unavailable)}</StateNotice>
         ) : null}
         {result.kind === "error" ? <StateNotice>{t(result.message)}</StateNotice> : null}
-        <a className="text-sm underline" href="/orders">
-          {t("backToOrders")}
+        <a className="text-sm underline" href={failureBackHref}>
+          {failureBackLabel}
         </a>
       </section>
     );
@@ -186,12 +209,14 @@ export function OrderDetailView({ result, actions }: OrderDetailViewProps) {
           ? "pendingPayment"
           : null;
   const tenantHref = `/orders?tenantId=${encodeURIComponent(tenantId)}`;
+  const backHref = returnBack?.href ?? tenantHref;
+  const backLabel = returnBack === null ? t("tenantOrders") : t(returnBack.labelKey);
 
   return (
     <section className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-10">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <a className="text-sm text-muted-foreground underline" href={tenantHref}>
-          {t("tenantOrders")}
+        <a className="text-sm text-muted-foreground underline" href={backHref}>
+          {backLabel}
         </a>
         <a className="text-sm text-muted-foreground underline" href="/orders">
           {t("changeTenant")}

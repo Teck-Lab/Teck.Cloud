@@ -186,7 +186,8 @@ public sealed class CustomerEdgeForwardingTests(CommerceKeycloakFixture keycloak
         _ = request.Headers.TryAddWithoutValidation(CorrelationHeader, "corr-1");
         _ = request.Headers.TryAddWithoutValidation("traceparent", TraceParent);
         _ = request.Headers.TryAddWithoutValidation("tracestate", "vendor=value");
-        _ = request.Headers.TryAddWithoutValidation("Idempotency-Key", idempotencyKey ?? Guid.NewGuid().ToString("D"));
+        var forwardedKey = idempotencyKey ?? Guid.NewGuid().ToString("D");
+        _ = request.Headers.TryAddWithoutValidation("Idempotency-Key", forwardedKey);
         foreach (var header in HostileHeaders)
         {
             _ = request.Headers.TryAddWithoutValidation(header, "caller-value");
@@ -205,7 +206,7 @@ public sealed class CustomerEdgeForwardingTests(CommerceKeycloakFixture keycloak
         edge.RawTargets.ShouldHaveSingleItem().ShouldBe(path + ExactQuery);
         (forwarded.BodyAsBytes ?? []).ShouldBe(body is null ? [] : Encoding.UTF8.GetBytes(body));
         CustomerEdgeHarness.Header(forwarded, "Content-Type").ShouldBe(body is null ? null : "application/json; charset=utf-8");
-        CustomerEdgeHarness.Header(forwarded, "Idempotency-Key").ShouldBe(idempotencyKey);
+        CustomerEdgeHarness.Header(forwarded, "Idempotency-Key").ShouldBe(forwardedKey);
         CustomerEdgeHarness.Header(forwarded, "Host").ShouldBe(edge.OrdersAddress.Authority);
         CustomerEdgeHarness.Header(forwarded, "Accept").ShouldBe("application/json");
         CustomerEdgeHarness.Header(forwarded, CorrelationHeader).ShouldBe("corr-1");

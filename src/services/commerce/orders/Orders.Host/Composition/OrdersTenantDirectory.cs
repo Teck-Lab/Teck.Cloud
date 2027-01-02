@@ -107,5 +107,7 @@ internal sealed class OrdersTenantDirectory(ITenantDirectory inner) : ITenantDir
     }
 
     private static bool IsUpstreamUnavailable(ApiException exception) =>
-        exception.ResponseStatusCode is (>= 500 and <= 599) or (int)HttpStatusCode.RequestTimeout;
+        exception.ResponseStatusCode is (>= 500 and <= 599) or (int)HttpStatusCode.RequestTimeout
+            or (int)HttpStatusCode.Unauthorized
+            or (int)HttpStatusCode.Forbidden;
 }

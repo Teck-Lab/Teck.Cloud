@@ -15,31 +15,30 @@ public sealed class IdentityCompositionTests
     [Fact]
     public void PrivateOrigins()
     {
-        var preview = Preview.ForSlot("0123456789abcdef", Path.GetTempPath());
+        var preview = Preview.ForId("0123456789abcdef", Path.GetTempPath());
+        preview.Id.ShouldBe("0123456789abcdef");
         preview.Identity.ShouldBe("https://auth-0123456789abcdef.dev.tecklab.dk");
         preview.Origin("admin-gateway").ShouldBe("https://admin-api-0123456789abcdef.dev.tecklab.dk");
         preview.Origin("storefront").ShouldBe("https://store-0123456789abcdef.dev.tecklab.dk");
-        _ = Should.Throw<InvalidOperationException>(() => Preview.ForSlot("0123456789abc.de", Path.GetTempPath()));
-        _ = Should.Throw<InvalidOperationException>(() => Preview.ForSlot("3", Path.GetTempPath()));
+        _ = Should.Throw<InvalidOperationException>(() => Preview.ForId("1", Path.GetTempPath()));
+        _ = Should.Throw<InvalidOperationException>(() => Preview.ForId("2", Path.GetTempPath()));
+        _ = Should.Throw<InvalidOperationException>(() => Preview.ForId("0123456789abc.de", Path.GetTempPath()));
+        _ = Should.Throw<InvalidOperationException>(() => Preview.ForId("3", Path.GetTempPath()));
     }
 
-    /// <summary>Only the assigned identity host needs a loopback TLS certificate.</summary>
+    /// <summary>Preview runs trust the development certificate without legacy numbered front certificates.</summary>
     [Fact]
-    public void PreviewCertificateNames()
+    public void PreviewTrustsDevelopmentCertificateWithoutLegacyFrontCertificate()
     {
         var directory = Directory.CreateTempSubdirectory();
         try
         {
-            var preview = Preview.ForSlot("2", directory.FullName);
+            var preview = Preview.ForId("0123456789abcdef", directory.FullName);
             using var development = RunCertificates.Create(directory.FullName);
             using var payment = RunCertificates.Create(directory.FullName, development, preview);
-            using var certificate = System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPem(
-                File.ReadAllText(Path.Combine(directory.FullName, "preview.crt")));
-            certificate.MatchesHostname("auth-2.tecklab.dk").ShouldBeTrue();
-            certificate.MatchesHostname("auth-1.tecklab.dk").ShouldBeFalse();
-            certificate.MatchesHostname("store-2.tecklab.dk").ShouldBeFalse();
-            certificate.MatchesHostname("admin-2.tecklab.dk").ShouldBeFalse();
-            certificate.MatchesHostname("aspire-2.tecklab.dk").ShouldBeFalse();
+            File.Exists(Path.Combine(directory.FullName, "preview.crt")).ShouldBeFalse();
+            File.Exists(Path.Combine(directory.FullName, "preview.key")).ShouldBeFalse();
+            File.ReadAllText(Path.Combine(directory.FullName, "ca.crt")).ShouldContain(development.ExportCertificatePem());
         }
         finally
         {
@@ -80,6 +79,79 @@ public sealed class IdentityCompositionTests
             var staff = realm.RootElement.GetProperty("users").EnumerateArray()
                 .Single(user => string.Equals(user.GetProperty("username").GetString(), "shared-staff", StringComparison.Ordinal));
             staff.GetProperty("requiredActions").GetArrayLength().ShouldBe(expected ? 1 : 0);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>Managed WARP previews default to password-only and opt in explicitly; the local runtime stays password-only unless requested.</summary>
+    /// <param name="previewId">The dynamic preview run ID, or null for the local interactive profile.</param>
+    /// <param name="setting">The interactive Commerce MFA setting, absent by default.</param>
+    /// <param name="mfa">Whether Keycloak and the gateway must both require MFA.</param>
+    /// <returns>The preview configuration assertions.</returns>
+    [Theory]
+    [InlineData("0123456789abcdef", null, false)]
+    [InlineData("0123456789abcdef", "true", true)]
+    [InlineData("0123456789abcdef", "false", false)]
+    [InlineData(null, null, false)]
+    [InlineData(null, "true", true)]
+    public async Task PreviewStaffLogin(string? previewId, string? setting, bool mfa)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var builder = DistributedApplication.CreateBuilder(new DistributedApplicationOptions
+            {
+                ProjectDirectory = Path.Combine(FindRepository(), "src", "aspire", "Teck.Cloud.AppHost"),
+                DisableDashboard = true,
+            });
+            builder.Configuration["Commerce:RequireMfa"] = setting;
+            var preview = previewId is null ? null : Preview.ForId(previewId, directory.FullName);
+            _ = directory.CreateSubdirectory("keycloak");
+            _ = directory.CreateSubdirectory("postgres");
+            var run = CommerceDevelopment.ConfigureResources(builder, directory.FullName, preview);
+            run.RequireMfa.ShouldBe(mfa);
+            run.Resolve((_, _) => 12345);
+            run.Tenants.Add("shared", Guid.NewGuid());
+            run.Tenants.Add("dedicated", Guid.NewGuid());
+            run.Configure();
+
+            var keycloak = builder.Resources.Single(resource => string.Equals(resource.Name, "keycloak", StringComparison.Ordinal));
+            var image = keycloak.Annotations.OfType<ContainerImageAnnotation>().ShouldHaveSingleItem();
+            image.Tag.ShouldBe(preview is null ? "26.8.4-dhi-theme-local" : "26.8.4-dhi-theme-local-preview-" + preview.Id);
+
+            var ct = TestContext.Current.CancellationToken;
+            var file = Path.Combine(directory.FullName, "realms", "commerce-admin-realm.json");
+            using var realm = JsonDocument.Parse(await File.ReadAllTextAsync(file, ct).ConfigureAwait(true));
+            var clients = realm.RootElement.GetProperty("clients").EnumerateArray().ToDictionary(
+                client => client.GetProperty("clientId").GetString()!, StringComparer.Ordinal);
+            clients.ContainsKey("admin-enrollment").ShouldBe(mfa);
+            clients["admin"].TryGetProperty("authenticationFlowBindingOverrides", out _).ShouldBe(mfa);
+            clients["admin"].GetProperty("attributes").TryGetProperty("minimum.acr.value", out _).ShouldBe(mfa);
+            var users = realm.RootElement.GetProperty("users").EnumerateArray().ToDictionary(
+                user => user.GetProperty("username").GetString()!, StringComparer.Ordinal);
+            foreach (var user in new[] { "shared-staff", "dedicated-staff", "shared-reader", "dedicated-reader" })
+            {
+                users[user].GetProperty("requiredActions").GetArrayLength().ShouldBe(mfa ? 1 : 0);
+            }
+
+            var admin = await GatewayEnvironmentAsync(builder, "admin-gateway").ConfigureAwait(true);
+            admin["Commerce__Identity__ServerUrl"].ShouldBe(preview?.Identity ?? run.Keycloak);
+            if (preview is not null)
+            {
+                admin["Commerce__Identity__IsolatedPreview"].ShouldBe("true");
+            }
+            else
+            {
+                admin.ContainsKey("Commerce__Identity__IsolatedPreview").ShouldBeFalse();
+            }
+
+            admin.GetValueOrDefault("Commerce__Identity__LocalPasswordSignIn").ShouldBe(mfa ? null : "true");
+            var customer = await GatewayEnvironmentAsync(builder, "customer-gateway").ConfigureAwait(true);
+            customer.ContainsKey("Commerce__Identity__LocalPasswordSignIn").ShouldBeFalse();
+            customer.ContainsKey("Commerce__Identity__IsolatedPreview").ShouldBeFalse();
         }
         finally
         {
@@ -205,6 +277,20 @@ public sealed class IdentityCompositionTests
 
         names.ShouldNotContain("storefront-repeat", StringComparer.Ordinal);
         names.ShouldNotContain("admin-repeat", StringComparer.Ordinal);
+    }
+
+    private static async Task<Dictionary<string, object>> GatewayEnvironmentAsync(IDistributedApplicationBuilder builder, string name)
+    {
+        // Capture the configured values without resolving ports from running containers.
+        var resource = builder.Resources.OfType<IResourceWithEnvironment>().Single(r => string.Equals(r.Name, name, StringComparison.Ordinal));
+        var values = new Dictionary<string, object>(StringComparer.Ordinal);
+        var context = new EnvironmentCallbackContext(builder.ExecutionContext, resource, values, TestContext.Current.CancellationToken);
+        foreach (var annotation in resource.Annotations.OfType<EnvironmentCallbackAnnotation>())
+        {
+            await annotation.Callback(context).ConfigureAwait(true);
+        }
+
+        return values;
     }
 
     private static string FindRepository()

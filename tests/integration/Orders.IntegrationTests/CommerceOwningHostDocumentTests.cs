@@ -93,6 +93,35 @@ public sealed class CommerceOwningHostDocumentTests(CommerceKeycloakFixture keyc
         }
     }
 
+    /// <summary>The private audience publications match the complete public contracts independently.</summary>
+    /// <param name="audience">Selected gateway.</param>
+    /// <returns>The document publication assertion task.</returns>
+    [Theory]
+    [InlineData("customer")]
+    [InlineData("admin")]
+    public async Task AudienceDocumentMatchesPublishedContract(string audience)
+    {
+        var id = "orders-" + audience + "-v1";
+        var response = await SendDocumentRequestAsync(
+            shared.Harness.OrdersHttpAddress,
+            "/openapi/" + id + ".json",
+            HttpVersion.Version11,
+            HttpVersionPolicy.RequestVersionOrLower,
+            host: null,
+            forwarded: false,
+            TestContext.Current.CancellationToken).ConfigureAwait(true);
+        response.Status.ShouldBe(HttpStatusCode.OK);
+        using var document = JsonDocument.Parse(response.Body);
+        AssertOwningHostDocument(document, id);
+        var paths = document.RootElement.GetProperty("paths");
+        var expected = CommerceOpenApi.Operations(audience).ToArray();
+        AssertOperationInventory(paths, [.. expected.Select(operation => operation.Id)]);
+        foreach (var (operation, path, method) in expected)
+        {
+            paths.GetProperty(path).GetProperty(method.ToLowerInvariant()).GetProperty("operationId").GetString().ShouldBe(operation);
+        }
+    }
+
     /// <summary>The real Orders host serves its own v1 document directly on the private HTTP listener.</summary>
     /// <returns>The document publication assertion task.</returns>
     [Fact]
@@ -114,7 +143,7 @@ public sealed class CommerceOwningHostDocumentTests(CommerceKeycloakFixture keyc
         using var document = JsonDocument.Parse(response.Body);
         AssertOwningHostDocument(document, "orders-v1");
         var paths = document.RootElement.GetProperty("paths");
-        var expectedOperations = await ReadTopologyOperationIdsAsync(cancellationToken).ConfigureAwait(true);
+        var expectedOperations = CommerceOpenApi.OperationIds();
         AssertOperationInventory(paths, expectedOperations);
         AssertAdminCatalogDocument(paths);
         paths.GetProperty("/v1/commerce/catalog").GetProperty("get").ValueKind.ShouldBe(JsonValueKind.Object);
@@ -204,19 +233,6 @@ public sealed class CommerceOwningHostDocumentTests(CommerceKeycloakFixture keyc
         AssertOwningHostDocument(document, "orders-v1");
     }
 
-    private static async Task<string[]> ReadTopologyOperationIdsAsync(CancellationToken cancellationToken)
-    {
-        var path = Path.Combine(AppContext.BaseDirectory, "Contracts", "edge-topology.json");
-        var topology = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(true);
-        using var document = JsonDocument.Parse(topology);
-        return
-        [
-            .. document.RootElement.GetProperty("routes").EnumerateArray()
-                .Where(route => string.Equals(route.GetProperty("clusterId").GetString(), "orders-v1", StringComparison.Ordinal))
-                .Select(route => route.GetProperty("operationId").GetString()!),
-        ];
-    }
-
     private static void AssertOperationInventory(JsonElement paths, string[] expectedOperations)
     {
         var published = paths.EnumerateObject()
@@ -227,7 +243,7 @@ public sealed class CommerceOwningHostDocumentTests(CommerceKeycloakFixture keyc
             .ToArray();
         published.Length.ShouldBe(expectedOperations.Length);
         published.Order(StringComparer.Ordinal).SequenceEqual(expectedOperations.Order(StringComparer.Ordinal), StringComparer.Ordinal)
-            .ShouldBeTrue("the Orders document must publish exactly the checked-in topology operation inventory");
+            .ShouldBeTrue("the Orders document must publish exactly the published OpenAPI operation inventory");
     }
 
     private static void AssertAdminCatalogDocument(JsonElement paths)

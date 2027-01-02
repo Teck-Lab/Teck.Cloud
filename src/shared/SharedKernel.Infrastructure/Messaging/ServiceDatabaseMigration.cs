@@ -75,7 +75,7 @@ public static class ServiceDatabaseMigration
 
         // Physical close releases the session lock, including on failure or cancellation.
         var historySchema = await ResolveHistorySchemaAsync(connection, cancellationToken).ConfigureAwait(false);
-        await CheckTargetAsync(connection, schema, historySchema, cancellationToken).ConfigureAwait(false);
+        await CheckHistoryPlacementAsync(connection, schema, historySchema, cancellationToken).ConfigureAwait(false);
         _ = builder.Services.AddPersistenceFoundation();
         _ = builder.Services.AddDbContext<TWrite>(options => configure(options, connection, historySchema));
         _ = builder.Services.AddWolverine(ExtensionDiscovery.ManualOnly, options =>
@@ -106,18 +106,16 @@ public static class ServiceDatabaseMigration
         _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task CheckTargetAsync(DbConnection connection, string schema, string? historySchema, CancellationToken cancellationToken)
+    private static async Task CheckHistoryPlacementAsync(DbConnection connection, string schema, string? historySchema, CancellationToken cancellationToken)
     {
         var command = connection.CreateCommand();
         await using var lifetime = command.ConfigureAwait(false);
-        command.CommandText = "SELECT COALESCE(@history::text, current_schema()) = @schema OR EXISTS (" +
-            "SELECT FROM pg_catalog.pg_tables WHERE tablename IN ('wolverine_incoming_envelopes', 'wolverine_outgoing_envelopes') " +
-            "AND schemaname <> @schema)";
+        command.CommandText = "SELECT COALESCE(@history::text, current_schema()) = @schema";
         Bind(command, "history", (object?)historySchema ?? DBNull.Value);
         Bind(command, "schema", schema);
         if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true)
         {
-            throw new InvalidOperationException($"Incompatible messaging catalog for '{schema}'.");
+            throw new InvalidOperationException($"EF migration history cannot share the messaging schema '{schema}'.");
         }
     }
 

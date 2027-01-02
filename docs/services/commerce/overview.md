@@ -6,7 +6,7 @@ reads the service databases.
 
 ## Follow a request
 
-1. Find the public operation and its service route in the [edge topology](../../../contracts/commerce/http/v1/edge-topology.json).
+1. Find the operation in the [published API contracts](../../../contracts/commerce/README.md) and its audience prefix in the [edge topology](../../../contracts/commerce/http/v1/edge-topology.json).
 2. Follow the YARP route to the [Orders FastEndpoints handler](../../../src/services/commerce/orders/Orders.Host/Http/).
    The proxy forwards the response, including Problem Details.
 3. Check the endpoint's [Keycloak resource and scope](../../identity/keycloak-authservices.md),
@@ -46,9 +46,14 @@ currency, display name, current catalog or Stripe.
 
 Rollout gates:
 
-1. Run the ordinary Orders migrator on the owning primary. The additive nullable
-   column has no default and keeps prior writers compatible during the expand
-   window.
+1. Run the ordinary Orders migrator only against a fresh Orders database or a
+   database already on the compatible approved EF baseline; it is not an upgrade
+   path for databases created with earlier pre-production history. The initial
+   Orders schema includes the nullable family column without a default. Populated
+   cutover remains held pending an approved, tested migration; do not clear EF
+   history or reset populated databases, and do not treat restoring a predecessor
+   backup as an upgrade. See the
+   [database migration and recovery guide](../../development/database-migrations.md#existing-databases-and-recovery).
 2. Let the independent Orders read replica replay the schema before serving the
    new read-model projection.
 3. Applying the column is not the start of guaranteed capture. Before declaring
@@ -64,9 +69,9 @@ Rollback gates:
 
 - Revert UI and edge exposure first, then mark capture inactive before
   re-admitting an old checkout writer.
-- Retain the additive column, saved families and the current compatible migrator.
-  Do not run an old migrator against expanded history (the messaging migration
-  rejects unknown migration IDs), roll back live DDL, or rewrite transactions.
+- Retain the family column, saved families and the current compatible migrator.
+  Wolverine manages message storage independently of EF history. Preserve
+  both stores and avoid rolling back live DDL or rewriting transactions.
 - If migration fails, roll forward and repeat the writer-drain gate on redeploy.
   Old-writer orders made before activation or during rollback remain legacy null
   rows and follow the same provenance rule.
